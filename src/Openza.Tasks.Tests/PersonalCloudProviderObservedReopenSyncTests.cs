@@ -94,9 +94,11 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
         handler.SupportsObserved = true;
         handler.ProviderObservedReceiptIsNoop = true;
         await store.PrepareProviderObservedReopensAsync(Instance, Device, "supported:test");
-        var baseVersion = await store.GetPersonalCloudEntityVersionAsync(Instance, taskId);
-        Assert.NotNull(baseVersion);
-        handler.ProviderObservedReceiptEntityVersion = baseVersion.Value + versionOffset;
+        var observed = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device),
+            entry => entry.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation);
+        var baseVersion = PersonalCloudProviderObservedReopenCodec.ParseMutation(observed.CanonicalJson, Instance).BaseEntityVersion;
+        handler.ServerEntityVersions[taskId] = baseVersion;
+        handler.ProviderObservedReceiptEntityVersion = baseVersion + versionOffset;
         var laterMutation = await AddUnrelatedTaskAsync(store, "unrelated_after_observation_receipt");
 
         for (var attempt = 0; attempt < 3 && (await store.GetPendingPersonalCloudOutboxAsync(Instance, Device)).Count > 0; attempt++)
@@ -105,7 +107,135 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
         Assert.Contains(laterMutation.EntityId, handler.SingleEntityIds);
         Assert.Equal(1, handler.ObservedPosts);
         Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
-        Assert.Equal(baseVersion.Value + versionOffset, await store.GetPersonalCloudEntityVersionAsync(Instance, taskId));
+        Assert.Equal(baseVersion + versionOffset, await store.GetPersonalCloudEntityVersionAsync(Instance, taskId));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task Provider_observed_receipt_version_is_used_by_same_task_edits_queued_after_ack(long versionOffset)
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = true;
+        handler.ProviderObservedReceiptIsNoop = true;
+        await store.PrepareProviderObservedReopensAsync(Instance, Device, "supported:test");
+        var observed = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device),
+            entry => entry.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation);
+        var baseVersion = PersonalCloudProviderObservedReopenCodec.ParseMutation(observed.CanonicalJson, Instance).BaseEntityVersion;
+        handler.ProviderObservedReceiptEntityVersion = baseVersion + versionOffset;
+
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+        var confirmedVersion = baseVersion + versionOffset;
+        Assert.Equal(confirmedVersion, await store.GetPersonalCloudEntityVersionAsync(Instance, taskId));
+
+        var edit = await store.UpdateTaskTitleWithPersonalCloudIntentAsync(
+            taskId, "Edited after provider receipt", confirmedVersion, Instance, Device);
+        using (var document = JsonDocument.Parse(edit.CanonicalJson))
+            Assert.Equal(confirmedVersion, document.RootElement.GetProperty("baseEntityVersion").GetInt64());
+        var result = await client.SyncAsync();
+        Assert.Null(result.BlockedCode);
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal(confirmedVersion, handler.SingleBaseEntityVersions[^1]);
+    }
+
+    [Fact]
+    public async Task No_op_provider_observed_receipt_removes_only_its_speculative_increment_from_queued_edit()
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = true;
+        handler.ProviderObservedReceiptIsNoop = true;
+        await store.PrepareProviderObservedReopensAsync(Instance, Device, "supported:test");
+        var observed = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device),
+            entry => entry.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation);
+        var baseVersion = PersonalCloudProviderObservedReopenCodec.ParseMutation(observed.CanonicalJson, Instance).BaseEntityVersion;
+        handler.ServerEntityVersions[taskId] = baseVersion;
+        var optimisticVersion = await store.GetPersonalCloudEntityVersionAsync(Instance, taskId);
+        Assert.Equal(baseVersion + 1, optimisticVersion);
+        var edit = await store.UpdateTaskTitleWithPersonalCloudIntentAsync(
+            taskId, "Edited before provider receipt", optimisticVersion!.Value, Instance, Device);
+        Assert.Equal(PersonalCloudK0Protocol.UpdateOpenzaFieldsOperation, edit.Operation);
+        using (var document = JsonDocument.Parse(edit.CanonicalJson))
+            Assert.Equal(baseVersion + 1, document.RootElement.GetProperty("baseEntityVersion").GetInt64());
+        handler.ProviderObservedReceiptEntityVersion = baseVersion;
+
+        var result = await client.SyncAsync();
+
+        Assert.Null(result.BlockedCode);
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal(baseVersion, handler.SingleBaseEntityVersions[^2]);
+        Assert.Equal(baseVersion, handler.SingleBaseEntityVersions[^1]);
+        Assert.Equal(baseVersion + 1, await store.GetPersonalCloudEntityVersionAsync(Instance, taskId));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task Stale_provider_observed_receipt_keeps_a_same_field_edit_for_cloud_conflict_resolution(long receiptVersionOffset)
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = true;
+        handler.ProviderObservedReceiptIsNoop = true;
+        handler.SupportsHistoricalCompletionImport = true;
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, false);
+        await store.PrepareProviderObservedReopensAsync(Instance, Device, "supported:test");
+        var observed = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device),
+            entry => entry.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation);
+        var baseVersion = PersonalCloudProviderObservedReopenCodec.ParseMutation(observed.CanonicalJson, Instance).BaseEntityVersion;
+        var queuedBase = await store.GetPersonalCloudEntityVersionAsync(Instance, taskId);
+        Assert.Equal(baseVersion + 1, queuedBase);
+        var edit = await store.UpdateTaskTitleWithPersonalCloudIntentAsync(taskId, "Desktop title", queuedBase!.Value, Instance, Device);
+
+        var remoteTask = JsonSerializer.SerializeToNode(PersonalCloudWorkspaceTests.TaskRecord(taskId, version: baseVersion + 2, projectId: null))!;
+        remoteTask["spaceId"] = SpaceIds.Default;
+        remoteTask["title"] = "Web title";
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device,
+            PersonalCloudWorkspaceTests.Page(1, spaces: [PersonalCloudWorkspaceTests.Space(SpaceIds.Default)], tasks: [remoteTask]));
+        handler.ServerEntityVersions[taskId] = baseVersion + 2;
+        handler.ProviderObservedReceiptEntityVersion = baseVersion + receiptVersionOffset;
+        handler.CurrentCheckpoint = 1;
+
+        var result = await client.SyncAsync();
+
+        Assert.Null(result.BlockedCode);
+        Assert.Equal(baseVersion + 1, handler.SingleBaseEntityVersions[^1]);
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        var conflict = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.Equal(taskId, conflict.TaskId);
+        var title = Assert.Single(conflict.Fields, field => field.Name == "title");
+        Assert.Equal("Desktop title", title.DesktopValue);
+        Assert.Equal("Web title", title.CloudValue);
+        Assert.Equal(1, await CountAsync(store,
+            "SELECT COUNT(*) FROM personal_cloud_task_conflicts WHERE mutation_id=@task_id", edit.MutationId));
+    }
+
+    [Fact]
+    public async Task No_op_receipt_adjusts_queued_delete_once_even_when_receipt_is_replayed()
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = true;
+        handler.ProviderObservedReceiptIsNoop = true;
+        await store.PrepareProviderObservedReopensAsync(Instance, Device, "supported:test");
+        var observed = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device),
+            entry => entry.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation);
+        var baseVersion = PersonalCloudProviderObservedReopenCodec.ParseMutation(observed.CanonicalJson, Instance).BaseEntityVersion;
+        handler.ServerEntityVersions[taskId] = baseVersion;
+        handler.ProviderObservedReceiptEntityVersion = baseVersion;
+        var delete = await store.DeleteTaskWithPersonalCloudIntentAsync(taskId, DateTimeOffset.UtcNow, baseVersion + 1, Instance, Device);
+
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+        Assert.Equal(baseVersion + 1, await ScalarLongAsync(store,
+            $"SELECT entity_version FROM personal_cloud_tombstones WHERE instance_id='{Instance}' AND entity_id='{taskId}'"));
+        var duplicateReceipt = PersonalCloudK0Codec.Serialize(new K0MutationReceipt
+        {
+            ProtocolVersion = 1, Product = "tasks", MutationId = observed.MutationId, Outcome = "accepted",
+            EntityId = taskId, EntityVersion = baseVersion, ChangeSeq = 1, ServerAcceptedAt = "2026-11-27T12:00:01.000Z",
+        });
+        await store.AcknowledgePersonalCloudMutationAsync(Instance, Device, duplicateReceipt);
+        Assert.Equal(baseVersion + 1, await ScalarLongAsync(store,
+            $"SELECT entity_version FROM personal_cloud_tombstones WHERE instance_id='{Instance}' AND entity_id='{taskId}'"));
+        Assert.Equal(baseVersion, handler.SingleBaseEntityVersions[^2]);
+        Assert.Equal(baseVersion, handler.SingleBaseEntityVersions[^1]);
+        Assert.Equal("task.delete", delete.Operation);
     }
 
     [Fact]
@@ -693,6 +823,8 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
         public long? ProviderObservedReceiptEntityVersion { get; set; }
         public bool ProviderObservedReceiptIsNoop { get; set; }
         public int ObservedPosts { get; private set; }
+        public long CurrentCheckpoint { get; set; }
+        public List<long?> SingleBaseEntityVersions { get; } = [];
         public int CreatePosts { get; private set; }
         public int CancellationPosts { get; private set; }
         public long CancelledSequence { get; private set; }
@@ -702,6 +834,7 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
         public List<string> BatchEntityIds { get; } = [];
         public List<string> SingleOperations { get; } = [];
         public List<string> SingleEntityIds { get; } = [];
+        public Dictionary<string, long> ServerEntityVersions { get; } = new(StringComparer.Ordinal);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -723,8 +856,14 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
                 return Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { status = "ok", protocolVersion = 1, product = "tasks", artifactVersion = ArtifactVersion, schemaVersion, capabilities }));
             }
             if (path == "/sync/bootstrap") return Json(HttpStatusCode.OK, """{"protocolVersion":1,"product":"tasks","checkpoint":0,"snapshot":{"spaces":[],"projects":[],"tasks":[],"labels":[],"taskLabels":[],"tombstones":[],"sourceDescriptors":[],"externalCommands":[],"scopes":[],"catalog":[],"intents":[],"routes":[]}}""");
-            if (path == "/sync/changes") return Json(HttpStatusCode.OK, """{"protocolVersion":1,"product":"tasks","changes":[],"nextCheckpoint":0}""");
-            if (path == "/sync/checkpoints") return Json(HttpStatusCode.OK, $$"""{"protocolVersion":1,"product":"tasks","deviceId":"{{Device}}","acknowledgedCheckpoint":0}""");
+            if (path == "/sync/changes") return Json(HttpStatusCode.OK, JsonSerializer.Serialize(new
+            {
+                protocolVersion = 1, product = "tasks", changes = Array.Empty<object>(), nextCheckpoint = CurrentCheckpoint,
+            }));
+            if (path == "/sync/checkpoints") return Json(HttpStatusCode.OK, JsonSerializer.Serialize(new
+            {
+                protocolVersion = 1, product = "tasks", deviceId = Device, acknowledgedCheckpoint = CurrentCheckpoint,
+            }));
             if (path is "/v1/tasks/mutations" or "/v1/tasks/mutations/batch")
             {
                 using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
@@ -741,12 +880,19 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
                 }
                 var operation = body.RootElement.GetProperty("operation").GetString()!;
                 SingleOperations.Add(operation);
-                SingleEntityIds.Add(body.RootElement.GetProperty("entityId").GetString()!);
+                var entityId = body.RootElement.GetProperty("entityId").GetString()!;
+                SingleEntityIds.Add(entityId);
+                SingleBaseEntityVersions.Add(body.RootElement.TryGetProperty("baseEntityVersion", out var baseVersion) &&
+                    baseVersion.ValueKind == JsonValueKind.Number ? baseVersion.GetInt64() : null);
                 if (operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation)
                 {
                     ObservedPosts++;
                     if (RejectObserved) return Json(HttpStatusCode.BadRequest, """{"error":{"code":"invalid_request","retryable":false}}""");
                 }
+                if (operation == PersonalCloudK0Protocol.UpdateOpenzaFieldsOperation &&
+                    ServerEntityVersions.TryGetValue(entityId, out var serverVersion) &&
+                    body.RootElement.GetProperty("baseEntityVersion").GetInt64() != serverVersion)
+                    return Json(HttpStatusCode.Conflict, """{"error":{"code":"version_conflict","retryable":false}}""");
                 else if (operation == "task.create") CreatePosts++;
                 else if (operation == PersonalCloudK0Protocol.ExternalCommandCancelOperation)
                 {
@@ -775,14 +921,21 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
             {
                 PersonalCloudK0Protocol.CompleteTaskOperation or PersonalCloudK0Protocol.ReopenTaskOperation =>
                     mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
+                PersonalCloudK0Protocol.UpdateOpenzaFieldsOperation => mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
                 PersonalCloudK0Protocol.ProviderObservedReopenOperation => ProviderObservedReceiptEntityVersion ??
                     mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
+                "task.delete" => mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
                 PersonalCloudK0Protocol.TaskHistoricalCompletionImportOperation =>
                     mutation.GetProperty("baseEntityVersion").ValueKind == JsonValueKind.Number
                         ? mutation.GetProperty("baseEntityVersion").GetInt64() + 1 : 1,
                 "task.setParent" => mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
                 _ => 1,
             };
+            if (operation is PersonalCloudK0Protocol.ProviderObservedReopenOperation or PersonalCloudK0Protocol.UpdateOpenzaFieldsOperation or "task.delete")
+            {
+                var entityId = mutation.GetProperty("entityId").GetString()!;
+                ServerEntityVersions[entityId] = Math.Max(ServerEntityVersions.GetValueOrDefault(entityId), entityVersion);
+            }
             return new
             {
                 protocolVersion = 1, product = "tasks", mutationId = mutation.GetProperty("mutationId").GetString(), outcome = "accepted",

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
@@ -2753,7 +2754,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
 
         var readCommand = connection.CreateCommand();
         readCommand.CommandText = """
-            SELECT entity_id, operation, canonical_json
+            SELECT local_sequence, entity_id, operation, canonical_json, acknowledged_at
             FROM personal_cloud_outbox
             WHERE mutation_id = @mutation_id
               AND product = @product
@@ -2767,13 +2768,17 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         string? entityId = null;
         string? operation = null;
         string? canonicalJson = null;
+        long localSequence = 0;
+        var alreadyAcknowledged = false;
         await using (var reader = await readCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
             if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                entityId = reader.GetString(0);
-                operation = reader.GetString(1);
-                canonicalJson = reader.GetString(2);
+                localSequence = reader.GetInt64(0);
+                entityId = reader.GetString(1);
+                operation = reader.GetString(2);
+                canonicalJson = reader.GetString(3);
+                alreadyAcknowledged = !reader.IsDBNull(4);
             }
         }
         if (entityId is null || !string.Equals(entityId, receipt.EntityId, StringComparison.Ordinal))
@@ -2814,6 +2819,14 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         if (!auxiliary)
             await UpsertPersonalCloudEntityVersionAsync(
                 connection, instanceId, entityId, receipt.EntityVersion, cancellationToken).ConfigureAwait(false);
+        if (operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation && !alreadyAcknowledged)
+        {
+            var observationBase = PersonalCloudProviderObservedReopenCodec.ParseMutation(canonicalJson!, instanceId).BaseEntityVersion;
+            var confirmedVersion = await ReadStoredPersonalCloudEntityVersionAsync(connection, instanceId, entityId, cancellationToken).ConfigureAwait(false);
+            if (receipt.EntityVersion == observationBase && confirmedVersion == observationBase)
+                await RebasePendingTaskMutationsAfterProviderObservedReopenAsync(connection, instanceId, deviceId, entityId,
+                    localSequence, observationBase, cancellationToken).ConfigureAwait(false);
+        }
         if (operation is "externalCommand.confirm" or "externalCommand.reject")
         {
             using var resultMutation = JsonDocument.Parse(canonicalJson!);
@@ -2858,6 +2871,35 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
 
     private static async Task<long?> ReadPersonalCloudEntityVersionAsync(SqliteConnection connection, string instanceId, string entityId, CancellationToken cancellationToken)
     {
+        long? version = await ReadStoredPersonalCloudEntityVersionAsync(connection, instanceId, entityId, cancellationToken).ConfigureAwait(false);
+
+        var outboxCommand = connection.CreateCommand();
+        outboxCommand.CommandText = """
+            SELECT operation, canonical_json, acknowledged_at
+            FROM personal_cloud_outbox
+            WHERE instance_id = @instance_id AND product = @product AND entity_id = @entity_id
+            UNION ALL
+            SELECT json_extract(canonical_json,'$.operation'), canonical_json, NULL FROM personal_cloud_task_conflicts
+            WHERE instance_id = @instance_id AND entity_id = @entity_id
+            """;
+        outboxCommand.Parameters.AddWithValue("@instance_id", instanceId);
+        outboxCommand.Parameters.AddWithValue("@product", PersonalCloudK0Protocol.TasksProduct);
+        outboxCommand.Parameters.AddWithValue("@entity_id", entityId);
+        await using var reader = await outboxCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var operation = reader.GetString(0);
+            if (operation is "source.refreshSnapshot" or "externalCommand.confirm" or "externalCommand.reject") continue;
+            if (operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation && !reader.IsDBNull(2)) continue;
+            var outboxVersion = PersonalCloudMutationEntityVersion(operation, reader.GetString(1), instanceId);
+            version = version is null ? outboxVersion : Math.Max(version.Value, outboxVersion);
+        }
+        return await WithIndirectWorkspaceVersionAsync(connection, instanceId, "tasks", entityId, version, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<long?> ReadStoredPersonalCloudEntityVersionAsync(
+        SqliteConnection connection, string instanceId, string entityId, CancellationToken cancellationToken)
+    {
         var versionCommand = connection.CreateCommand();
         versionCommand.CommandText = """
             SELECT entity_version
@@ -2868,28 +2910,72 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         versionCommand.Parameters.AddWithValue("@product", PersonalCloudK0Protocol.TasksProduct);
         versionCommand.Parameters.AddWithValue("@entity_id", entityId);
         var stored = await versionCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        long? version = stored is null or DBNull ? null : Convert.ToInt64(stored);
+        return stored is null or DBNull ? null : Convert.ToInt64(stored);
+    }
 
-        var outboxCommand = connection.CreateCommand();
-        outboxCommand.CommandText = """
-            SELECT operation, canonical_json
+    private static async Task RebasePendingTaskMutationsAfterProviderObservedReopenAsync(
+        SqliteConnection connection,
+        string instanceId,
+        string deviceId,
+        string entityId,
+        long acknowledgedLocalSequence,
+        long observationBaseVersion,
+        CancellationToken cancellationToken)
+    {
+        var read = connection.CreateCommand();
+        read.CommandText = """
+            SELECT mutation_id, operation, canonical_json
             FROM personal_cloud_outbox
-            WHERE instance_id = @instance_id AND product = @product AND entity_id = @entity_id
-            UNION ALL
-            SELECT json_extract(canonical_json,'$.operation'), canonical_json FROM personal_cloud_task_conflicts
-            WHERE instance_id = @instance_id AND entity_id = @entity_id
+            WHERE instance_id=@instance_id AND product=@product AND device_id=@device_id AND entity_id=@entity_id
+              AND acknowledged_at IS NULL AND local_sequence>@local_sequence
+            ORDER BY local_sequence
             """;
-        outboxCommand.Parameters.AddWithValue("@instance_id", instanceId);
-        outboxCommand.Parameters.AddWithValue("@product", PersonalCloudK0Protocol.TasksProduct);
-        outboxCommand.Parameters.AddWithValue("@entity_id", entityId);
-        await using var reader = await outboxCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        read.Parameters.AddWithValue("@instance_id", instanceId);
+        read.Parameters.AddWithValue("@product", PersonalCloudK0Protocol.TasksProduct);
+        read.Parameters.AddWithValue("@device_id", deviceId);
+        read.Parameters.AddWithValue("@entity_id", entityId);
+        read.Parameters.AddWithValue("@local_sequence", acknowledgedLocalSequence);
+        var later = new List<(string MutationId, string Operation, string CanonicalJson)>();
+        await using (var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                later.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+
+        foreach (var entry in later)
         {
-            if (reader.GetString(0) is "source.refreshSnapshot" or "externalCommand.confirm" or "externalCommand.reject") continue;
-            var outboxVersion = PersonalCloudMutationEntityVersion(reader.GetString(0), reader.GetString(1), instanceId);
-            version = version is null ? outboxVersion : Math.Max(version.Value, outboxVersion);
+            if (entry.Operation is "source.refreshSnapshot" or "externalCommand.confirm" or "externalCommand.reject" or "externalCommand.cancel")
+                continue;
+            var envelope = JsonNode.Parse(entry.CanonicalJson)?.AsObject()
+                ?? throw new InvalidOperationException("A queued Personal Cloud mutation has an invalid canonical envelope.");
+            if (envelope["baseEntityVersion"] is JsonValue baseVersion && baseVersion.TryGetValue<long>(out var queuedBaseVersion) &&
+                queuedBaseVersion > observationBaseVersion)
+            {
+                envelope["baseEntityVersion"] = queuedBaseVersion - 1;
+                var canonicalJson = PersonalCloudK0Codec.Canonicalize(envelope.ToJsonString());
+                var nextVersion = PersonalCloudMutationEntityVersion(entry.Operation, canonicalJson, instanceId);
+                if (!string.Equals(canonicalJson, entry.CanonicalJson, StringComparison.Ordinal))
+                {
+                    var update = connection.CreateCommand();
+                    update.CommandText = "UPDATE personal_cloud_outbox SET canonical_json=@json,canonical_hash=@hash WHERE instance_id=@instance_id AND product=@product AND device_id=@device_id AND mutation_id=@mutation_id AND acknowledged_at IS NULL";
+                    update.Parameters.AddWithValue("@json", canonicalJson);
+                    update.Parameters.AddWithValue("@hash", PersonalCloudK0Codec.ComputeCanonicalHash(canonicalJson));
+                    update.Parameters.AddWithValue("@instance_id", instanceId);
+                    update.Parameters.AddWithValue("@product", PersonalCloudK0Protocol.TasksProduct);
+                    update.Parameters.AddWithValue("@device_id", deviceId);
+                    update.Parameters.AddWithValue("@mutation_id", entry.MutationId);
+                    if (await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+                        throw new InvalidOperationException("A dependent Personal Cloud mutation changed while rebasing its confirmed entity version.");
+                }
+                if (entry.Operation == PersonalCloudK0Protocol.DeleteTaskOperation)
+                {
+                    var tombstone = connection.CreateCommand();
+                    tombstone.CommandText = "UPDATE personal_cloud_tombstones SET entity_version=@version WHERE instance_id=@instance_id AND product='tasks' AND entity_id=@entity_id";
+                    tombstone.Parameters.AddWithValue("@version", nextVersion);
+                    tombstone.Parameters.AddWithValue("@instance_id", instanceId);
+                    tombstone.Parameters.AddWithValue("@entity_id", entityId);
+                    await tombstone.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
         }
-        return await WithIndirectWorkspaceVersionAsync(connection, instanceId, "tasks", entityId, version, cancellationToken).ConfigureAwait(false);
     }
 
     private static long PersonalCloudMutationEntityVersion(string operation, string canonicalJson, string instanceId) =>

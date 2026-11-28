@@ -153,6 +153,8 @@ public sealed partial class PersonalCloudSyncClient
             await store.AcknowledgePersonalCloudMutationAsync(connection.InstanceId, connection.DeviceId, receiptJson, cancellationToken).ConfigureAwait(false);
             pushed++;
             if (progress is not null) await progress(PersonalCloudInitialSyncPhase.Uploading, cancellationToken).ConfigureAwait(false);
+            if (mutation.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation)
+                return (pushed, null, true);
         }
         return (pushed, null, false);
     }
