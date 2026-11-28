@@ -2483,8 +2483,22 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         await using (var reader = await task.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) throw new PersonalCloudK0ContractException("entity_not_found","The task does not exist.");
-            if(reader.GetString(0)!=IntegrationIds.Local||!reader.IsDBNull(1)||!reader.IsDBNull(2)||!reader.IsDBNull(3))
-                throw new PersonalCloudK0ContractException("invalid_request","Only a local Openza task can be deleted here.");
+            var integrationId = reader.GetString(0);
+            var providerConnectionId = reader.IsDBNull(1) ? null : reader.GetString(1);
+            var sourceIntegrationId = reader.IsDBNull(2) ? null : reader.GetString(2);
+            var sourceExternalId = reader.IsDBNull(3) ? null : reader.GetString(3);
+            if (integrationId != IntegrationIds.Local || providerConnectionId is not null ||
+                sourceIntegrationId is not null || sourceExternalId is not null)
+            {
+                var provider = !string.IsNullOrWhiteSpace(sourceIntegrationId)
+                    ? sourceIntegrationId
+                    : integrationId != IntegrationIds.Local && !string.IsNullOrWhiteSpace(integrationId)
+                        ? integrationId
+                        : !string.IsNullOrWhiteSpace(providerConnectionId)
+                            ? providerConnectionId
+                            : "external provider";
+                throw new ProviderLinkedTaskDeleteException(taskId, provider);
+            }
         }
         var already=connection.CreateCommand(); already.CommandText="SELECT COUNT(*) FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks' AND entity_id=@e";
         already.Parameters.AddWithValue("@i",instanceId); already.Parameters.AddWithValue("@e",taskId);

@@ -682,6 +682,65 @@ public sealed partial class CliContractTests
     }
 
     [Fact]
+    public async Task Connected_cloud_delete_of_provider_linked_tasks_is_restricted_without_mutation()
+    {
+        var store = await CreateStoreAsync();
+        const string instanceId = "instance_00000000000000000000000000000071";
+        const string deviceId = "device_00000000000000000000000000000071";
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(instanceId, true, true);
+        await SavePersonalCloudConnectionAsync();
+
+        var directProviderTaskResult = await RunAsync("task", "add", "Connected direct provider task", "--format", "json");
+        AssertSuccess(directProviderTaskResult);
+        using var directProviderTaskJson = JsonDocument.Parse(directProviderTaskResult.Stdout);
+        var directProviderTaskId = directProviderTaskJson.RootElement.GetProperty("data").GetProperty("id").GetString()!;
+        var directProviderTask = (await store.GetTaskAsync(directProviderTaskId))!;
+        await store.UpsertTaskAsync(directProviderTask with { IntegrationId = IntegrationIds.Todoist });
+
+        var sourceLinkedTaskResult = await RunAsync("task", "add", "Connected source-linked task", "--format", "json");
+        AssertSuccess(sourceLinkedTaskResult);
+        using var sourceLinkedTaskJson = JsonDocument.Parse(sourceLinkedTaskResult.Stdout);
+        var sourceLinkedTaskId = sourceLinkedTaskJson.RootElement.GetProperty("data").GetProperty("id").GetString()!;
+        var sourceLinkedTask = (await store.GetTaskAsync(sourceLinkedTaskId))!;
+        await store.UpsertTaskAsync(sourceLinkedTask with
+        {
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "connected_source_linked_task",
+        });
+
+        var expectedTasks = new[]
+        {
+            (await store.GetTaskAsync(directProviderTaskId))!,
+            (await store.GetTaskAsync(sourceLinkedTaskId))!,
+        };
+        Assert.True(expectedTasks[1].HasProviderSource);
+        var pendingBefore = await store.GetPendingPersonalCloudOutboxAsync(instanceId, deviceId);
+
+        foreach (var task in expectedTasks)
+        {
+            var result = await RunAsync("task", "delete", task.Id, "--revision", task.Revision.ToString(), "--yes", "--format", "json");
+            AssertCliError(result, 6, "operation_restricted");
+            var unchanged = Assert.IsType<TaskItem>(await store.GetTaskAsync(task.Id));
+            Assert.Equal(task.Revision, unchanged.Revision);
+            Assert.Equal(task.Title, unchanged.Title);
+        }
+
+        var pendingAfter = await store.GetPendingPersonalCloudOutboxAsync(instanceId, deviceId);
+        Assert.Equal(
+            pendingBefore.Select(item => (item.LocalSequence, item.MutationId, item.DeviceSequence, item.Operation, item.EntityId)),
+            pendingAfter.Select(item => (item.LocalSequence, item.MutationId, item.DeviceSequence, item.Operation, item.EntityId)));
+
+        await using var connection = new SqliteConnection($"Data Source={store.DatabasePath}");
+        await connection.OpenAsync();
+        await using var tombstones = connection.CreateCommand();
+        tombstones.CommandText = "SELECT COUNT(*) FROM personal_cloud_tombstones WHERE instance_id=@instance AND entity_id IN (@direct, @source)";
+        tombstones.Parameters.AddWithValue("@instance", instanceId);
+        tombstones.Parameters.AddWithValue("@direct", directProviderTaskId);
+        tombstones.Parameters.AddWithValue("@source", sourceLinkedTaskId);
+        Assert.Equal(0L, Convert.ToInt64(await tombstones.ExecuteScalarAsync()));
+    }
+
+    [Fact]
     public async Task Concurrent_reciprocal_parent_moves_cannot_create_a_hierarchy_cycle()
     {
         var store = await CreateStoreAsync();
