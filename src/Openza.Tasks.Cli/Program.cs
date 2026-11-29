@@ -492,7 +492,7 @@ internal static partial class OpenzaCli
     private static Command BuildTaskShowCommand(Option<string> format)
     {
         var id = new Argument<string>("id");
-        var command = new Command("show", "Show one task by exact id. JSON editableFields lists CLI-mutable task JSON fields. status is workflow state; completed is separate. Provider-linked titles and parent relationships are source-owned, and linked subtasks cannot change space alone.");
+        var command = new Command("show", "Show one task by exact id. JSON editableFields lists CLI-mutable task JSON fields. status is workflow state; completed is separate. completedAt is the stored Openza completion time; for provider tasks it may be when sync observed completion, not the provider's original time, and is null when unset. Provider-linked titles and parent relationships are source-owned, and linked subtasks cannot change space alone.");
         command.Arguments.Add(id);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {

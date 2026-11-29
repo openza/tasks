@@ -176,7 +176,7 @@ these fields; nullable values are `null`, and `labels` is an array:
 | `editableFields` | Read-only list of task JSON field names that the CLI currently supports mutating for this task. Provider-linked `title` and `parentId` are source-owned; linked subtasks also omit `spaceId`. |
 | `createdAt` | Stored creation timestamp; read-only. Local tasks use when they entered Openza. Linked tasks use the provider's creation time when stored, otherwise when they entered Openza. |
 | `updatedAt` | Nullable timestamp of the last stored task update; read-only. |
-| `completedAt` | Nullable timestamp when the task was completed; read-only. |
+| `completedAt` | Nullable Openza-stored completion timestamp; for provider-linked tasks it may record when sync observed completion, not the provider's original completion time; null when unset. Read-only. |
 | `recurrenceOwner` | `local`, the stable provider integration ID, or `null` when not recurring; read-only. |
 
 `editableFields` is authoritative for the particular task and uses the same

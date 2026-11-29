@@ -177,6 +177,49 @@ public sealed partial class CliContractTests
     }
 
     [Fact]
+    public async Task Provider_completedAt_projection_uses_the_stored_timestamp_and_help_clarifies_its_meaning()
+    {
+        var store = await CreateStoreAsync();
+        var observedAt = new DateTimeOffset(2027, 4, 5, 6, 7, 8, TimeSpan.Zero);
+        var providerTask = new TaskItem
+        {
+            Id = "task_provider_completion_observed",
+            Title = "Synthetic provider-completed task",
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_completed_source",
+            CompletionState = TaskCompletionState.Completed,
+            CompletedAt = observedAt,
+        };
+        await store.UpsertTaskAsync(providerTask);
+        var providerTaskWithoutTimestamp = providerTask with
+        {
+            Id = "task_provider_completion_without_timestamp",
+            SourceExternalId = "synthetic_completion_without_timestamp",
+            CompletedAt = null,
+        };
+        await store.UpsertTaskAsync(providerTaskWithoutTimestamp);
+
+        var shown = await RunAsync("task", "show", providerTask.Id, "--format", "json");
+        AssertSuccess(shown);
+        using (var json = JsonDocument.Parse(shown.Stdout))
+        {
+            Assert.Equal(observedAt, json.RootElement.GetProperty("data").GetProperty("completedAt").GetDateTimeOffset());
+        }
+
+        var shownWithoutTimestamp = await RunAsync("task", "show", providerTaskWithoutTimestamp.Id, "--format", "json");
+        AssertSuccess(shownWithoutTimestamp);
+        using (var json = JsonDocument.Parse(shownWithoutTimestamp.Stdout))
+        {
+            Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("data").GetProperty("completedAt").ValueKind);
+        }
+
+        var help = await RunAsync("task", "show", "--help");
+        AssertSuccess(help);
+        Assert.Contains("sync observed completion", help.Stdout, StringComparison.Ordinal);
+        Assert.Contains("null when unset", help.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Task_list_filters_and_sorts_by_created_utc_date_without_changing_tsv_v1()
     {
         var store = await CreateStoreAsync();
