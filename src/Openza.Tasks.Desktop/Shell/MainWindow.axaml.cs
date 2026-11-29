@@ -266,7 +266,7 @@ public sealed partial class MainWindow : Window
         {
             StatusOverlay.IsVisible = ViewModel.IsBusy || !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
             _statusHideTimer.Stop();
-            if (!ViewModel.IsBusy && !ViewModel.IsStatusMessagePersistent)
+            if (!ViewModel.IsBusy && !ViewModel.IsStatusMessagePersistent && !string.IsNullOrWhiteSpace(ViewModel.StatusMessage))
             {
                 _statusHideTimer.Start();
             }
@@ -303,7 +303,9 @@ public sealed partial class MainWindow : Window
         _statusHideTimer.Stop();
         if (!ViewModel.IsBusy)
         {
+            ViewModel.ClearManualSyncBusyStatusMessage();
             StatusOverlay.IsVisible = false;
+            _statusHideTimer.Stop();
         }
     }
 
@@ -763,6 +765,7 @@ public sealed partial class MainWindow : Window
     private async Task OpenSettingsAsync(bool showAppConnections = false)
     {
         if (!await ViewModel.SaveSelectedAsync()) return;
+        ViewModel.ClearManualSyncBusyStatusMessage();
         await ViewModel.SaveLastViewAsync("Settings");
         TaskWorkspace.IsVisible = false;
         SyncWorkspace.IsVisible = false;

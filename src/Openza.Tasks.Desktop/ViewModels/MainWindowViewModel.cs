@@ -20,6 +20,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 {
     private const int SubtaskPreviewLimit = 5;
     private const string TodoistTokenKey = "todoist-token";
+    private const string ManualSyncBusyStatusMessage = "Another sync is already running.";
     private readonly ITaskStore _store;
     private readonly TaskApplicationService _taskService;
     private readonly ICredentialStore _credentials;
@@ -1753,7 +1754,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 LastSyncResult = previousLastSyncResult;
                 if (showMissingConnection)
                 {
-                    StatusMessage = "Another sync is already running.";
+                    StatusMessage = ManualSyncBusyStatusMessage;
                 }
                 else
                 {
@@ -1803,7 +1804,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (bridgeResult is not null) resultMessages.Add(bridgeResult.Summary);
             LastSyncResult = $"{DateTimeOffset.Now:g} · " + string.Join("; ", resultMessages);
             if (summaries.Any(summary => !summary.Success) || personalCloudError is not null) SetPersistentStatusMessage(LastSyncResult);
-            else if (syncBusy && showMissingConnection) StatusMessage = "Another sync is already running.";
+            else if (syncBusy && showMissingConnection) StatusMessage = ManualSyncBusyStatusMessage;
             else StatusMessage = LastSyncResult;
         }
         catch (Exception exception)
@@ -1933,6 +1934,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         IsStatusMessagePersistent = false;
         StatusMessage = string.Empty;
+    }
+
+    public void ClearManualSyncBusyStatusMessage()
+    {
+        if (!IsStatusMessagePersistent && string.Equals(StatusMessage, ManualSyncBusyStatusMessage, StringComparison.Ordinal))
+            StatusMessage = string.Empty;
     }
 
     private async Task<TodoistFilingResult> TryApplyTodoistPostImportFilingAsync(ProviderSourceItem source)

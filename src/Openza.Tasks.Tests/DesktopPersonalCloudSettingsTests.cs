@@ -1,12 +1,16 @@
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Avalonia.Headless;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using System.Reflection;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.Sync;
 using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Desktop.ViewModels;
+using Openza.Tasks.Desktop.Shell;
 
 namespace Openza.Tasks.Tests;
 
@@ -20,6 +24,7 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
         {
             var directory = Path.Combine(Path.GetTempPath(), "openza-sync-busy", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
+            MainWindow? window = null;
             try
             {
                 var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
@@ -57,6 +62,7 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 var viewModel = new MainWindowViewModel(store, new InMemoryCredentialStore(),
                     preferencesStore: preferences, personalCloudSetup: service, syncRuntimeOverride: runtime);
                 await viewModel.InitializeAsync();
+                window = new MainWindow(viewModel);
                 var previousResult = viewModel.LastSyncResult;
                 var previousStatus = viewModel.StatusMessage;
 
@@ -70,9 +76,28 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 Assert.Equal("Another sync is already running.", viewModel.StatusMessage);
                 Assert.False(viewModel.IsStatusMessagePersistent);
                 Assert.False(viewModel.IsSyncing);
+
+                var statusOverlay = window.FindControl<Border>("StatusOverlay")!;
+                Assert.True(statusOverlay.IsVisible);
+                typeof(MainWindow).GetMethod("OnStatusHideTick", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(window, [null, EventArgs.Empty]);
+                Assert.False(statusOverlay.IsVisible);
+                Assert.Empty(viewModel.StatusMessage);
+
+                window.FindControl<Button>("SettingsNavigationButton")!
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var settings = window.FindControl<ScrollViewer>("SettingsWorkspace")!;
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                while (!settings.IsVisible)
+                {
+                    await Task.Delay(10, deadline.Token);
+                    Dispatcher.UIThread.RunJobs();
+                }
+                Assert.Empty(viewModel.StatusMessage);
+                Assert.False(statusOverlay.IsVisible);
                 return true;
             }
-            finally { TestDirectory.Delete(directory); }
+            finally { window?.Close(); TestDirectory.Delete(directory); }
         }, CancellationToken.None);
     }
 
