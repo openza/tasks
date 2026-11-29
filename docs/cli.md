@@ -227,10 +227,13 @@ case-insensitive name; matching by the resolved name also keeps legacy/provider
 label records logically grouped.
 
 Provider connection and disconnection remain desktop workflows. CLI provider
-sync supports Linux Secret Service and Windows Credential Manager reads using
-the same channel-specific credential key as the desktop. The CLI reads credentials
-only; on Windows the target is `Openza.Tasks.Desktop/{credentialNamespace}/todoist-token`.
-It does not prompt for, print, save, or remove provider tokens.
+sync supports Linux Secret Service and Windows credential reads using the same
+channel-specific key as the desktop. The Windows MSIX exposes the CLI as
+`openza-dev` in Dev and `openza` in Production; it uses the package's Desktop
+LocalState and PasswordVault. Unpackaged Windows CLI runs use Windows Credential
+Manager. The CLI reads credentials only; the package vault resource is
+`Openza.Tasks.Desktop/{packageFamily}/{credentialNamespace}`. It does not prompt
+for, print, save, or remove provider tokens.
 
 The existing queue-only contract remains available:
 

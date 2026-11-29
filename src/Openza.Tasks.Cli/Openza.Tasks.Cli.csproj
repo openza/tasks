@@ -2,6 +2,13 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework Condition="'$(OpenzaWindowsContinuity)' == 'Dev' or '$(OpenzaWindowsContinuity)' == 'Production'">net10.0-windows10.0.19041.0</TargetFramework>
+    <EnableWindowsTargeting Condition="'$(OpenzaWindowsContinuity)' == 'Dev' or '$(OpenzaWindowsContinuity)' == 'Production'">true</EnableWindowsTargeting>
+    <DefineConstants Condition="'$(OpenzaWindowsContinuity)' == 'Dev' or '$(OpenzaWindowsContinuity)' == 'Production'">$(DefineConstants);OPENZA_WINDOWS_CONTINUITY</DefineConstants>
+    <WindowsAppSDKSelfContained Condition="'$(OpenzaWindowsContinuity)' == 'Dev' or '$(OpenzaWindowsContinuity)' == 'Production'">true</WindowsAppSDKSelfContained>
+    <EnableMsixTooling Condition="'$(OpenzaWindowsContinuity)' == 'Dev' or '$(OpenzaWindowsContinuity)' == 'Production'">false</EnableMsixTooling>
+    <RuntimeIdentifier Condition="'$(OpenzaWindowsContinuity)' == 'Dev' or '$(OpenzaWindowsContinuity)' == 'Production'">win-x64</RuntimeIdentifier>
+    <PlatformTarget Condition="'$(OpenzaWindowsContinuity)' == 'Dev' or '$(OpenzaWindowsContinuity)' == 'Production'">x64</PlatformTarget>
     <RootNamespace>Openza.Tasks.Cli</RootNamespace>
     <AssemblyName>openza</AssemblyName>
   </PropertyGroup>
@@ -26,9 +33,16 @@
 
   <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="3.0.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.0.1" Condition="'$(OpenzaWindowsContinuity)' == 'Dev' or '$(OpenzaWindowsContinuity)' == 'Production'" />
     <ProjectReference Include="..\Openza.Tasks.Application\Openza.Tasks.Application.csproj" />
     <ProjectReference Include="..\Openza.Tasks.Core\Openza.Tasks.Core.csproj" />
   </ItemGroup>
+
+  <Target Name="ValidateCliWindowsContinuityGate" BeforeTargets="PrepareForBuild"
+          Condition="'$(OpenzaWindowsContinuity)' != ''">
+    <Error Condition="('$(OpenzaWindowsContinuity)' != 'Dev' and '$(OpenzaWindowsContinuity)' != 'Production') or '$(OpenzaChannel)' != '$(OpenzaWindowsContinuity)'"
+           Text="Windows CLI package access requires a matching Dev or Production package identity; Preview remains disabled." />
+  </Target>
 
   <Import Project="..\..\packaging\channels\Openza.Channel.targets" />
 </Project>

@@ -24,6 +24,19 @@ public sealed class WindowsMsixManifestTests
     }
 
     [Fact]
+    public void Msix_publish_includes_the_cli_payload_and_channel_package_profile()
+    {
+        var root = RepositoryRoot();
+        var script = File.ReadAllText(Path.Combine(root, "scripts/windows/package-msix.ps1"));
+        Assert.Contains("src/Openza.Tasks.Cli/Openza.Tasks.Cli.csproj", script);
+        Assert.Contains("src/Openza.Tasks.Cli/Openza.Tasks.Cli.Package.csproj", script);
+        Assert.Contains("$cliLayout = Join-Path $layout 'cli'", script);
+        Assert.Contains("CLI publish failed", script);
+        foreach (var file in new[] { "openza.exe", "openza.dll", "openza.deps.json", "openza.runtimeconfig.json" })
+            Assert.Contains($"'{file}'", script);
+    }
+
+    [Fact]
     public void Production_package_version_is_store_valid_and_exceeds_previous_Production_package()
     {
         var root = RepositoryRoot();
@@ -72,6 +85,12 @@ public sealed class WindowsMsixManifestTests
         Assert.Equal((string?)baseline.Descendants(ns + "Application").Single().Attribute("Id"), (string?)app.Attribute("Id"));
         Assert.Equal("Windows.FullTrustApplication", (string?)app.Attribute("EntryPoint"));
         Assert.Equal("Openza.Tasks.Desktop.exe", (string?)app.Attribute("Executable"));
+        XNamespace uap3 = "http://schemas.microsoft.com/appx/manifest/uap/windows10/3";
+        var aliasExtension = app.Descendants(uap3 + "Extension").Single();
+        Assert.Equal("windows.appExecutionAlias", (string?)aliasExtension.Attribute("Category"));
+        Assert.Equal(@"cli\openza.exe", (string?)aliasExtension.Attribute("Executable"));
+        Assert.Equal(channel == "Dev" ? "openza-dev.exe" : "openza.exe",
+            (string?)aliasExtension.Descendants(uap3 + "ExecutionAlias").Single().Attribute("Alias"));
         XNamespace restricted = "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities";
         Assert.Contains(desktop.Descendants(restricted + "Capability"), c => (string?)c.Attribute("Name") == "runFullTrust");
         foreach (var attribute in desktop.Descendants().Attributes().Where(a => a.Value.StartsWith("Assets\\", StringComparison.Ordinal)))

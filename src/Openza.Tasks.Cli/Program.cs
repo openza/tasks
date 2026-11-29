@@ -11,12 +11,14 @@ using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Sync;
+using Openza.Tasks.Cli;
 
 return await OpenzaCli.RunAsync(args);
 
 internal static partial class OpenzaCli
 {
     private static readonly HttpClient SyncHttpClient = new();
+    internal static CliWindowsPackageAccess WindowsPackageAccess { get; } = CliWindowsPackageAccess.CreateDefault();
     internal static HttpClient SyncHttpClientForDependencies => SyncHttpClient;
     internal const int JsonSchemaVersion = 2;
     private const int Success = 0;
@@ -608,7 +610,7 @@ internal static partial class OpenzaCli
     {
         var channel = OpenzaRuntimeContext.ReadChannel(typeof(OpenzaCli).Assembly);
         var devOverride = channel == OpenzaChannel.Dev ? Environment.GetEnvironmentVariable("OPENZA_TASKS_DEV_DATA_DIR") : null;
-        return OpenzaRuntimeContext.Create(channel, devOverride);
+        return WindowsPackageAccess.ResolveRuntime(channel, devOverride);
     }
 
     internal static int MapPersonalCloudContractExitCode(string code) => code switch
@@ -826,7 +828,7 @@ internal sealed record CliDependencies(
     Func<OpenzaRuntimeContext, SqliteTaskStore, IPersonalCloudConnectionStore, ICredentialStore, IPersonalCloudSyncService> CreatePersonalCloudSyncService)
 {
     internal static CliDependencies Default { get; } = new(
-        CreateDefaultCredentialStore,
+        (runtime) => OpenzaCli.WindowsPackageAccess.CreateCredentialStore(runtime, CreateDefaultCredentialStore),
         (token, connectionId) => new TodoistProvider(OpenzaCli.SyncHttpClientForDependencies, token, connectionId),
         (runtime, store, connections, credentials) => PersonalCloudSetupFactory.CreateSyncOnly(
             Path.Combine(runtime.DataDirectory, "personal-cloud-dispatch"), connections, credentials, store));

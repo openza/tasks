@@ -30,9 +30,11 @@ New-Item -ItemType Directory -Path $layout -Force | Out-Null
 Push-Location $repo
 try {
     $project = 'src/Openza.Tasks.Desktop/Openza.Tasks.Desktop.csproj'
+    $cliProject = 'src/Openza.Tasks.Cli/Openza.Tasks.Cli.csproj'
     $profile = @()
     if ($Channel -ceq 'Production') {
         $project = 'src/Openza.Tasks.Desktop/Openza.Tasks.Desktop.Package.csproj'
+        $cliProject = 'src/Openza.Tasks.Cli/Openza.Tasks.Cli.Package.csproj'
         [xml]$productionManifest = Get-Content (Join-Path $repo 'packaging/windows/Package.Production.appxmanifest') -Raw
         $packageVersion = [Version]$productionManifest.Package.Identity.Version
         if ($packageVersion.Revision -ne 0) { throw 'Production package version must end in revision 0.' }
@@ -46,6 +48,12 @@ try {
         -p:WindowsAppSDKSelfContained=true -o $layout
     if ($LASTEXITCODE -ne 0) { throw "Desktop publish failed ($LASTEXITCODE)." }
 
+    $cliLayout = Join-Path $layout 'cli'
+    & dotnet publish $cliProject @profile -c Release -r win-x64 `
+        --self-contained true -p:OpenzaWindowsContinuity=$Channel -p:OpenzaChannel=$Channel `
+        -p:WindowsAppSDKSelfContained=true -o $cliLayout
+    if ($LASTEXITCODE -ne 0) { throw "CLI publish failed ($LASTEXITCODE)." }
+
     if ($Channel -ceq 'Production' -and
         (!(Test-Path (Join-Path $layout '.openza-channel')) -or
          (Get-Content (Join-Path $layout '.openza-channel') -Raw).Trim() -cne 'Production')) {
@@ -55,6 +63,9 @@ try {
     Copy-Item (Join-Path $repo 'src/Openza.Tasks/Assets') (Join-Path $layout 'Assets') -Recurse
     foreach ($file in @('Openza.Tasks.Desktop.exe', 'coreclr.dll', 'Microsoft.WindowsAppRuntime.dll')) {
         if (-not (Test-Path (Join-Path $layout $file))) { throw "Self-contained publish is missing $file." }
+    }
+    foreach ($file in @('openza.exe', 'openza.dll', 'openza.deps.json', 'openza.runtimeconfig.json')) {
+        if (-not (Test-Path (Join-Path $cliLayout $file))) { throw "Self-contained CLI publish is missing $file." }
     }
 
     [xml]$manifest = Get-Content (Join-Path $layout 'AppxManifest.xml') -Raw
