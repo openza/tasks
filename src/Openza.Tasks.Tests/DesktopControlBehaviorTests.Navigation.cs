@@ -1692,6 +1692,30 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Provider_linked_padded_title_does_not_block_note_only_edit() => Run(async context =>
+    {
+        var existing = (await context.Store.GetTaskAsync("task-0"))!;
+        var task = existing with
+        {
+            Id = "desktop_provider_padded_title",
+            Title = "  Synthetic Todoist title  ",
+            ParentId = null,
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_padded_title_source",
+            SourceProviderTaskId = "synthetic_padded_title_provider_task",
+        };
+        await context.Store.UpsertTaskAsync(task);
+        await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == task.Id));
+        context.Vm.DetailNotes = "Synthetic note edit";
+
+        Assert.True(await context.Vm.SaveSelectedAsync());
+        var saved = (await context.Store.GetTaskAsync(task.Id))!;
+        Assert.Equal(task.Title, saved.Title);
+        Assert.Equal("Synthetic note edit", saved.Notes);
+    });
+
+    [Fact]
     public Task Today_completion_checkbox_reverts_when_saving_the_editor_is_rejected() => Run(async context =>
     {
         var existing = (await context.Store.GetTaskAsync("task-0"))!;

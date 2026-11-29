@@ -2471,20 +2471,28 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return succeeded && valid;
     }
 
-    private TaskDetailDraft CaptureDetailSaveDraft(string taskId) => new(
-        taskId,
-        DetailTitle.Trim(),
-        DetailNotes,
-        StatusFromIndex(DetailStatusIndex),
-        Math.Clamp(DetailPriorityIndex + 1, 1, 4),
-        DetailProject?.ProjectId,
-        DetailDate is null ? null : DateOnly.FromDateTime(DetailDate.Value.LocalDateTime),
-        DetailDeadline is null ? null : DateOnly.FromDateTime(DetailDeadline.Value.LocalDateTime),
-        DetailLabels == string.Join(", ", DetailLabelItems)
-            ? ResolveLabels(DetailLabelItems, SelectedTask?.Task.Labels)
-            : ParseLabels(DetailLabels),
-        _sourceDateMismatchAcknowledgementKey,
-        _detailEditVersion, DetailReminder);
+    private TaskDetailDraft CaptureDetailSaveDraft(string taskId)
+    {
+        var selectedTask = SelectedTask?.Task;
+        var title = selectedTask is not null && string.Equals(selectedTask.Id, taskId, StringComparison.Ordinal) &&
+                    TaskFieldCapabilities.IsProviderLinked(selectedTask)
+            ? DetailTitle
+            : DetailTitle.Trim();
+        return new TaskDetailDraft(
+            taskId,
+            title,
+            DetailNotes,
+            StatusFromIndex(DetailStatusIndex),
+            Math.Clamp(DetailPriorityIndex + 1, 1, 4),
+            DetailProject?.ProjectId,
+            DetailDate is null ? null : DateOnly.FromDateTime(DetailDate.Value.LocalDateTime),
+            DetailDeadline is null ? null : DateOnly.FromDateTime(DetailDeadline.Value.LocalDateTime),
+            DetailLabels == string.Join(", ", DetailLabelItems)
+                ? ResolveLabels(DetailLabelItems, SelectedTask?.Task.Labels)
+                : ParseLabels(DetailLabels),
+            _sourceDateMismatchAcknowledgementKey,
+            _detailEditVersion, DetailReminder);
+    }
 
     public async Task DeleteSelectedAsync()
     {
