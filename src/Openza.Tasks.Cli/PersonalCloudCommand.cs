@@ -159,7 +159,7 @@ internal static partial class OpenzaCli
         {
             var conflicts = await context.Service.ListPersonalCloudTaskConflictsAsync(cancellationToken);
             context.Output.Write(conflicts,
-                conflicts.Select(item => new[] { item.TaskId, item.Title, item.Fields.Count.ToString(CultureInfo.InvariantCulture) }),
+                conflicts.Select(item => new[] { item.TaskId, item.Title, item.Fields.Count.ToString(CultureInfo.InvariantCulture), item.RevisionToken }),
                 ["task_id", "title", "field_count", "revision_token"],
                 conflicts.Select(item => new[] { item.TaskId, item.Title, item.Fields.Count.ToString(CultureInfo.InvariantCulture), item.RevisionToken }));
             return Success;

@@ -123,6 +123,15 @@ public sealed partial class CliContractTests : IDisposable
         AssertSuccess(listed);
         using (var document = JsonDocument.Parse(listed.Stdout))
             Assert.Equal(task.Id, document.RootElement.GetProperty("data")[0].GetProperty("taskId").GetString());
+        var textListed = await RunAsync("personal-cloud", "conflicts", "list", "--format", "text");
+        AssertSuccess(textListed);
+        Assert.Contains(conflict.RevisionToken, textListed.Stdout, StringComparison.Ordinal);
+        var stale = await RunAsync("personal-cloud", "conflicts", "resolve", task.Id, "--choice", choice,
+            "--revision", "stale-revision-token", "--format", "json");
+        Assert.Equal(4, stale.ExitCode);
+        using (var error = JsonDocument.Parse(stale.Stderr))
+            Assert.Equal("conflict_changed", error.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(instanceId));
 
         var resolved = await RunAsync("personal-cloud", "conflicts", "resolve", task.Id,
             "--choice", choice, "--revision", conflict.RevisionToken, "--format", "json");
