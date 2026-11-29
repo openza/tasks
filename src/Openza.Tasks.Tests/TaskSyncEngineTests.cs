@@ -6,6 +6,7 @@ using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Sync;
 using Openza.Tasks.Application.Sync;
+using Openza.Tasks.Application.Tasks;
 
 namespace Openza.Tasks.Tests;
 
@@ -996,7 +997,7 @@ public sealed class TaskSyncEngineTests : IDisposable
         Assert.True(result.Success);
         Assert.Equal(1, result.TasksUpdated);
         Assert.NotNull(task);
-        Assert.Equal("Remote task updated", task.Title);
+        Assert.Equal("Old title", task.Title);
         Assert.Equal("Remote task updated", task.SourceTitle);
         Assert.Null(task.Description);
         Assert.Equal("Remote description updated", task.SourceDescription);
@@ -1055,26 +1056,39 @@ public sealed class TaskSyncEngineTests : IDisposable
         Assert.True(firstSync.Success);
         Assert.NotNull(adopted);
 
-        await store.UpsertTaskAsync(adopted with { Title = "Local wrapper title" });
-
         var detachedSync = await engine.SyncAsync(new EmptyProvider());
         var detached = await store.GetTaskAsync(adopted.Id);
         Assert.True(detachedSync.Success);
         Assert.NotNull(detached);
         Assert.False(detached.HasProviderSource);
-        Assert.Equal("Local wrapper title", detached.Title);
+        Assert.Equal("Remote task", detached.Title);
 
-        var restoredSync = await engine.SyncAsync(new FakeProvider());
+        await new TaskApplicationService(store).UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = adopted.Id,
+            Title = OptionalValue<string?>.Set("Detached local title"),
+        });
+        Assert.Equal("Detached local title", (await store.GetTaskAsync(adopted.Id))!.Title);
+
+        var returningProvider = new FakeProvider { Title = "Provider title after relink" };
+        var restoredSync = await engine.SyncAsync(returningProvider);
         var relinked = await store.GetTaskAsync(adopted.Id);
         var sourceAfterRestore = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, includeAdopted: true));
         Assert.True(restoredSync.Success);
         Assert.NotNull(relinked);
         Assert.Equal(adopted.Id, relinked.Id);
-        Assert.Equal("Remote task", relinked.Title);
+        Assert.Equal("Detached local title", relinked.Title);
+        Assert.Equal("Provider title after relink", relinked.SourceTitle);
         Assert.True(relinked.HasProviderSource);
         Assert.Equal(ProviderSourceAdoptionStates.Adopted, sourceAfterRestore.AdoptionState);
         Assert.Equal(adopted.Id, sourceAfterRestore.AdoptedTaskId);
         Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
+
+        returningProvider.Title = "Provider title after subsequent refresh";
+        Assert.True((await engine.SyncAsync(returningProvider)).Success);
+        var refreshed = await store.GetTaskAsync(adopted.Id);
+        Assert.Equal("Detached local title", refreshed!.Title);
+        Assert.Equal("Provider title after subsequent refresh", refreshed.SourceTitle);
     }
 
     [Fact]

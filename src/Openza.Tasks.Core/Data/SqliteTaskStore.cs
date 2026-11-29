@@ -576,6 +576,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await RefreshAdoptedTaskFromSourceAsync(
                 connection,
                 source,
+                existing?.Title,
                 parentContext,
                 ShouldSyncPlannedDateFromSource(source, existing),
                 existing?.CompletionState == TaskCompletionState.Completed ? existing.LastSeenAt : null,
@@ -4638,6 +4639,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     private static async Task RefreshAdoptedTaskFromSourceAsync(
         SqliteConnection connection,
         ProviderSourceItem source,
+        string? previousProviderTitle,
         ParentTaskContext? parent,
         bool syncPlannedDate,
         DateTimeOffset? previousProviderCompletionAt,
@@ -4678,7 +4680,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         var command = connection.CreateCommand();
         command.CommandText = """
             UPDATE tasks
-            SET title = @title,
+            SET title = CASE
+                    WHEN @previous_provider_title IS NOT NULL AND title = @previous_provider_title THEN @title
+                    ELSE title
+                END,
                 source_description = @source_description,
                 space_id = CASE
                     WHEN @parent_id IS NOT NULL AND TRIM(@parent_id) != '' THEN @parent_space_id
@@ -4746,6 +4751,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             """;
         command.Parameters.AddWithValue("@task_id", source.AdoptedTaskId);
         command.Parameters.AddWithValue("@title", source.Title);
+        command.Parameters.AddWithValue("@previous_provider_title", ToDbValue(previousProviderTitle));
         command.Parameters.AddWithValue("@preserve_completion", preserveCompletion ? 1 : 0);
         command.Parameters.AddWithValue("@sync_planned_date", syncPlannedDate ? 1 : 0);
         command.Parameters.AddWithValue("@source_description", ToDbValue(source.Description));
