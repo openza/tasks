@@ -281,14 +281,14 @@ public sealed partial class DesktopControlBehaviorTests
             var timeline = dayView.FindControl<Canvas>("TimelineCanvas")!;
             var pointer = new Pointer(70, PointerType.Mouse, isPrimary: true);
             var clickTop = (10 * 60 + 37) * CalendarDayViewModel.HourHeight / 60;
-            var clickPoint = timeline.TranslatePoint(new Point(30, clickTop), window)!.Value;
-            RaisePointerPressed(timeline, window, pointer, clickPoint);
+            Point GetClickPoint() => timeline.TranslatePoint(new Point(30, clickTop), window)!.Value;
+            RaisePointerPressed(timeline, window, pointer, GetClickPoint());
             Assert.Single(requestedStarts);
 
             firstRequest.SetResult();
             await UntilAsync(() =>
             {
-                if (requestedStarts.Count == 1) RaisePointerPressed(timeline, window, pointer, clickPoint);
+                if (requestedStarts.Count == 1) RaisePointerPressed(timeline, window, pointer, GetClickPoint());
                 return Task.FromResult(requestedStarts.Count == 2);
             });
             Assert.Equal(new DateTimeOffset(selectedDay.ToDateTime(new TimeOnly(10, 30)), TimeSpan.Zero), requestedStarts[1]);
