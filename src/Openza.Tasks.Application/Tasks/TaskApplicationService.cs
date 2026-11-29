@@ -136,7 +136,7 @@ public sealed partial class TaskApplicationService(
     {
         using var connectionLease = AcquirePersonalCloudAuthoringLease();
         var original = await RequireTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false);
-        if (request.ParentId.IsSpecified && (original.IsProviderTask || original.HasProviderSource))
+        if (request.ParentId.IsSpecified && TaskFieldCapabilities.IsProviderLinked(original))
             throw new OperationRestrictedException("Parent changes are not supported for provider-linked tasks; the provider may overwrite local parent changes on the next sync.");
         var target = HasCloudFieldEdits(request) ? PersonalCloudTarget() : null;
         var needsTransaction = request.ParentId.IsSpecified ||
@@ -473,7 +473,7 @@ public sealed partial class TaskApplicationService(
 
     private static void EnsureProviderSubtaskCanMoveToSpace(TaskItem task, string targetSpaceId)
     {
-        if (task.ParentId is not null && task.SpaceId != targetSpaceId && (task.IsProviderTask || task.HasProviderSource))
+        if (task.ParentId is not null && task.SpaceId != targetSpaceId && TaskFieldCapabilities.IsProviderLinked(task))
             throw new OperationRestrictedException("Provider-linked subtasks cannot be moved to another space on their own; move the parent and its subtasks together.");
     }
 

@@ -9,19 +9,31 @@ public static class TaskFieldCapabilities
     private static readonly string[] ProviderLinkedSubtaskFields =
     ["projectId", "notes", "workflowStatus", "priority", "plannedOn", "plannedAt", "deadlineOn", "deadlineAt", "reminderAt", "scheduledStart", "scheduledEnd", "durationMinutes", "labels", "completed"];
 
-    public static string SourceName(TaskItem task) =>
-        task.HasProviderSource
-            ? task.SourceIntegrationId!
-            : task.IsProviderTask ? task.IntegrationId : "local";
+    public static bool IsProviderLinked(TaskItem task) => ProviderSourceName(task) is not null;
+
+    public static string SourceName(TaskItem task) => ProviderSourceName(task) ?? "local";
 
     public static IReadOnlyList<string> EditableFields(TaskItem task) =>
-        task.IsProviderTask || task.HasProviderSource
+        IsProviderLinked(task)
             ? task.ParentId is null ? ProviderLinkedFields : ProviderLinkedSubtaskFields
             : LocalFields;
 
     public static string? RecurrenceOwner(TaskItem task)
     {
         if (string.IsNullOrWhiteSpace(task.EffectiveRecurrenceRule)) return null;
-        return task.IsProviderTask || string.IsNullOrWhiteSpace(task.RecurrenceRule) ? SourceName(task) : "local";
+        return IsProviderLinked(task) || string.IsNullOrWhiteSpace(task.RecurrenceRule) ? SourceName(task) : "local";
+    }
+
+    private static string? ProviderSourceName(TaskItem task)
+    {
+        if (!string.IsNullOrWhiteSpace(task.SourceIntegrationId) && task.SourceIntegrationId != IntegrationIds.Local)
+            return task.SourceIntegrationId;
+        if (task.IsProviderTask)
+            return task.IntegrationId;
+        if (!string.IsNullOrWhiteSpace(task.SourceExternalId) ||
+            !string.IsNullOrWhiteSpace(task.SourceProviderTaskId) ||
+            !string.IsNullOrWhiteSpace(task.SourceConnectionId))
+            return "provider";
+        return null;
     }
 }

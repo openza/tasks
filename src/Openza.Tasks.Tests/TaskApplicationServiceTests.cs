@@ -94,6 +94,69 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Cloud_provider_replica_without_external_id_reports_provider_capabilities()
+    {
+        var (store, service) = await CreateAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_replica_source", Name = "Source" });
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_replica_target", Name = "Target" });
+        await store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "replica_parent",
+            Title = "Synthetic parent",
+            SpaceId = "space_replica_source",
+        });
+        var replica = new TaskItem
+        {
+            Id = "provider_replica_without_external_id",
+            Title = "Synthetic provider replica",
+            SpaceId = "space_replica_source",
+            ParentId = "replica_parent",
+            IntegrationId = IntegrationIds.Local,
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceConnectionId = "todoist_default",
+            SourceProviderTaskId = "remote_replica",
+        };
+        await store.UpsertTaskAsync(replica);
+        var storedReplica = (await store.GetTaskAsync(replica.Id))!;
+
+        Assert.Equal(IntegrationIds.Todoist, TaskFieldCapabilities.SourceName(storedReplica));
+        Assert.DoesNotContain("spaceId", TaskFieldCapabilities.EditableFields(storedReplica));
+    }
+
+    [Fact]
+    public async Task Cloud_provider_replica_without_external_id_cannot_move_by_itself()
+    {
+        var (store, service) = await CreateAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_replica_guard_source", Name = "Source" });
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_replica_guard_target", Name = "Target" });
+        await store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "replica_guard_parent",
+            Title = "Synthetic parent",
+            SpaceId = "space_replica_guard_source",
+        });
+        var replica = new TaskItem
+        {
+            Id = "provider_replica_guard",
+            Title = "Synthetic provider replica",
+            SpaceId = "space_replica_guard_source",
+            ParentId = "replica_guard_parent",
+            IntegrationId = IntegrationIds.Local,
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceConnectionId = "todoist_default",
+            SourceProviderTaskId = "remote_replica_guard",
+        };
+        await store.UpsertTaskAsync(replica);
+
+        await Assert.ThrowsAsync<OperationRestrictedException>(() => service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = replica.Id,
+            Space = OptionalValue<string?>.Set("space_replica_guard_target"),
+        }));
+        Assert.Equal("space_replica_guard_source", (await store.GetTaskAsync(replica.Id))!.SpaceId);
+    }
+
+    [Fact]
     public async Task Labels_resolve_exact_id_before_name_and_reject_ambiguous_names()
     {
         var (store, service) = await CreateAsync();
