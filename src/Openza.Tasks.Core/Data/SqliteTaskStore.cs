@@ -1555,8 +1555,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     ? "Todoist"
                     : IntegrationIds.DisplayName(provider);
                 throw new PersonalCloudK0ContractException(
-                    "invalid_request",
-                    $"{owner} owns this task's title; Openza does not provide a local title override.");
+                    "provider_restricted",
+                    $"{owner} owns this task's title; rename it in {owner} or put the note in Openza's notes.");
             }
             if (string.Equals(reader.GetString(4), title, StringComparison.Ordinal))
             {
@@ -4703,11 +4703,17 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     json_patch(CASE WHEN json_extract(source_metadata,'$.msToDoStepsApplied')=1 THEN '{"msToDoStepsApplied":true}' ELSE '{}' END,
                             CASE WHEN json_extract(source_metadata,'$.msToDoReminderApplied')=1 THEN '{"msToDoReminderApplied":true}' ELSE '{}' END))),
                 planned_on = CASE
-                    WHEN @sync_planned_date = 1 AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id) THEN @planned_on
+                    WHEN @sync_planned_date = 1
+                         AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
+                         AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id AND type = 'date-update')
+                    THEN @planned_on
                     ELSE planned_on
                 END,
                 planned_at = CASE
-                    WHEN @sync_planned_date = 1 AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id) THEN @planned_at
+                    WHEN @sync_planned_date = 1
+                         AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
+                         AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id AND type = 'date-update')
+                    THEN @planned_at
                     ELSE planned_at
                 END,
                 deadline_on = CASE

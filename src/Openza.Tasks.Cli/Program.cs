@@ -404,7 +404,7 @@ internal static partial class OpenzaCli
             {
                 kind = item.Kind.ToString().ToLowerInvariant(), item.Id, item.SpaceId, item.Title, item.Subtitle, item.Snippet,
                 task = item.Task is null ? null : ToTaskRow(item.Task, childCounts.GetValueOrDefault(item.Task.Id)),
-                project = item.Project,
+                project = item.Project is null ? null : ToProjectRow(item.Project),
             }).ToList();
             context.Output.Write(data,
                 results.Select(item => new[] { item.Kind.ToString(), item.Id, item.Title, item.Subtitle }),
@@ -541,7 +541,7 @@ internal static partial class OpenzaCli
     private static Command BuildTaskUpdateCommand(Option<string> format)
     {
         var id = new Argument<string>("id");
-        var title = new Option<string?>("--title") { Description = "Set the title; provider-linked task titles are owned by the provider." };
+        var title = new Option<string?>("--title") { Description = "Set a local task title; provider-owned titles cannot be changed locally. Rename Todoist titles there and keep local notes in Openza notes." };
         var notes = new Option<string?>("--notes") { Description = "Set Openza task notes." };
         var clearNotes = new Option<bool>("--clear-notes") { Description = "Clear Openza task notes." };
         var space = new Option<string?>("--space") { Description = "Move spaces; provider-linked subtasks cannot move alone." };
@@ -612,7 +612,7 @@ internal static partial class OpenzaCli
     {
         var id = new Argument<string>("id");
         var yes = new Option<bool>("--yes");
-        var dryRun = new Option<bool>("--dry-run") { Description = "Show the task title and subtask count without deleting; does not require --yes." };
+        var dryRun = new Option<bool>("--dry-run") { Description = "Show the task title and count of all descendant subtasks without deleting; does not require --yes." };
         var revision = new Option<long?>("--revision") { Description = "Expected task revision for conflict detection." };
         var command = new Command("delete", "Permanently delete a local task.");
         command.Arguments.Add(id);
@@ -637,7 +637,7 @@ internal static partial class OpenzaCli
             }
             var deleted = await context.Service.DeleteTaskSubtreeWithSummaryAsync(taskId, parseResult.GetValue(revision), cancellationToken);
             context.Output.Write(new { deleted = true, id = deleted.Id, deleted.Title, deletedSubtaskCount = deleted.SubtaskCount },
-                [["title", deleted.Title], ["deleted subtask count", deleted.SubtaskCount.ToString(CultureInfo.InvariantCulture)]],
+                [["id", deleted.Id], ["title", deleted.Title], ["deleted subtask count", deleted.SubtaskCount.ToString(CultureInfo.InvariantCulture)]],
                 ["deleted", "id"], [["true", deleted.Id]]);
             return Success;
         }, cancellationToken, readOnlyOverride: parseResult.GetValue(dryRun)));
@@ -654,12 +654,7 @@ internal static partial class OpenzaCli
         list.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
             var rows = await load(context.Service, cancellationToken);
-            context.Output.Write(rows, rows.SelectMany(x => new[]
-            {
-                new[] { "id  " + x.Id },
-                new[] { "name  " + x.Name },
-                new[] { "detail  " + x.Detail },
-            }),
+            context.Output.Write(rows, rows.Select(x => new[] { x.Id, x.Name, x.Detail }),
                 ["id", "name", "detail"], rows.Select(x => new[] { x.Id, x.Name, x.Detail })); return Success;
         }, cancellationToken));
         return parent;
@@ -719,7 +714,7 @@ internal static partial class OpenzaCli
     {
         "version_conflict" or "conflict_changed" => Conflict,
         "entity_not_found" or "parent_not_found" => NotFoundOrAmbiguous,
-        "pending_intents" or "identity_mismatch" or "pending_provider_writes" or "cloud_connected" or "invalid_transition" or
+        "pending_intents" or "identity_mismatch" or "pending_provider_writes" or "provider_restricted" or "cloud_connected" or "invalid_transition" or
             "upgrade_required" or "bridge_upgrade_required" or "not_connected" or "dispatch_paused" or
             "daily_quota_exceeded" or "local_budget_exceeded" or "local_operation_budget_exceeded" or
             "cloud_retry_backoff" or "fanout_bound_exceeded" or "catchup_status_unavailable" => OperationRestricted,
@@ -768,6 +763,10 @@ internal static partial class OpenzaCli
         task.ScheduledStart, task.ScheduledEnd, task.DurationMinutes,
         TaskFieldCapabilities.SourceName(task), TaskFieldCapabilities.EditableFields(task), task.CreatedAt,
         task.UpdatedAt, task.CompletedAt, TaskFieldCapabilities.RecurrenceOwner(task));
+
+    private static ProjectRow ToProjectRow(ProjectItem project) => new(
+        project.Id, project.SpaceId, project.Name, project.Description, project.Color, project.Icon, project.Status,
+        project.IsArchived, project.IsFavorite);
 
     private static OptionalValue<T> FromOption<T>(ParseResult result, Option<T> option) => result.GetResult(option) is null ? default : OptionalValue<T>.Set(result.GetValue(option));
     private static OptionalValue<T> FromOptionOrClear<T>(ParseResult result, Option<T> option, Option<bool> clear) => result.GetValue(clear) ? OptionalValue<T>.Set(default) : FromOption(result, option);
@@ -904,6 +903,8 @@ internal static partial class OpenzaCli
     private sealed record CliContext(OpenzaRuntimeContext Runtime, ITaskStore Store, TaskApplicationService Service,
         JsonPersonalCloudConnectionStore ConnectionStore, CliOutput Output);
     private sealed record ReferenceRow(string Id, string Name, string Detail);
+    private sealed record ProjectRow(string Id, string SpaceId, string Name, string? Description, string Color,
+        string? Icon, string Status, bool IsArchived, bool IsFavorite);
     private sealed record TaskRow(
         string Id,
         string Title,

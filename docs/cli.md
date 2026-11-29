@@ -150,7 +150,7 @@ these fields; nullable values are `null`, and `labels` is an array:
 | Field | Meaning and mutability |
 | --- | --- |
 | `id` | Stable task ID; read-only. |
-| `title` | Task title; editable for local tasks. A linked provider owns the title. |
+| `title` | Task title; editable for local tasks. A provider owns linked titles; rename a Todoist task in Todoist and keep local notes in Openza notes. |
 | `spaceId` | Space ID; editable except a provider-linked subtask cannot change space independently. |
 | `projectId` | Optional project ID; editable when listed in `editableFields`. |
 | `status` | Workflow status (`none`, `inbox`, `next`, `waiting`, `someday`); editable as a local enhancement when listed in `editableFields`, independent of completion. |
@@ -203,7 +203,9 @@ remain for compatibility.
 
 Provider-linked subtasks cannot be moved to another space on their own; move
 their parent and subtasks together. This restricted operation returns exit code
-6. Provider-owned titles cannot be renamed locally; the provider owns that title.
+6. Provider-owned titles cannot be renamed locally; rename a Todoist task in
+Todoist or put the note in Openza's notes. This restricted operation returns
+exit code 6 whether Personal Cloud is connected or not.
 
 Reminders use `--reminder 2027-07-01T09:30:00-07:00` on `task add` or
 `task update`; `task update --clear-reminder` clears the value. The instant
@@ -212,9 +214,12 @@ must include `Z` or an explicit UTC offset. JSON task output adds nullable
 Reminders stay on this device and do not send notifications or sync through
 Personal Cloud.
 
-`task delete ID --dry-run` reports the task title and direct subtask count
-without changing data and does not require `--yes`. A real `task delete ID
---yes` reports the title and deleted subtask count. JSON uses `title`,
+`task delete ID --dry-run` reports the task title and count of all subtasks
+(descendants, including nested levels) without changing data and does not
+require `--yes`. A real `task delete ID --yes` reports the task ID, title, and
+deleted descendant count. Personal Cloud represents each task deletion with
+one `task.delete` mutation for that entity, so subtree deletion stages one per
+task. JSON uses `title`,
 `subtaskCount` for previews and `deletedSubtaskCount` for completed deletions;
 the TSV v1 `deleted`, `id` columns remain frozen.
 
@@ -261,8 +266,9 @@ NAME` renames a space, and `space archive ID --yes` archives one. The final
 active space cannot be archived. Space create/rename/archive results contain
 `id`, `name`, `color`, `icon`, `sortOrder`, and `isArchived` in JSON.
 Space, project, and label colors accept `#RRGGBB` hexadecimal values or standard
-named colors such as `red`. Text output for space, project, and label commands
-uses labeled fields; JSON and versioned TSV columns are unchanged.
+named colors such as `red`. Space, project, and label create, rename, update,
+and archive commands use labeled text fields; their list commands retain one
+unlabelled row per reference. JSON and versioned TSV columns are unchanged.
 
 `project create NAME --space SPACE_ID_OR_UNIQUE_NAME` creates a local project;
 `--description`, `--color`, and `--icon` are optional. `project rename ID NAME`

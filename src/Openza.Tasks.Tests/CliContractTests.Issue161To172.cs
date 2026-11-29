@@ -51,6 +51,8 @@ public sealed partial class CliContractTests
             Id = "project_json_search",
             Name = "Synthetic searchable project",
             SpaceId = SpaceIds.Default,
+            ExternalId = "synthetic_project_external_id",
+            ProviderMetadataJson = "{\"provider\":\"synthetic\"}",
         });
 
         var localShown = await RunAsync("task", "show", localTask.Id, "--format", "json");
@@ -131,7 +133,39 @@ public sealed partial class CliContractTests
         using var projectJson = JsonDocument.Parse(projectSearch.Stdout);
         var projectHit = Assert.Single(projectJson.RootElement.GetProperty("data").EnumerateArray());
         Assert.Equal("project", projectHit.GetProperty("kind").GetString());
-        Assert.Equal("Synthetic searchable project", projectHit.GetProperty("project").GetProperty("name").GetString());
+        var project = projectHit.GetProperty("project");
+        Assert.Equal("Synthetic searchable project", project.GetProperty("name").GetString());
+        Assert.Equal("project_json_search", project.GetProperty("id").GetString());
+        Assert.Equal(SpaceIds.Default, project.GetProperty("spaceId").GetString());
+        Assert.Equal(new[] { "id", "spaceId", "name", "description", "color", "icon", "status", "isArchived", "isFavorite" },
+            project.EnumerateObject().Select(property => property.Name).ToArray());
+        Assert.False(project.TryGetProperty("externalId", out _));
+        Assert.False(project.TryGetProperty("providerConnectionId", out _));
+        Assert.False(project.TryGetProperty("providerMetadataJson", out _));
+    }
+
+    [Fact]
+    public async Task Provider_linked_title_update_is_restricted_without_personal_cloud()
+    {
+        var store = await CreateStoreAsync();
+        var task = new TaskItem
+        {
+            Id = "task_cli_provider_title",
+            Title = "Synthetic Todoist title",
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_cli_title_source",
+            SourceProviderTaskId = "synthetic_cli_title_provider_task",
+        };
+        await store.UpsertTaskAsync(task);
+
+        var result = await RunAsync("task", "update", task.Id, "--title", "Synthetic local title", "--format", "json");
+
+        Assert.Equal(6, result.ExitCode);
+        using var error = JsonDocument.Parse(result.Stderr);
+        var message = error.RootElement.GetProperty("error").GetProperty("message").GetString()!;
+        Assert.Contains("rename it in Todoist", message, StringComparison.Ordinal);
+        Assert.Contains("put the note in Openza's notes", message, StringComparison.Ordinal);
+        Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
     }
 
     [Fact]
@@ -312,6 +346,12 @@ public sealed partial class CliContractTests
         Assert.Null(await store.GetTaskAsync(child.Id));
         Assert.Null(await store.GetTaskAsync(grandchild.Id));
 
+        var textDeletedTask = new TaskItem { Id = "task_delete_text_id", Title = "Synthetic text deletion" };
+        await store.UpsertTaskAsync(textDeletedTask);
+        var textDeleted = await RunAsync("task", "delete", textDeletedTask.Id, "--yes");
+        AssertSuccess(textDeleted);
+        Assert.Contains($"id  {textDeletedTask.Id}", textDeleted.Stdout, StringComparison.Ordinal);
+
         var providerParent = new TaskItem { Id = "task_delete_provider_parent", Title = "Synthetic local parent" };
         var localGrandchild = new TaskItem
         {
@@ -343,17 +383,18 @@ public sealed partial class CliContractTests
     }
 
     [Fact]
-    public async Task Space_project_and_label_text_records_have_field_labels()
+    public async Task Space_project_and_label_list_text_rows_remain_unlabeled_while_mutations_have_field_labels()
     {
         var store = await CreateStoreAsync();
         await store.UpsertProjectAsync(new ProjectItem { Id = "project_text_test", Name = "Synthetic project", SpaceId = SpaceIds.Default });
         await store.UpsertLabelAsync(new LabelItem { Id = "label_text_test", Name = "Synthetic label" });
-
         foreach (var command in new[] { "space", "project", "label" })
         {
             var result = await RunAsync(command, "list");
             AssertSuccess(result);
-            AssertSeparateTextFields(result.Stdout, ["id", "name", "detail"]);
+            var lines = result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+            Assert.NotEmpty(lines);
+            Assert.All(lines, line => Assert.DoesNotContain("id  ", line, StringComparison.Ordinal));
             AssertTsvSchema(await RunAsync(command, "list", "--format", "tsv"), "id", "name", "detail");
         }
         var jsonList = await RunAsync("label", "list", "--format", "json");
@@ -406,7 +447,9 @@ public sealed partial class CliContractTests
         AssertSuccess(updateHelp);
         Assert.Contains("fields supported by task show editableFields", updateHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("Set task JSON status", updateHelp.Stdout, StringComparison.Ordinal);
-        Assert.Contains("provider-linked task titles are owned by the provider", updateHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("provider-owned titles cannot be changed locally", updateHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Rename Todoist titles there", updateHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("keep local notes in Openza notes", updateHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("provider-linked subtasks cannot move alone", updateHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("provider-linked parent relationships are source-owned", updateHelp.Stdout, StringComparison.Ordinal);
     }

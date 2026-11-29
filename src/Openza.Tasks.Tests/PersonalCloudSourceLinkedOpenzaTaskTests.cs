@@ -49,6 +49,50 @@ public sealed class PersonalCloudSourceLinkedOpenzaTaskTests : IDisposable
         Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
     }
 
+    [Fact]
+    public async Task Failed_date_write_preserves_local_planned_date_during_provider_refresh()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var source = new ProviderSourceItem
+        {
+            Id = "source_failed_date_guard",
+            IntegrationId = IntegrationIds.Todoist,
+            ProviderConnectionId = "todoist_default",
+            ExternalId = "synthetic_failed_date_source",
+            ProviderTaskId = "synthetic_failed_date_provider_task",
+            Title = "Synthetic provider task",
+            PlannedOn = new DateOnly(2026, 9, 8),
+        };
+        await store.UpsertProviderSourceItemAsync(source);
+        var adopted = (await store.AdoptProviderSourceItemAsync(source.Id))!;
+        var localDate = new DateOnly(2026, 9, 12);
+        var failedUpdate = new PendingTaskDateUpdate
+        {
+            Id = "date_failed_pull_guard",
+            TaskId = adopted.Id,
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = source.ProviderTaskId,
+            PlannedOn = localDate,
+        };
+        await store.UpsertTaskAsync(adopted with { PlannedOn = localDate });
+        await store.QueueTaskDateUpdateAsync(failedUpdate);
+        Assert.True(await store.TryUpdatePendingTaskDateUpdateRetryCountAsync(failedUpdate, TaskSyncEngine.MaxProviderWriteAttempts));
+        Assert.True(await store.MovePendingTaskDateUpdateToFailedAsync(
+            failedUpdate with { RetryCount = TaskSyncEngine.MaxProviderWriteAttempts },
+            "Synthetic exhausted date update.", DateTimeOffset.UtcNow));
+
+        await store.UpsertProviderSourceItemAsync(source with
+        {
+            PlannedOn = new DateOnly(2026, 9, 20),
+            LastSeenAt = DateTimeOffset.UtcNow.AddMinutes(1),
+        });
+
+        Assert.Equal(localDate, (await store.GetTaskAsync(adopted.Id))!.PlannedOn);
+        Assert.Equal(ProviderWriteTypes.DateUpdate,
+            Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist)).Type);
+    }
+
     private const string InstanceId = "instance_source_linked_000000000000001";
     private const string DeviceId = "device_source_linked_000000000000001";
     private readonly string _directory = Path.Combine(
@@ -92,9 +136,10 @@ public sealed class PersonalCloudSourceLinkedOpenzaTaskTests : IDisposable
         var titleError = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() =>
             store.UpdateTaskTitleWithPersonalCloudIntentAsync(
                 adopted.Id, "Cloud title", 1, InstanceId, DeviceId));
-        Assert.Equal("invalid_request", titleError.Code);
+        Assert.Equal("provider_restricted", titleError.Code);
         Assert.Contains("Todoist owns this task's title", titleError.Message);
-        Assert.Contains("local title override", titleError.Message);
+        Assert.Contains("rename it in Todoist", titleError.Message);
+        Assert.Contains("put the note in Openza's notes", titleError.Message);
 
         await store.UpdateTaskWorkflowStatusWithPersonalCloudIntentAsync(
             adopted.Id, TaskWorkflowStatus.Next, 1, InstanceId, DeviceId);

@@ -18,6 +18,9 @@ public static class TaskFieldCapabilities
             ? task.ParentId is null ? ProviderLinkedFields : ProviderLinkedSubtaskFields
             : LocalFields;
 
+    public static bool CanEdit(TaskItem task, string fieldName) =>
+        EditableFields(task).Contains(fieldName, StringComparer.Ordinal);
+
     public static string? RecurrenceOwner(TaskItem task)
     {
         if (string.IsNullOrWhiteSpace(task.EffectiveRecurrenceRule)) return null;

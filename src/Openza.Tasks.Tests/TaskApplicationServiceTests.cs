@@ -2,6 +2,7 @@ using Openza.Tasks.Application.Tasks;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.PersonalCloud;
 
 namespace Openza.Tasks.Tests;
 
@@ -39,6 +40,32 @@ public sealed class TaskApplicationServiceTests : IDisposable
 
         Assert.Equal("project_archived", updated.ProjectId);
         Assert.Equal("space_archived", updated.SpaceId);
+    }
+
+    [Fact]
+    public async Task Provider_linked_title_cannot_be_changed_when_personal_cloud_is_off()
+    {
+        var (store, service) = await CreateAsync();
+        var task = new TaskItem
+        {
+            Id = "provider_title_without_cloud",
+            Title = "Synthetic Todoist title",
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_title_source",
+            SourceProviderTaskId = "synthetic_title_provider_task",
+        };
+        await store.UpsertTaskAsync(task);
+
+        var error = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            Title = OptionalValue<string?>.Set("Synthetic local title"),
+        }));
+
+        Assert.Equal("provider_restricted", error.Code);
+        Assert.Contains("rename it in Todoist", error.Message, StringComparison.Ordinal);
+        Assert.Contains("put the note in Openza's notes", error.Message, StringComparison.Ordinal);
+        Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
     }
 
     [Fact]
@@ -200,12 +227,11 @@ public sealed class TaskApplicationServiceTests : IDisposable
         {
             TaskId = original.Id,
             ExpectedRevision = original.Revision,
-            Title = OptionalValue<string?>.Set("Provider task edited"),
             Completed = OptionalValue<bool>.Set(true),
         });
 
         Assert.True(completed.IsCompleted);
-        Assert.Equal("Provider task edited", completed.Title);
+        Assert.Equal("Provider task", completed.Title);
         Assert.Equal(original.Revision + 1, completed.Revision);
         var pending = Assert.Single(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
         Assert.True(pending.Completed);
@@ -263,6 +289,36 @@ public sealed class TaskApplicationServiceTests : IDisposable
         Assert.NotNull(await store.GetTaskAsync(parent.Id));
         Assert.NotNull(await store.GetTaskAsync(child.Id));
         Assert.NotNull(await store.GetTaskAsync(grandchild.Id));
+    }
+
+    [Fact]
+    public async Task Personal_cloud_subtree_delete_requires_one_task_delete_per_entity()
+    {
+        var (store, _) = await CreateAsync();
+        var root = new TaskItem { Id = "cloud_delete_root", Title = "Synthetic cloud root" };
+        var child = new TaskItem { Id = "cloud_delete_child", Title = "Synthetic cloud child", ParentId = root.Id };
+        var grandchild = new TaskItem { Id = "cloud_delete_grandchild", Title = "Synthetic cloud grandchild", ParentId = child.Id };
+        await store.UpsertTaskAsync(root);
+        await store.UpsertTaskAsync(child);
+        await store.UpsertTaskAsync(grandchild);
+        var expected = new[]
+        {
+            (await store.GetTaskAsync(root.Id))!,
+            (await store.GetTaskAsync(child.Id))!,
+            (await store.GetTaskAsync(grandchild.Id))!,
+        };
+        var versions = expected.ToDictionary(task => task.Id, _ => 1L, StringComparer.Ordinal);
+
+        var entries = await store.DeleteTaskSubtreeWithPersonalCloudIntentAsync(
+            root.Id, expected, versions, DateTimeOffset.UtcNow,
+            "instance_subtree_delete_contract", "device_subtree_delete_contract");
+
+        Assert.Equal(3, entries.Count);
+        var mutations = entries.Select(entry => PersonalCloudDeleteCodec.ParseMutation(
+            entry.CanonicalJson, "instance_subtree_delete_contract")).ToArray();
+        Assert.Equal(expected.Select(task => task.Id).ToHashSet(StringComparer.Ordinal),
+            mutations.Select(mutation => mutation.EntityId).ToHashSet(StringComparer.Ordinal));
+        Assert.All(mutations, mutation => Assert.Equal("task.delete", mutation.Operation));
     }
 
     [Fact]

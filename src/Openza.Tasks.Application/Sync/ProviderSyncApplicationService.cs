@@ -101,23 +101,19 @@ public sealed class ProviderSyncApplicationService(
         var applied = new PendingProviderWriteSummary(0, 0, 0);
         try
         {
-            var failedBefore = (await store.GetFailedProviderWritesAsync(provider, cancellationToken).ConfigureAwait(false))
-                .Select(write => write.Id).ToHashSet(StringComparer.Ordinal);
             var syncProvider = providerFactory(credential!, TodoistConnectionId);
-            applied = await engine.SyncPendingProviderWritesAsync(syncProvider, cancellationToken).ConfigureAwait(false);
+            var pushOutcome = await engine.SyncPendingProviderWritesWithOutcomeAsync(syncProvider, cancellationToken).ConfigureAwait(false);
+            applied = pushOutcome.Applied;
             var remaining = await store.GetPendingProviderWriteSummaryAsync(provider, cancellationToken).ConfigureAwait(false);
-            var newFailures = (await store.GetFailedProviderWritesAsync(provider, cancellationToken).ConfigureAwait(false))
-                .Where(write => !failedBefore.Contains(write.Id)).ToArray();
-            var failed = remaining.Total > 0 || newFailures.Length > 0;
             return new ProviderPushResult(
                 provider,
                 direction,
                 scope,
-                Success: !failed,
+                Success: !pushOutcome.HasFailures,
                 preflight.Pending,
                 applied,
                 remaining,
-                failed ? "One or more provider writes remain queued or failed." : null);
+                pushOutcome.HasFailures ? "One or more provider writes remain queued or failed." : null);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

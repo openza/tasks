@@ -138,6 +138,16 @@ public sealed partial class TaskApplicationService(
         var original = await RequireTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false);
         if (request.ParentId.IsSpecified && TaskFieldCapabilities.IsProviderLinked(original))
             throw new OperationRestrictedException("Parent changes are not supported for provider-linked tasks; the provider may overwrite local parent changes on the next sync.");
+        if (request.Title.IsSpecified &&
+            !string.Equals(request.Title.Value?.Trim(), original.Title, StringComparison.Ordinal) &&
+            !TaskFieldCapabilities.CanEdit(original, "title"))
+        {
+            var provider = TaskFieldCapabilities.SourceName(original);
+            var owner = provider == IntegrationIds.Todoist ? "Todoist" : IntegrationIds.DisplayName(provider);
+            throw new PersonalCloudK0ContractException(
+                "provider_restricted",
+                $"{owner} owns this task's title; rename it in {owner} or put the note in Openza's notes.");
+        }
         var target = HasCloudFieldEdits(request) ? PersonalCloudTarget() : null;
         var needsTransaction = request.ParentId.IsSpecified ||
             (target is not null && (request.ReminderAt.IsSpecified || request.ScheduledStart.IsSpecified ||

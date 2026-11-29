@@ -1669,6 +1669,29 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Provider_linked_title_edit_is_rejected_in_desktop_when_personal_cloud_is_off() => Run(async context =>
+    {
+        var existing = (await context.Store.GetTaskAsync("task-0"))!;
+        var task = existing with
+        {
+            Id = "desktop_provider_title_restriction",
+            Title = "Synthetic Todoist title",
+            ParentId = null,
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_desktop_title_source",
+            SourceProviderTaskId = "synthetic_desktop_title_provider_task",
+        };
+        await context.Store.UpsertTaskAsync(task);
+        await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == task.Id));
+        context.Vm.DetailTitle = "Synthetic local title";
+
+        Assert.False(await context.Vm.SaveSelectedAsync());
+        Assert.Equal(task.Title, (await context.Store.GetTaskAsync(task.Id))!.Title);
+        Assert.Contains("rename it in Todoist", context.Vm.StatusMessage, StringComparison.Ordinal);
+    });
+
+    [Fact]
     public Task Today_completion_checkbox_reverts_when_saving_the_editor_is_rejected() => Run(async context =>
     {
         var existing = (await context.Store.GetTaskAsync("task-0"))!;

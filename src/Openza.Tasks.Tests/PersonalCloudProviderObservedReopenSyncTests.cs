@@ -5,6 +5,7 @@ using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
+using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Tests;
 
@@ -39,6 +40,32 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
         Assert.Equal(0, await CountAsync(store, "SELECT count(*) FROM personal_cloud_provider_observed_reopens WHERE task_id=@task_id", taskId));
         await client.SyncAsync();
         Assert.Equal(1, handler.ObservedPosts);
+    }
+
+    [Fact]
+    public async Task Failed_provider_completion_keeps_observed_reopen_from_overwriting_local_completion()
+    {
+        var (store, _, _, taskId) = await CreateAsync();
+        var completion = new PendingCompletion
+        {
+            Id = "completion_failed_observed_reopen_guard",
+            TaskId = taskId,
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_observed_provider_task",
+            Completed = true,
+        };
+        await store.QueueCompletionAsync(completion);
+        Assert.True(await store.TryUpdatePendingCompletionRetryCountAsync(completion, TaskSyncEngine.MaxProviderWriteAttempts));
+        Assert.True(await store.MovePendingCompletionToFailedAsync(
+            completion with { RetryCount = TaskSyncEngine.MaxProviderWriteAttempts },
+            "Synthetic exhausted completion.", DateTimeOffset.UtcNow));
+
+        await store.PrepareProviderObservedReopensAsync(Instance, Device, "supported:test");
+
+        Assert.DoesNotContain(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device),
+            entry => entry.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation && entry.EntityId == taskId);
+        Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist),
+            write => write.Type == ProviderWriteTypes.Completion && write.TaskId == taskId);
     }
 
     [Fact]
