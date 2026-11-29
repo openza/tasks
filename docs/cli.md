@@ -276,7 +276,9 @@ state.
 Todoist sync, Personal Cloud sync with initial-sync staging and outbox draining,
 the provider bridge, and the follow-up cloud pass. This keeps the Desktop
 orchestration and its bridge guards; Microsoft To Do and account setup are not
-configured by the CLI. Confirmation is required because the command may send
+configured by the CLI. If Microsoft To Do is active, CLI cloud sync refuses to
+run rather than publishing its provider scope as unavailable; use Desktop sync.
+Confirmation is required because the command may send
 queued cloud changes and provider commands. If the desktop is not running, this
 explicit command is how queued Personal Cloud changes are sent. No background
 sync occurs from the CLI between invocations.

@@ -4,6 +4,7 @@ using System.CommandLine;
 using Openza.Tasks.Application.Sync;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
+using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 
 internal static partial class OpenzaCli
@@ -88,6 +89,13 @@ internal static partial class OpenzaCli
             if (context.ConnectionStore.Load() is null)
             {
                 context.Output.WriteError(OperationRestricted, "not_connected", "Personal Cloud is not connected.");
+                return OperationRestricted;
+            }
+            if ((await context.Store.GetIntegrationsAsync(cancellationToken)).Any(integration =>
+                    integration.Id == IntegrationIds.MicrosoftToDo && integration.IsConfigured && integration.IsActive))
+            {
+                context.Output.WriteError(OperationRestricted, "bridge_upgrade_required",
+                    "CLI Personal Cloud sync is blocked while Microsoft To Do is active. The CLI cannot refresh that provider's catalog; use Desktop sync to preserve its availability.");
                 return OperationRestricted;
             }
 

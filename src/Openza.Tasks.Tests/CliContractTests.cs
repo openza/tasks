@@ -181,6 +181,32 @@ public sealed partial class CliContractTests : IDisposable
     }
 
     [Fact]
+    public async Task Personal_cloud_sync_refuses_active_microsoft_provider_before_any_sync()
+    {
+        var store = await CreateStoreAsync();
+        await store.SetIntegrationConfiguredAsync(IntegrationIds.MicrosoftToDo, true);
+        await store.SetIntegrationActiveAsync(IntegrationIds.MicrosoftToDo, true);
+        var connection = new PersonalCloudConnectionProfile
+        {
+            ServiceOrigin = new Uri("https://openza-personal-test.workers.dev/"),
+            InstanceId = "instance_00000000000000000000000000000001",
+            DeviceId = "device_00000000000000000000000000000001", ArtifactVersion = "1.2.3", ConnectedAt = DateTimeOffset.UtcNow,
+        };
+        await new JsonPersonalCloudConnectionStore(Path.Combine(_directory, "personal-cloud-connection.json")).SaveAsync(connection);
+        var cloud = new CliFakePersonalCloudSyncService(connection);
+        var provider = new CliFullSyncProvider();
+        var result = await RunInProcessAsync(new CliDependencies(_ => new ThrowingCredentialStore(), (_, _) => provider,
+            (_, _, _, _) => cloud), "personal-cloud", "sync", "--yes", "--format", "json");
+        Assert.Equal(6, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        Assert.Equal(0, cloud.SyncCalls);
+        Assert.Equal(0, cloud.BridgeCalls);
+        Assert.Equal(0, provider.FetchCount);
+        using var error = JsonDocument.Parse(result.Stderr);
+        Assert.Equal("bridge_upgrade_required", error.RootElement.GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
     public async Task Personal_cloud_sync_failures_write_only_error_envelopes()
     {
         var store = await CreateStoreAsync();
