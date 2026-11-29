@@ -42,6 +42,58 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Provider_linked_subtask_cannot_move_to_another_space_on_its_own()
+    {
+        var (store, service) = await CreateAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_source", Name = "Source" });
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_target", Name = "Target" });
+        await store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "provider_parent",
+            Title = "Synthetic parent",
+            SpaceId = "space_source",
+        });
+        var providerSubtask = new TaskItem
+        {
+            Id = "provider_subtask",
+            Title = "Synthetic provider subtask",
+            SpaceId = "space_source",
+            ParentId = "provider_parent",
+            IntegrationId = IntegrationIds.Todoist,
+            ExternalId = "remote_subtask",
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "remote_subtask",
+            SourceProviderTaskId = "remote_subtask",
+        };
+        var localSubtask = new TaskItem
+        {
+            Id = "local_subtask",
+            Title = "Synthetic Openza subtask",
+            SpaceId = "space_source",
+            ParentId = "provider_parent",
+            IntegrationId = IntegrationIds.Local,
+        };
+        await store.UpsertTaskAsync(providerSubtask);
+        await store.UpsertTaskAsync(localSubtask);
+
+        await Assert.ThrowsAsync<OperationRestrictedException>(() => service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = providerSubtask.Id,
+            Space = OptionalValue<string?>.Set("space_target"),
+        }));
+        await Assert.ThrowsAsync<OperationRestrictedException>(() => service.MoveTaskToSpaceAsync(providerSubtask.Id, "space_target"));
+        Assert.Equal("space_source", (await store.GetTaskAsync(providerSubtask.Id))!.SpaceId);
+
+        var movedLocalSubtask = await service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = localSubtask.Id,
+            Space = OptionalValue<string?>.Set("space_target"),
+        });
+        Assert.Equal("space_target", movedLocalSubtask.SpaceId);
+        Assert.Null(movedLocalSubtask.ParentId);
+    }
+
+    [Fact]
     public async Task Labels_resolve_exact_id_before_name_and_reject_ambiguous_names()
     {
         var (store, service) = await CreateAsync();
@@ -111,6 +163,43 @@ public sealed class TaskApplicationServiceTests : IDisposable
 
         await Assert.ThrowsAsync<TaskConflictException>(() => service.DeleteTaskAsync(created.Id, created.Revision));
         Assert.NotNull(await service.GetTaskAsync(created.Id));
+    }
+
+    [Fact]
+    public async Task DeleteTaskAsync_keeps_existing_single_task_behavior_for_desktop()
+    {
+        var (store, service) = await CreateAsync();
+        var parent = new TaskItem { Id = "desktop_single_delete_parent", Title = "Synthetic parent" };
+        var child = new TaskItem { Id = "desktop_single_delete_child", Title = "Synthetic child", ParentId = parent.Id };
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(child);
+        var storedParent = (await store.GetTaskAsync(parent.Id))!;
+
+        await service.DeleteTaskAsync(parent.Id, storedParent.Revision);
+
+        Assert.Null(await store.GetTaskAsync(parent.Id));
+        Assert.NotNull(await store.GetTaskAsync(child.Id));
+    }
+
+    [Fact]
+    public async Task TryDeleteTaskSubtreeAsync_refuses_stale_descendant_revision_without_partial_deletion()
+    {
+        var (store, _) = await CreateAsync();
+        var parent = new TaskItem { Id = "atomic_delete_parent", Title = "Synthetic parent" };
+        var child = new TaskItem { Id = "atomic_delete_child", Title = "Synthetic child", ParentId = parent.Id };
+        var grandchild = new TaskItem { Id = "atomic_delete_grandchild", Title = "Synthetic grandchild", ParentId = child.Id };
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(child);
+        await store.UpsertTaskAsync(grandchild);
+        var storedParent = (await store.GetTaskAsync(parent.Id))!;
+        var storedChild = (await store.GetTaskAsync(child.Id))!;
+        var storedGrandchild = (await store.GetTaskAsync(grandchild.Id))!;
+        var expected = new[] { storedGrandchild, storedChild with { Revision = storedChild.Revision + 1 }, storedParent };
+
+        Assert.False(await store.TryDeleteTaskSubtreeAsync(parent.Id, expected));
+        Assert.NotNull(await store.GetTaskAsync(parent.Id));
+        Assert.NotNull(await store.GetTaskAsync(child.Id));
+        Assert.NotNull(await store.GetTaskAsync(grandchild.Id));
     }
 
     [Fact]

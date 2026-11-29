@@ -13,6 +13,163 @@ namespace Openza.Tasks.Tests;
 [Collection(nameof(EditorTestCollection))]
 public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
 {
+    [Fact]
+    public async Task Sync_busy_is_silent_for_automatic_sync_and_a_temporary_note_for_manual_sync()
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "openza-sync-busy", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
+                await store.InitializeAsync();
+                await store.QueueCompletionAsync(new PendingCompletion
+                {
+                    Id = "completion_failed_refresh",
+                    TaskId = "task_failed_refresh",
+                    Provider = IntegrationIds.Todoist,
+                    ProviderTaskId = "provider_failed_refresh",
+                    Completed = true,
+                    RetryCount = 4,
+                });
+                var pendingCompletion = Assert.Single(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+                await store.MovePendingCompletionToFailedAsync(
+                    pendingCompletion, "Synthetic provider failure.", DateTimeOffset.UtcNow);
+                var origin = new Uri("https://sync-busy.example.test/");
+                var connection = new PersonalCloudConnectionProfile
+                {
+                    ServiceOrigin = origin,
+                    InstanceId = "instance_sync_busy",
+                    DeviceId = "device_sync_busy",
+                    ArtifactVersion = "synthetic",
+                    ConnectedAt = DateTimeOffset.UtcNow,
+                };
+                var service = new StubSetupService(new(origin, "worker", "database", "synthetic", origin), connection)
+                {
+                    SyncAction = _ => Task.FromException<PersonalCloudSyncResult>(
+                        new PersonalCloudK0ContractException("sync_busy", "Another sync is already running.")),
+                };
+                var preferences = new Openza.Tasks.Desktop.Services.DesktopPreferencesStore(Path.Combine(directory, "settings.json"));
+                await preferences.SaveAsync(new() { AutomaticSyncEnabled = true, AutomaticRestorePointsEnabled = false });
+                var runtime = Openza.Tasks.Application.Runtime.OpenzaRuntimeContext.Create(
+                    Openza.Tasks.Application.Runtime.OpenzaChannel.Dev, directory);
+                var viewModel = new MainWindowViewModel(store, new InMemoryCredentialStore(),
+                    preferencesStore: preferences, personalCloudSetup: service, syncRuntimeOverride: runtime);
+                await viewModel.InitializeAsync();
+                var previousResult = viewModel.LastSyncResult;
+                var previousStatus = viewModel.StatusMessage;
+
+                await viewModel.RunAutomaticTodoistSyncAsync();
+                Assert.Equal(previousResult, viewModel.LastSyncResult);
+                Assert.Equal(previousStatus, viewModel.StatusMessage);
+                Assert.False(viewModel.IsStatusMessagePersistent);
+                Assert.Equal("completion_failed_refresh", Assert.Single(viewModel.FailedProviderWrites).Id);
+
+                await viewModel.RunTodoistSyncAsync();
+                Assert.Equal("Another sync is already running.", viewModel.StatusMessage);
+                Assert.False(viewModel.IsStatusMessagePersistent);
+                Assert.False(viewModel.IsSyncing);
+                return true;
+            }
+            finally { TestDirectory.Delete(directory); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Sync_busy_does_not_hide_a_successful_provider_in_a_partial_automatic_sync()
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "openza-sync-busy-partial", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
+                await store.InitializeAsync();
+                var origin = new Uri("https://sync-busy-partial.example.test/");
+                var connection = new PersonalCloudConnectionProfile
+                {
+                    ServiceOrigin = origin,
+                    InstanceId = "instance_sync_busy_partial",
+                    DeviceId = "device_sync_busy_partial",
+                    ArtifactVersion = "synthetic",
+                    ConnectedAt = DateTimeOffset.UtcNow,
+                };
+                var service = new StubSetupService(new(origin, "worker", "database", "synthetic", origin), connection)
+                {
+                    SyncAction = _ => Task.FromException<PersonalCloudSyncResult>(
+                        new PersonalCloudK0ContractException("sync_busy", "Another sync is already running.")),
+                };
+                var credentials = new InMemoryCredentialStore();
+                await credentials.SaveAsync("todoist-token", "synthetic-token");
+                var provider = new EmptyTodoistSyncProvider();
+                var preferences = new Openza.Tasks.Desktop.Services.DesktopPreferencesStore(Path.Combine(directory, "settings.json"));
+                var runtime = Openza.Tasks.Application.Runtime.OpenzaRuntimeContext.Create(
+                    Openza.Tasks.Application.Runtime.OpenzaChannel.Dev, directory);
+                var viewModel = new MainWindowViewModel(store, credentials,
+                    todoistSyncProviderFactory: _ => provider, preferencesStore: preferences,
+                    personalCloudSetup: service, syncRuntimeOverride: runtime);
+                await viewModel.InitializeAsync();
+
+                await viewModel.RunAutomaticTodoistSyncAsync();
+
+                Assert.True(provider.FetchCount > 0);
+                Assert.DoesNotContain("sync_busy", viewModel.LastSyncResult, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("sync_busy", viewModel.StatusMessage, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("already running", viewModel.StatusMessage, StringComparison.OrdinalIgnoreCase);
+                return true;
+            }
+            finally { TestDirectory.Delete(directory); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Failed_provider_writes_are_listed_and_discarded_from_the_sync_workspace()
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "openza-failed-provider-write", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
+                await store.InitializeAsync();
+                var task = new TaskItem
+                {
+                    Id = "task_failed_write",
+                    Title = "Synthetic failed task",
+                    SpaceId = SpaceIds.Default,
+                    IntegrationId = IntegrationIds.Local,
+                };
+                await store.UpsertTaskAsync(task);
+                var completion = new PendingCompletion
+                {
+                    Id = "completion_failed_write",
+                    TaskId = task.Id,
+                    Provider = IntegrationIds.Todoist,
+                    ProviderTaskId = "remote_failed_write",
+                    Completed = true,
+                    RetryCount = TaskSyncEngine.MaxProviderWriteAttempts,
+                };
+                await store.QueueCompletionAsync(completion);
+                Assert.True(await store.MovePendingCompletionToFailedAsync(completion, "Synthetic provider refusal.", DateTimeOffset.UtcNow));
+
+                var viewModel = new MainWindowViewModel(store, new InMemoryCredentialStore());
+                await viewModel.RefreshFailedProviderWritesAsync();
+                Assert.Equal("Synthetic failed task", Assert.Single(viewModel.FailedProviderWrites).TaskTitle);
+                Assert.True(viewModel.HasFailedProviderWrites);
+
+                await viewModel.DiscardFailedProviderWriteAsync(completion.Id);
+                Assert.Empty(viewModel.FailedProviderWrites);
+                Assert.False(viewModel.HasFailedProviderWrites);
+                Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+                return true;
+            }
+            finally { TestDirectory.Delete(directory); }
+        }, CancellationToken.None);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -731,6 +888,20 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
     {
         var path = Path.Combine(Path.GetTempPath(), $"openza-personal-cloud-ui-{Guid.NewGuid():N}.db");
         return new MainWindowViewModel(new SqliteTaskStore(path), new InMemoryCredentialStore(), personalCloudSetup: service);
+    }
+
+    private sealed class EmptyTodoistSyncProvider : ISyncProvider
+    {
+        public string IntegrationId => IntegrationIds.Todoist;
+        public int FetchCount { get; private set; }
+
+        public Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default)
+        {
+            FetchCount++;
+            return Task.FromResult(new ProviderSnapshot([], [], []));
+        }
+
+        public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private class StubSetupService(

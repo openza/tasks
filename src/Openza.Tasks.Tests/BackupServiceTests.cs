@@ -193,6 +193,31 @@ public sealed class BackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Safety_retention_keeps_newest_ten_separately_from_event_backups()
+    {
+        var databasePath = await CreateDatabaseAsync("bounded-safety-retention.db", taskId: "task_bounded_safety_retention");
+        var service = CreateService(databasePath, Path.Combine(_directory, "bounded-safety-retention"),
+            new BackupRetentionPolicy(DailyBackups: 0, WeeklyBackups: 0, MonthlyBackups: 0, EventBackups: 1));
+        var reasons = new[] { BackupReasons.PreRestore, BackupReasons.PreImport, BackupReasons.PreMigration };
+        var safetyPaths = new List<string>();
+
+        for (var index = 0; index < 12; index++)
+        {
+            safetyPaths.Add(await service.CreateBackupAsync(reasons[index % reasons.Length]));
+            await Task.Delay(5);
+        }
+        await service.CreateBackupAsync(BackupReasons.Manual);
+
+        var backups = service.ListBackupInfo();
+        Assert.Equal(10, backups.Count(backup => backup.Reason is BackupReasons.PreRestore or BackupReasons.PreImport or BackupReasons.PreMigration));
+        Assert.DoesNotContain(backups, backup => backup.Path == safetyPaths[0]);
+        Assert.DoesNotContain(backups, backup => backup.Path == safetyPaths[1]);
+        foreach (var path in safetyPaths.Skip(2))
+            Assert.Contains(backups, backup => backup.Path == path);
+        Assert.Single(backups, backup => backup.Reason == BackupReasons.Manual);
+    }
+
+    [Fact]
     [Trait("Category", "WindowsSmoke")]
     public async Task Restore_creates_pre_restore_backup_and_replaces_database()
     {
@@ -236,6 +261,43 @@ public sealed class BackupServiceTests : IDisposable
         Assert.Equal(1, (await store.GetPendingProviderWriteSummaryAsync(IntegrationIds.Todoist)).Completions);
         Assert.Equal(1, (await store.GetPendingProviderWriteSummaryAsync(IntegrationIds.Todoist)).DateUpdates);
         Assert.Empty(service.ListBackupInfo());
+    }
+
+    [Fact]
+    public async Task Restore_allows_gone_and_exhausted_provider_writes_after_active_intent_is_removed()
+    {
+        var currentPath = await CreateDatabaseAsync("provider-write-history-current.db", taskId: "task_current");
+        var restorePointPath = await CreateDatabaseAsync("provider-write-history-snapshot.db", taskId: "task_snapshot");
+        var store = new SqliteTaskStore(currentPath);
+        var goneCompletion = new PendingCompletion
+        {
+            Id = "gone_completion",
+            TaskId = "task_current",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "gone_provider_task",
+            Completed = true,
+        };
+        await store.QueueCompletionAsync(goneCompletion);
+        Assert.True(await store.TryDropPendingCompletionAsync(goneCompletion));
+
+        var exhaustedDate = new PendingTaskDateUpdate
+        {
+            Id = "exhausted_date",
+            TaskId = "task_current",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "exhausted_provider_task",
+            PlannedOn = new DateOnly(2030, 1, 4),
+            RetryCount = 4,
+        };
+        await store.QueueTaskDateUpdateAsync(exhaustedDate);
+        Assert.True(await store.MovePendingTaskDateUpdateToFailedAsync(exhaustedDate, "Synthetic exhausted write.", DateTimeOffset.UtcNow));
+        var service = CreateService(currentPath);
+
+        await service.RestoreBackupAsync(restorePointPath);
+
+        Assert.NotNull(await store.GetTaskAsync("task_snapshot"));
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
     }
 
     [Fact]

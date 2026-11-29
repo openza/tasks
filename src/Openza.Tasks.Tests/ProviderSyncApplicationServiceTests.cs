@@ -106,10 +106,10 @@ public sealed class ProviderSyncApplicationServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("date", 0, 1, 1, 1)]
-    [InlineData("completion", 1, 0, 1, 1)]
+    [InlineData("date", 2, 1, 0, 0)]
+    [InlineData("completion", 2, 0, 1, 0)]
     [InlineData("reopen", 2, 0, 0, 1)]
-    public async Task Push_failure_keeps_failed_and_unattempted_rows_for_retry(
+    public async Task Push_failure_keeps_failed_row_for_retry_and_continues_queue(
         string failOn,
         int applied,
         int remainingDates,
@@ -126,6 +126,7 @@ public sealed class ProviderSyncApplicationServiceTests : IDisposable
         var result = await service.PushPendingAsync("todoist", "push", "pending");
 
         Assert.False(result.Success);
+        Assert.Equal(["date", "completion", "reopen"], provider.Calls);
         Assert.Equal(applied, result.Applied.Total);
         Assert.Equal(remainingDates, result.Remaining.DateUpdates);
         Assert.Equal(remainingCompletions, result.Remaining.Completions);

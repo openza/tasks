@@ -1,0 +1,301 @@
+using Microsoft.Data.Sqlite;
+using Openza.Tasks.Core.Models;
+
+namespace Openza.Tasks.Core.Data;
+
+public sealed partial class SqliteTaskStore
+{
+    public async Task DropPendingCompletionAsync(string completionId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM pending_completions WHERE id = @id";
+        command.Parameters.AddWithValue("@id", completionId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task UpdatePendingCompletionRetryCountAsync(string completionId, int retryCount, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = "UPDATE pending_completions SET retry_count = @retry_count WHERE id = @id";
+        command.Parameters.AddWithValue("@retry_count", retryCount);
+        command.Parameters.AddWithValue("@id", completionId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<bool> TryDropPendingCompletionAsync(PendingCompletion expected, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM pending_completions
+            WHERE id=@id AND task_id=@task_id AND provider=@provider AND provider_task_id=@provider_task_id
+              AND completed=@completed AND completed_at IS @completed_at AND created_at=@created_at AND retry_count=@retry_count
+            """;
+        AddCompletionIdentity(command, expected);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+    }
+
+    public async Task<bool> TryUpdatePendingCompletionRetryCountAsync(PendingCompletion expected, int retryCount, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE pending_completions SET retry_count=@new_retry_count
+            WHERE id=@id AND task_id=@task_id AND provider=@provider AND provider_task_id=@provider_task_id
+              AND completed=@completed AND completed_at IS @completed_at AND created_at=@created_at AND retry_count=@retry_count
+            """;
+        AddCompletionIdentity(command, expected);
+        command.Parameters.AddWithValue("@new_retry_count", retryCount);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+    }
+
+    public async Task<bool> TryMarkCompletionSyncedAsync(PendingCompletion expected, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM pending_completions
+            WHERE id=@id AND task_id=@task_id AND provider=@provider AND provider_task_id=@provider_task_id
+              AND completed=@completed AND completed_at IS @completed_at AND created_at=@created_at AND retry_count=@retry_count
+            """;
+        AddCompletionIdentity(command, expected);
+        var changed = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+        if (changed)
+            await RecordProviderStateConfirmationAsync(connection, null, expected.TaskId, expected.Id, null,
+                DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return changed;
+    }
+
+    private static void AddCompletionIdentity(SqliteCommand command, PendingCompletion expected)
+    {
+        command.Parameters.AddWithValue("@id", expected.Id);
+        command.Parameters.AddWithValue("@task_id", expected.TaskId);
+        command.Parameters.AddWithValue("@provider", expected.Provider);
+        command.Parameters.AddWithValue("@provider_task_id", expected.ProviderTaskId);
+        command.Parameters.AddWithValue("@completed", expected.Completed ? 1 : 0);
+        command.Parameters.AddWithValue("@completed_at", ToDbValue(expected.CompletedAt));
+        command.Parameters.AddWithValue("@created_at", ToDbDate(expected.CreatedAt));
+        command.Parameters.AddWithValue("@retry_count", expected.RetryCount);
+    }
+
+    public Task<bool> MovePendingCompletionToFailedAsync(
+        PendingCompletion completion,
+        string errorMessage,
+        DateTimeOffset failedAt,
+        CancellationToken cancellationToken = default) =>
+        MovePendingProviderWriteToFailedAsync(new FailedProviderWrite
+        {
+            Id = completion.Id,
+            Type = ProviderWriteTypes.Completion,
+            TaskId = completion.TaskId,
+            Provider = completion.Provider,
+            ProviderTaskId = completion.ProviderTaskId,
+            Completed = completion.Completed,
+            CompletedAt = completion.CompletedAt,
+            CreatedAt = completion.CreatedAt,
+            FailedAt = failedAt,
+            RetryCount = completion.RetryCount,
+            ErrorMessage = errorMessage,
+        }, cancellationToken);
+
+    public async Task DropPendingTaskDateUpdateAsync(string updateId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM pending_task_date_updates WHERE id = @id";
+        command.Parameters.AddWithValue("@id", updateId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task UpdatePendingTaskDateUpdateRetryCountAsync(string updateId, int retryCount, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = "UPDATE pending_task_date_updates SET retry_count = @retry_count WHERE id = @id";
+        command.Parameters.AddWithValue("@retry_count", retryCount);
+        command.Parameters.AddWithValue("@id", updateId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<bool> TryDropPendingTaskDateUpdateAsync(PendingTaskDateUpdate expected, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM pending_task_date_updates
+            WHERE id=@id AND task_id=@task_id AND provider=@provider AND provider_task_id=@provider_task_id
+              AND planned_on IS @planned_on AND planned_at IS @planned_at AND created_at=@created_at AND retry_count=@retry_count
+            """;
+        AddTaskDateUpdateIdentity(command, expected);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+    }
+
+    public async Task<bool> TryUpdatePendingTaskDateUpdateRetryCountAsync(PendingTaskDateUpdate expected, int retryCount, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE pending_task_date_updates SET retry_count=@new_retry_count
+            WHERE id=@id AND task_id=@task_id AND provider=@provider AND provider_task_id=@provider_task_id
+              AND planned_on IS @planned_on AND planned_at IS @planned_at AND created_at=@created_at AND retry_count=@retry_count
+            """;
+        AddTaskDateUpdateIdentity(command, expected);
+        command.Parameters.AddWithValue("@new_retry_count", retryCount);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+    }
+
+    public async Task<bool> TryMarkTaskDateUpdateSyncedAsync(PendingTaskDateUpdate expected, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM pending_task_date_updates
+            WHERE id=@id AND task_id=@task_id AND provider=@provider AND provider_task_id=@provider_task_id
+              AND planned_on IS @planned_on AND planned_at IS @planned_at AND created_at=@created_at AND retry_count=@retry_count
+            """;
+        AddTaskDateUpdateIdentity(command, expected);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+    }
+
+    private static void AddTaskDateUpdateIdentity(SqliteCommand command, PendingTaskDateUpdate expected)
+    {
+        command.Parameters.AddWithValue("@id", expected.Id);
+        command.Parameters.AddWithValue("@task_id", expected.TaskId);
+        command.Parameters.AddWithValue("@provider", expected.Provider);
+        command.Parameters.AddWithValue("@provider_task_id", expected.ProviderTaskId);
+        command.Parameters.AddWithValue("@planned_on", ToDbValue(expected.PlannedOn));
+        command.Parameters.AddWithValue("@planned_at", ToDbValue(expected.PlannedAt));
+        command.Parameters.AddWithValue("@created_at", ToDbDate(expected.CreatedAt));
+        command.Parameters.AddWithValue("@retry_count", expected.RetryCount);
+    }
+
+    public Task<bool> MovePendingTaskDateUpdateToFailedAsync(
+        PendingTaskDateUpdate update,
+        string errorMessage,
+        DateTimeOffset failedAt,
+        CancellationToken cancellationToken = default) =>
+        MovePendingProviderWriteToFailedAsync(new FailedProviderWrite
+        {
+            Id = update.Id,
+            Type = ProviderWriteTypes.DateUpdate,
+            TaskId = update.TaskId,
+            Provider = update.Provider,
+            ProviderTaskId = update.ProviderTaskId,
+            PlannedOn = update.PlannedOn,
+            PlannedAt = update.PlannedAt,
+            CreatedAt = update.CreatedAt,
+            FailedAt = failedAt,
+            RetryCount = update.RetryCount,
+            ErrorMessage = errorMessage,
+        }, cancellationToken);
+
+    public async Task<IReadOnlyList<FailedProviderWrite>> GetFailedProviderWritesAsync(
+        string? provider = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        if (!await TableExistsAsync(connection, "failed_provider_writes", cancellationToken).ConfigureAwait(false))
+            return [];
+
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, type, task_id, provider, provider_task_id, completed, completed_at,
+                   planned_on, planned_at, created_at, failed_at, retry_count, error_message
+            FROM failed_provider_writes
+            WHERE @provider IS NULL OR provider = @provider
+            ORDER BY failed_at DESC, id
+            """;
+        command.Parameters.AddWithValue("@provider", (object?)provider ?? DBNull.Value);
+        var failed = new List<FailedProviderWrite>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            failed.Add(new FailedProviderWrite
+            {
+                Id = reader.GetString(0),
+                Type = reader.GetString(1),
+                TaskId = reader.GetString(2),
+                Provider = reader.GetString(3),
+                ProviderTaskId = reader.GetString(4),
+                Completed = reader.IsDBNull(5) ? null : reader.GetInt32(5) != 0,
+                CompletedAt = ReadDate(reader, 6),
+                PlannedOn = ReadDateOnly(reader, 7),
+                PlannedAt = ReadDate(reader, 8),
+                CreatedAt = ReadDate(reader, 9) ?? DateTimeOffset.UtcNow,
+                FailedAt = ReadDate(reader, 10) ?? DateTimeOffset.UtcNow,
+                RetryCount = reader.GetInt32(11),
+                ErrorMessage = reader.GetString(12),
+            });
+        }
+        return failed;
+    }
+
+    public async Task<bool> DiscardFailedProviderWriteAsync(string id, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM failed_provider_writes WHERE id = @id";
+        command.Parameters.AddWithValue("@id", id);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+    }
+
+    private async Task<bool> MovePendingProviderWriteToFailedAsync(FailedProviderWrite failed, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var remove = connection.CreateCommand();
+        remove.CommandText = failed.Type == ProviderWriteTypes.Completion
+            ? "DELETE FROM pending_completions WHERE id=@id AND task_id=@task_id AND provider=@provider AND provider_task_id=@provider_task_id AND completed=@completed AND completed_at IS @completed_at AND created_at=@created_at AND retry_count=@expected_retry_count"
+            : "DELETE FROM pending_task_date_updates WHERE id=@id AND task_id=@task_id AND provider=@provider AND provider_task_id=@provider_task_id AND planned_on IS @planned_on AND planned_at IS @planned_at AND created_at=@created_at AND retry_count=@expected_retry_count";
+        remove.Parameters.AddWithValue("@id", failed.Id);
+        remove.Parameters.AddWithValue("@task_id", failed.TaskId);
+        remove.Parameters.AddWithValue("@provider", failed.Provider);
+        remove.Parameters.AddWithValue("@provider_task_id", failed.ProviderTaskId);
+        remove.Parameters.AddWithValue("@created_at", ToDbDate(failed.CreatedAt));
+        remove.Parameters.AddWithValue("@expected_retry_count", failed.RetryCount);
+        if (failed.Type == ProviderWriteTypes.Completion)
+        {
+            remove.Parameters.AddWithValue("@completed", failed.Completed == true ? 1 : 0);
+            remove.Parameters.AddWithValue("@completed_at", ToDbValue(failed.CompletedAt));
+        }
+        else
+        {
+            remove.Parameters.AddWithValue("@planned_on", ToDbValue(failed.PlannedOn));
+            remove.Parameters.AddWithValue("@planned_at", ToDbValue(failed.PlannedAt));
+        }
+        if (await remove.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+        {
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+
+        var insert = connection.CreateCommand();
+        insert.CommandText = """
+            INSERT OR REPLACE INTO failed_provider_writes
+                (id, type, task_id, provider, provider_task_id, completed, completed_at,
+                 planned_on, planned_at, created_at, failed_at, retry_count, error_message)
+            VALUES (@id, @type, @task_id, @provider, @provider_task_id, @completed, @completed_at,
+                    @planned_on, @planned_at, @created_at, @failed_at, @retry_count, @error_message)
+            """;
+        insert.Parameters.AddWithValue("@id", failed.Id);
+        insert.Parameters.AddWithValue("@type", failed.Type);
+        insert.Parameters.AddWithValue("@task_id", failed.TaskId);
+        insert.Parameters.AddWithValue("@provider", failed.Provider);
+        insert.Parameters.AddWithValue("@provider_task_id", failed.ProviderTaskId);
+        insert.Parameters.AddWithValue("@completed", failed.Completed is null ? DBNull.Value : failed.Completed.Value ? 1 : 0);
+        insert.Parameters.AddWithValue("@completed_at", ToDbValue(failed.CompletedAt));
+        insert.Parameters.AddWithValue("@planned_on", ToDbValue(failed.PlannedOn));
+        insert.Parameters.AddWithValue("@planned_at", ToDbValue(failed.PlannedAt));
+        insert.Parameters.AddWithValue("@created_at", ToDbDate(failed.CreatedAt));
+        insert.Parameters.AddWithValue("@failed_at", ToDbDate(failed.FailedAt));
+        insert.Parameters.AddWithValue("@retry_count", failed.RetryCount);
+        insert.Parameters.AddWithValue("@error_message", failed.ErrorMessage);
+        await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+}

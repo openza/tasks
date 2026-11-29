@@ -1,9 +1,11 @@
 using System.Text.Json;
+using System.Net;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Sync;
+using Openza.Tasks.Application.Sync;
 
 namespace Openza.Tasks.Tests;
 
@@ -39,6 +41,83 @@ public sealed class TaskSyncEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Sync_failure_does_not_move_a_newer_same_id_completion_or_date_write_to_failed_state()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var createdAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var oldCompletion = new PendingCompletion
+        {
+            Id = "same_completion_id",
+            TaskId = "task_old",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "provider_task_old",
+            Completed = true,
+            CreatedAt = createdAt,
+            RetryCount = 4,
+        };
+        var newCompletion = oldCompletion with
+        {
+            TaskId = "task_new",
+            ProviderTaskId = "provider_task_new",
+            Completed = false,
+            CreatedAt = createdAt.AddSeconds(1),
+            RetryCount = 0,
+        };
+        var oldDateUpdate = new PendingTaskDateUpdate
+        {
+            Id = "date_old",
+            TaskId = "task_old_date",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "provider_task_date",
+            PlannedOn = new DateOnly(2026, 6, 1),
+            CreatedAt = createdAt,
+            RetryCount = 4,
+        };
+        var newDateUpdate = oldDateUpdate with
+        {
+            Id = "date_new",
+            TaskId = "task_new_date",
+            PlannedOn = new DateOnly(2026, 6, 2),
+            CreatedAt = createdAt.AddSeconds(1),
+            RetryCount = 0,
+        };
+        await store.QueueCompletionAsync(oldCompletion);
+        await store.QueueTaskDateUpdateAsync(oldDateUpdate);
+
+        var provider = new FakeProvider
+        {
+            AsyncCompletionFailure = async (_, cancellationToken) =>
+            {
+                await store.QueueCompletionAsync(newCompletion, cancellationToken);
+                return new InvalidOperationException("Synthetic completion failure.");
+            },
+            AsyncDateUpdateFailure = async (_, cancellationToken) =>
+            {
+                await store.QueueTaskDateUpdateAsync(newDateUpdate, cancellationToken);
+                return new InvalidOperationException("Synthetic date failure.");
+            },
+        };
+        var engine = new TaskSyncEngine(store);
+
+        await engine.SyncPendingCompletionsAsync(provider);
+        await engine.SyncPendingTaskDateUpdatesAsync(provider);
+
+        var activeCompletion = Assert.Single(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Equal(newCompletion.Id, activeCompletion.Id);
+        Assert.Equal(newCompletion.TaskId, activeCompletion.TaskId);
+        Assert.Equal(newCompletion.ProviderTaskId, activeCompletion.ProviderTaskId);
+        Assert.Equal(newCompletion.Completed, activeCompletion.Completed);
+        Assert.Equal(newCompletion.RetryCount, activeCompletion.RetryCount);
+        var activeDateUpdate = Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Equal(newDateUpdate.Id, activeDateUpdate.Id);
+        Assert.Equal(newDateUpdate.TaskId, activeDateUpdate.TaskId);
+        Assert.Equal(newDateUpdate.PlannedOn, activeDateUpdate.PlannedOn);
+        Assert.Equal(newDateUpdate.RetryCount, activeDateUpdate.RetryCount);
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
     public async Task Sync_pushes_pending_todoist_date_updates_before_fetching_snapshot()
     {
         var store = CreateStore();
@@ -62,6 +141,135 @@ public sealed class TaskSyncEngineTests : IDisposable
         Assert.Equal("remote_1", update.ProviderTaskId);
         Assert.Equal(new DateOnly(2026, 6, 2), update.PlannedOn);
         Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
+    public async Task Sync_moves_date_and_completion_writes_to_failed_state_after_five_attempts_and_continues_each_queue()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        await store.QueueCompletionAsync(new PendingCompletion
+        {
+            Id = "completion_retry",
+            TaskId = "task_retry",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_retry",
+            Completed = true,
+        });
+        await store.QueueCompletionAsync(new PendingCompletion
+        {
+            Id = "completion_success",
+            TaskId = "task_success",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_success",
+            Completed = true,
+        });
+        await store.QueueTaskDateUpdateAsync(new PendingTaskDateUpdate
+        {
+            Id = "date_retry",
+            TaskId = "task_retry",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_retry",
+            PlannedOn = new DateOnly(2026, 6, 2),
+        });
+        await store.QueueTaskDateUpdateAsync(new PendingTaskDateUpdate
+        {
+            Id = "date_success",
+            TaskId = "task_success",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_success",
+            PlannedOn = new DateOnly(2026, 6, 3),
+        });
+        var provider = new FakeProvider
+        {
+            CompletionFailure = completion => completion.Id == "completion_retry"
+                ? new HttpRequestException("Temporary completion failure.")
+                : null,
+            DateUpdateFailure = update => update.Id == "date_retry"
+                ? new HttpRequestException("Temporary date failure.")
+                : null,
+        };
+        var engine = new TaskSyncEngine(store);
+
+        for (var attempt = 0; attempt < TaskSyncEngine.MaxProviderWriteAttempts; attempt++)
+        {
+            await engine.SyncPendingTaskDateUpdatesAsync(provider);
+            await engine.SyncPendingCompletionsAsync(provider);
+        }
+
+        var failed = await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist);
+        Assert.Equal(2, failed.Count);
+        Assert.Contains(failed, item => item.Id == "completion_retry" && item.Type == ProviderWriteTypes.Completion && item.RetryCount == 5);
+        Assert.Contains(failed, item => item.Id == "date_retry" && item.Type == ProviderWriteTypes.DateUpdate && item.RetryCount == 5);
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Equal(0, (await store.GetPendingProviderWriteSummaryAsync(IntegrationIds.Todoist)).Total);
+        var failureService = new ProviderWriteFailureApplicationService(store);
+        Assert.Equal(2, (await failureService.ListAsync()).Count);
+        Assert.True(await failureService.DiscardAsync("date_retry"));
+        Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.Equal(5, provider.CompletionIdsAttempted.Count(id => id == "completion_retry"));
+        Assert.Equal(1, provider.CompletionIdsAttempted.Count(id => id == "completion_success"));
+        Assert.Equal(5, provider.DateUpdates.Count(update => update.Id == "date_retry"));
+        Assert.Equal(1, provider.DateUpdates.Count(update => update.Id == "date_success"));
+    }
+
+    [Fact]
+    public async Task Sync_drops_gone_provider_writes_and_continues_queues()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        await store.QueueCompletionAsync(new PendingCompletion
+        {
+            Id = "completion_gone",
+            TaskId = "task_gone",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_gone",
+            Completed = true,
+        });
+        await store.QueueCompletionAsync(new PendingCompletion
+        {
+            Id = "completion_live",
+            TaskId = "task_live",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_live",
+            Completed = true,
+        });
+        await store.QueueTaskDateUpdateAsync(new PendingTaskDateUpdate
+        {
+            Id = "date_gone",
+            TaskId = "task_gone",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_gone",
+            PlannedOn = new DateOnly(2026, 6, 2),
+        });
+        await store.QueueTaskDateUpdateAsync(new PendingTaskDateUpdate
+        {
+            Id = "date_live",
+            TaskId = "task_live",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_live",
+            PlannedOn = new DateOnly(2026, 6, 3),
+        });
+        var provider = new FakeProvider
+        {
+            CompletionFailure = completion => completion.Id == "completion_gone"
+                ? new HttpRequestException("Missing completion target.", null, HttpStatusCode.NotFound)
+                : null,
+            DateUpdateFailure = update => update.Id == "date_gone"
+                ? new HttpRequestException("Gone date target.", null, HttpStatusCode.Gone)
+                : null,
+        };
+        var engine = new TaskSyncEngine(store);
+
+        Assert.Equal(1, await engine.SyncPendingTaskDateUpdatesAsync(provider));
+        Assert.Equal(1, await engine.SyncPendingCompletionsAsync(provider));
+
+        Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.Equal(1, provider.DateUpdates.Count(update => update.Id == "date_live"));
+        Assert.Equal(1, provider.CompletionIdsAttempted.Count(id => id == "completion_live"));
     }
 
     [Fact]
@@ -1763,6 +1971,11 @@ public sealed class TaskSyncEngineTests : IDisposable
         public bool IncludeChildTask { get; set; }
         public DateTimeOffset? CompletedAt { get; set; }
         public int CompletedCalls { get; private set; }
+        public List<string> CompletionIdsAttempted { get; } = [];
+        public Func<PendingCompletion, Exception?>? CompletionFailure { get; set; }
+        public Func<PendingTaskDateUpdate, Exception?>? DateUpdateFailure { get; set; }
+        public Func<PendingCompletion, CancellationToken, Task<Exception?>>? AsyncCompletionFailure { get; set; }
+        public Func<PendingTaskDateUpdate, CancellationToken, Task<Exception?>>? AsyncDateUpdateFailure { get; set; }
         public bool ThrowOnMove { get; set; }
         public List<string> OutboundOperationOrder { get; } = [];
         public List<PendingTaskDateUpdate> DateUpdates { get; } = [];
@@ -1822,19 +2035,24 @@ public sealed class TaskSyncEngineTests : IDisposable
             });
         }
 
-        public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default)
+        public async Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default)
         {
             OutboundOperationOrder.Add("completion");
             CompletedCalls++;
-            return Task.CompletedTask;
+            CompletionIdsAttempted.Add(completion.Id);
+            if (AsyncCompletionFailure is not null && await AsyncCompletionFailure(completion, cancellationToken).ConfigureAwait(false) is { } asyncException)
+                throw asyncException;
+            if (CompletionFailure?.Invoke(completion) is { } exception) throw exception;
         }
 
-        public Task UpdateTaskDateAsync(PendingTaskDateUpdate update, CancellationToken cancellationToken = default)
+        public async Task UpdateTaskDateAsync(PendingTaskDateUpdate update, CancellationToken cancellationToken = default)
         {
             OutboundOperationOrder.Add("date");
             DateUpdates.Add(update);
+            if (AsyncDateUpdateFailure is not null && await AsyncDateUpdateFailure(update, cancellationToken).ConfigureAwait(false) is { } asyncException)
+                throw asyncException;
+            if (DateUpdateFailure?.Invoke(update) is { } exception) throw exception;
             PlannedOn = update.PlannedOn;
-            return Task.CompletedTask;
         }
 
         public Task MoveTaskAsync(string taskId, string projectId, CancellationToken cancellationToken = default)

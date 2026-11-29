@@ -4,6 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ic="using:FluentIcons.Avalonia"
     xmlns:cloudData="using:Openza.Tasks.Core.Data"
+    xmlns:coreModels="using:Openza.Tasks.Core.Models"
     xmlns:views="using:Openza.Tasks.Desktop.Views"
     Width="1440"
     Height="800"
@@ -706,6 +707,27 @@
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                             <StackPanel Spacing="4"><TextBlock FontWeight="SemiBold" Text="{Binding Title}"/><TextBlock Text="{Binding Status}" TextWrapping="Wrap"/></StackPanel>
                                             <Button Grid.Column="1" Content="Retry provider request" IsVisible="{Binding CanRetry}" IsEnabled="{Binding !$parent[Window].DataContext.IsSyncing}" Click="OnRetryProviderRequestClicked"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <StackPanel Spacing="10">
+                        <TextBlock FontWeight="SemiBold" Text="Failed provider changes"/>
+                        <TextBlock IsVisible="{Binding !HasFailedProviderWrites}" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="No failed provider changes."/>
+                        <ItemsControl ItemsSource="{Binding FailedProviderWrites}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="coreModels:FailedProviderWrite">
+                                    <Border Padding="16" Margin="0,0,0,8" Classes="settings-card">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                            <StackPanel Spacing="4">
+                                                <TextBlock FontWeight="SemiBold" Text="{Binding TaskTitle}"/>
+                                                <TextBlock Text="{Binding Type, StringFormat='Failed {0}'}" TextWrapping="Wrap"/>
+                                                <TextBlock Text="{Binding RetryCount, StringFormat='Attempts: {0}'}"/>
+                                                <TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="Discard" IsEnabled="{Binding !$parent[Window].DataContext.IsSyncing}" Click="OnDiscardFailedProviderWriteClicked"/>
                                         </Grid>
                                     </Border>
                                 </DataTemplate>

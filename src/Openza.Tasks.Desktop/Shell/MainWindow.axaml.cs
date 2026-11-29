@@ -831,10 +831,17 @@ public sealed partial class MainWindow : Window
             await ViewModel.RetryProviderRequestAsync(request.TaskId);
     }
 
+    private async void OnDiscardFailedProviderWriteClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: Openza.Tasks.Core.Models.FailedProviderWrite write })
+            await ViewModel.DiscardFailedProviderWriteAsync(write.Id);
+    }
+
     private async void OnSyncNavigationClicked(object? sender, RoutedEventArgs e)
     {
         if (!await ViewModel.SaveSelectedAsync()) return;
         await ViewModel.SaveLastViewAsync("Sync");
+        await ViewModel.RefreshFailedProviderWritesAsync();
         TaskWorkspace.IsVisible = false;
         SettingsWorkspace.IsVisible = false;
         SyncWorkspace.IsVisible = true;

@@ -11,7 +11,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore(string databasePath, bool readOnly = false, TimeProvider? timeProvider = null) : ITaskStore
 {
-    public const int CurrentSchemaVersion = 17;
+    public const int CurrentSchemaVersion = 18;
     public const int MinimumReadOnlySchemaVersion = 5;
 
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
@@ -1550,9 +1550,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             if (!string.Equals(reader.GetString(0), IntegrationIds.Local, StringComparison.Ordinal) ||
                 !reader.IsDBNull(1) || !reader.IsDBNull(2) || !reader.IsDBNull(3))
             {
+                var provider = reader.IsDBNull(2) ? reader.GetString(0) : reader.GetString(2);
+                var owner = string.Equals(provider, IntegrationIds.Todoist, StringComparison.Ordinal)
+                    ? "Todoist"
+                    : IntegrationIds.DisplayName(provider);
                 throw new PersonalCloudK0ContractException(
                     "invalid_request",
-                    "The source-owned title has no Openza override and cannot be changed through Personal Cloud.");
+                    $"{owner} owns this task's title; Openza does not provide a local title override.");
             }
             if (string.Equals(reader.GetString(4), title, StringComparison.Ordinal))
             {
@@ -2481,11 +2485,21 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         string taskId, DateTimeOffset deletedAt, long baseEntityVersion, string instanceId, string deviceId,
         CancellationToken cancellationToken = default)
     {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var entry = await CreateTaskDeleteIntentCoreAsync(connection, taskId, deletedAt, baseEntityVersion,
+            instanceId, deviceId, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return entry;
+    }
+
+    private async Task<PersonalCloudK1OutboxEntry> CreateTaskDeleteIntentCoreAsync(
+        SqliteConnection connection, string taskId, DateTimeOffset deletedAt, long baseEntityVersion,
+        string instanceId, string deviceId, CancellationToken cancellationToken)
+    {
         var normalized = DateTimeOffset.FromUnixTimeMilliseconds(deletedAt.ToUnixTimeMilliseconds());
         var timestamp = normalized.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
         var mutationId = $"mutation_{Guid.NewGuid():N}";
-        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var task = connection.CreateCommand();
         task.CommandText = "SELECT integration_id,provider_connection_id,source_integration_id,source_external_id FROM tasks WHERE id=@id";
         task.Parameters.AddWithValue("@id", taskId);
@@ -2530,7 +2544,6 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         advance.Parameters.AddWithValue("@n",checked(deviceSequence+1));advance.Parameters.AddWithValue("@i",instanceId);advance.Parameters.AddWithValue("@d",deviceId);advance.Parameters.AddWithValue("@s",deviceSequence);
         if(await advance.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false)!=1)throw new InvalidOperationException("The device sequence could not advance.");
         await ParkNewTaskMutationAsync(connection, instanceId, deviceId, mutationId, cancellationToken).ConfigureAwait(false);
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new PersonalCloudK1OutboxEntry{LocalSequence=localSequence,MutationId=mutationId,Product="tasks",InstanceId=instanceId,DeviceId=deviceId,DeviceSequence=deviceSequence,Operation="task.delete",EntityId=taskId,CanonicalJson=json,CanonicalHash=hash,CreatedAt=normalized};
     }
 
@@ -5219,6 +5232,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0017_deferred_historical_completions.sql")
                 ?? throw new InvalidOperationException("The deferred historical-completion migration script is missing.");
             using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        }
+        using (var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0018_failed_provider_writes.sql")
+            ?? throw new InvalidOperationException("The failed provider writes migration script is missing."))
+        using (var reader = new StreamReader(source))
+        {
             await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
         }
         await ExecutePragmaAsync(connection, $"PRAGMA user_version = {CurrentSchemaVersion}", cancellationToken).ConfigureAwait(false);

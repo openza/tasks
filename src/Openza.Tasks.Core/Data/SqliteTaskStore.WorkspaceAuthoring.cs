@@ -197,7 +197,8 @@ public sealed partial class SqliteTaskStore
             ?? throw new PersonalCloudK0ContractException("entity_not_found", "The task does not exist.");
         if (original.Revision != expectedRevision) throw new PersonalCloudK0ContractException("version_conflict", "The task changed after it was loaded.");
         if (fields.ContainsKey("title") && original.SourceIntegrationId is not null)
-            throw new PersonalCloudK0ContractException("invalid_transition", "Provider titles are owned by their source.");
+            throw new PersonalCloudK0ContractException("invalid_transition",
+                $"{IntegrationIds.DisplayName(original.SourceIntegrationId!)} owns this task's title; Openza does not provide a local title override.");
         var version = await ReadPersonalCloudEntityVersionAsync(connection, instanceId, taskId, cancellationToken).ConfigureAwait(false)
             ?? throw new PersonalCloudK0ContractException("entity_not_found", "Publish the task before editing its workspace fields.");
         using var document = JsonDocument.Parse(PersonalCloudK0Codec.Serialize(fields)); var json = document.RootElement;

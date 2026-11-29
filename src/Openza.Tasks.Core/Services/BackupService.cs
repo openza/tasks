@@ -656,7 +656,7 @@ public sealed class BackupService(
             retained.Add(backup.Path);
         }
 
-        foreach (var backup in backups.Where(IsSafetyBackup))
+        foreach (var backup in backups.Where(IsSafetyBackup).Take(RetentionPolicy.SafetyBackups))
         {
             retained.Add(backup.Path);
         }
@@ -938,7 +938,12 @@ public static class BackupIntegrityStatuses
     public const string Invalid = "invalid";
 }
 
-public sealed record BackupRetentionPolicy(int DailyBackups, int WeeklyBackups, int MonthlyBackups, int EventBackups)
+public sealed record BackupRetentionPolicy(
+    int DailyBackups,
+    int WeeklyBackups,
+    int MonthlyBackups,
+    int EventBackups,
+    int SafetyBackups = 10)
 {
     public static BackupRetentionPolicy Default { get; } = new(14, 8, 12, 20);
 }

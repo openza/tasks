@@ -100,18 +100,29 @@ public sealed class ProviderSyncApplicationService(
         var engine = new TaskSyncEngine(store);
         try
         {
+            var failedBefore = (await store.GetFailedProviderWritesAsync(provider, cancellationToken).ConfigureAwait(false))
+                .Select(write => write.Id).ToHashSet(StringComparer.Ordinal);
             var syncProvider = providerFactory(credential!, TodoistConnectionId);
             await engine.SyncPendingTaskDateUpdatesAsync(syncProvider, cancellationToken).ConfigureAwait(false);
             await engine.SyncPendingCompletionsAsync(syncProvider, cancellationToken).ConfigureAwait(false);
             var remaining = await store.GetPendingProviderWriteSummaryAsync(provider, cancellationToken).ConfigureAwait(false);
+            var newFailures = (await store.GetFailedProviderWritesAsync(provider, cancellationToken).ConfigureAwait(false))
+                .Where(write => !failedBefore.Contains(write.Id)).ToArray();
+            var removed = Difference(preflight.Pending, remaining);
+            var applied = new PendingProviderWriteSummary(
+                Math.Max(0, removed.Completions - newFailures.Count(write => write.Type == ProviderWriteTypes.Completion && write.Completed == true)),
+                Math.Max(0, removed.Reopens - newFailures.Count(write => write.Type == ProviderWriteTypes.Completion && write.Completed == false)),
+                Math.Max(0, removed.DateUpdates - newFailures.Count(write => write.Type == ProviderWriteTypes.DateUpdate)));
+            var failed = remaining.Total > 0 || newFailures.Length > 0;
             return new ProviderPushResult(
                 provider,
                 direction,
                 scope,
-                Success: true,
+                Success: !failed,
                 preflight.Pending,
-                Difference(preflight.Pending, remaining),
-                remaining);
+                applied,
+                remaining,
+                failed ? "One or more provider writes remain queued or failed." : null);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

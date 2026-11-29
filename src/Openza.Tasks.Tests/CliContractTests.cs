@@ -862,6 +862,13 @@ public sealed partial class CliContractTests : IDisposable
         var syncHelp = await RunAsync("sync", "run", "--help");
         AssertSuccess(syncHelp);
         Assert.Contains("both for full sync", syncHelp.Stdout);
+        var failedHelp = await RunAsync("sync", "failed", "--help");
+        AssertSuccess(failedHelp);
+        Assert.Contains("List or discard provider changes", failedHelp.Stdout);
+        AssertSuccess(await RunAsync("sync", "failed", "list", "--help"));
+        var discardHelp = await RunAsync("sync", "failed", "discard", "--help");
+        AssertSuccess(discardHelp);
+        Assert.Contains("requires --yes", discardHelp.Stdout);
 
         foreach (var missingSelector in new[]
         {
@@ -999,6 +1006,98 @@ public sealed partial class CliContractTests : IDisposable
         var pushed = await RunInProcessAsync(credentials, provider,
             "sync", "run", "--provider", "todoist", "--direction", "push", "--scope", "pending", "--yes", "--format", "tsv");
         AssertTsvSchema(pushed, "provider", "direction", "scope", "planned", "applied", "remaining", "success");
+    }
+
+    [Fact]
+    public async Task Sync_failed_cli_lists_and_discards_failed_provider_writes()
+    {
+        var store = await CreateStoreAsync();
+        await store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "task_failed_write",
+            Title = "Synthetic failed task",
+            SpaceId = SpaceIds.Default,
+            IntegrationId = IntegrationIds.Local,
+        });
+        var completion = new PendingCompletion
+        {
+            Id = "completion_failed_write",
+            TaskId = "task_failed_write",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_failed_write",
+            Completed = true,
+            RetryCount = 5,
+        };
+        await store.QueueCompletionAsync(completion);
+        Assert.True(await store.MovePendingCompletionToFailedAsync(completion, "Synthetic provider refusal.", DateTimeOffset.UtcNow));
+
+        var listed = await RunAsync("sync", "failed", "list", "--format", "json");
+        AssertSuccess(listed);
+        using (var document = JsonDocument.Parse(listed.Stdout))
+        {
+            Assert.Equal(2, document.RootElement.GetProperty("schemaVersion").GetInt32());
+            var failed = Assert.Single(document.RootElement.GetProperty("data").EnumerateArray().ToArray());
+            Assert.Equal("Synthetic failed task", failed.GetProperty("taskTitle").GetString());
+            Assert.Equal("completion", failed.GetProperty("type").GetString());
+            Assert.Equal(5, failed.GetProperty("retryCount").GetInt32());
+        }
+        AssertTsvSchema(await RunAsync("sync", "failed", "list", "--format", "tsv"), "id", "type", "title", "error");
+
+        var unconfirmed = await RunAsync("sync", "failed", "discard", completion.Id, "--format", "json");
+        Assert.Equal(5, unconfirmed.ExitCode);
+        Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+
+        var discarded = await RunAsync("sync", "failed", "discard", completion.Id, "--yes", "--format", "json");
+        AssertSuccess(discarded);
+        using var discardedDocument = JsonDocument.Parse(discarded.Stdout);
+        Assert.True(discardedDocument.RootElement.GetProperty("data").GetProperty("discarded").GetBoolean());
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
+    public async Task Cli_refuses_isolated_provider_subtask_move_but_keeps_local_subtask_behavior()
+    {
+        var store = await CreateStoreAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_source", Name = "Source" });
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_target", Name = "Target" });
+        await store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "provider_parent",
+            Title = "Synthetic parent",
+            SpaceId = "space_source",
+        });
+        await store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "provider_subtask",
+            Title = "Synthetic provider subtask",
+            SpaceId = "space_source",
+            ParentId = "provider_parent",
+            IntegrationId = IntegrationIds.Todoist,
+            ExternalId = "remote_subtask",
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "remote_subtask",
+            SourceProviderTaskId = "remote_subtask",
+        });
+        await store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "local_subtask",
+            Title = "Synthetic Openza subtask",
+            SpaceId = "space_source",
+            ParentId = "provider_parent",
+            IntegrationId = IntegrationIds.Local,
+        });
+
+        var refused = await RunAsync("task", "update", "provider_subtask", "--space", "space_target", "--format", "json");
+        Assert.Equal(6, refused.ExitCode);
+        using (var error = JsonDocument.Parse(refused.Stderr))
+            Assert.Equal("operation_restricted", error.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("space_source", (await store.GetTaskAsync("provider_subtask"))!.SpaceId);
+
+        var moved = await RunAsync("task", "update", "local_subtask", "--space", "space_target", "--format", "json");
+        AssertSuccess(moved);
+        Assert.Equal("space_target", (await store.GetTaskAsync("local_subtask"))!.SpaceId);
+        Assert.Null((await store.GetTaskAsync("local_subtask"))!.ParentId);
     }
 
     [Fact]

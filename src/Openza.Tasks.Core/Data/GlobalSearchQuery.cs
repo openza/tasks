@@ -1,3 +1,5 @@
+using Openza.Tasks.Core.Models;
+
 namespace Openza.Tasks.Core.Data;
 
 public sealed record GlobalSearchQuery
@@ -25,4 +27,6 @@ public sealed record GlobalSearchResult
     public string Subtitle { get; init; } = string.Empty;
     public int Score { get; init; }
     public string? ProjectId { get; init; }
+    public TaskItem? Task { get; init; }
+    public ProjectItem? Project { get; init; }
 }

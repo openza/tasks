@@ -1,13 +1,11 @@
 # Windows continuity
 
-WinUI is frozen: its last Microsoft Store release is final, with no further
-releases or maintenance. Keep the project as the final Store baseline and
-continuity reference. Existing Store users remain on that release until a future
-Avalonia replacement passes acceptance.
+The Microsoft Store currently serves the Avalonia MSIX host. WinUI is frozen as a
+historical continuity baseline; keep its project for authorized transition
+validation, with no further WinUI maintenance or releases.
 
-Linux Snap and Windows (Avalonia MSIX replacing the WinUI Store app) are both
-active development and delivery targets. WinUI remains frozen as the continuity
-baseline with no new WinUI releases. Preview stays rejected; installation and Store submission always need the
+Linux Snap and Windows Avalonia MSIX are active delivery targets. Preview stays
+rejected; installation, package replacement and Store submission always need the
 maintainer's explicit approval.
 
 Keep Core, Application and Desktop code cross-platform and Windows-compatible,
@@ -22,7 +20,7 @@ of Flutter-era or other legacy stores is excluded.
 
 ## Package acceptance requirements
 
-| Boundary | Evidence required before replacement |
+| Boundary | Evidence required before an authorized WinUI-to-Avalonia package transition |
 | --- | --- |
 | Data and settings | Identify the actual package LocalFolder and opened database under MSIX virtualization. Preserve consistent originals and restore points in package LocalState. Verify settings meaning, account selections, view/filter/grouping preferences and restart behavior. JSON deserialization alone is insufficient. |
 | Provider credentials | Prove package/channel ownership and native vault read/upsert/failure behavior without enumerating unrelated secrets, deleting originals first, logging tokens or writing plaintext credentials. |
@@ -118,17 +116,16 @@ checks; native UI/package acceptance remains separate.
 
 ## Identity and version constraints
 
-| Lane | Required identity | Agreed version lane | Baseline WinUI manifest |
+| Lane | Required identity | Agreed version lane | WinUI source manifest |
 | --- | --- | --- | --- |
 | Dev | Openza.OpenzaTasks.Dev | 0.1.N.0 (from 0.1.1.0) | 0.1.0.0 |
 | Preview | Openza.OpenzaTasks.Preview | 0.N.B.0 | 0.2.3.0 |
-| Production | Openza.OpenzaTasks | 1.N.P.0 | 1.0.0.0 (final WinUI Store release) |
+| Production | Openza.OpenzaTasks | 1.N.P.0 | 1.0.0.0 |
 
-Dev uses `0.1.N.0` from `0.1.1.0` so Avalonia can upgrade the June WinUI Dev
-baseline `0.1.0.0` without lowering its version.
-The Production baseline is the final WinUI Store release; Dev and Preview
-baselines are source manifest values, not claims about installed versions. The
-Avalonia Production manifest follows the `1.N.P.0` lane. Preserve publisher/name association,
+Dev uses `0.1.N.0` from `0.1.1.0` so Avalonia package updates do not lower the
+installed package version. The table records source-manifest constraints, not
+Microsoft Store package versions or release status. The Avalonia Production
+manifest follows the `1.N.P.0` lane. Preserve publisher/name association,
 architecture and OS constraints; keep private Store metadata out of Git.
 
 ### MSIX packaging
@@ -140,7 +137,7 @@ the Avalonia Dev manifest. Pass `-Channel Production` for the Store
 package: it uses the dedicated Package entry project, Production profile and
 `.openza-channel` marker. Preview is rejected. Output is unsigned unless a PFX is
 provided; see [Store submission](store-submission.md). The application ID `App`,
-publisher, architecture, display names and assets match the June WinUI Dev package.
+publisher, architecture, display names and assets follow the approved package identity.
 
 For optional local signing, supply `-CertificatePath` and a SecureString
 `-CertificatePassword` (for example, obtained with `Read-Host -AsSecureString`).
@@ -154,13 +151,13 @@ and upgrade acceptance still require a separately authorized installed Dev test.
 
 1. Select an isolated Windows fixture and the reconnect/sync-off/sign-in policies.
    Preserve consistent originals; start with synthetic data and test accounts.
-2. Use the frozen final WinUI baseline as an isolated Dev fixture, then update it
+2. Use the frozen WinUI baseline as an isolated Dev fixture, then update it
    with a real Dev Avalonia package. Any fixture construction is validation-only,
    not WinUI maintenance or a release. Record source, package identities/versions
    and before/after state.
 3. Validate local task behavior, settings, activation, interrupted recovery,
    credentials and pairing. Use disposable provider accounts and cloud deployments.
-4. Resolve failures before a Preview trial or Store replacement. Source builds and
+4. Resolve failures before a Preview trial or an approved Store package update. Source builds and
    Web round trips are not substitutes for package acceptance.
 
 See [Windows platform notes](windows-continuation.md) for additional implementation

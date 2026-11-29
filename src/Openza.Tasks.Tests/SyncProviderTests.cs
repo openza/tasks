@@ -105,6 +105,32 @@ public sealed class SyncProviderTests
         Assert.All(handler.Requests, request => Assert.Equal("Bearer", request.AuthorizationScheme));
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.Gone)]
+    public async Task TodoistProvider_preserves_gone_http_status_for_provider_writes(HttpStatusCode statusCode)
+    {
+        var provider = new TodoistProvider(new HttpClient(new FakeHttpMessageHandler(_ => Empty(statusCode))), "synthetic-token");
+
+        var completionError = await Assert.ThrowsAsync<HttpRequestException>(() => provider.CompleteTaskAsync(new PendingCompletion
+        {
+            Id = "synthetic_completion",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_task",
+            Completed = true,
+        }));
+        var dateError = await Assert.ThrowsAsync<HttpRequestException>(() => provider.UpdateTaskDateAsync(new PendingTaskDateUpdate
+        {
+            Id = "synthetic_date_update",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_task",
+            PlannedOn = new DateOnly(2026, 6, 1),
+        }));
+
+        Assert.Equal(statusCode, completionError.StatusCode);
+        Assert.Equal(statusCode, dateError.StatusCode);
+    }
+
     [Fact]
     public async Task TodoistProvider_maps_completed_tasks_from_completion_history()
     {

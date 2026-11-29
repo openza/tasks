@@ -93,6 +93,8 @@ public sealed class PersonalCloudSourceLinkedOpenzaTaskTests : IDisposable
             store.UpdateTaskTitleWithPersonalCloudIntentAsync(
                 adopted.Id, "Cloud title", 1, InstanceId, DeviceId));
         Assert.Equal("invalid_request", titleError.Code);
+        Assert.Contains("Todoist owns this task's title", titleError.Message);
+        Assert.Contains("local title override", titleError.Message);
 
         await store.UpdateTaskWorkflowStatusWithPersonalCloudIntentAsync(
             adopted.Id, TaskWorkflowStatus.Next, 1, InstanceId, DeviceId);
