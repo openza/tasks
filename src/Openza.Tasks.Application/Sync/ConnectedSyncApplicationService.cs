@@ -85,7 +85,7 @@ public sealed class ConnectedSyncApplicationService(
                     cloudResult = new PersonalCloudSyncResult(cloudResult.PushedMutations + resultPass.PushedMutations,
                         cloudResult.PulledChanges + resultPass.PulledChanges, resultPass.Checkpoint)
                     { BlockedCode = resultPass.BlockedCode, InitialSyncProgress = resultPass.InitialSyncProgress,
-                        CanContinueOtherWork = resultPass.CanContinueOtherWork };
+                        CanContinueOtherWork = resultPass.CanContinueOtherWork, TaskConflictCount = resultPass.TaskConflictCount };
                 }
             }
             catch (Exception exception)
