@@ -53,6 +53,36 @@ public sealed class ProviderSyncApplicationServiceTests : IDisposable
         Assert.Equal(0, result.Remaining.Total);
     }
 
+    [Fact]
+    public async Task Full_sync_fetches_snapshot_and_applies_saved_todoist_routing()
+    {
+        var store = await CreateReadyStoreAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_work", Name = "Work" });
+        await store.UpsertSyncRouteAsync(new SyncRouteInfo
+        {
+            Id = "route_todoist_work",
+            Name = "Todoist Work",
+            SourceConnectionId = "todoist_default",
+            IsEnabled = true,
+            SettingsJson = """
+                { "labelRoutes": [{ "labels": ["work"], "spaceId": "space_work" }] }
+                """,
+        });
+        var credentials = new InMemoryCredentialStore();
+        await credentials.SaveAsync(ProviderCredentialKeys.TodoistToken, "synthetic-token");
+        var provider = new FullSyncProvider();
+        var service = new ProviderSyncApplicationService(store, credentials, (_, _) => provider);
+
+        var result = await service.SyncBothAsync("todoist", "both", "all");
+
+        Assert.True(result.Success);
+        Assert.NotNull(result.FullSync);
+        Assert.True(result.FullSync.Success);
+        Assert.Equal(1, provider.FetchCount);
+        var source = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, spaceId: "space_work"));
+        Assert.Equal("space_work", source.SuggestedSpaceId);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -208,5 +238,29 @@ public sealed class ProviderSyncApplicationServiceTests : IDisposable
             }
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class FullSyncProvider : ISyncProvider
+    {
+        public string IntegrationId => IntegrationIds.Todoist;
+        public int FetchCount { get; private set; }
+
+        public Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default)
+        {
+            FetchCount++;
+            var label = new LabelItem { Id = "todoist_label_work", IntegrationId = IntegrationIds.Todoist, Name = "work" };
+            var task = new TaskItem
+            {
+                Id = "remote_work_task",
+                ExternalId = "remote_work_task",
+                IntegrationId = IntegrationIds.Todoist,
+                ProviderConnectionId = "todoist_default",
+                Title = "Routed work task",
+                Labels = [label],
+            };
+            return Task.FromResult(new ProviderSnapshot([task], [], [label]));
+        }
+
+        public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

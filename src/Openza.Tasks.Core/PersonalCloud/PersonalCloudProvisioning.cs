@@ -70,10 +70,15 @@ public sealed record PersonalCloudProvisioningResult(Uri ServiceOrigin, string W
     public string? DeviceId { get; init; }
 }
 
-public interface IPersonalCloudSetupService
+public interface IPersonalCloudSyncService
+{
+    PersonalCloudConnectionProfile? CurrentConnection { get; }
+    Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default);
+}
+
+public interface IPersonalCloudSetupService : IPersonalCloudSyncService
 {
     bool IsConfigured { get; }
-    PersonalCloudConnectionProfile? CurrentConnection { get; }
     Task OpenAsync(CancellationToken cancellationToken = default);
     Task<PersonalCloudProvisioningResult> ConnectAsync(
         CancellationToken cancellationToken = default,
@@ -84,7 +89,6 @@ public interface IPersonalCloudSetupService
         string deviceName,
         bool providerBridge,
         CancellationToken cancellationToken = default);
-    Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default);
     Task<CloudflareD1Export> ExportAsync(CancellationToken cancellationToken = default);
     Task<PersonalCloudUpgradeResult> UpgradeAsync(CancellationToken cancellationToken = default);
     Task DisconnectAsync(CancellationToken cancellationToken = default);
@@ -92,7 +96,7 @@ public interface IPersonalCloudSetupService
 }
 
 public sealed partial class PersonalCloudSetupService(
-    PersonalCloudProvisioningCoordinator coordinator,
+    PersonalCloudProvisioningCoordinator? coordinator,
     string artifactVersion,
     Func<Uri, CancellationToken, Task>? openOwnerBootstrap = null,
     IPersonalCloudConnectionStore? connectionStore = null,
@@ -100,7 +104,7 @@ public sealed partial class PersonalCloudSetupService(
     HttpClient? syncHttp = null,
     Openza.Tasks.Core.Data.SqliteTaskStore? taskStore = null,
     PersonalCloudManagementCoordinator? management = null,
-    PersonalCloudArtifactSlot? artifactSlot = null) : IPersonalCloudSetupService, IPersonalCloudProviderBridgeService, IPersonalCloudInitialSyncProgressService, IPersonalCloudDispatchStatusService, IPersonalCloudReleaseStatusService
+    PersonalCloudArtifactSlot? artifactSlot = null) : IPersonalCloudSetupService, IPersonalCloudProviderBridgeService, IPersonalCloudInitialSyncProgressService, IPersonalCloudDispatchStatusService, IPersonalCloudReadOnlyDispatchStatusService, IPersonalCloudReleaseStatusService
 {
     // Setup and upgrade share the artifact slot, so they never run concurrently.
     private readonly SemaphoreSlim _artifactOperation = new(1, 1);
@@ -152,11 +156,13 @@ public sealed partial class PersonalCloudSetupService(
         CancellationToken cancellationToken = default,
         IProgress<PersonalCloudSetupProgress>? progress = null)
     {
+        var provisioner = coordinator ?? throw new PersonalCloudK0ContractException(
+            "provisioning_unavailable", "Personal Cloud connection setup is available only in the desktop app.");
         if (!await _artifactOperation.WaitAsync(0, cancellationToken).ConfigureAwait(false))
             throw new PersonalCloudK0ContractException("operation_in_progress", "Another Personal Cloud setup or update is already running.");
         try
         {
-            return await ConnectCoreAsync(cancellationToken, progress).ConfigureAwait(false);
+            return await ConnectCoreAsync(provisioner, cancellationToken, progress).ConfigureAwait(false);
         }
         finally
         {
@@ -165,6 +171,7 @@ public sealed partial class PersonalCloudSetupService(
     }
 
     private async Task<PersonalCloudProvisioningResult> ConnectCoreAsync(
+        PersonalCloudProvisioningCoordinator provisioner,
         CancellationToken cancellationToken,
         IProgress<PersonalCloudSetupProgress>? progress)
     {
@@ -177,7 +184,7 @@ public sealed partial class PersonalCloudSetupService(
             await artifactSlot.PrepareForSetupAsync(cancellationToken).ConfigureAwait(false);
             version = artifactSlot.Version;
         }
-        var result = await coordinator.ConnectAsync(version, cancellationToken, progress).ConfigureAwait(false);
+        var result = await provisioner.ConnectAsync(version, cancellationToken, progress).ConfigureAwait(false);
         if (connectionStore is not null)
         {
             if (result.InstanceId is null || result.DeviceId is null)
@@ -198,7 +205,7 @@ public sealed partial class PersonalCloudSetupService(
             }
             await connectionStore.SaveAsync(connection, cancellationToken).ConfigureAwait(false);
             CurrentConnection = connection;
-            await coordinator.ConfirmConnectionSavedAsync(connection, cancellationToken).ConfigureAwait(false);
+            await provisioner.ConfirmConnectionSavedAsync(connection, cancellationToken).ConfigureAwait(false);
             if (artifactSlot is not null) await artifactSlot.RecordInstalledAsync(connection).ConfigureAwait(false);
         }
         if (openOwnerBootstrap is not null)

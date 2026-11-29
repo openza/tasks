@@ -4,6 +4,26 @@ namespace Openza.Tasks.Core.PersonalCloud;
 
 public static class PersonalCloudSetupFactory
 {
+    public static IPersonalCloudSyncService CreateSyncOnly(
+        string dispatchDirectory,
+        IPersonalCloudConnectionStore connectionStore,
+        ICredentialStore credentials,
+        Openza.Tasks.Core.Data.SqliteTaskStore taskStore)
+    {
+        ArgumentNullException.ThrowIfNull(connectionStore);
+        ArgumentNullException.ThrowIfNull(credentials);
+        ArgumentNullException.ThrowIfNull(taskStore);
+        var dispatch = new PersonalCloudDispatchPolicy(dispatchDirectory);
+        var identityHttp = PersonalCloudDispatchHttp.Create(dispatch);
+        var syncHttp = PersonalCloudDispatchHttp.Create(dispatch);
+        var identity = new PersonalCloudDeviceIdentityClient(identityHttp, credentials);
+        return new PersonalCloudSetupService(null, string.Empty,
+            connectionStore: connectionStore,
+            deviceIdentity: identity,
+            syncHttp: syncHttp,
+            taskStore: taskStore);
+    }
+
     // A locally built artifact directory (Dev builds and the frozen Windows app).
     public static IPersonalCloudSetupService Create(
         string clientId,

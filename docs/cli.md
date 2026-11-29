@@ -26,6 +26,11 @@ openza label list|create|rename|delete
 openza restore-point create|list|restore
 openza sync status --provider todoist --direction push --scope pending
 openza sync run --provider todoist --direction push --scope pending --yes
+openza sync run --provider todoist --direction both --scope all --yes
+openza personal-cloud status
+openza personal-cloud sync --yes
+openza personal-cloud conflicts list
+openza personal-cloud conflicts resolve TASK_ID --choice keep-desktop --revision REVISION_TOKEN
 openza cloud-budget status
 openza cloud-budget allow-once --mutation-id MUTATION_ID --sha256 EXACT_SHA256 --yes
 ```
@@ -90,6 +95,10 @@ The stable v1 columns are:
 | `restore-point restore` | `restored`, `file_name` |
 | `sync status` | `provider`, `direction`, `scope`, `configured`, `active`, `credential_available`, `pending_completions`, `pending_reopens`, `pending_date_updates`, `total_pending`, `last_full_sync_at` |
 | `sync run` | `provider`, `direction`, `scope`, `planned`, `applied`, `remaining`, `success` |
+| `personal-cloud status` | `connected`, `last_sync_at`, `checkpoint_sequence`, `pending_changes`, `pending_provider_commands`, `initial_sync_phase`, `dispatch_error`, `persisted_failures`, `errors` |
+| `personal-cloud sync` | `success`, `provider_count`, `cloud_pushed`, `cloud_pulled`, `checkpoint`, `bridge_confirmed`, `bridge_rejected`, `bridge_uncertain`, `bridge_pending`, `error` |
+| `personal-cloud conflicts list` | `task_id`, `title`, `field_count`, `revision_token` |
+| `personal-cloud conflicts resolve` | `task_id`, `choice`, `resolved` |
 
 For example, `task show --format tsv` begins with:
 
@@ -217,35 +226,75 @@ kind. Label filters accept the exact ID returned by `label list` or a unique
 case-insensitive name; matching by the resolved name also keeps legacy/provider
 label records logically grouped.
 
-Provider connection and full synchronization remain GUI workflows. The CLI
-supports one deliberately narrow Todoist operation: pushing task changes that
-Openza has already placed in its pending provider-write queue. It can send
-completion, reopen, and planned-date changes; it does not fetch a provider
-snapshot, import tasks, apply routing rules, move Todoist tasks, or configure a
-provider. CLI provider sync is currently supported only on Linux, where it reads
-the existing channel-specific Secret Service credential. Windows provider sync
-remains a GUI workflow until the Windows credential integration is implemented.
+Provider connection and disconnection remain desktop workflows. CLI provider
+sync supports Linux Secret Service and Windows Credential Manager reads using
+the same channel-specific credential key as the desktop. The CLI reads credentials
+only; on Windows the target is `Openza.Tasks.Desktop/{credentialNamespace}/todoist-token`.
+It does not prompt for, print, save, or remove provider tokens.
 
-All three sync selectors are required even though only one contract is
-currently supported:
+The existing queue-only contract remains available:
 
 ```text
 --provider todoist --direction push --scope pending
 ```
 
-Run `sync status` first. It reads only local integration state, Secret Service
-credential availability, last full-sync time, and aggregate pending counts; it
-does not reveal task IDs/titles/tokens and makes no provider request. When work
-is queued, `sync run` requires `--yes`; that flag authorizes all pending writes
-present when that invocation acquires the provider-sync lease. A prior status or
-confirmation count is advisory because new local changes may be queued later.
-The execution serializes with the Linux Avalonia app's Todoist sync. A zero-work
-run succeeds without `--yes` and makes no provider request. Missing confirmation
-for a non-empty queue exits `5`; a provider that is not already configured,
-active, and credentialed exits `6`. Pull and
-bidirectional sync remain GUI-only because the existing full engine can also
-apply routing-driven remote project moves. No CLI sync command configures or
-activates a provider implicitly.
+`sync status` reads local integration state, credential availability, last
+full-sync time, and aggregate pending counts; it reveals no task IDs, titles, or
+tokens and makes no provider request. `sync run` requires `--yes` when queued
+work exists; a zero-work push succeeds without confirmation and makes no provider
+request. The flag authorizes all pending writes present when the command acquires
+the provider-sync lease. A prior status or confirmation count is advisory because
+new local changes may be queued later. A provider that is not already configured,
+active, and credentialed exits `6`.
+
+For a full Todoist fetch/apply cycle, use:
+
+```text
+--provider todoist --direction both --scope all
+```
+
+This calls the shared `TaskSyncEngine` used by Desktop. It pushes queued date and
+completion writes, fetches the provider snapshot, updates source items, and
+applies the saved routing rules. Full sync always requires `--yes`; it can also
+send provider writes or perform routing-driven remote project moves. The JSON
+result adds a `fullSync` summary while the existing TSV v1 `sync run` columns
+remain unchanged. Both sync modes serialize with Desktop's provider-sync lease.
+Neither command configures or activates a provider implicitly.
+
+## Personal Cloud
+
+`personal-cloud status` is local-only. It reports whether a connection profile is
+saved, the timestamp and sequence of the last recorded cloud checkpoint, pending
+Personal Cloud outbox changes, pending provider-bridge commands, initial-sync
+progress, and durable dispatch/error codes. It does not contact the cloud or
+display credentials. `errors` includes initial-sync, dispatch, rejected outbox,
+and rejected provider-command codes; `persisted_failures` groups durable
+rejections by source and code. The status path does not repair or write dispatch
+state.
+
+`personal-cloud sync --yes` runs the shared connected-sync orchestration: active
+Todoist sync, Personal Cloud sync with initial-sync staging and outbox draining,
+the provider bridge, and the follow-up cloud pass. This keeps the Desktop
+orchestration and its bridge guards; Microsoft To Do and account setup are not
+configured by the CLI. Confirmation is required because the command may send
+queued cloud changes and provider commands. If the desktop is not running, this
+explicit command is how queued Personal Cloud changes are sent. No background
+sync occurs from the CLI between invocations.
+
+`personal-cloud conflicts list` uses the shared task application service and
+returns unresolved task conflicts with revision tokens. Resolve one with
+`personal-cloud conflicts resolve TASK_ID --choice keep-desktop|keep-cloud
+--revision REVISION_TOKEN`; the revision token prevents resolving a card that
+changed after it was listed. Connect and disconnect remain desktop-only.
+
+When only the CLI is used, task edits are local immediately. Queued Todoist
+completions, reopens, and date updates reach Todoist on explicit
+`sync run --direction push --scope pending --yes` (or the full `both/all` sync).
+With Personal Cloud connected, queued cloud edits reach the cloud on explicit
+`personal-cloud sync --yes`; that command also runs eligible Todoist sync and
+provider-bridge work. Without those commands, the CLI does not sync in the
+background. When Desktop is running, its normal connected-sync flow remains
+unchanged.
 
 ## Linux installation
 
@@ -275,9 +324,10 @@ open an existing database in SQLite read-only mode and do not run schema
 migrations. They accept the current schema and the immediately preceding
 schema when it contains the fields those commands require, so installing a new
 CLI does not force a desktop migration merely to keep reading existing data.
-`sync status` and `sync run` without `--yes` use the same read-only path; the
-latter checks only aggregate pending counts before returning confirmation or a
-zero-work result and does not access credentials or construct a provider.
+`sync status`, `sync run` without `--yes`, and `personal-cloud sync` without
+`--yes` use the read-only path; sync commands check only local counts/connection
+state before returning confirmation and do not access credentials or construct
+a provider.
 All commands take a shared coordination lease stored outside the
 data directory, so a read cannot overlap a coordinated database replacement and a
 read-only data directory remains usable. Linux always uses the same hardened

@@ -72,13 +72,14 @@ internal static partial class OpenzaCli
         root.Subcommands.Add(BuildLabelCommand(format));
         root.Subcommands.Add(BuildRestorePointCommand(format));
         root.Subcommands.Add(BuildSyncCommand(format, dependencies));
+        root.Subcommands.Add(BuildPersonalCloudCommand(format, dependencies));
         root.Subcommands.Add(BuildCloudBudgetCommand(format));
         return root;
     }
 
     private static Command BuildSyncCommand(Option<string> format, CliDependencies dependencies)
     {
-        var sync = new Command("sync", "Inspect or push explicitly queued provider changes.");
+        var sync = new Command("sync", "Inspect provider readiness or synchronize Todoist changes.");
         sync.Subcommands.Add(BuildSyncStatusCommand(format, dependencies));
         sync.Subcommands.Add(BuildSyncRunCommand(format, dependencies));
         return sync;
@@ -91,23 +92,27 @@ internal static partial class OpenzaCli
         command.Options.Add(provider);
         command.Options.Add(direction);
         command.Options.Add(scope);
-        command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
+        command.SetAction(async (parseResult, cancellationToken) =>
         {
-            if (!OperatingSystem.IsLinux())
+            if (!TryValidateSyncContract(parseResult, format, provider, direction, scope)) return InvalidArguments;
+            return await ExecuteAsync(parseResult, format, async context =>
             {
-                const string message = "CLI provider sync is currently supported only on Linux.";
-                context.Output.WriteError(OperationRestricted, "operation_restricted", message);
-                return OperationRestricted;
-            }
-            var service = CreateSyncService(context, dependencies);
-            var preflight = await service.GetPreflightAsync(
-                parseResult.GetValue(provider)!,
-                parseResult.GetValue(direction)!,
-                parseResult.GetValue(scope)!,
-                cancellationToken);
-            WriteSyncPreflight(context.Output, preflight);
-            return Success;
-        }, cancellationToken));
+                if (!IsProviderSyncPlatformSupported())
+                {
+                    const string message = "CLI provider sync is supported only on Linux and Windows.";
+                    context.Output.WriteError(OperationRestricted, "operation_restricted", message);
+                    return OperationRestricted;
+                }
+                var service = CreateSyncService(context, dependencies);
+                var preflight = await service.GetPreflightAsync(
+                    parseResult.GetValue(provider)!,
+                    parseResult.GetValue(direction)!,
+                    parseResult.GetValue(scope)!,
+                    cancellationToken);
+                WriteSyncPreflight(context.Output, preflight);
+                return Success;
+            }, cancellationToken);
+        });
         return command;
     }
 
@@ -116,67 +121,81 @@ internal static partial class OpenzaCli
         var (provider, direction, scope) = CreateSyncContractOptions();
         var yes = new Option<bool>("--yes")
         {
-            Description = "Confirm sending the reported queued changes to Todoist.",
+            Description = "Confirm the Todoist sync and any provider writes it performs.",
         };
-        var command = new Command("run", "Push queued completion, reopen, and date changes only; does not pull or configure providers.");
+        var command = new Command("run", "Push queued changes or perform a full Todoist fetch/apply sync; does not configure providers.");
         command.Options.Add(provider);
         command.Options.Add(direction);
         command.Options.Add(scope);
         command.Options.Add(yes);
-        command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
+        command.SetAction(async (parseResult, cancellationToken) =>
         {
-            if (!OperatingSystem.IsLinux())
+            if (!TryValidateSyncContract(parseResult, format, provider, direction, scope)) return InvalidArguments;
+            return await ExecuteAsync(parseResult, format, async context =>
             {
-                const string message = "CLI provider sync is currently supported only on Linux.";
-                context.Output.WriteError(OperationRestricted, "operation_restricted", message);
-                return OperationRestricted;
-            }
-            var providerValue = parseResult.GetValue(provider)!;
-            var directionValue = parseResult.GetValue(direction)!;
-            var scopeValue = parseResult.GetValue(scope)!;
-            using var syncLease = ChannelRuntimeLease.AcquireProviderSync(context.Runtime, providerValue);
-            var pending = await context.Store.GetPendingProviderWriteSummaryAsync(providerValue, cancellationToken);
-            if (pending.Total == 0)
-            {
-                var noOpResult = new ProviderPushResult(
-                    providerValue,
-                    directionValue,
-                    scopeValue,
-                    Success: true,
-                    pending,
-                    new PendingProviderWriteSummary(0, 0, 0),
-                    pending);
-                WriteSyncResult(context.Output, noOpResult);
+                if (!IsProviderSyncPlatformSupported())
+                {
+                    const string message = "CLI provider sync is supported only on Linux and Windows.";
+                    context.Output.WriteError(OperationRestricted, "operation_restricted", message);
+                    return OperationRestricted;
+                }
+                var providerValue = parseResult.GetValue(provider)!;
+                var directionValue = parseResult.GetValue(direction)!;
+                var scopeValue = parseResult.GetValue(scope)!;
+                using var syncLease = ChannelRuntimeLease.AcquireProviderSync(context.Runtime, providerValue);
+                var pending = await context.Store.GetPendingProviderWriteSummaryAsync(providerValue, cancellationToken);
+                var fullSync = directionValue == ProviderSyncApplicationService.BothDirection;
+                if (!fullSync && pending.Total == 0)
+                {
+                    var noOpResult = new ProviderPushResult(
+                        providerValue,
+                        directionValue,
+                        scopeValue,
+                        Success: true,
+                        pending,
+                        new PendingProviderWriteSummary(0, 0, 0),
+                        pending);
+                    WriteSyncResult(context.Output, noOpResult);
+                    return Success;
+                }
+                if (fullSync && !parseResult.GetValue(yes))
+                {
+                    context.Output.WriteError(ConfirmationRequired, "confirmation_required",
+                        "Full Todoist sync can fetch, apply, and send changes. Re-run with --yes.");
+                    return ConfirmationRequired;
+                }
+                if (!parseResult.GetValue(yes))
+                {
+                    var message = $"Confirmation required to push {pending.Total} queued Todoist changes " +
+                        $"({pending.Completions} completions, {pending.Reopens} reopens, " +
+                        $"{pending.DateUpdates} date updates). Re-run with --yes.";
+                    context.Output.WriteError(ConfirmationRequired, "confirmation_required", message);
+                    return ConfirmationRequired;
+                }
+                var service = CreateSyncService(context, dependencies);
+                var preflight = await service.GetPreflightAsync(providerValue, directionValue, scopeValue, cancellationToken);
+                if (!preflight.Ready)
+                {
+                    const string message = "Todoist is not ready for CLI sync. Connect and enable it in Openza Tasks Settings first.";
+                    context.Output.WriteError(OperationRestricted, "operation_restricted", message);
+                    return OperationRestricted;
+                }
+
+                var result = fullSync
+                    ? await service.SyncBothAsync(providerValue, directionValue, scopeValue, cancellationToken)
+                    : await service.PushPendingAsync(providerValue, directionValue, scopeValue, cancellationToken);
+                if (!result.Success)
+                {
+                    var operation = fullSync ? "full Todoist sync" : "Todoist pending-write push";
+                    context.Output.WriteError(UnexpectedError, "sync_failed",
+                        $"{operation} failed: {result.Error} Remaining queued changes: {result.Remaining.Total}.");
+                    return UnexpectedError;
+                }
+
+                WriteSyncResult(context.Output, result);
                 return Success;
-            }
-            if (!parseResult.GetValue(yes))
-            {
-                var message = $"Confirmation required to push {pending.Total} queued Todoist changes " +
-                    $"({pending.Completions} completions, {pending.Reopens} reopens, " +
-                    $"{pending.DateUpdates} date updates). Re-run with --yes.";
-                context.Output.WriteError(ConfirmationRequired, "confirmation_required", message);
-                return ConfirmationRequired;
-            }
-            var service = CreateSyncService(context, dependencies);
-            var preflight = await service.GetPreflightAsync(providerValue, directionValue, scopeValue, cancellationToken);
-            if (!preflight.Ready)
-            {
-                const string message = "Todoist is not ready for CLI sync. Connect and enable it in Openza Tasks Settings first.";
-                context.Output.WriteError(OperationRestricted, "operation_restricted", message);
-                return OperationRestricted;
-            }
-
-            var result = await service.PushPendingAsync(providerValue, directionValue, scopeValue, cancellationToken);
-            if (!result.Success)
-            {
-                context.Output.WriteError(UnexpectedError, "sync_failed",
-                    $"Todoist pending-write push failed: {result.Error} Remaining queued changes: {result.Remaining.Total}.");
-                return UnexpectedError;
-            }
-
-            WriteSyncResult(context.Output, result);
-            return Success;
-        }, cancellationToken, readOnlyOverride: !parseResult.GetValue(yes)));
+            }, cancellationToken, readOnlyOverride: !parseResult.GetValue(yes));
+        });
         return command;
     }
 
@@ -187,29 +206,51 @@ internal static partial class OpenzaCli
             Description = "Required provider: todoist.",
             Required = true,
         };
-        provider.Validators.Add(result => ValidateExactSyncValue(result, "todoist"));
+        provider.Validators.Add(result => ValidateSyncOptionValue(result, "todoist"));
         var direction = new Option<string>("--direction")
         {
-            Description = "Required direction: push. Pull and bidirectional sync remain GUI-only.",
+            Description = "Required direction: push for queued writes or both for full sync.",
             Required = true,
         };
-        direction.Validators.Add(result => ValidateExactSyncValue(result, "push"));
+        direction.Validators.Add(result => ValidateSyncOptionValue(result, "push", "both"));
         var scope = new Option<string>("--scope")
         {
-            Description = "Required scope: pending. Sends only queued task changes.",
+            Description = "Required scope: pending for push or all for full sync.",
             Required = true,
         };
-        scope.Validators.Add(result => ValidateExactSyncValue(result, "pending"));
+        scope.Validators.Add(result => ValidateSyncOptionValue(result, "pending", "all"));
         return (provider, direction, scope);
     }
 
-    private static void ValidateExactSyncValue(OptionResult result, string expected)
+    private static void ValidateSyncOptionValue(OptionResult result, params string[] allowed)
     {
-        if (result.Tokens.Count > 0 && !string.Equals(result.Tokens[0].Value, expected, StringComparison.Ordinal))
+        if (result.Tokens.Count > 0 && !allowed.Contains(result.Tokens[0].Value, StringComparer.Ordinal))
         {
-            result.AddError($"{result.Option.Name} must be {expected}.");
+            result.AddError($"{result.Option.Name} must be {string.Join(" or ", allowed)}.");
         }
     }
+
+    private static bool TryValidateSyncContract(
+        ParseResult parseResult,
+        Option<string> format,
+        Option<string> provider,
+        Option<string> direction,
+        Option<string> scope)
+    {
+        try
+        {
+            ProviderSyncApplicationService.ValidateContract(
+                parseResult.GetValue(provider)!, parseResult.GetValue(direction)!, parseResult.GetValue(scope)!);
+            return true;
+        }
+        catch (ArgumentException exception)
+        {
+            WriteError(parseResult.GetValue(format) ?? "text", InvalidArguments, "invalid_arguments", exception.Message);
+            return false;
+        }
+    }
+
+    private static bool IsProviderSyncPlatformSupported() => OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
 
     private static ProviderSyncApplicationService CreateSyncService(CliContext context, CliDependencies dependencies) =>
         new(
@@ -546,7 +587,7 @@ internal static partial class OpenzaCli
             var service = new TaskApplicationService(store, connectionStore.Load);
             if (initializeStore)
                 await service.InitializeAsync(cancellationToken);
-            return await action(new CliContext(runtime, store, service, new CliOutput(formatValue)));
+            return await action(new CliContext(runtime, store, service, connectionStore, new CliOutput(formatValue)));
         }
         catch (TaskConflictException exception) { WriteError(formatValue, Conflict, "conflict", exception.Message); return Conflict; }
         catch (ProviderLinkedTaskDeleteException exception) { WriteError(formatValue, OperationRestricted, "operation_restricted", exception.Message); return OperationRestricted; }
@@ -575,7 +616,9 @@ internal static partial class OpenzaCli
         "version_conflict" => Conflict,
         "entity_not_found" or "parent_not_found" => NotFoundOrAmbiguous,
         "pending_intents" or "identity_mismatch" or "pending_provider_writes" or "cloud_connected" or
-            "upgrade_required" or "bridge_upgrade_required" or "not_connected" => OperationRestricted,
+            "upgrade_required" or "bridge_upgrade_required" or "not_connected" or "dispatch_paused" or
+            "daily_quota_exceeded" or "local_budget_exceeded" or "local_operation_budget_exceeded" or
+            "cloud_retry_backoff" or "fanout_bound_exceeded" or "catchup_status_unavailable" => OperationRestricted,
         "invalid_request" => InvalidArguments,
         _ => UnexpectedError,
     };
@@ -750,7 +793,8 @@ internal static partial class OpenzaCli
         }
     }
 
-    private sealed record CliContext(OpenzaRuntimeContext Runtime, ITaskStore Store, TaskApplicationService Service, CliOutput Output);
+    private sealed record CliContext(OpenzaRuntimeContext Runtime, ITaskStore Store, TaskApplicationService Service,
+        JsonPersonalCloudConnectionStore ConnectionStore, CliOutput Output);
     private sealed record ReferenceRow(string Id, string Name, string Detail);
     private sealed record TaskRow(
         string Id,
@@ -778,11 +822,19 @@ internal static partial class OpenzaCli
 
 internal sealed record CliDependencies(
     Func<OpenzaRuntimeContext, ICredentialStore> CreateCredentialStore,
-    Func<string, string, ISyncProvider> CreateProvider)
+    Func<string, string, ISyncProvider> CreateProvider,
+    Func<OpenzaRuntimeContext, SqliteTaskStore, IPersonalCloudConnectionStore, ICredentialStore, IPersonalCloudSyncService> CreatePersonalCloudSyncService)
 {
     internal static CliDependencies Default { get; } = new(
-        runtime => new SecretToolCredentialStore(runtime.CredentialNamespace, runtime.DisplayName),
-        (token, connectionId) => new TodoistProvider(OpenzaCli.SyncHttpClientForDependencies, token, connectionId));
+        CreateDefaultCredentialStore,
+        (token, connectionId) => new TodoistProvider(OpenzaCli.SyncHttpClientForDependencies, token, connectionId),
+        (runtime, store, connections, credentials) => PersonalCloudSetupFactory.CreateSyncOnly(
+            Path.Combine(runtime.DataDirectory, "personal-cloud-dispatch"), connections, credentials, store));
+
+    internal static ICredentialStore CreateDefaultCredentialStore(OpenzaRuntimeContext runtime) =>
+        OperatingSystem.IsWindows()
+            ? new WindowsCredentialStore(runtime.CredentialNamespace)
+            : new SecretToolCredentialStore(runtime.CredentialNamespace, runtime.DisplayName);
 }
 
 internal sealed class CliOutput(string format)
