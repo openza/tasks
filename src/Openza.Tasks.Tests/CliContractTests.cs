@@ -353,6 +353,51 @@ public sealed partial class CliContractTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "WindowsSmoke")]
+    public async Task Personal_cloud_sync_preserves_partial_results_when_provider_lease_is_busy()
+    {
+        var store = await CreateStoreAsync();
+        await store.SetIntegrationConfiguredAsync(IntegrationIds.Todoist, true);
+        await store.SetIntegrationActiveAsync(IntegrationIds.Todoist, true);
+        var connection = new PersonalCloudConnectionProfile
+        {
+            ServiceOrigin = new Uri("https://openza-personal-test.workers.dev/"),
+            InstanceId = "instance_00000000000000000000000000000001",
+            DeviceId = "device_00000000000000000000000000000001",
+            ArtifactVersion = "1.2.3",
+            ConnectedAt = DateTimeOffset.UtcNow,
+        };
+        await new JsonPersonalCloudConnectionStore(Path.Combine(_directory, "personal-cloud-connection.json")).SaveAsync(connection);
+        var credentials = new InMemoryCredentialStore();
+        await credentials.SaveAsync(ProviderCredentialKeys.TodoistToken, "synthetic-provider-token");
+        var provider = new CliFullSyncProvider();
+        var cloud = new CliFakePersonalCloudSyncService(connection);
+        var dependencies = new CliDependencies(_ => credentials, (_, _) => provider, (_, _, _, _) => cloud);
+        var runtime = Openza.Tasks.Application.Runtime.OpenzaRuntimeContext.Create(
+            Openza.Tasks.Application.Runtime.OpenzaChannel.Dev, _directory);
+
+        CliResult result;
+        using (Openza.Tasks.Application.Runtime.ChannelRuntimeLease.AcquireProviderSync(runtime, IntegrationIds.Todoist))
+        {
+            result = await RunInProcessAsync(dependencies, "personal-cloud", "sync", "--yes", "--format", "json");
+        }
+
+        Assert.Equal(7, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        using var error = JsonDocument.Parse(result.Stderr);
+        Assert.Equal("sync_busy", error.RootElement.GetProperty("error").GetProperty("code").GetString());
+        var data = error.RootElement.GetProperty("data");
+        Assert.False(data.GetProperty("success").GetBoolean());
+        Assert.Equal("sync_busy", data.GetProperty("providers")[0].GetProperty("errorCode").GetString());
+        Assert.NotEqual(JsonValueKind.Null, data.GetProperty("personalCloud").ValueKind);
+        Assert.NotEqual(JsonValueKind.Null, data.GetProperty("providerBridge").ValueKind);
+        Assert.Equal(0, provider.FetchCount);
+        Assert.Equal(2, cloud.SyncCalls);
+        Assert.Equal(1, cloud.BridgeCalls);
+        Assert.DoesNotContain("synthetic-provider-token", result.Stdout + result.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Personal_cloud_status_reads_real_sync_only_service_without_credentials_or_dispatch_writes()
     {
         var store = await CreateStoreAsync();
