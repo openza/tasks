@@ -4668,7 +4668,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         var command = connection.CreateCommand();
         command.CommandText = """
             UPDATE tasks
-            SET source_description = @source_description,
+            SET title = @title,
+                source_description = @source_description,
                 space_id = CASE
                     WHEN @parent_id IS NOT NULL AND TRIM(@parent_id) != '' THEN @parent_space_id
                     ELSE space_id
@@ -4734,6 +4735,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             WHERE id = @task_id
             """;
         command.Parameters.AddWithValue("@task_id", source.AdoptedTaskId);
+        command.Parameters.AddWithValue("@title", source.Title);
         command.Parameters.AddWithValue("@preserve_completion", preserveCompletion ? 1 : 0);
         command.Parameters.AddWithValue("@sync_planned_date", syncPlannedDate ? 1 : 0);
         command.Parameters.AddWithValue("@source_description", ToDbValue(source.Description));

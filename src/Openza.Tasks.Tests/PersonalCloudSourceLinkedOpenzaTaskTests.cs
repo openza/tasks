@@ -9,6 +9,32 @@ namespace Openza.Tasks.Tests;
 
 public sealed class PersonalCloudSourceLinkedOpenzaTaskTests : IDisposable
 {
+    [Fact]
+    public async Task Adopted_task_title_refreshes_from_provider_rename()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var source = new ProviderSourceItem
+        {
+            Id = "source_title_refresh",
+            IntegrationId = IntegrationIds.Todoist,
+            ProviderConnectionId = "todoist_default",
+            ExternalId = "synthetic_title_refresh_external",
+            ProviderTaskId = "synthetic_title_refresh_provider_task",
+            Title = "Synthetic old provider title",
+        };
+        await store.UpsertProviderSourceItemAsync(source);
+        var adopted = (await store.AdoptProviderSourceItemAsync(source.Id))!;
+
+        await store.UpsertProviderSourceItemAsync(source with
+        {
+            Title = "Synthetic renamed provider title",
+            LastSeenAt = DateTimeOffset.UtcNow.AddMinutes(1),
+        });
+
+        Assert.Equal("Synthetic renamed provider title", (await store.GetTaskAsync(adopted.Id))!.Title);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
