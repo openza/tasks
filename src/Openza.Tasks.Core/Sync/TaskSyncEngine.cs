@@ -13,10 +13,12 @@ public sealed class TaskSyncEngine(ITaskStore store)
 
     public async Task<SyncSummary> SyncAsync(ISyncProvider provider, CancellationToken cancellationToken = default)
     {
+        var dateUpdateOutcome = new ProviderWriteSyncOutcome(0, false);
+        var completionOutcome = new ProviderWriteSyncOutcome(0, false);
         try
         {
-            var dateUpdateOutcome = await SyncPendingTaskDateUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
-            var completionOutcome = await SyncPendingCompletionsCoreAsync(provider, cancellationToken).ConfigureAwait(false);
+            dateUpdateOutcome = await SyncPendingTaskDateUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
+            completionOutcome = await SyncPendingCompletionsCoreAsync(provider, cancellationToken).ConfigureAwait(false);
             var providerWriteFailed = dateUpdateOutcome.HasFailures || completionOutcome.HasFailures;
             var providerReadStartedAt = DateTimeOffset.UtcNow;
             var snapshot = await provider.FetchSnapshotAsync(cancellationToken).ConfigureAwait(false);
@@ -132,11 +134,17 @@ public sealed class TaskSyncEngine(ITaskStore store)
                 completionOutcome.Synced,
                 providerWriteFailed ? "One or more provider writes failed; retry or review failed changes." : null,
                 NewSyncToken: snapshot.SyncToken,
-                DateUpdatesSynced: dateUpdateOutcome.Synced);
+                DateUpdatesSynced: dateUpdateOutcome.Synced)
+            { ReopensSynced = completionOutcome.ReopensSynced };
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            return SyncSummary.Failed(provider.IntegrationId, exception);
+            return SyncSummary.Failed(provider.IntegrationId, exception) with
+            {
+                CompletionsSynced = completionOutcome.Synced,
+                ReopensSynced = completionOutcome.ReopensSynced,
+                DateUpdatesSynced = dateUpdateOutcome.Synced,
+            };
         }
     }
 
@@ -236,6 +244,7 @@ public sealed class TaskSyncEngine(ITaskStore store)
     {
         var completions = await store.GetPendingCompletionsAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false);
         var synced = 0;
+        var reopensSynced = 0;
         var hasFailures = false;
         var blockedProviderTaskIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var completion in completions)
@@ -277,15 +286,28 @@ public sealed class TaskSyncEngine(ITaskStore store)
                 await store.TryMarkTaskDateUpdateSyncedAsync(update, cancellationToken).ConfigureAwait(false);
 
             synced++;
+            if (!completion.Completed) reopensSynced++;
         }
 
-        return new ProviderWriteSyncOutcome(synced, hasFailures);
+        return new ProviderWriteSyncOutcome(synced, hasFailures, reopensSynced);
     }
 
     public async Task<int> SyncPendingTaskDateUpdatesAsync(ISyncProvider provider, CancellationToken cancellationToken = default)
     {
         var outcome = await SyncPendingTaskDateUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
         return outcome.Synced;
+    }
+
+    public async Task<PendingProviderWriteSummary> SyncPendingProviderWritesAsync(
+        ISyncProvider provider,
+        CancellationToken cancellationToken = default)
+    {
+        var dateUpdates = await SyncPendingTaskDateUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
+        var completions = await SyncPendingCompletionsCoreAsync(provider, cancellationToken).ConfigureAwait(false);
+        return new PendingProviderWriteSummary(
+            completions.Synced - completions.ReopensSynced,
+            completions.ReopensSynced,
+            dateUpdates.Synced);
     }
 
     private async Task<ProviderWriteSyncOutcome> SyncPendingTaskDateUpdatesCoreAsync(ISyncProvider provider, CancellationToken cancellationToken)
@@ -326,7 +348,7 @@ public sealed class TaskSyncEngine(ITaskStore store)
         return new ProviderWriteSyncOutcome(synced, hasFailures);
     }
 
-    private sealed record ProviderWriteSyncOutcome(int Synced, bool HasFailures);
+    private sealed record ProviderWriteSyncOutcome(int Synced, bool HasFailures, int ReopensSynced = 0);
 
     private static bool IsMissingProviderTask(HttpRequestException exception) =>
         exception.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone;

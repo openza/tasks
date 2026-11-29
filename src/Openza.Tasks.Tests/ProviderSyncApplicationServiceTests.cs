@@ -1,3 +1,4 @@
+using System.Net;
 using Openza.Tasks.Application.Sync;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
@@ -134,6 +135,56 @@ public sealed class ProviderSyncApplicationServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("push", 404)]
+    [InlineData("push", 410)]
+    [InlineData("both", 404)]
+    [InlineData("both", 410)]
+    public async Task Missing_provider_targets_are_not_counted_as_applied_writes(string direction, int statusCode)
+    {
+        var store = await CreateReadyStoreAsync();
+        await QueuePendingWritesAsync(store);
+        var credentials = new InMemoryCredentialStore();
+        await credentials.SaveAsync(ProviderCredentialKeys.TodoistToken, "test-token");
+        var provider = new StatusCodeProvider((HttpStatusCode)statusCode);
+        var service = new ProviderSyncApplicationService(store, credentials, (_, _) => provider);
+
+        var result = direction == "push"
+            ? await service.PushPendingAsync("todoist", direction, "pending")
+            : await service.SyncBothAsync("todoist", direction, "all");
+
+        Assert.True(result.Success);
+        Assert.Equal(2, result.Applied.Total);
+        Assert.Equal(0, result.Remaining.Total);
+    }
+
+    [Theory]
+    [InlineData("push")]
+    [InlineData("both")]
+    public async Task Writes_moved_to_failed_state_are_not_counted_as_applied(string direction)
+    {
+        var store = await CreateReadyStoreAsync();
+        await QueuePendingWritesAsync(store);
+        var credentials = new InMemoryCredentialStore();
+        await credentials.SaveAsync(ProviderCredentialKeys.TodoistToken, "test-token");
+        var provider = new StatusCodeProvider(HttpStatusCode.InternalServerError);
+        var service = new ProviderSyncApplicationService(store, credentials, (_, _) => provider);
+        ProviderPushResult? result = null;
+
+        for (var attempt = 0; attempt < TaskSyncEngine.MaxProviderWriteAttempts; attempt++)
+        {
+            result = direction == "push"
+                ? await service.PushPendingAsync("todoist", direction, "pending")
+                : await service.SyncBothAsync("todoist", direction, "all");
+        }
+
+        Assert.NotNull(result);
+        Assert.False(result.Success);
+        Assert.Equal(0, result.Applied.Total);
+        Assert.Equal(0, result.Remaining.Total);
+        Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Theory]
     [InlineData("mstodo", "push", "pending")]
     [InlineData("todoist", "pull", "pending")]
     [InlineData("todoist", "push", "all")]
@@ -263,5 +314,19 @@ public sealed class ProviderSyncApplicationServiceTests : IDisposable
         }
 
         public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class StatusCodeProvider(HttpStatusCode failureStatusCode) : ISyncProvider, ITaskDateUpdateProvider
+    {
+        public string IntegrationId => IntegrationIds.Todoist;
+
+        public Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ProviderSnapshot([], [], []));
+
+        public Task UpdateTaskDateAsync(PendingTaskDateUpdate update, CancellationToken cancellationToken = default) =>
+            Task.FromException(new HttpRequestException("Synthetic provider response.", null, failureStatusCode));
+
+        public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 }

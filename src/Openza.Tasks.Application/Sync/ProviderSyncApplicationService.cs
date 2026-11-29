@@ -98,21 +98,16 @@ public sealed class ProviderSyncApplicationService(
 
         var credential = await credentials.GetAsync(ProviderCredentialKeys.TodoistToken, cancellationToken).ConfigureAwait(false);
         var engine = new TaskSyncEngine(store);
+        var applied = new PendingProviderWriteSummary(0, 0, 0);
         try
         {
             var failedBefore = (await store.GetFailedProviderWritesAsync(provider, cancellationToken).ConfigureAwait(false))
                 .Select(write => write.Id).ToHashSet(StringComparer.Ordinal);
             var syncProvider = providerFactory(credential!, TodoistConnectionId);
-            await engine.SyncPendingTaskDateUpdatesAsync(syncProvider, cancellationToken).ConfigureAwait(false);
-            await engine.SyncPendingCompletionsAsync(syncProvider, cancellationToken).ConfigureAwait(false);
+            applied = await engine.SyncPendingProviderWritesAsync(syncProvider, cancellationToken).ConfigureAwait(false);
             var remaining = await store.GetPendingProviderWriteSummaryAsync(provider, cancellationToken).ConfigureAwait(false);
             var newFailures = (await store.GetFailedProviderWritesAsync(provider, cancellationToken).ConfigureAwait(false))
                 .Where(write => !failedBefore.Contains(write.Id)).ToArray();
-            var removed = Difference(preflight.Pending, remaining);
-            var applied = new PendingProviderWriteSummary(
-                Math.Max(0, removed.Completions - newFailures.Count(write => write.Type == ProviderWriteTypes.Completion && write.Completed == true)),
-                Math.Max(0, removed.Reopens - newFailures.Count(write => write.Type == ProviderWriteTypes.Completion && write.Completed == false)),
-                Math.Max(0, removed.DateUpdates - newFailures.Count(write => write.Type == ProviderWriteTypes.DateUpdate)));
             var failed = remaining.Total > 0 || newFailures.Length > 0;
             return new ProviderPushResult(
                 provider,
@@ -133,7 +128,7 @@ public sealed class ProviderSyncApplicationService(
                 scope,
                 Success: false,
                 preflight.Pending,
-                Difference(preflight.Pending, remaining),
+                applied,
                 remaining,
                 exception.Message);
         }
@@ -163,7 +158,10 @@ public sealed class ProviderSyncApplicationService(
             scope,
             summary.Success,
             preflight.Pending,
-            Difference(preflight.Pending, remaining),
+            new PendingProviderWriteSummary(
+                summary.CompletionsSynced - summary.ReopensSynced,
+                summary.ReopensSynced,
+                summary.DateUpdatesSynced),
             remaining,
             summary.Error)
         { FullSync = summary };
@@ -197,11 +195,4 @@ public sealed class ProviderSyncApplicationService(
         }
     }
 
-    private static PendingProviderWriteSummary Difference(
-        PendingProviderWriteSummary before,
-        PendingProviderWriteSummary after) =>
-        new(
-            Math.Max(0, before.Completions - after.Completions),
-            Math.Max(0, before.Reopens - after.Reopens),
-            Math.Max(0, before.DateUpdates - after.DateUpdates));
 }
