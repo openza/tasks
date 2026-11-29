@@ -119,6 +119,110 @@ public sealed class PersonalCloudSourceLinkedOpenzaTaskTests : IDisposable
             Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist)).Type);
     }
 
+    [Fact]
+    public async Task Newer_successful_date_write_clears_older_failed_pull_guard()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var source = new ProviderSourceItem
+        {
+            Id = "source_superseded_failed_date",
+            IntegrationId = IntegrationIds.Todoist,
+            ProviderConnectionId = "todoist_default",
+            ExternalId = "synthetic_superseded_date_external",
+            ProviderTaskId = "synthetic_superseded_date_provider_task",
+            Title = "Synthetic date task",
+            PlannedOn = new DateOnly(2026, 9, 8),
+        };
+        await store.UpsertProviderSourceItemAsync(source);
+        var adopted = (await store.AdoptProviderSourceItemAsync(source.Id))!;
+        var olderDate = new PendingTaskDateUpdate
+        {
+            Id = "older_failed_date_intent",
+            TaskId = adopted.Id,
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = source.ProviderTaskId,
+            PlannedOn = new DateOnly(2026, 9, 12),
+            CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-2),
+            RetryCount = TaskSyncEngine.MaxProviderWriteAttempts,
+        };
+        await store.QueueTaskDateUpdateAsync(olderDate);
+        Assert.True(await store.MovePendingTaskDateUpdateToFailedAsync(olderDate, "Synthetic failure.", DateTimeOffset.UtcNow.AddMinutes(-1)));
+
+        var newerDate = olderDate with
+        {
+            Id = "newer_successful_date_intent",
+            PlannedOn = new DateOnly(2026, 9, 22),
+            CreatedAt = DateTimeOffset.UtcNow,
+            RetryCount = 0,
+        };
+        await store.UpsertTaskAsync(adopted with { PlannedOn = newerDate.PlannedOn });
+        await store.QueueTaskDateUpdateAsync(newerDate);
+        Assert.Equal(1, await new TaskSyncEngine(store).SyncPendingTaskDateUpdatesAsync(new RecordingTodoistProvider()));
+
+        Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        await store.UpsertProviderSourceItemAsync(source with
+        {
+            PlannedOn = new DateOnly(2026, 9, 25),
+            LastSeenAt = DateTimeOffset.UtcNow.AddMinutes(1),
+        });
+        Assert.Equal(new DateOnly(2026, 9, 25), (await store.GetTaskAsync(adopted.Id))!.PlannedOn);
+    }
+
+    [Fact]
+    public async Task Newer_successful_completion_clears_older_failed_pull_guard()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var source = new ProviderSourceItem
+        {
+            Id = "source_superseded_failed_completion",
+            IntegrationId = IntegrationIds.Todoist,
+            ProviderConnectionId = "todoist_default",
+            ExternalId = "synthetic_superseded_completion_external",
+            ProviderTaskId = "synthetic_superseded_completion_provider_task",
+            Title = "Synthetic completion task",
+            CompletionState = TaskCompletionState.Open,
+        };
+        await store.UpsertProviderSourceItemAsync(source);
+        var adopted = (await store.AdoptProviderSourceItemAsync(source.Id))!;
+        var now = DateTimeOffset.UtcNow;
+        var olderCompletion = new PendingCompletion
+        {
+            Id = "older_failed_completion_intent",
+            TaskId = adopted.Id,
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = source.ProviderTaskId,
+            Completed = true,
+            CompletedAt = now.AddMinutes(-2),
+            CreatedAt = now.AddMinutes(-2),
+            RetryCount = TaskSyncEngine.MaxProviderWriteAttempts,
+        };
+        await store.UpsertTaskAsync(adopted with { CompletionState = TaskCompletionState.Completed, CompletedAt = olderCompletion.CompletedAt });
+        await store.QueueCompletionAsync(olderCompletion);
+        Assert.True(await store.MovePendingCompletionToFailedAsync(olderCompletion, "Synthetic failure.", now.AddMinutes(-1)));
+
+        var newerCompletion = olderCompletion with
+        {
+            Id = "newer_successful_completion_intent",
+            CompletedAt = now,
+            CreatedAt = now,
+            RetryCount = 0,
+        };
+        await store.QueueCompletionAsync(newerCompletion);
+        Assert.Equal(1, await new TaskSyncEngine(store).SyncPendingCompletionsAsync(new RecordingTodoistProvider()));
+
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        await store.UpsertProviderSourceItemAsync(source with
+        {
+            CompletionState = TaskCompletionState.Open,
+            LastSeenAt = DateTimeOffset.UtcNow.AddDays(1),
+        });
+        Assert.Equal(TaskCompletionState.Open, (await store.GetTaskAsync(adopted.Id))!.CompletionState);
+    }
+
     private const string InstanceId = "instance_source_linked_000000000000001";
     private const string DeviceId = "device_source_linked_000000000000001";
     private readonly string _directory = Path.Combine(
