@@ -469,7 +469,7 @@ internal static partial class OpenzaCli
     private static Command BuildTaskShowCommand(Option<string> format)
     {
         var id = new Argument<string>("id");
-        var command = new Command("show", "Show one task by exact id. Status is workflow state; completed is separate. editableFields lists mutable fields. Provider-linked titles are source-owned, and linked subtasks cannot change space alone.");
+        var command = new Command("show", "Show one task by exact id. JSON editableFields lists CLI-mutable task JSON fields. status is workflow state; completed is separate. Provider-linked titles and parent relationships are source-owned, and linked subtasks cannot change space alone.");
         command.Arguments.Add(id);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
@@ -519,28 +519,28 @@ internal static partial class OpenzaCli
     {
         var id = new Argument<string>("id");
         var title = new Option<string?>("--title") { Description = "Set the title; provider-linked task titles are owned by the provider." };
-        var notes = new Option<string?>("--notes");
-        var clearNotes = new Option<bool>("--clear-notes");
+        var notes = new Option<string?>("--notes") { Description = "Set Openza task notes." };
+        var clearNotes = new Option<bool>("--clear-notes") { Description = "Clear Openza task notes." };
         var space = new Option<string?>("--space") { Description = "Move spaces; provider-linked subtasks cannot move alone." };
-        var project = new Option<string?>("--project");
-        var clearProject = new Option<bool>("--clear-project");
-        var parent = new Option<string?>("--parent") { Description = "Move the task under this parent task ID." };
-        var clearParent = new Option<bool>("--clear-parent") { Description = "Move the task back to the top level." };
+        var project = new Option<string?>("--project") { Description = "Set the task's project ID." };
+        var clearProject = new Option<bool>("--clear-project") { Description = "Remove the project assignment." };
+        var parent = new Option<string?>("--parent") { Description = "Move the task under this parent task ID; provider-linked parent relationships are source-owned." };
+        var clearParent = new Option<bool>("--clear-parent") { Description = "Move the task back to the top level; provider-linked parent relationships are source-owned." };
         var status = CreateStatusOption();
         var priority = CreatePriorityOption();
         var date = CreateDateOption("--date");
-        var clearDate = new Option<bool>("--clear-date");
+        var clearDate = new Option<bool>("--clear-date") { Description = "Clear the planned date." };
         var deadline = CreateDateOption("--deadline");
         var reminder = CreateReminderOption();
-        var clearDeadline = new Option<bool>("--clear-deadline");
-        var clearReminder = new Option<bool>("--clear-reminder");
+        var clearDeadline = new Option<bool>("--clear-deadline") { Description = "Clear the deadline date." };
+        var clearReminder = new Option<bool>("--clear-reminder") { Description = "Clear the reminder." };
         var scheduledStart = CreateScheduleStartOption();
         var duration = CreateDurationOption();
         var clearSchedule = new Option<bool>("--clear-schedule") { Description = "Clear the scheduled start and duration." };
-        var labels = new Option<string[]>("--label") { AllowMultipleArgumentsPerToken = true };
-        var clearLabels = new Option<bool>("--clear-labels");
+        var labels = new Option<string[]>("--label") { AllowMultipleArgumentsPerToken = true, Description = "Set task labels; repeat for multiple labels." };
+        var clearLabels = new Option<bool>("--clear-labels") { Description = "Remove all task labels." };
         var revision = new Option<long?>("--revision") { Description = "Expected task revision for conflict detection." };
-        var command = new Command("update", "Update task fields; moving spaces moves the task and its subtasks together.");
+        var command = new Command("update", "Update fields supported by task show editableFields. Provider-linked titles and parent relationships are source-owned; linked subtasks cannot move spaces alone.");
         command.Arguments.Add(id);
         foreach (var option in new Option[] { title, notes, clearNotes, space, project, clearProject, parent, clearParent, status, priority, date, clearDate, deadline, clearDeadline, reminder, clearReminder, scheduledStart, duration, clearSchedule, labels, clearLabels, revision }) command.Options.Add(option);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
@@ -830,7 +830,7 @@ internal static partial class OpenzaCli
 
     private static Option<string> CreateStatusOption(string? requiredDefault = null) => new("--status")
     {
-        Description = "Workflow status: none, inbox, next, waiting, or someday. None leaves workflow status unassigned.",
+        Description = "Set task JSON status: none, inbox, next, waiting, or someday. None leaves workflow status unassigned; completion is separate.",
         DefaultValueFactory = requiredDefault is null ? null : _ => requiredDefault,
     };
 

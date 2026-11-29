@@ -149,36 +149,42 @@ these fields; nullable values are `null`, and `labels` is an array:
 | `priority` | `highest`, `high`, `normal`, or `low`; editable when listed in `editableFields`. |
 | `priorityValue` | Numeric priority: `1` highest through `4` low; read-only representation of `priority`. |
 | `plannedOn` | Optional planned date (`YYYY-MM-DD`); editable when listed in `editableFields`. |
+| `plannedAt` | Optional planned instant; read-only through the CLI (`--date` changes `plannedOn`). |
 | `deadlineOn` | Optional deadline date (`YYYY-MM-DD`); editable when listed in `editableFields`. |
+| `deadlineAt` | Optional deadline instant; read-only through the CLI (`--deadline` changes `deadlineOn`). |
 | `notes` | Optional task notes; editable when listed in `editableFields`. |
 | `labels` | Label names attached to the task; editable when listed in `editableFields`. |
 | `isRecurring` | True when the effective recurrence rule is non-empty; read-only derived value. |
-| `recurrenceRule` | Effective recurrence rule; local rules are editable, while provider rules are source-owned unless locally overridden. |
+| `recurrenceRule` | Effective recurrence rule; read-only through the CLI. Provider rules are source-owned. |
 | `revision` | Optimistic-concurrency revision; read-only. |
 | `reminderAt` | Optional reminder instant with an explicit UTC offset; editable when listed in `editableFields`. |
 | `parentId` | Optional parent task ID; editable for local tasks and source-owned for provider-linked tasks. |
 | `childCount` | Number of direct subtasks; read-only. |
 | `scheduledStart` | Optional scheduled start instant; editable when listed in `editableFields`. |
-| `scheduledEnd` | Optional scheduled end instant; editable when listed in `editableFields`. |
+| `scheduledEnd` | Optional scheduled end instant; read-only and calculated from `scheduledStart` and `durationMinutes`. |
 | `durationMinutes` | Optional scheduled duration; editable when listed in `editableFields`. |
 | `source` | `local` or the stable provider integration ID (for example, `todoist`); read-only. |
-| `editableFields` | Read-only list of field names currently editable under shared capabilities. Provider-linked titles, `parentId`, and `recurrenceRule` are source-owned; linked subtasks also omit `spaceId`. |
+| `editableFields` | Read-only list of task JSON field names that the CLI currently supports mutating for this task. Provider-linked `title` and `parentId` are source-owned; linked subtasks also omit `spaceId`. |
 | `createdAt` | Creation timestamp; read-only. |
 | `recurrenceOwner` | `local`, the stable provider integration ID, or `null` when not recurring; read-only. |
 
-`editableFields` is authoritative for the particular task. Provider-linked
-tasks can edit only the listed local enhancements: project, workflow status,
-completion, priority, planned/deadline dates and times, notes, labels, reminders,
-and schedule fields. A top-level linked task can also edit `spaceId`; a linked
-subtask cannot change space independently. The provider owns `title`, `parentId`,
-and provider recurrence. CLI help on `task show` and `task update` summarizes
-these ownership rules.
+`editableFields` is authoritative for the particular task and uses the same
+field names as task JSON (`status`, not `workflowStatus`). It lists fields the
+CLI exposes through `task update`, `task complete`, and `task reopen`; it does
+not promise that a provider accepts or stores every edit. Fields such as
+`status` and `notes` are Openza-owned local data. For provider-linked tasks, the
+editable list can include `projectId`, `status`, `completed`, `priority`,
+`plannedOn`, `deadlineOn`, `notes`, `labels`, `reminderAt`, `scheduledStart`, and
+`durationMinutes`. A top-level linked task can also edit `spaceId`; a linked
+subtask cannot change space independently. The provider owns `title` and
+`parentId`, and recurrence is not editable through the CLI. CLI help on
+`task show` and `task update` summarizes these boundaries.
 
 Task JSON remains `schemaVersion: 2` and adds `source` (`local` or the stable
-provider integration ID, such as `todoist`), `editableFields`, `createdAt`, and nullable `recurrenceOwner`. Provider-
-linked titles remain source-owned; editable fields come from shared
-capabilities. `isRecurring` reflects the effective rule, and `recurrenceOwner`
-identifies whether that rule is local or provider-owned. Task search entries retain `kind` and
+provider integration ID, such as `todoist`), `editableFields`, `createdAt`, and
+nullable `recurrenceOwner`. Provider-linked titles remain source-owned, and
+`isRecurring` reflects the effective rule. `recurrenceOwner` identifies whether
+that rule is local or provider-owned. Task search entries retain `kind` and
 `snippet` and include a full `task` object with the same shape as `task show`;
 project hits include the complete `project` object. Previous summary fields
 remain for compatibility.

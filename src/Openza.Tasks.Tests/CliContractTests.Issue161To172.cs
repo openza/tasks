@@ -59,6 +59,9 @@ public sealed partial class CliContractTests
             var task = json.RootElement.GetProperty("data");
             Assert.Equal("local", task.GetProperty("source").GetString());
             Assert.Contains("title", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
+            Assert.Equal(
+                ["title", "spaceId", "projectId", "parentId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"],
+                task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()!).ToArray());
             Assert.Equal("local", task.GetProperty("recurrenceOwner").GetString());
         }
 
@@ -71,6 +74,9 @@ public sealed partial class CliContractTests
             Assert.Contains("notes", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
             Assert.Contains("spaceId", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
             Assert.DoesNotContain("title", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
+            Assert.Equal(
+                ["spaceId", "projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"],
+                task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()!).ToArray());
             Assert.True(task.GetProperty("createdAt").GetDateTimeOffset() > DateTimeOffset.MinValue);
             Assert.True(task.GetProperty("isRecurring").GetBoolean());
             Assert.Equal(IntegrationIds.Todoist, task.GetProperty("recurrenceOwner").GetString());
@@ -83,6 +89,9 @@ public sealed partial class CliContractTests
             var task = json.RootElement.GetProperty("data");
             Assert.Equal(IntegrationIds.Todoist, task.GetProperty("source").GetString());
             Assert.DoesNotContain("spaceId", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
+            Assert.Equal(
+                ["projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"],
+                task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()!).ToArray());
         }
 
         var overrideShown = await RunAsync("task", "show", localOverrideTask.Id, "--format", "json");
@@ -238,11 +247,15 @@ public sealed partial class CliContractTests
         var showHelp = await RunAsync("task", "show", "--help");
         AssertSuccess(showHelp);
         Assert.Contains("editableFields", showHelp.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Provider-linked titles are source-owned", showHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("CLI-mutable task JSON fields", showHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Provider-linked titles and parent relationships are source-owned", showHelp.Stdout, StringComparison.Ordinal);
 
         var updateHelp = await RunAsync("task", "update", "--help");
         AssertSuccess(updateHelp);
+        Assert.Contains("fields supported by task show editableFields", updateHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Set task JSON status", updateHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("provider-linked task titles are owned by the provider", updateHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("provider-linked subtasks cannot move alone", updateHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("provider-linked parent relationships are source-owned", updateHelp.Stdout, StringComparison.Ordinal);
     }
 }

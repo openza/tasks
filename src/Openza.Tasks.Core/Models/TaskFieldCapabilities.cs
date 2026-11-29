@@ -3,11 +3,11 @@ namespace Openza.Tasks.Core.Models;
 public static class TaskFieldCapabilities
 {
     private static readonly string[] LocalFields =
-    ["title", "spaceId", "projectId", "parentId", "notes", "workflowStatus", "priority", "plannedOn", "plannedAt", "deadlineOn", "deadlineAt", "reminderAt", "scheduledStart", "scheduledEnd", "durationMinutes", "recurrenceRule", "labels", "completed"];
+    ["title", "spaceId", "projectId", "parentId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"];
     private static readonly string[] ProviderLinkedFields =
-    ["spaceId", "projectId", "notes", "workflowStatus", "priority", "plannedOn", "plannedAt", "deadlineOn", "deadlineAt", "reminderAt", "scheduledStart", "scheduledEnd", "durationMinutes", "labels", "completed"];
+    ["spaceId", "projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"];
     private static readonly string[] ProviderLinkedSubtaskFields =
-    ["projectId", "notes", "workflowStatus", "priority", "plannedOn", "plannedAt", "deadlineOn", "deadlineAt", "reminderAt", "scheduledStart", "scheduledEnd", "durationMinutes", "labels", "completed"];
+    ["projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"];
 
     public static bool IsProviderLinked(TaskItem task) => ProviderSourceName(task) is not null;
 
@@ -21,7 +21,7 @@ public static class TaskFieldCapabilities
     public static string? RecurrenceOwner(TaskItem task)
     {
         if (string.IsNullOrWhiteSpace(task.EffectiveRecurrenceRule)) return null;
-        return IsProviderLinked(task) || string.IsNullOrWhiteSpace(task.RecurrenceRule) ? SourceName(task) : "local";
+        return task.IsProviderTask || string.IsNullOrWhiteSpace(task.RecurrenceRule) ? SourceName(task) : "local";
     }
 
     private static string? ProviderSourceName(TaskItem task)
