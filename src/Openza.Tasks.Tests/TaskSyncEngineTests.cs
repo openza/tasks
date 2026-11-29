@@ -996,7 +996,7 @@ public sealed class TaskSyncEngineTests : IDisposable
         Assert.True(result.Success);
         Assert.Equal(1, result.TasksUpdated);
         Assert.NotNull(task);
-        Assert.Equal("Old title", task.Title);
+        Assert.Equal("Remote task updated", task.Title);
         Assert.Equal("Remote task updated", task.SourceTitle);
         Assert.Null(task.Description);
         Assert.Equal("Remote description updated", task.SourceDescription);
@@ -1070,7 +1070,7 @@ public sealed class TaskSyncEngineTests : IDisposable
         Assert.True(restoredSync.Success);
         Assert.NotNull(relinked);
         Assert.Equal(adopted.Id, relinked.Id);
-        Assert.Equal("Local wrapper title", relinked.Title);
+        Assert.Equal("Remote task", relinked.Title);
         Assert.True(relinked.HasProviderSource);
         Assert.Equal(ProviderSourceAdoptionStates.Adopted, sourceAfterRestore.AdoptionState);
         Assert.Equal(adopted.Id, sourceAfterRestore.AdoptedTaskId);

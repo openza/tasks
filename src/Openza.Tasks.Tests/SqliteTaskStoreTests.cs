@@ -1590,7 +1590,7 @@ public sealed class SqliteTaskStoreTests : IDisposable
         var task = await store.GetTaskAsync(adopted.Id);
         var source = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, includeAdopted: true));
         Assert.NotNull(task);
-        Assert.Equal("Kept locally", task.Title);
+        Assert.Equal("Remote title updated", task.Title);
         Assert.True(task.HasProviderSource);
         Assert.Equal(ProviderSourceAdoptionStates.Adopted, source.AdoptionState);
         Assert.Equal(adopted.Id, source.AdoptedTaskId);

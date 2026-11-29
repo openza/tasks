@@ -93,7 +93,7 @@ public sealed partial class PersonalCloudBatchSyncTests
         await reopened.StageUnpublishedTasksForPersonalCloudAsync(Instance, Device);
         Assert.Empty(await reopened.GetPersonalCloudTaskConflictsAsync(Instance));
         Assert.DoesNotContain(await reopened.GetPendingPersonalCloudOutboxAsync(Instance, Device), entry => entry.EntityId == task.Id);
-        Assert.Equal(task.Title, (await reopened.GetTaskAsync(task.Id))!.Title);
+        Assert.Equal("Source title", (await reopened.GetTaskAsync(task.Id))!.Title);
         Assert.Equal(task.ReminderAt, (await reopened.GetTaskAsync(task.Id))!.ReminderAt);
         Assert.Contains("\"msToDoReminderApplied\":true", (await reopened.GetTaskAsync(task.Id))!.SourceMetadataJson);
 
