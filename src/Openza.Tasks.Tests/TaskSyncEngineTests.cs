@@ -164,6 +164,44 @@ public sealed class TaskSyncEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Sync_successful_completion_does_not_clear_failed_date_update()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var dateUpdate = new PendingTaskDateUpdate
+        {
+            Id = "failed_date_before_completion",
+            TaskId = "task_with_date_and_completion",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_date_and_completion",
+            PlannedOn = new DateOnly(2026, 8, 14),
+        };
+        var completion = new PendingCompletion
+        {
+            Id = "completion_after_failed_date",
+            TaskId = dateUpdate.TaskId,
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = dateUpdate.ProviderTaskId,
+            Completed = true,
+        };
+        await store.QueueTaskDateUpdateAsync(dateUpdate);
+        await store.QueueCompletionAsync(completion);
+        var provider = new FakeProvider
+        {
+            DateUpdateFailure = _ => new InvalidOperationException("Synthetic date write failure."),
+        };
+
+        var result = await new TaskSyncEngine(store).SyncAsync(provider);
+
+        Assert.Equal(0, result.DateUpdatesSynced);
+        Assert.Equal(1, result.CompletionsSynced);
+        var pendingDate = Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Equal(dateUpdate.Id, pendingDate.Id);
+        Assert.Equal(1, pendingDate.RetryCount);
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
     public async Task Sync_pushes_pending_todoist_date_updates_before_fetching_snapshot()
     {
         var store = CreateStore();

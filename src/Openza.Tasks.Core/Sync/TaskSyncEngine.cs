@@ -250,7 +250,7 @@ public sealed class TaskSyncEngine(ITaskStore store)
             // later user action; acknowledge only the updates present beforehand.
             var obsoleteDateUpdates = completion.Completed
                 ? (await store.GetPendingTaskDateUpdatesAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false))
-                    .Where(update => update.ProviderTaskId == completion.ProviderTaskId).ToArray()
+                    .Where(update => update.ProviderTaskId == completion.ProviderTaskId && update.RetryCount == 0).ToArray()
                 : [];
             try
             {
