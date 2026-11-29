@@ -89,8 +89,9 @@ public sealed class WindowsMsixManifestTests
         var aliasExtension = app.Descendants(uap3 + "Extension").Single();
         Assert.Equal("windows.appExecutionAlias", (string?)aliasExtension.Attribute("Category"));
         Assert.Equal(@"cli\openza.exe", (string?)aliasExtension.Attribute("Executable"));
+        XNamespace desktopAlias = "http://schemas.microsoft.com/appx/manifest/desktop/windows10";
         Assert.Equal(channel == "Dev" ? "openza-dev.exe" : "openza.exe",
-            (string?)aliasExtension.Descendants(uap3 + "ExecutionAlias").Single().Attribute("Alias"));
+            (string?)aliasExtension.Descendants(desktopAlias + "ExecutionAlias").Single().Attribute("Alias"));
         XNamespace restricted = "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities";
         Assert.Contains(desktop.Descendants(restricted + "Capability"), c => (string?)c.Attribute("Name") == "runFullTrust");
         foreach (var attribute in desktop.Descendants().Attributes().Where(a => a.Value.StartsWith("Assets\\", StringComparison.Ordinal)))
