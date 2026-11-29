@@ -234,6 +234,9 @@ LocalState and PasswordVault. Unpackaged Windows CLI runs use Windows Credential
 Manager. The CLI reads credentials only; the package vault resource is
 `Openza.Tasks.Desktop/{packageFamily}/{credentialNamespace}`. It does not prompt
 for, print, save, or remove provider tokens.
+Packaged CLI data commands are restricted until the Desktop app has completed
+Windows continuity setup. Open Openza Tasks Desktop once before using the
+packaged CLI; it never performs or repairs that transition itself.
 
 The existing queue-only contract remains available:
 

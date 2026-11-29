@@ -18,7 +18,9 @@ return await OpenzaCli.RunAsync(args);
 internal static partial class OpenzaCli
 {
     private static readonly HttpClient SyncHttpClient = new();
+    private static readonly AsyncLocal<CliWindowsPackageAccess?> WindowsPackageAccessScope = new();
     internal static CliWindowsPackageAccess WindowsPackageAccess { get; } = CliWindowsPackageAccess.CreateDefault();
+    internal static CliWindowsPackageAccess CurrentWindowsPackageAccess => WindowsPackageAccessScope.Value ?? WindowsPackageAccess;
     internal static HttpClient SyncHttpClientForDependencies => SyncHttpClient;
     internal const int JsonSchemaVersion = 2;
     private const int Success = 0;
@@ -33,18 +35,25 @@ internal static partial class OpenzaCli
 
     internal static async Task<int> RunAsync(string[] args, CliDependencies dependencies)
     {
-        var root = BuildRootCommand(dependencies);
-        var parseResult = root.Parse(args);
-        if (parseResult.Errors.Count > 0 || parseResult.UnmatchedTokens.Count > 0)
+        var previousPackageAccess = WindowsPackageAccessScope.Value;
+        if (dependencies.WindowsPackageAccess is not null)
+            WindowsPackageAccessScope.Value = dependencies.WindowsPackageAccess;
+        try
         {
-            var messages = parseResult.Errors.Select(error => error.Message)
-                .Concat(parseResult.UnmatchedTokens.Select(token => $"Unrecognized command or argument '{token}'."))
-                .Distinct(StringComparer.Ordinal)
-                .ToArray();
-            WriteError(GetRequestedFormat(args), InvalidArguments, "invalid_arguments", messages[0], messages);
-            return InvalidArguments;
+            var root = BuildRootCommand(dependencies);
+            var parseResult = root.Parse(args);
+            if (parseResult.Errors.Count > 0 || parseResult.UnmatchedTokens.Count > 0)
+            {
+                var messages = parseResult.Errors.Select(error => error.Message)
+                    .Concat(parseResult.UnmatchedTokens.Select(token => $"Unrecognized command or argument '{token}'."))
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray();
+                WriteError(GetRequestedFormat(args), InvalidArguments, "invalid_arguments", messages[0], messages);
+                return InvalidArguments;
+            }
+            return await parseResult.InvokeAsync();
         }
-        return await parseResult.InvokeAsync();
+        finally { WindowsPackageAccessScope.Value = previousPackageAccess; }
     }
 
     private static RootCommand BuildRootCommand(CliDependencies dependencies)
@@ -575,7 +584,7 @@ internal static partial class OpenzaCli
         var formatValue = parseResult.GetValue(format) ?? "text";
         try
         {
-            var runtime = ResolveRuntime();
+            var runtime = await ResolveRuntimeAsync(cancellationToken).ConfigureAwait(false);
             var readOnly = readOnlyOverride ?? IsReadOnlyCommand(parseResult);
             using var lease = databaseReplacement
                 ? ChannelRuntimeLease.AcquireExclusive(runtime)
@@ -606,11 +615,11 @@ internal static partial class OpenzaCli
         catch (Exception exception) { WriteError(formatValue, UnexpectedError, "unexpected_error", exception.Message); return UnexpectedError; }
     }
 
-    private static OpenzaRuntimeContext ResolveRuntime()
+    private static Task<OpenzaRuntimeContext> ResolveRuntimeAsync(CancellationToken cancellationToken)
     {
         var channel = OpenzaRuntimeContext.ReadChannel(typeof(OpenzaCli).Assembly);
         var devOverride = channel == OpenzaChannel.Dev ? Environment.GetEnvironmentVariable("OPENZA_TASKS_DEV_DATA_DIR") : null;
-        return WindowsPackageAccess.ResolveRuntime(channel, devOverride);
+        return CurrentWindowsPackageAccess.ResolveRuntimeAsync(channel, devOverride, cancellationToken);
     }
 
     internal static int MapPersonalCloudContractExitCode(string code) => code switch
@@ -825,10 +834,11 @@ internal static partial class OpenzaCli
 internal sealed record CliDependencies(
     Func<OpenzaRuntimeContext, ICredentialStore> CreateCredentialStore,
     Func<string, string, ISyncProvider> CreateProvider,
-    Func<OpenzaRuntimeContext, SqliteTaskStore, IPersonalCloudConnectionStore, ICredentialStore, IPersonalCloudSyncService> CreatePersonalCloudSyncService)
+    Func<OpenzaRuntimeContext, SqliteTaskStore, IPersonalCloudConnectionStore, ICredentialStore, IPersonalCloudSyncService> CreatePersonalCloudSyncService,
+    CliWindowsPackageAccess? WindowsPackageAccess = null)
 {
     internal static CliDependencies Default { get; } = new(
-        (runtime) => OpenzaCli.WindowsPackageAccess.CreateCredentialStore(runtime, CreateDefaultCredentialStore),
+        (runtime) => OpenzaCli.CurrentWindowsPackageAccess.CreateCredentialStore(runtime, CreateDefaultCredentialStore),
         (token, connectionId) => new TodoistProvider(OpenzaCli.SyncHttpClientForDependencies, token, connectionId),
         (runtime, store, connections, credentials) => PersonalCloudSetupFactory.CreateSyncOnly(
             Path.Combine(runtime.DataDirectory, "personal-cloud-dispatch"), connections, credentials, store));

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Openza.Tasks.Application.Continuity;
 using Openza.Tasks.Application.Runtime;
 using Openza.Tasks.Core.Migration;
 using Openza.Tasks.Core.PersonalCloud;
@@ -13,10 +14,10 @@ namespace Openza.Tasks.Desktop.Services.Continuity;
 public sealed class WindowsContinuityCoordinator
 {
     public const string CloudRecoveryNotice = "Personal Cloud sync is paused. Open Sync or Settings to recover the saved pairing or export/restore a safety copy. Local tasks and pending operations remain; legacy identity will not be re-imported.";
-    private const string ArchiveName = "windows-continuity-v1";
+    private const string ArchiveName = WindowsPackageContinuityReadiness.ArchiveName;
     private const string DatabaseName = AppDataPaths.DatabaseFileName;
     private const string DatabaseWalName = DatabaseName + "-wal";
-    private static readonly string[] Inputs = ["settings.json", "personal-cloud-connection.json", "personal-cloud-provisioning.json", "msal-cache.bin", DatabaseName, DatabaseWalName];
+    private static readonly string[] Inputs = WindowsPackageContinuityReadiness.InputNames.ToArray();
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private sealed record Plan(int Version, string FamilyName, Dictionary<string, string?> Inputs, string? DatabaseBackupHash);
     private sealed record Completion(int Version, string SettingsHash);

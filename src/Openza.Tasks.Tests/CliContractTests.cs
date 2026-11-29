@@ -3,9 +3,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Openza.Tasks.Application.Continuity;
 using Openza.Tasks.Application.Sync;
+using Openza.Tasks.Cli;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
+using Openza.Tasks.Core.Migration;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Sync;
@@ -77,6 +80,102 @@ public sealed partial class CliContractTests : IDisposable
         Assert.True(data.GetProperty("pendingChanges").GetInt64() > 0);
         Assert.Equal(0, data.GetProperty("errors").GetArrayLength());
     }
+
+    [Fact]
+    public async Task Packaged_cli_refuses_inherited_database_before_desktop_continuity_setup()
+    {
+        Directory.CreateDirectory(_directory);
+        await CreateInheritedPackageStateAsync(_directory);
+        var before = SnapshotPackageFiles(_directory);
+
+        var result = await RunInProcessAsync(CreatePackagedDependencies(_directory),
+            "task", "add", "Must remain blocked", "--format", "json");
+
+        Assert.Equal(6, result.ExitCode);
+        using var error = JsonDocument.Parse(result.Stderr);
+        Assert.Equal("operation_restricted", error.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Contains("Open Openza Tasks Desktop once", error.RootElement.GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal(before, SnapshotPackageFiles(_directory));
+    }
+
+    [Fact]
+    public async Task Packaged_cli_refuses_incomplete_continuity_setup_without_changing_files()
+    {
+        Directory.CreateDirectory(_directory);
+        const string familyName = "Openza.OpenzaTasks.Dev_synthetic";
+        await CreateInheritedPackageStateAsync(_directory);
+        await CreateIncompleteContinuityArchiveAsync(_directory, familyName);
+        var before = SnapshotPackageFiles(_directory);
+
+        var result = await RunInProcessAsync(CreatePackagedDependencies(_directory),
+            "task", "add", "Must remain blocked", "--format", "json");
+
+        Assert.Equal(6, result.ExitCode);
+        using var error = JsonDocument.Parse(result.Stderr);
+        Assert.Equal("operation_restricted", error.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(before, SnapshotPackageFiles(_directory));
+    }
+
+    private static async Task CreateInheritedPackageStateAsync(string root)
+    {
+        await File.WriteAllTextAsync(Path.Combine(root, "settings.json"), "{\"Theme\":\"Dark\"}");
+        await using var database = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(root, AppDataPaths.DatabaseFileName),
+            Pooling = false,
+        }.ToString());
+        await database.OpenAsync();
+        await using var command = database.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE tasks(id TEXT PRIMARY KEY,title TEXT);
+            INSERT INTO tasks VALUES('inherited-task','Synthetic inherited task');
+            CREATE TABLE personal_cloud_device_state(instance_id TEXT,device_id TEXT,next_device_sequence INTEGER);
+            CREATE TABLE personal_cloud_outbox(instance_id TEXT,device_id TEXT,canonical_json TEXT,acknowledged_at INTEGER);
+            CREATE TABLE personal_cloud_checkpoints(instance_id TEXT,device_id TEXT,last_change_seq INTEGER);
+            """;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task CreateIncompleteContinuityArchiveAsync(string root, string familyName)
+    {
+        var archive = Path.Combine(root, WindowsPackageContinuityReadiness.ArchiveName);
+        Directory.CreateDirectory(archive);
+        var inputHashes = WindowsPackageContinuityReadiness.InputNames.ToDictionary(name => name, _ => (string?)null);
+        foreach (var name in new[] { "settings.json", AppDataPaths.DatabaseFileName })
+        {
+            var bytes = await File.ReadAllBytesAsync(Path.Combine(root, name));
+            await File.WriteAllBytesAsync(Path.Combine(archive, name), bytes);
+            inputHashes[name] = Convert.ToHexString(SHA256.HashData(bytes));
+            if (name == AppDataPaths.DatabaseFileName)
+            {
+                await File.WriteAllBytesAsync(Path.Combine(archive, "original.db"), bytes);
+            }
+        }
+        var databaseHash = inputHashes[AppDataPaths.DatabaseFileName];
+        await File.WriteAllTextAsync(Path.Combine(archive, "plan.json"), JsonSerializer.Serialize(new
+        {
+            Version = 1,
+            FamilyName = familyName,
+            Inputs = inputHashes,
+            DatabaseBackupHash = databaseHash,
+        }));
+    }
+
+    private CliDependencies CreatePackagedDependencies(string localFolder)
+    {
+        var package = new WindowsPackagePlatformContext("Openza.OpenzaTasks.Dev", "CN=Openza",
+            "Openza.OpenzaTasks.Dev_synthetic", localFolder);
+        var access = new CliWindowsPackageAccess(new SyntheticCliPackagePlatform(package));
+        return new CliDependencies(
+            _ => throw new InvalidOperationException("Credential access must not occur before continuity readiness."),
+            (_, _) => throw new InvalidOperationException("Provider access must not occur before continuity readiness."),
+            CliDependencies.Default.CreatePersonalCloudSyncService,
+            access);
+    }
+
+    private static string SnapshotPackageFiles(string root) => string.Join("\n",
+        Directory.GetFiles(root, "*", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.Ordinal)
+            .Select(path => $"{Path.GetRelativePath(root, path)}:{Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))}"));
 
     [Fact]
     public async Task Cli_help_lists_full_sync_and_personal_cloud_commands()
@@ -1413,6 +1512,14 @@ public sealed partial class CliContractTests : IDisposable
 
         public Task RemoveAsync(string key, CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException("Credential store must not be accessed before confirmation.");
+    }
+
+    private sealed class SyntheticCliPackagePlatform(WindowsPackagePlatformContext package) : ICliWindowsPackagePlatform
+    {
+        public WindowsPackagePlatformContext? GetCurrentPackage() => package;
+
+        public ICredentialStore CreateReadOnlyCredentialStore(string resource) =>
+            throw new InvalidOperationException("Credential access must not occur before continuity readiness.");
     }
 
     private static Dictionary<string, string> ParseSingleTsvRecord(CliResult result)

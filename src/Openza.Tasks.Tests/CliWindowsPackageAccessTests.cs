@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using Openza.Tasks.Application.Continuity;
 using Openza.Tasks.Application.Runtime;
 using Openza.Tasks.Cli;
@@ -16,8 +18,9 @@ public sealed class CliWindowsPackageAccessTests
         var platform = new SyntheticPackagePlatform(
             new("Openza.OpenzaTasks.Dev", "CN=Openza", "Openza.OpenzaTasks.Dev_synthetic", localFolder), credentials);
         var access = new CliWindowsPackageAccess(platform);
+        await CreateReadyContinuityStateAsync(localFolder, "Openza.OpenzaTasks.Dev_synthetic");
 
-        var runtime = access.ResolveRuntime(OpenzaChannel.Dev, null);
+        var runtime = await access.ResolveRuntimeAsync(OpenzaChannel.Dev, null);
         var store = access.CreateCredentialStore(runtime, _ => throw new InvalidOperationException("Unpackaged credential fallback used."));
 
         Assert.Equal(Path.GetFullPath(localFolder), runtime.DataDirectory);
@@ -30,15 +33,42 @@ public sealed class CliWindowsPackageAccessTests
     }
 
     [Fact]
-    public void Packaged_cli_rejects_a_channel_identity_mismatch_without_fallback()
+    public async Task Packaged_cli_rejects_a_channel_identity_mismatch_without_fallback()
     {
         var platform = new SyntheticPackagePlatform(
             new("Openza.OpenzaTasks", "CN=DAC3BFD1-0B27-4912-85AF-DB96E18108D1", "Openza.OpenzaTasks_synthetic", "/synthetic/local"),
             new SyntheticReadOnlyCredentials());
         var access = new CliWindowsPackageAccess(platform);
 
-        Assert.Throws<WindowsPackageContextException>(() => access.ResolveRuntime(OpenzaChannel.Dev, null));
+        await Assert.ThrowsAsync<WindowsPackageContextException>(() => access.ResolveRuntimeAsync(OpenzaChannel.Dev, null));
         Assert.Empty(platform.Resources);
+    }
+
+    private static async Task CreateReadyContinuityStateAsync(string root, string familyName)
+    {
+        var archive = Path.Combine(root, WindowsPackageContinuityReadiness.ArchiveName);
+        Directory.CreateDirectory(archive);
+        var settings = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            ProjectSortSettings = new Dictionary<string, object?>(),
+            TaskViewSettings = new Dictionary<string, object?>(),
+            WindowsContinuityNotices = Array.Empty<string>(),
+        });
+        await File.WriteAllBytesAsync(Path.Combine(root, "settings.avalonia.json"), settings);
+        await File.WriteAllBytesAsync(Path.Combine(archive, "converted-settings.json"), settings);
+        var inputs = WindowsPackageContinuityReadiness.InputNames.ToDictionary(name => name, _ => (string?)null);
+        await File.WriteAllTextAsync(Path.Combine(archive, "plan.json"), JsonSerializer.Serialize(new
+        {
+            Version = 1,
+            FamilyName = familyName,
+            Inputs = inputs,
+            DatabaseBackupHash = (string?)null,
+        }));
+        await File.WriteAllTextAsync(Path.Combine(archive, "complete.json"), JsonSerializer.Serialize(new
+        {
+            Version = 1,
+            SettingsHash = Convert.ToHexString(SHA256.HashData(settings)),
+        }));
     }
 
     private sealed class SyntheticPackagePlatform(WindowsPackagePlatformContext package, ICredentialStore credentials)

@@ -1,5 +1,6 @@
 using Openza.Tasks.Application.Continuity;
 using Openza.Tasks.Application.Runtime;
+using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Credentials;
 
 namespace Openza.Tasks.Cli;
@@ -12,10 +13,15 @@ internal interface ICliWindowsPackagePlatform
 
 internal sealed class CliWindowsPackageAccess(ICliWindowsPackagePlatform? platform)
 {
-    public OpenzaRuntimeContext ResolveRuntime(OpenzaChannel channel, string? devOverride)
+    public async Task<OpenzaRuntimeContext> ResolveRuntimeAsync(
+        OpenzaChannel channel, string? devOverride, CancellationToken cancellationToken = default)
     {
         var package = platform?.GetCurrentPackage();
-        return package?.Resolve(channel).Runtime ?? OpenzaRuntimeContext.Create(channel, devOverride);
+        if (package is null) return OpenzaRuntimeContext.Create(channel, devOverride);
+        var data = package.Resolve(channel);
+        if (!await WindowsPackageContinuityReadiness.IsReadyAsync(data, package.FamilyName, cancellationToken).ConfigureAwait(false))
+            throw new OperationRestrictedException("Open Openza Tasks Desktop once to complete Windows package setup before using the packaged CLI.");
+        return data.Runtime;
     }
 
     public ICredentialStore CreateCredentialStore(
