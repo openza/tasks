@@ -284,6 +284,8 @@ public sealed class BackupService(
                 File.Delete(restoreTempPath);
             }
         }
+
+        PruneOldBackups(sourcePath, safetyBackupPath);
     }
 
     private static async Task PreservePersonalCloudSequenceStateAsync(
@@ -627,13 +629,18 @@ public sealed class BackupService(
         }
     }
 
-    private void PruneOldBackups()
+    private void PruneOldBackups(params string?[] protectedPaths)
     {
         var backups = ListBackupInfo()
             .Where(info => info.HasMetadata)
             .OrderByDescending(info => info.CreatedAt)
             .ToList();
         var retained = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var protectedBackupPaths = protectedPaths
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(path => Path.GetFullPath(path!))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool IsProtected(BackupInfo backup) => protectedBackupPaths.Contains(Path.GetFullPath(backup.Path));
 
         foreach (var backup in backups.Where(IsDailyBackup).Take(RetentionPolicy.DailyBackups))
         {
@@ -656,12 +663,27 @@ public sealed class BackupService(
             retained.Add(backup.Path);
         }
 
-        foreach (var backup in backups.Where(IsSafetyBackup).Take(RetentionPolicy.SafetyBackups))
+        var safetyBackups = backups.Where(IsSafetyBackup).ToList();
+        var retainedSafetyBackups = safetyBackups.Take(RetentionPolicy.SafetyBackups).ToList();
+        foreach (var protectedSafetyBackup in safetyBackups.Where(IsProtected))
+        {
+            if (retainedSafetyBackups.Contains(protectedSafetyBackup))
+                continue;
+            var replaceIndex = retainedSafetyBackups.FindLastIndex(backup => !IsProtected(backup));
+            if (replaceIndex >= 0)
+                retainedSafetyBackups[replaceIndex] = protectedSafetyBackup;
+        }
+        foreach (var backup in retainedSafetyBackups)
         {
             retained.Add(backup.Path);
         }
 
         foreach (var backup in backups.Where(backup => !IsDailyBackup(backup) && !IsSafetyBackup(backup)).Take(RetentionPolicy.EventBackups))
+        {
+            retained.Add(backup.Path);
+        }
+
+        foreach (var backup in backups.Where(backup => !IsSafetyBackup(backup) && IsProtected(backup)))
         {
             retained.Add(backup.Path);
         }

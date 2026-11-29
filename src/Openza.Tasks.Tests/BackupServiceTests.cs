@@ -218,6 +218,24 @@ public sealed class BackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Repeated_restores_prune_safety_points_after_success_and_preserve_source()
+    {
+        var currentPath = await CreateDatabaseAsync("repeated-restore-current.db", taskId: "task_current_restore");
+        var sourcePath = await CreateDatabaseAsync("repeated-restore-source.db", taskId: "task_restore_source");
+        var service = CreateService(
+            currentPath,
+            Path.Combine(_directory, "repeated-restore-backups"),
+            new BackupRetentionPolicy(DailyBackups: 0, WeeklyBackups: 0, MonthlyBackups: 0, EventBackups: 1, SafetyBackups: 10));
+
+        for (var restore = 0; restore < 12; restore++)
+            await service.RestoreBackupAsync(sourcePath);
+
+        Assert.Equal(10, service.ListBackupInfo().Count(backup =>
+            backup.Reason is BackupReasons.PreRestore or BackupReasons.PreImport or BackupReasons.PreMigration));
+        Assert.True(File.Exists(sourcePath));
+    }
+
+    [Fact]
     [Trait("Category", "WindowsSmoke")]
     public async Task Restore_creates_pre_restore_backup_and_replaces_database()
     {
