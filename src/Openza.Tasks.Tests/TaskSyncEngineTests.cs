@@ -118,6 +118,52 @@ public sealed class TaskSyncEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Sync_completion_failure_blocks_later_same_task_reopen_but_continues_other_tasks()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var completion = new PendingCompletion
+        {
+            Id = "completion_before_reopen",
+            TaskId = "task_ordered",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_ordered",
+            Completed = true,
+            CreatedAt = now,
+        };
+        var reopen = completion with
+        {
+            Id = "reopen_after_completion",
+            Completed = false,
+            CreatedAt = now.AddSeconds(1),
+        };
+        var unrelated = completion with
+        {
+            Id = "completion_unrelated",
+            TaskId = "task_unrelated",
+            ProviderTaskId = "remote_unrelated",
+            CreatedAt = now.AddSeconds(2),
+        };
+        await store.QueueCompletionAsync(completion);
+        await store.QueueCompletionAsync(reopen);
+        await store.QueueCompletionAsync(unrelated);
+        var provider = new FakeProvider
+        {
+            CompletionFailure = item => item.Id == completion.Id
+                ? new InvalidOperationException("Synthetic temporary failure.")
+                : null,
+        };
+
+        await new TaskSyncEngine(store).SyncPendingCompletionsAsync(provider);
+
+        Assert.Equal([completion.Id, unrelated.Id], provider.CompletionIdsAttempted);
+        var pending = await store.GetPendingCompletionsAsync(IntegrationIds.Todoist);
+        Assert.Equal([completion.Id, reopen.Id], pending.Select(item => item.Id));
+        Assert.Equal(1, pending.Single(item => item.Id == completion.Id).RetryCount);
+    }
+
+    [Fact]
     public async Task Sync_pushes_pending_todoist_date_updates_before_fetching_snapshot()
     {
         var store = CreateStore();

@@ -237,8 +237,11 @@ public sealed class TaskSyncEngine(ITaskStore store)
         var completions = await store.GetPendingCompletionsAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false);
         var synced = 0;
         var hasFailures = false;
+        var blockedProviderTaskIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var completion in completions)
         {
+            if (blockedProviderTaskIds.Contains(completion.ProviderTaskId))
+                continue;
             // Preserve pre-bridge queue rows for recovery, but never let them bypass
             // the cloud claim or replay an uncertain recurring-provider action.
             if (store is SqliteTaskStore sqlite && await sqlite.IsPersonalCloudCompletionManagedAsync(completion.TaskId, cancellationToken).ConfigureAwait(false))
@@ -265,6 +268,7 @@ public sealed class TaskSyncEngine(ITaskStore store)
             catch (Exception exception)
             {
                 await RecordCompletionFailureAsync(completion, exception, cancellationToken).ConfigureAwait(false);
+                blockedProviderTaskIds.Add(completion.ProviderTaskId);
                 hasFailures = true;
                 continue;
             }
