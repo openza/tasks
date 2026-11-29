@@ -120,6 +120,51 @@ public sealed class PersonalCloudSourceLinkedOpenzaTaskTests : IDisposable
     }
 
     [Fact]
+    public async Task Discarded_failed_date_converges_when_provider_remains_undated()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var source = new ProviderSourceItem
+        {
+            Id = "source_discarded_failed_date",
+            IntegrationId = IntegrationIds.Todoist,
+            ProviderConnectionId = "todoist_default",
+            ExternalId = "synthetic_discarded_date_external",
+            ProviderTaskId = "synthetic_discarded_date_provider_task",
+            Title = "Synthetic discarded date task",
+            PlannedOn = new DateOnly(2026, 9, 8),
+        };
+        await store.UpsertProviderSourceItemAsync(source);
+        var adopted = (await store.AdoptProviderSourceItemAsync(source.Id))!;
+        var localDate = new DateOnly(2026, 9, 12);
+        var failedUpdate = new PendingTaskDateUpdate
+        {
+            Id = "discarded_failed_date_intent",
+            TaskId = adopted.Id,
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = source.ProviderTaskId,
+            PlannedOn = localDate,
+        };
+        await store.UpsertTaskAsync(adopted with { PlannedOn = localDate });
+        await store.QueueTaskDateUpdateAsync(failedUpdate);
+        Assert.True(await store.MovePendingTaskDateUpdateToFailedAsync(failedUpdate, "Synthetic failure.", DateTimeOffset.UtcNow));
+
+        var firstUndatedObservation = DateTimeOffset.UtcNow.AddMinutes(1);
+        await store.UpsertProviderSourceItemAsync(source with { PlannedOn = null, LastSeenAt = firstUndatedObservation });
+        Assert.Equal(localDate, (await store.GetTaskAsync(adopted.Id))!.PlannedOn);
+        var failed = Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.True(await store.DiscardFailedProviderWriteAsync(failed.Id));
+
+        await store.UpsertProviderSourceItemAsync(source with
+        {
+            PlannedOn = null,
+            LastSeenAt = firstUndatedObservation.AddMinutes(1),
+        });
+
+        Assert.Null((await store.GetTaskAsync(adopted.Id))!.PlannedOn);
+    }
+
+    [Fact]
     public async Task Newer_successful_date_write_clears_older_failed_pull_guard()
     {
         var store = CreateStore();

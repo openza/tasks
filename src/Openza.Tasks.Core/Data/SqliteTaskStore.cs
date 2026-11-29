@@ -4585,8 +4585,18 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 suggested_space_id = excluded.suggested_space_id,
                 priority = excluded.priority,
                 completion_state = excluded.completion_state,
-                planned_on = excluded.planned_on,
-                planned_at = excluded.planned_at,
+                planned_on = CASE
+                    WHEN EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = excluded.adopted_task_id)
+                         OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = excluded.adopted_task_id AND type = 'date-update')
+                    THEN provider_source_items.planned_on
+                    ELSE excluded.planned_on
+                END,
+                planned_at = CASE
+                    WHEN EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = excluded.adopted_task_id)
+                         OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = excluded.adopted_task_id AND type = 'date-update')
+                    THEN provider_source_items.planned_at
+                    ELSE excluded.planned_at
+                END,
                 deadline_on = excluded.deadline_on,
                 deadline_at = excluded.deadline_at,
                 source_url = excluded.source_url,
