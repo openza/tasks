@@ -14,7 +14,22 @@ if ($Channel -cne 'Dev' -and $Channel -cne 'Production') {
     throw 'MSIX packaging supports only Dev and Production. Preview is rejected.'
 }
 if ($env:OS -ne 'Windows_NT') { throw 'MSIX packaging requires Windows.' }
-$makeappx = (Get-Command $MakeAppxPath -ErrorAction Stop).Source
+$makeappxCommand = Get-Command $MakeAppxPath -ErrorAction SilentlyContinue
+$makeappx = if ($makeappxCommand) { $makeappxCommand.Source } else { $null }
+if (-not $makeappx -and $MakeAppxPath -ceq 'makeappx.exe') {
+    $windowsSdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+    $makeappxSdk = Get-ChildItem -LiteralPath $windowsSdkBin -Directory -ErrorAction SilentlyContinue |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'x64/MakeAppx.exe') } |
+        Sort-Object { [version]$_.Name } -Descending |
+        Select-Object -First 1
+    if ($makeappxSdk) {
+        $makeappx = Join-Path $makeappxSdk.FullName 'x64/MakeAppx.exe'
+    }
+}
+if (-not $makeappx) {
+    throw 'MakeAppx was not found. Set -MakeAppxPath or install the Windows 10 SDK.'
+}
+Write-Output "Using MakeAppx: $makeappx"
 $signtool = $null
 if ($CertificatePath) {
     $CertificatePath = (Resolve-Path -LiteralPath $CertificatePath).Path
