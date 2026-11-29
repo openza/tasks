@@ -435,11 +435,27 @@ internal static partial class OpenzaCli
         var project = new Option<string?>("--project") { Description = "Project exact ID or unique name." };
         var label = new Option<string?>("--label") { Description = "Label exact ID or unique name." };
         var search = new Option<string?>("--search") { Description = "Filter task title, notes, or source description." };
+        var sort = new Option<string?>("--sort") { Description = "Sort by created timestamp; oldest first unless --desc is set." };
+        var descending = new Option<bool>("--desc") { Description = "Sort newest first with --sort created." };
+        var createdAfter = CreateDateOption("--created-after");
+        createdAfter.Description = "Inclusive UTC calendar-date lower bound for createdAt (YYYY-MM-DD).";
+        var createdBefore = CreateDateOption("--created-before");
+        createdBefore.Description = "Inclusive UTC calendar-date upper bound for createdAt (YYYY-MM-DD).";
         var includeSubtasks = new Option<bool>("--include-subtasks") { Description = "Include nested subtasks; default lists top-level tasks only." };
         var command = new Command("list", "List tasks.");
-        foreach (var option in new Option[] { view, space, project, label, search, includeSubtasks }) command.Options.Add(option);
+        foreach (var option in new Option[] { view, space, project, label, search, sort, descending, createdAfter, createdBefore, includeSubtasks }) command.Options.Add(option);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
+            var sortValue = parseResult.GetValue(sort);
+            if (sortValue is not null && !string.Equals(sortValue, "created", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("--sort must be created.");
+            if (parseResult.GetValue(descending) && sortValue is null)
+                throw new ArgumentException("--desc requires --sort created.");
+            var createdAfterValue = parseResult.GetValue(createdAfter);
+            var createdBeforeValue = parseResult.GetValue(createdBefore);
+            if (createdAfterValue is { } after && createdBeforeValue is { } before && after > before)
+                throw new ArgumentException("--created-after must be on or before --created-before.");
+
             var selectedSpace = ResolveReference(parseResult.GetValue(space), await context.Service.ListSpacesAsync(cancellationToken), x => x.Id, x => x.Name, "space");
             var spaceId = selectedSpace?.Id;
             var selectedProject = ResolveReference(parseResult.GetValue(project), await context.Service.ListProjectsAsync(spaceId, cancellationToken), x => x.Id, x => x.Name, "project");
@@ -453,6 +469,13 @@ internal static partial class OpenzaCli
                 LabelId = selectedLabel?.Id,
                 LabelName = selectedLabel?.Name,
                 SearchText = parseResult.GetValue(search),
+                SortMode = sortValue is null ? TaskSortMode.PriorityThenDate : TaskSortMode.CreatedNewest,
+                SortDirection = sortValue is null
+                    ? TaskSortDirection.Ascending
+                    : parseResult.GetValue(descending) ? TaskSortDirection.Ascending : TaskSortDirection.Descending,
+                CreatedAfter = createdAfterValue,
+                CreatedBefore = createdBeforeValue,
+                StableCreatedSort = sortValue is not null,
                 IncludeSubtasks = true,
             }, cancellationToken);
             if (!includeNestedTasks)
@@ -744,7 +767,7 @@ internal static partial class OpenzaCli
         task.EffectiveRecurrenceRule, task.Revision, task.ReminderAt, task.ParentId, childCount,
         task.ScheduledStart, task.ScheduledEnd, task.DurationMinutes,
         TaskFieldCapabilities.SourceName(task), TaskFieldCapabilities.EditableFields(task), task.CreatedAt,
-        TaskFieldCapabilities.RecurrenceOwner(task));
+        task.UpdatedAt, task.CompletedAt, TaskFieldCapabilities.RecurrenceOwner(task));
 
     private static OptionalValue<T> FromOption<T>(ParseResult result, Option<T> option) => result.GetResult(option) is null ? default : OptionalValue<T>.Set(result.GetValue(option));
     private static OptionalValue<T> FromOptionOrClear<T>(ParseResult result, Option<T> option, Option<bool> clear) => result.GetValue(clear) ? OptionalValue<T>.Set(default) : FromOption(result, option);
@@ -906,6 +929,8 @@ internal static partial class OpenzaCli
         string Source,
         IReadOnlyList<string> EditableFields,
         DateTimeOffset CreatedAt,
+        DateTimeOffset? UpdatedAt,
+        DateTimeOffset? CompletedAt,
         string? RecurrenceOwner);
 }
 

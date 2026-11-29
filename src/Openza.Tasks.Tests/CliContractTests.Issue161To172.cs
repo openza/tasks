@@ -23,6 +23,7 @@ public sealed partial class CliContractTests
             SourceExternalId = "synthetic_external_task",
             SourceMetadataJson = "{\"source\":{\"recurrenceRule\":\"daily\"}}",
             CreatedAt = new DateTimeOffset(2026, 2, 3, 4, 5, 6, TimeSpan.Zero),
+            UpdatedAt = new DateTimeOffset(2026, 2, 4, 4, 5, 6, TimeSpan.Zero),
         };
         var localOverrideTask = new TaskItem
         {
@@ -63,13 +64,17 @@ public sealed partial class CliContractTests
                 ["title", "spaceId", "projectId", "parentId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"],
                 task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()!).ToArray());
             Assert.Equal("local", task.GetProperty("recurrenceOwner").GetString());
+            Assert.Equal(JsonValueKind.Null, task.GetProperty("updatedAt").ValueKind);
+            Assert.Equal(JsonValueKind.Null, task.GetProperty("completedAt").ValueKind);
         }
 
         var shown = await RunAsync("task", "show", providerTask.Id, "--format", "json");
         AssertSuccess(shown);
+        JsonElement shownProviderTask;
         using (var json = JsonDocument.Parse(shown.Stdout))
         {
             var task = json.RootElement.GetProperty("data");
+            shownProviderTask = task.Clone();
             Assert.Equal(IntegrationIds.Todoist, task.GetProperty("source").GetString());
             Assert.Contains("notes", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
             Assert.Contains("spaceId", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
@@ -77,7 +82,9 @@ public sealed partial class CliContractTests
             Assert.Equal(
                 ["spaceId", "projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"],
                 task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()!).ToArray());
-            Assert.True(task.GetProperty("createdAt").GetDateTimeOffset() > DateTimeOffset.MinValue);
+            Assert.Equal(providerTask.CreatedAt, task.GetProperty("createdAt").GetDateTimeOffset());
+            Assert.Equal(providerTask.UpdatedAt, task.GetProperty("updatedAt").GetDateTimeOffset());
+            Assert.Equal(JsonValueKind.Null, task.GetProperty("completedAt").ValueKind);
             Assert.True(task.GetProperty("isRecurring").GetBoolean());
             Assert.Equal(IntegrationIds.Todoist, task.GetProperty("recurrenceOwner").GetString());
         }
@@ -113,6 +120,10 @@ public sealed partial class CliContractTests
             Assert.True(hit.TryGetProperty("snippet", out _));
             Assert.Equal(providerTask.Id, hit.GetProperty("task").GetProperty("id").GetString());
             Assert.Equal(IntegrationIds.Todoist, hit.GetProperty("task").GetProperty("source").GetString());
+            Assert.Equal(JsonSerializer.Serialize(shownProviderTask), JsonSerializer.Serialize(hit.GetProperty("task")));
+            Assert.Equal(providerTask.CreatedAt, hit.GetProperty("task").GetProperty("createdAt").GetDateTimeOffset());
+            Assert.Equal(providerTask.UpdatedAt, hit.GetProperty("task").GetProperty("updatedAt").GetDateTimeOffset());
+            Assert.Equal(JsonValueKind.Null, hit.GetProperty("task").GetProperty("completedAt").ValueKind);
         }
 
         var projectSearch = await RunAsync("search", "Synthetic searchable project", "--format", "json");
@@ -121,6 +132,104 @@ public sealed partial class CliContractTests
         var projectHit = Assert.Single(projectJson.RootElement.GetProperty("data").EnumerateArray());
         Assert.Equal("project", projectHit.GetProperty("kind").GetString());
         Assert.Equal("Synthetic searchable project", projectHit.GetProperty("project").GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task Task_json_timestamps_are_present_on_single_task_writes()
+    {
+        _ = await CreateStoreAsync();
+        var added = await RunAsync("task", "add", "Synthetic timestamp task", "--format", "json");
+        AssertSuccess(added);
+        string taskId;
+        DateTimeOffset createdAt;
+        using (var json = JsonDocument.Parse(added.Stdout))
+        {
+            var task = json.RootElement.GetProperty("data");
+            taskId = task.GetProperty("id").GetString()!;
+            createdAt = task.GetProperty("createdAt").GetDateTimeOffset();
+            Assert.True(task.GetProperty("updatedAt").GetDateTimeOffset() >= createdAt);
+            Assert.Equal(JsonValueKind.Null, task.GetProperty("completedAt").ValueKind);
+        }
+
+        var updated = await RunAsync("task", "update", taskId, "--notes", "Synthetic update", "--format", "json");
+        AssertSuccess(updated);
+        using (var json = JsonDocument.Parse(updated.Stdout))
+        {
+            var task = json.RootElement.GetProperty("data");
+            Assert.Equal(createdAt, task.GetProperty("createdAt").GetDateTimeOffset());
+            Assert.True(task.GetProperty("updatedAt").GetDateTimeOffset() >= createdAt);
+            Assert.Equal(JsonValueKind.Null, task.GetProperty("completedAt").ValueKind);
+        }
+
+        var completed = await RunAsync("task", "complete", taskId, "--format", "json");
+        AssertSuccess(completed);
+        using (var json = JsonDocument.Parse(completed.Stdout))
+        {
+            var task = json.RootElement.GetProperty("data");
+            Assert.True(task.GetProperty("completedAt").GetDateTimeOffset() >= createdAt);
+            Assert.True(task.GetProperty("updatedAt").GetDateTimeOffset() >= createdAt);
+        }
+
+        var reopened = await RunAsync("task", "reopen", taskId, "--format", "json");
+        AssertSuccess(reopened);
+        using var reopenedJson = JsonDocument.Parse(reopened.Stdout);
+        Assert.Equal(JsonValueKind.Null, reopenedJson.RootElement.GetProperty("data").GetProperty("completedAt").ValueKind);
+    }
+
+    [Fact]
+    public async Task Task_list_filters_and_sorts_by_created_utc_date_without_changing_tsv_v1()
+    {
+        var store = await CreateStoreAsync();
+        var tieTimestamp = new DateTimeOffset(2027, 1, 1, 10, 0, 0, TimeSpan.Zero);
+        var tasks = new[]
+        {
+            new TaskItem { Id = "task_created_before", Title = "Before UTC day", CreatedAt = new DateTimeOffset(2027, 1, 1, 0, 30, 0, TimeSpan.FromHours(2)) },
+            new TaskItem { Id = "task_created_start", Title = "At lower boundary", CreatedAt = new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero) },
+            new TaskItem { Id = "task_created_tie_a", Title = "First tied task", CreatedAt = tieTimestamp },
+            new TaskItem { Id = "task_created_tie_b", Title = "Provider tied task", CreatedAt = new DateTimeOffset(2027, 1, 1, 5, 0, 0, TimeSpan.FromHours(-5)), SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "synthetic_tie_source" },
+            new TaskItem { Id = "task_created_end", Title = "At upper UTC day", CreatedAt = new DateTimeOffset(2027, 1, 2, 23, 59, 59, TimeSpan.Zero).AddTicks(TimeSpan.TicksPerSecond - 1) },
+            new TaskItem { Id = "task_created_after", Title = "After UTC day", CreatedAt = new DateTimeOffset(2027, 1, 3, 0, 0, 0, TimeSpan.Zero) },
+        };
+        foreach (var task in tasks) await store.UpsertTaskAsync(task);
+        var providerRevision = (await store.GetTaskAsync("task_created_tie_b"))!.Revision;
+
+        var oldestFirst = await RunAsync("task", "list", "--view", "all", "--sort", "created", "--created-after", "2027-01-01", "--created-before", "2027-01-02", "--format", "json");
+        AssertSuccess(oldestFirst);
+        using (var json = JsonDocument.Parse(oldestFirst.Stdout))
+        {
+            Assert.Equal(
+                ["task_created_start", "task_created_tie_a", "task_created_tie_b", "task_created_end"],
+                json.RootElement.GetProperty("data").EnumerateArray().Select(task => task.GetProperty("id").GetString()!).ToArray());
+            Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("data")[0].GetProperty("updatedAt").ValueKind);
+        }
+
+        var newestFirst = await RunAsync("task", "list", "--view", "all", "--sort", "created", "--desc", "--created-after", "2027-01-01", "--created-before", "2027-01-02", "--format", "json");
+        AssertSuccess(newestFirst);
+        using (var json = JsonDocument.Parse(newestFirst.Stdout))
+        {
+            Assert.Equal(
+                ["task_created_end", "task_created_tie_a", "task_created_tie_b", "task_created_start"],
+                json.RootElement.GetProperty("data").EnumerateArray().Select(task => task.GetProperty("id").GetString()!).ToArray());
+        }
+
+        var oneUtcDay = await RunAsync("task", "list", "--view", "all", "--created-after", "2027-01-01", "--created-before", "2027-01-01", "--sort", "created", "--format", "json");
+        AssertSuccess(oneUtcDay);
+        using (var json = JsonDocument.Parse(oneUtcDay.Stdout))
+        {
+            Assert.Equal(
+                ["task_created_start", "task_created_tie_a", "task_created_tie_b"],
+                json.RootElement.GetProperty("data").EnumerateArray().Select(task => task.GetProperty("id").GetString()!).ToArray());
+        }
+
+        var help = await RunAsync("task", "list", "--help");
+        AssertSuccess(help);
+        Assert.Contains("--created-after", help.Stdout, StringComparison.Ordinal);
+        Assert.Contains("UTC calendar-date", help.Stdout, StringComparison.Ordinal);
+        var tsv = await RunAsync("task", "list", "--view", "all", "--format", "tsv");
+        AssertSuccess(tsv);
+        Assert.Equal("schema_version\tid\ttitle\tstatus\tpriority\tplanned_on\tcompleted", tsv.Stdout.Split('\n')[0].TrimEnd('\r'));
+        Assert.Equal(tieTimestamp, (await store.GetTaskAsync("task_created_tie_a"))!.CreatedAt);
+        Assert.Equal(providerRevision, (await store.GetTaskAsync("task_created_tie_b"))!.Revision);
     }
 
     [Fact]

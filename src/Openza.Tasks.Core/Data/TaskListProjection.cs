@@ -29,6 +29,16 @@ public static class TaskListProjection
             _ => filtered,
         };
 
+        if (query.CreatedAfter is { } createdAfter)
+        {
+            filtered = filtered.Where(task => DateOnly.FromDateTime(task.CreatedAt.UtcDateTime) >= createdAfter);
+        }
+
+        if (query.CreatedBefore is { } createdBefore)
+        {
+            filtered = filtered.Where(task => DateOnly.FromDateTime(task.CreatedAt.UtcDateTime) <= createdBefore);
+        }
+
         if (query.RepeatScope != TaskRepeatScope.Include)
         {
             filtered = filtered.Where(t => MatchesRepeatScope(t, query.RepeatScope));
@@ -116,7 +126,9 @@ public static class TaskListProjection
                 : tasks.OrderBy(t => RelevantDate(t, query.DateScope) is null).ThenBy(t => RelevantDate(t, query.DateScope)).ThenByDescending(t => t.CreatedAt),
             TaskSortMode.CreatedNewest => descending
                 ? tasks.OrderBy(t => t.CreatedAt).ThenBy(t => t.Id, StringComparer.Ordinal)
-                : tasks.OrderByDescending(t => t.CreatedAt),
+                : query.StableCreatedSort
+                    ? tasks.OrderByDescending(t => t.CreatedAt).ThenBy(t => t.Id, StringComparer.Ordinal)
+                    : tasks.OrderByDescending(t => t.CreatedAt),
             TaskSortMode.Title => descending
                 ? tasks.OrderByDescending(t => t.Title, StringComparer.CurrentCultureIgnoreCase)
                 : tasks.OrderBy(t => t.Title, StringComparer.CurrentCultureIgnoreCase),

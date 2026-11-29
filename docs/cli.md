@@ -5,6 +5,7 @@ The CLI is a first-party interface to the same local task data used by Openza Ta
 ```bash
 ./dev-cli.sh status
 ./dev-cli.sh task list --format json
+./dev-cli.sh task list --sort created --desc --created-after 2026-08-01 --format json
 ./dev-cli.sh task add "Prepare release notes" --priority high --label release
 ./dev-cli.sh task update TASK_ID --status next --date 2026-08-16
 ./dev-cli.sh task add "Write draft" --parent TASK_ID --start 2026-08-16T09:00:00-07:00 --duration 60
@@ -57,6 +58,14 @@ It cannot target another origin or a later FIFO entry. Source `./dev-cli.sh`
 commands affect only Dev; the installed CLI uses its own channel's data.
 
 The current JSON contract is `schemaVersion: 2` for successful results and structured errors. Version 2 reflects the finalized task detail/mutation shape and priority fields; the previously installed 0.1.0 CLI emitted version 1. Consumers must branch on `schemaVersion` rather than treating versions 1 and 2 as interchangeable. Successful responses use `data`; failures write an `error` object with the same schema version to stderr.
+
+`task list --sort created` sorts from oldest to newest; add `--desc` for newest
+to oldest. Tasks with equal creation timestamps are ordered by task ID ascending
+in either direction. `--created-after DATE` and `--created-before DATE` accept
+inclusive UTC calendar dates in `YYYY-MM-DD` form and can be combined. A stored
+creation timestamp is normalized to UTC before its date is compared. If both
+bounds are supplied, the after date must not be later than the before date.
+Without `--sort`, task list keeps its existing ordering.
 
 Single-task commands (`task show`, `add`, `update`, `complete`, and `reopen`)
 return one object in `data`; list and search commands return arrays. With
@@ -165,7 +174,9 @@ these fields; nullable values are `null`, and `labels` is an array:
 | `durationMinutes` | Optional scheduled duration; editable when listed in `editableFields`. |
 | `source` | `local` or the stable provider integration ID (for example, `todoist`); read-only. |
 | `editableFields` | Read-only list of task JSON field names that the CLI currently supports mutating for this task. Provider-linked `title` and `parentId` are source-owned; linked subtasks also omit `spaceId`. |
-| `createdAt` | Creation timestamp; read-only. |
+| `createdAt` | Stored creation timestamp; read-only. Local tasks use when they entered Openza. Linked tasks use the provider's creation time when stored, otherwise when they entered Openza. |
+| `updatedAt` | Nullable timestamp of the last stored task update; read-only. |
+| `completedAt` | Nullable timestamp when the task was completed; read-only. |
 | `recurrenceOwner` | `local`, the stable provider integration ID, or `null` when not recurring; read-only. |
 
 `editableFields` is authoritative for the particular task and uses the same
@@ -181,8 +192,9 @@ subtask cannot change space independently. The provider owns `title` and
 `task show` and `task update` summarizes these boundaries.
 
 Task JSON remains `schemaVersion: 2` and adds `source` (`local` or the stable
-provider integration ID, such as `todoist`), `editableFields`, `createdAt`, and
-nullable `recurrenceOwner`. Provider-linked titles remain source-owned, and
+provider integration ID, such as `todoist`), `editableFields`, `createdAt`,
+nullable `updatedAt` and `completedAt`, and nullable `recurrenceOwner`.
+Provider-linked titles remain source-owned, and
 `isRecurring` reflects the effective rule. `recurrenceOwner` identifies whether
 that rule is local or provider-owned. Task search entries retain `kind` and
 `snippet` and include a full `task` object with the same shape as `task show`;

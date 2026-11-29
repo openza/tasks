@@ -24,6 +24,9 @@ public sealed record TaskQuery
     public int? Priority { get; init; }
     public TaskSortMode SortMode { get; init; } = TaskSortMode.PriorityThenDate;
     public TaskSortDirection SortDirection { get; init; } = TaskSortDirection.Ascending;
+    public DateOnly? CreatedAfter { get; init; }
+    public DateOnly? CreatedBefore { get; init; }
+    public bool StableCreatedSort { get; init; }
     public bool IncludeSubtasks { get; init; }
 }
 
