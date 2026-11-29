@@ -4,8 +4,19 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+## [1.6.0] - Unreleased
+
+### Added
+- CLI support for subtasks, calendar blocks, project, label and space management, and restore points.
+- CLI commands for full Todoist sync, reading existing Windows credentials, and Personal Cloud status, sync, and conflict handling.
+
+### Changed
+- Desktop and Snap release version is `1.6.0`; the Windows Production MSIX version is `1.6.0.0`, with manifest-derived runtime assembly/file version `1.6.0.0` and product version `1.6.0`.
+- Updated NuGet dependencies.
+
 ### Fixed
-- Desktop Calendar Day suggests quarter-hour starts for new blocks and preserves exact typed times. The date shortcut is labeled Go to today, and the panel is labeled Today's tasks.
+- Repeating Todoist tasks reopen when Todoist advances them to the next occurrence.
+- New Calendar Day blocks start at the correct snapped quarter-hour.
 
 ## [1.5.0] - Unreleased
 
