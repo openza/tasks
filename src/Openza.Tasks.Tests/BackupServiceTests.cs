@@ -546,6 +546,7 @@ public sealed class BackupServiceTests : IDisposable
 
             await ExecuteAsync("PRAGMA journal_mode=PERSIST");
             await ExecuteAsync("PRAGMA synchronous=FULL");
+            await ExecuteAsync("PRAGMA cache_spill=OFF");
             pageSize = await ReadIntegerAsync("PRAGMA page_size");
             databasePageCount = checked((uint)await ReadIntegerAsync("PRAGMA page_count"));
             await ExecuteAsync("BEGIN EXCLUSIVE");
@@ -576,6 +577,22 @@ public sealed class BackupServiceTests : IDisposable
             await command.ExecuteScalarAsync();
         });
         Assert.IsType<SqliteException>(readOnlyFailure);
+
+        var recoveryCheckPath = Path.Combine(_directory, "hot-journal-recovery-check.db");
+        File.Copy(livePath, recoveryCheckPath);
+        File.Copy($"{livePath}-journal", $"{recoveryCheckPath}-journal");
+        await using (var recoveryCheck = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = recoveryCheckPath,
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = false,
+        }.ToString()))
+        {
+            await recoveryCheck.OpenAsync();
+            await using var command = recoveryCheck.CreateCommand();
+            command.CommandText = "SELECT title FROM tasks WHERE id='task_000'";
+            Assert.Equal("Task 0", await command.ExecuteScalarAsync());
+        }
 
         await CreateService(livePath).RestoreBackupAsync(restoreSourcePath);
 
@@ -745,18 +762,14 @@ public sealed class BackupServiceTests : IDisposable
 
     private static void MarkPersistedRollbackJournalHot(string journalPath, uint databasePageCount, int pageSize)
     {
-        const int sectorSize = 512;
         const uint checksumNonce = 0x4f5a4154;
         var journal = File.ReadAllBytes(journalPath);
         var recordSize = pageSize + sizeof(uint) * 2;
-        Assert.True(journal.Length > sectorSize);
-        Assert.Equal(0, (journal.Length - sectorSize) % recordSize);
-        var recordCount = (journal.Length - sectorSize) / recordSize;
-        Assert.True(recordCount > 0);
+        var (recordStart, recordCount) = FindPersistedJournalRecords(journal, databasePageCount, pageSize, recordSize);
 
         for (var index = 0; index < recordCount; index++)
         {
-            var recordOffset = sectorSize + index * recordSize;
+            var recordOffset = recordStart + index * recordSize;
             var pageOffset = recordOffset + sizeof(uint);
             var checksum = checksumNonce;
             for (var offset = pageSize - 200; offset > 0; offset -= 200)
@@ -764,15 +777,55 @@ public sealed class BackupServiceTests : IDisposable
             BinaryPrimitives.WriteUInt32BigEndian(journal.AsSpan(pageOffset + pageSize, sizeof(uint)), checksum);
         }
 
-        var header = journal.AsSpan(0, sectorSize);
+        var header = journal.AsSpan(0, recordStart);
         header.Clear();
         new byte[] { 0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7 }.AsSpan().CopyTo(header);
         BinaryPrimitives.WriteUInt32BigEndian(header.Slice(8, sizeof(uint)), checked((uint)recordCount));
         BinaryPrimitives.WriteUInt32BigEndian(header.Slice(12, sizeof(uint)), checksumNonce);
         BinaryPrimitives.WriteUInt32BigEndian(header.Slice(16, sizeof(uint)), databasePageCount);
-        BinaryPrimitives.WriteUInt32BigEndian(header.Slice(20, sizeof(uint)), sectorSize);
+        BinaryPrimitives.WriteUInt32BigEndian(header.Slice(20, sizeof(uint)), checked((uint)recordStart));
         BinaryPrimitives.WriteUInt32BigEndian(header.Slice(24, sizeof(uint)), checked((uint)pageSize));
         File.WriteAllBytes(journalPath, journal);
+    }
+
+    private static (int RecordStart, int RecordCount) FindPersistedJournalRecords(
+        byte[] journal,
+        uint databasePageCount,
+        int pageSize,
+        int recordSize)
+    {
+        var candidates = new List<(int RecordStart, int RecordCount)>();
+        for (var recordStart = 512; recordStart <= journal.Length - recordSize; recordStart += 512)
+        {
+            if (journal.AsSpan(0, recordStart).IndexOfAnyExcept((byte)0) >= 0)
+                continue;
+
+            uint? nonce = null;
+            var recordCount = 0;
+            for (var offset = recordStart; offset + recordSize <= journal.Length; offset += recordSize)
+            {
+                var pageNumber = BinaryPrimitives.ReadUInt32BigEndian(journal.AsSpan(offset, sizeof(uint)));
+                if (pageNumber == 0 || pageNumber > databasePageCount)
+                    break;
+
+                var pageOffset = offset + sizeof(uint);
+                var checksum = BinaryPrimitives.ReadUInt32BigEndian(journal.AsSpan(pageOffset + pageSize, sizeof(uint)));
+                var pageChecksum = 0u;
+                for (var index = pageSize - 200; index > 0; index -= 200)
+                    pageChecksum = unchecked(pageChecksum + journal[pageOffset + index]);
+                var recordNonce = unchecked(checksum - pageChecksum);
+                if (nonce is not null && nonce.Value != recordNonce)
+                    break;
+                nonce = recordNonce;
+                recordCount++;
+            }
+
+            if (recordCount > 0)
+                candidates.Add((recordStart, recordCount));
+        }
+
+        Assert.True(candidates.Count == 1, $"Expected one journal record start, found {candidates.Count}.");
+        return candidates[0];
     }
 
     private static async Task SetUserVersionAsync(string databasePath, int userVersion)
