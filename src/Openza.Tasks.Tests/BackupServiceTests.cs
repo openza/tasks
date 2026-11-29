@@ -2,9 +2,12 @@ using System.Buffers.Binary;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
+using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Services;
+using Openza.Tasks.Desktop.Services;
+using Openza.Tasks.Desktop.ViewModels;
 
 namespace Openza.Tasks.Tests;
 
@@ -791,6 +794,40 @@ public sealed class BackupServiceTests : IDisposable
         Assert.DoesNotContain(service.ListBackupInfo(), info => info.Path == backup.Path);
         Assert.Contains(service.ListBackupInfo(), info => info.Path == secondBackupPath);
         Assert.False(File.Exists($"{backup.Path}.json"));
+    }
+
+    [Fact]
+    public async Task Restore_succeeds_and_desktop_refreshes_when_retention_delete_fails()
+    {
+        var currentPath = await CreateDatabaseAsync("retention-failure-current.db", taskId: "task_current");
+        var sourcePath = await CreateDatabaseAsync("retention-failure-source.db", taskId: "task_restored");
+        var backupDirectory = Path.Combine(_directory, "retention-failure-points");
+        await CreateService(currentPath, backupDirectory,
+            new BackupRetentionPolicy(0, 0, 0, 1)).CreateBackupAsync(BackupReasons.Manual);
+
+        var diagnostics = new List<string>();
+        var restoreService = new BackupService(
+            currentPath,
+            backupDirectory,
+            new BackupRetentionPolicy(0, 0, 0, 0, SafetyBackups: 10),
+            retentionDeleteFile: _ => throw new UnauthorizedAccessException("synthetic deletion failure"),
+            retentionCleanupDiagnostic: diagnostics.Add);
+        var store = new SqliteTaskStore(currentPath);
+        await store.InitializeAsync();
+        var preferences = new DesktopPreferencesStore(Path.Combine(_directory, "retention-failure-settings.json"));
+        await preferences.SaveAsync(new() { AutomaticRestorePointsEnabled = false, ShowGetStarted = false });
+        var viewModel = new MainWindowViewModel(
+            store,
+            new InMemoryCredentialStore(),
+            preferencesStore: preferences,
+            backupService: restoreService);
+        await viewModel.InitializeAsync();
+
+        Assert.True(await viewModel.RestoreDatabaseAsync(sourcePath));
+        Assert.Contains(viewModel.Tasks, item => item.Task.Id == "task_restored");
+        Assert.DoesNotContain(viewModel.Tasks, item => item.Task.Id == "task_current");
+        Assert.Contains(diagnostics, message => message.Contains("retention", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("Database restored", viewModel.StatusMessage, StringComparison.Ordinal);
     }
 
     private BackupService CreateService(

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -13,7 +14,9 @@ public sealed class BackupService(
     BackupRetentionPolicy? retentionPolicy = null,
     BackupContext? context = null,
     Func<IDisposable>? databaseReplacementLeaseFactory = null,
-    Func<bool>? personalCloudConnected = null)
+    Func<bool>? personalCloudConnected = null,
+    Action<string>? retentionDeleteFile = null,
+    Action<string>? retentionCleanupDiagnostic = null)
 {
     private static readonly JsonSerializerOptions MetadataJsonOptions = new() { WriteIndented = true };
 
@@ -27,6 +30,9 @@ public sealed class BackupService(
     public BackupContext Context { get; } = context ?? BackupContext.Unknown;
     private Func<IDisposable>? DatabaseReplacementLeaseFactory { get; } = databaseReplacementLeaseFactory;
     private Func<bool>? PersonalCloudConnected { get; } = personalCloudConnected;
+    private Action<string> RetentionDeleteFile { get; } = retentionDeleteFile ?? File.Delete;
+    private Action<string> RetentionCleanupDiagnostic { get; } = retentionCleanupDiagnostic ??
+        (message => Trace.TraceWarning("{0}", message));
 
     public Task<string> CreateBackupAsync(CancellationToken cancellationToken = default) =>
         CreateBackupAsync(BackupReasons.Manual, cancellationToken);
@@ -285,7 +291,15 @@ public sealed class BackupService(
             }
         }
 
-        PruneOldBackups(sourcePath, safetyBackupPath);
+        try
+        {
+            PruneOldBackups(sourcePath, safetyBackupPath);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            RetentionCleanupDiagnostic(
+                $"Database restore completed, but restore-point retention cleanup could not finish ({exception.GetType().Name}); retention limits may not have been met.");
+        }
     }
 
     private static async Task PreservePersonalCloudSequenceStateAsync(
@@ -690,11 +704,11 @@ public sealed class BackupService(
 
         foreach (var oldBackup in backups.Where(backup => !retained.Contains(backup.Path)))
         {
-            File.Delete(oldBackup.Path);
+            RetentionDeleteFile(oldBackup.Path);
             var metadataPath = MetadataPath(oldBackup.Path);
             if (File.Exists(metadataPath))
             {
-                File.Delete(metadataPath);
+                RetentionDeleteFile(metadataPath);
             }
         }
     }
