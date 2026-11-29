@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
@@ -519,6 +520,8 @@ public sealed class BackupServiceTests : IDisposable
         SqliteConnection.ClearAllPools();
         File.Copy(templatePath, pristinePath);
         var journalPath = $"{templatePath}-journal";
+        var pageSize = 0;
+        uint databasePageCount = 0;
         await using (var writer = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = templatePath,
@@ -534,20 +537,30 @@ public sealed class BackupServiceTests : IDisposable
                 await command.ExecuteNonQueryAsync();
             }
 
-            await ExecuteAsync("PRAGMA journal_mode=DELETE");
+            async Task<int> ReadIntegerAsync(string sql)
+            {
+                await using var command = writer.CreateCommand();
+                command.CommandText = sql;
+                return Convert.ToInt32(await command.ExecuteScalarAsync());
+            }
+
+            await ExecuteAsync("PRAGMA journal_mode=PERSIST");
             await ExecuteAsync("PRAGMA synchronous=FULL");
-            await ExecuteAsync("PRAGMA cache_size=1");
-            await ExecuteAsync("PRAGMA cache_spill=ON");
+            pageSize = await ReadIntegerAsync("PRAGMA page_size");
+            databasePageCount = checked((uint)await ReadIntegerAsync("PRAGMA page_count"));
             await ExecuteAsync("BEGIN EXCLUSIVE");
             for (var index = 0; index < 128; index++)
                 await ExecuteAsync($"UPDATE tasks SET title='Uncommitted {index}' WHERE id='task_{index:D3}'");
-            Assert.False(File.ReadAllBytes(templatePath).SequenceEqual(File.ReadAllBytes(pristinePath)));
-            Assert.True(File.Exists(journalPath));
-            Assert.True(new FileInfo(journalPath).Length > 0);
-            File.Copy(templatePath, livePath);
-            File.Copy(journalPath, $"{livePath}-journal");
+            await ExecuteAsync("COMMIT");
             await writer.CloseAsync();
         }
+
+        Assert.False(File.ReadAllBytes(templatePath).SequenceEqual(File.ReadAllBytes(pristinePath)));
+        Assert.True(File.Exists(journalPath));
+        Assert.True(new FileInfo(journalPath).Length > 0);
+        File.Copy(templatePath, livePath);
+        File.Copy(journalPath, $"{livePath}-journal");
+        MarkPersistedRollbackJournalHot($"{livePath}-journal", databasePageCount, pageSize);
 
         var readOnlyFailure = await Record.ExceptionAsync(async () =>
         {
@@ -728,6 +741,38 @@ public sealed class BackupServiceTests : IDisposable
 
         SqliteConnection.ClearAllPools();
         return databasePath;
+    }
+
+    private static void MarkPersistedRollbackJournalHot(string journalPath, uint databasePageCount, int pageSize)
+    {
+        const int sectorSize = 512;
+        const uint checksumNonce = 0x4f5a4154;
+        var journal = File.ReadAllBytes(journalPath);
+        var recordSize = pageSize + sizeof(uint) * 2;
+        Assert.True(journal.Length > sectorSize);
+        Assert.Equal(0, (journal.Length - sectorSize) % recordSize);
+        var recordCount = (journal.Length - sectorSize) / recordSize;
+        Assert.True(recordCount > 0);
+
+        for (var index = 0; index < recordCount; index++)
+        {
+            var recordOffset = sectorSize + index * recordSize;
+            var pageOffset = recordOffset + sizeof(uint);
+            var checksum = checksumNonce;
+            for (var offset = pageSize - 200; offset > 0; offset -= 200)
+                checksum = unchecked(checksum + journal[pageOffset + offset]);
+            BinaryPrimitives.WriteUInt32BigEndian(journal.AsSpan(pageOffset + pageSize, sizeof(uint)), checksum);
+        }
+
+        var header = journal.AsSpan(0, sectorSize);
+        header.Clear();
+        new byte[] { 0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7 }.AsSpan().CopyTo(header);
+        BinaryPrimitives.WriteUInt32BigEndian(header.Slice(8, sizeof(uint)), checked((uint)recordCount));
+        BinaryPrimitives.WriteUInt32BigEndian(header.Slice(12, sizeof(uint)), checksumNonce);
+        BinaryPrimitives.WriteUInt32BigEndian(header.Slice(16, sizeof(uint)), databasePageCount);
+        BinaryPrimitives.WriteUInt32BigEndian(header.Slice(20, sizeof(uint)), sectorSize);
+        BinaryPrimitives.WriteUInt32BigEndian(header.Slice(24, sizeof(uint)), checked((uint)pageSize));
+        File.WriteAllBytes(journalPath, journal);
     }
 
     private static async Task SetUserVersionAsync(string databasePath, int userVersion)
