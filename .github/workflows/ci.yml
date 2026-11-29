@@ -159,6 +159,11 @@ jobs:
         working-directory: src/Openza.Tasks.Desktop
         run: dotnet build Openza.Tasks.Desktop.csproj -c Release --no-restore
 
+      - name: Build unsigned Dev MSIX and validate packaged CLI
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: ./scripts/windows/package-msix.ps1 -Channel Dev
+
       - name: Run Windows smoke tests
         if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
         working-directory: src/Openza.Tasks.Desktop
