@@ -8,11 +8,11 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ### Added
 - CLI support for subtasks, calendar blocks, project, label and space management, and restore points.
-- CLI commands for full Todoist sync, reading existing Windows credentials, and Personal Cloud status, sync, and conflict handling.
+- CLI full Todoist sync uses existing Windows credentials; CLI also supports Personal Cloud status, sync, and conflict handling.
 
 ### Changed
-- Desktop and Snap release version is `1.6.0`; the Windows Production MSIX version is `1.6.0.0`, with manifest-derived runtime assembly/file version `1.6.0.0` and product version `1.6.0`.
-- Updated NuGet dependencies.
+- Desktop/Snap version: `1.6.0`; Windows package version: `1.6.0.0`.
+- Updated third-party dependencies.
 
 ### Fixed
 - Repeating Todoist tasks reopen when Todoist advances them to the next occurrence.
