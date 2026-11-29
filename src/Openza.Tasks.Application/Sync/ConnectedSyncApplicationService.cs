@@ -60,7 +60,8 @@ public sealed class ConnectedSyncApplicationService(
                 }
                 catch (Exception exception)
                 {
-                    results.Add(new SyncSummary(integrationId, false, 0, 0, 0, 0, 0, 0, exception.Message));
+                    results.Add(new SyncSummary(integrationId, false, 0, 0, 0, 0, 0, 0, exception.Message)
+                    { ErrorCode = (exception as PersonalCloudK0ContractException)?.Code });
                 }
             }
             await SyncProvider(IntegrationIds.Todoist);

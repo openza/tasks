@@ -352,7 +352,7 @@ public sealed partial class SqliteTaskStore
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var conflict = (await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)).SingleOrDefault(c => c.Id == taskId)
-            ?? throw new PersonalCloudK0ContractException(expectedRevision is null ? "entity_not_found" : "conflict_changed", "This conflict changed. Review the refreshed card and choose again.");
+            ?? throw new PersonalCloudK0ContractException("entity_not_found", "This conflict no longer exists.");
         if (expectedRevision is not null && !string.Equals(expectedRevision, conflict.RevisionToken, StringComparison.Ordinal))
             throw new PersonalCloudK0ContractException("conflict_changed", "This conflict changed. Review the refreshed card and choose again.");
         await ResolveTaskConflictAsync(connection, instanceId, conflict, keepDesktop, cancellationToken).ConfigureAwait(false);

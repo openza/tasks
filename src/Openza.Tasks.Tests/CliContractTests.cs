@@ -231,6 +231,8 @@ public sealed partial class CliContractTests : IDisposable
         using (var error = JsonDocument.Parse(stale.Stderr))
             Assert.Equal("conflict_changed", error.RootElement.GetProperty("error").GetProperty("code").GetString());
         Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(instanceId));
+        AssertCliError(await RunAsync("personal-cloud", "conflicts", "resolve", "missing_task", "--choice", choice,
+            "--revision", conflict.RevisionToken, "--format", "json"), 3, "entity_not_found");
 
         var resolved = await RunAsync("personal-cloud", "conflicts", "resolve", task.Id,
             "--choice", choice, "--revision", conflict.RevisionToken, "--format", "json");
@@ -344,6 +346,9 @@ public sealed partial class CliContractTests : IDisposable
         Assert.Empty(providerResult.Stdout);
         using var providerError = JsonDocument.Parse(providerResult.Stderr);
         Assert.Equal("sync_failed", providerError.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(1, providerError.RootElement.GetProperty("data").GetProperty("providers").GetArrayLength());
+        Assert.True(providerError.RootElement.GetProperty("data").TryGetProperty("personalCloud", out _));
+        Assert.True(providerError.RootElement.GetProperty("data").TryGetProperty("providerBridge", out _));
         Assert.DoesNotContain("synthetic-provider-token", providerResult.Stdout + providerResult.Stderr, StringComparison.Ordinal);
     }
 
@@ -379,6 +384,14 @@ public sealed partial class CliContractTests : IDisposable
         Directory.CreateDirectory(dispatchDirectory);
         var sentinel = Path.Combine(dispatchDirectory, "sentinel.txt");
         await File.WriteAllTextAsync(sentinel, "unchanged");
+        await store.BeginPersonalCloudInitialSyncAsync(instanceId, deviceId);
+        await store.SetPersonalCloudInitialSyncPhaseAsync(instanceId, deviceId, PersonalCloudInitialSyncPhase.Blocked, "daily_quota_exceeded");
+        var policy = new PersonalCloudDispatchPolicy(dispatchDirectory);
+        await policy.PauseBudgetAsync(origin, null, CancellationToken.None);
+        var ledger = Directory.GetFiles(dispatchDirectory).Single(path => !path.EndsWith(".lock", StringComparison.Ordinal) && path != sentinel);
+        await File.WriteAllTextAsync(ledger, "invalid saved dispatch state");
+        var ledgerBytes = await File.ReadAllBytesAsync(ledger);
+        var dispatchFiles = Directory.GetFiles(dispatchDirectory).Order(StringComparer.Ordinal).ToArray();
         var dependencies = new CliDependencies(_ => new ThrowingCredentialStore(), (_, _) => new CliFullSyncProvider(),
             CliDependencies.Default.CreatePersonalCloudSyncService);
 
@@ -392,7 +405,8 @@ public sealed partial class CliContractTests : IDisposable
         Assert.Contains("provider_rejected", errors);
         Assert.Contains("version_conflict", errors);
         Assert.Equal("unchanged", await File.ReadAllTextAsync(sentinel));
-        Assert.Equal(["sentinel.txt"], Directory.GetFiles(dispatchDirectory).Select(path => Path.GetFileName(path)!).ToArray());
+        Assert.Equal(ledgerBytes, await File.ReadAllBytesAsync(ledger));
+        Assert.Equal(dispatchFiles, Directory.GetFiles(dispatchDirectory).Order(StringComparer.Ordinal).ToArray());
     }
 
     [Fact]
@@ -965,9 +979,9 @@ public sealed partial class CliContractTests : IDisposable
                 "sync", "run", "--provider", "todoist", "--direction", "push", "--scope", "pending", "--yes", "--format", "json");
         }
 
-        Assert.Equal(1, blocked.ExitCode);
+        Assert.Equal(7, blocked.ExitCode);
         Assert.Empty(provider.Calls);
-        Assert.Contains("sync is already running", blocked.Stderr);
+        Assert.Contains("sync_busy", blocked.Stderr);
     }
 
     [Fact]

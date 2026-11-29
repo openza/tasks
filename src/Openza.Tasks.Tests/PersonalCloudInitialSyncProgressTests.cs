@@ -257,6 +257,19 @@ public sealed class PersonalCloudInitialSyncProgressTests : IDisposable
         Assert.Equal(0L, (await service.GetInitialSyncProgressAsync())!.Total);
     }
 
+    [Fact]
+    public async Task Active_progress_is_running_while_cross_process_sync_lease_is_held()
+    {
+        var (store, service, _, _, _) = await CreateAsync();
+        await store.StageUnpublishedTasksForPersonalCloudAsync(Instance, Device);
+        await store.SetPersonalCloudInitialSyncPhaseAsync(Instance, Device, PersonalCloudInitialSyncPhase.Uploading);
+        using var lease = PersonalCloudSyncLease.Acquire(store.DatabasePath);
+
+        Assert.Equal(PersonalCloudInitialSyncPhase.Uploading, (await service.GetInitialSyncProgressAsync())!.Phase);
+        var busy = Assert.Throws<PersonalCloudK0ContractException>(() => PersonalCloudSyncLease.Acquire(store.DatabasePath));
+        Assert.Equal("sync_busy", busy.Code);
+    }
+
     private async Task<(SqliteTaskStore, PersonalCloudSetupService, Handler, PersonalCloudDeviceIdentityClient, Connections)> CreateAsync(bool beginInitialSync = true)
     {
         Directory.CreateDirectory(_directory);

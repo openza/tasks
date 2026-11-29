@@ -786,6 +786,8 @@ public sealed partial class CliContractTests
         Assert.Equal(4, OpenzaCli.MapPersonalCloudContractExitCode("version_conflict"));
         Assert.Equal(4, OpenzaCli.MapPersonalCloudContractExitCode("conflict_changed"));
         Assert.Equal(3, OpenzaCli.MapPersonalCloudContractExitCode("entity_not_found"));
+        Assert.Equal(6, OpenzaCli.MapPersonalCloudContractExitCode("invalid_transition"));
+        Assert.Equal(7, OpenzaCli.MapPersonalCloudContractExitCode("sync_busy"));
     }
 
     [Fact]

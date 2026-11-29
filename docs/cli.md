@@ -61,7 +61,7 @@ return one object in `data`; list and search commands return arrays. With
 `--format json`, failures use the same versioned envelope on stderr with an
 `error` object containing `code`, `message`, `exitCode`, and `details`.
 
-Exit codes are `0` success, `1` unexpected failure, `2` invalid arguments, `3` missing or ambiguous reference, `4` concurrent-edit conflict, `5` missing destructive confirmation, and `6` an operation restricted by a provider link or Personal Cloud safety boundary. Task update, complete, reopen, and delete accept `--revision` for optimistic concurrency; task deletion also requires `--yes`. Space, project, and label records have no revision field in the shared models, so their management commands do not accept `--revision`.
+Exit codes are `0` success, `1` unexpected failure, `2` invalid arguments, `3` missing or ambiguous reference, `4` concurrent-edit conflict, `5` missing destructive confirmation, `6` an operation restricted by a provider link or Personal Cloud safety boundary (including an unsafe Keep Desktop replay), and `7` a sync or connection operation already in progress. A missing conflict ID returns `3` even when a revision is supplied; a stale revision returns `4`. Task update, complete, reopen, and delete accept `--revision` for optimistic concurrency; task deletion also requires `--yes`. Space, project, and label records have no revision field in the shared models, so their management commands do not accept `--revision`.
 
 ## Versioned TSV schemas
 
@@ -303,6 +303,10 @@ With Personal Cloud connected, queued cloud edits reach the cloud on explicit
 provider-bridge work. Without those commands, the CLI does not sync in the
 background. When Desktop is running, its normal connected-sync flow remains
 unchanged.
+
+If a sync step fails, the CLI writes one JSON error envelope; its additive
+`data` object retains provider, cloud, and bridge results completed before the
+failure. A concurrent sync is reported as `sync_busy` with exit code `7`.
 
 ## Linux installation
 

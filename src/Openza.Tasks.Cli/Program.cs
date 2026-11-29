@@ -626,11 +626,12 @@ internal static partial class OpenzaCli
     {
         "version_conflict" or "conflict_changed" => Conflict,
         "entity_not_found" or "parent_not_found" => NotFoundOrAmbiguous,
-        "pending_intents" or "identity_mismatch" or "pending_provider_writes" or "cloud_connected" or
+        "pending_intents" or "identity_mismatch" or "pending_provider_writes" or "cloud_connected" or "invalid_transition" or
             "upgrade_required" or "bridge_upgrade_required" or "not_connected" or "dispatch_paused" or
             "daily_quota_exceeded" or "local_budget_exceeded" or "local_operation_budget_exceeded" or
             "cloud_retry_backoff" or "fanout_bound_exceeded" or "catchup_status_unavailable" => OperationRestricted,
         "invalid_request" => InvalidArguments,
+        "sync_busy" or "connection_busy" or "cloud_dispatch_busy" => 7,
         _ => UnexpectedError,
     };
 
@@ -907,15 +908,15 @@ internal sealed class CliOutput(string format)
         Console.WriteLine($"duration_minutes  {durationMinutes?.ToString(CultureInfo.InvariantCulture) ?? ""}");
     }
 
-    public void WriteError(int exitCode, string code, string message)
+    public void WriteError(int exitCode, string code, string message, object? partialData = null)
     {
         if (format == "json")
         {
-            Console.Error.WriteLine(JsonSerializer.Serialize(new
-            {
-                schemaVersion = OpenzaCli.JsonSchemaVersion,
-                error = new { code, message, exitCode, details = new[] { message } },
-            }, JsonOptions));
+            var error = new { code, message, exitCode, details = new[] { message } };
+            var envelope = partialData is null
+                ? (object)new { schemaVersion = OpenzaCli.JsonSchemaVersion, error }
+                : new { schemaVersion = OpenzaCli.JsonSchemaVersion, error, data = partialData };
+            Console.Error.WriteLine(JsonSerializer.Serialize(envelope, JsonOptions));
             return;
         }
         Console.Error.WriteLine(message);

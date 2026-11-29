@@ -118,19 +118,22 @@ internal static partial class OpenzaCli
             {
                 var code = result.PersonalCloudErrorCode ?? "sync_failed";
                 var exitCode = MapPersonalCloudContractExitCode(code);
-                context.Output.WriteError(exitCode, code, result.PersonalCloudError);
+                context.Output.WriteError(exitCode, code, WithPartialResults(result.PersonalCloudError, result), data);
                 return exitCode;
             }
             if (result.PersonalCloud?.BlockedCode is { } blockedCode)
             {
                 var exitCode = MapPersonalCloudContractExitCode(blockedCode);
-                context.Output.WriteError(exitCode, blockedCode, "Personal Cloud sync is blocked; inspect personal-cloud status for local error details.");
+                context.Output.WriteError(exitCode, blockedCode, WithPartialResults("Personal Cloud sync is blocked; inspect personal-cloud status for local error details.", result), data);
                 return exitCode;
             }
             if (providerFailure is not null)
             {
-                context.Output.WriteError(UnexpectedError, "sync_failed", $"{providerFailure.Provider} sync failed: {providerFailure.Error}");
-                return UnexpectedError;
+                var code = providerFailure.ErrorCode ?? "sync_failed";
+                var exitCode = MapPersonalCloudContractExitCode(code);
+                context.Output.WriteError(exitCode, code,
+                    WithPartialResults($"{providerFailure.Provider} sync failed: {providerFailure.Error}", result), data);
+                return exitCode;
             }
             context.Output.Write(data,
                 [["Success", data.success.ToString()], ["Providers", result.Providers.Count.ToString(CultureInfo.InvariantCulture)],
@@ -149,6 +152,17 @@ internal static partial class OpenzaCli
             return Success;
         }, cancellationToken, readOnlyOverride: !parseResult.GetValue(yes)));
         return command;
+    }
+
+    private static string WithPartialResults(string message, ConnectedSyncResult result)
+    {
+        var steps = result.Providers.Select(provider =>
+            $"{provider.Provider}: {(provider.Success ? "completed" : $"failed ({provider.Error})")}").ToList();
+        steps.Add(result.PersonalCloud is { } cloud
+            ? $"Personal Cloud: pushed {cloud.PushedMutations}, pulled {cloud.PulledChanges}, blocked {cloud.BlockedCode ?? "none"}"
+            : $"Personal Cloud: {(result.PersonalCloudError is null ? "not run" : $"failed ({result.PersonalCloudError})")}");
+        steps.Add(result.ProviderBridge is { } bridge ? $"Provider bridge: {bridge.Summary}" : "Provider bridge: not run");
+        return $"{message} Partial results: {string.Join("; ", steps)}";
     }
 
     private static Command BuildPersonalCloudConflictsCommand(Option<string> format)

@@ -164,8 +164,9 @@ public sealed class RuntimeIsolationTests : IDisposable
         };
 
         using var todoist = ChannelRuntimeLease.AcquireProviderSync(context, IntegrationIds.Todoist);
-        Assert.Throws<InvalidOperationException>(() =>
+        var busy = Assert.Throws<Openza.Tasks.Core.PersonalCloud.PersonalCloudK0ContractException>(() =>
             ChannelRuntimeLease.AcquireProviderSync(context, IntegrationIds.Todoist));
+        Assert.Equal("sync_busy", busy.Code);
         using var microsoft = ChannelRuntimeLease.AcquireProviderSync(context, IntegrationIds.MicrosoftToDo);
     }
 
