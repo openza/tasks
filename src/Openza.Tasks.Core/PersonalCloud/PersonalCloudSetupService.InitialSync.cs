@@ -17,16 +17,17 @@ public sealed partial class PersonalCloudSetupService
         if (taskStore is null || CurrentConnection is not { } current) return null;
         var progress = await taskStore.GetPersonalCloudInitialSyncProgressAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
         if (progress is { Phase: PersonalCloudInitialSyncPhase.Blocked, ErrorCode: "daily_quota_exceeded" or "local_budget_exceeded" or "local_operation_budget_exceeded" or "cloud_retry_backoff" } &&
-            await GetDispatchStatusAsync(cancellationToken).ConfigureAwait(false) is not { IsPaused: true })
+            await GetDispatchStatusReadOnlyAsync(cancellationToken).ConfigureAwait(false) is not { IsPaused: true })
             return progress with { Phase = PersonalCloudInitialSyncPhase.Interrupted, ErrorCode = "interrupted" };
         // An active phase on disk after a restart describes unfinished work, not a running upload.
         return progress is { Phase: PersonalCloudInitialSyncPhase.Preparing or PersonalCloudInitialSyncPhase.Uploading or PersonalCloudInitialSyncPhase.Downloading }
-            && _syncProgressGate.CurrentCount != 0
+            && !PersonalCloudSyncLease.IsHeld(taskStore.DatabasePath)
             ? progress with { Phase = PersonalCloudInitialSyncPhase.Interrupted, ErrorCode = "interrupted" } : progress;
     }
 
     public async Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
     {
+        using var syncLease = taskStore is null ? null : PersonalCloudSyncLease.Acquire(taskStore.DatabasePath);
         await _syncProgressGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         using var heartbeatCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Task? heartbeat = null;

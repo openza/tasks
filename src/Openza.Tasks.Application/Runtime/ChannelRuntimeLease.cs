@@ -1,4 +1,5 @@
 using Openza.Tasks.Core.Services;
+using Openza.Tasks.Core.PersonalCloud;
 
 namespace Openza.Tasks.Application.Runtime;
 
@@ -54,12 +55,18 @@ public sealed class ChannelRuntimeLease : IDisposable
             FileShare.None,
             $"Close other {context.DisplayName} operations before restoring its database.");
 
-    public static ChannelRuntimeLease AcquireProviderSync(OpenzaRuntimeContext context, string provider) =>
-        Acquire(
-            context.ProviderSyncLockPath(provider),
-            FileAccess.ReadWrite,
-            FileShare.None,
-            $"Another {context.DisplayName} {provider} sync is already running.");
+    public static ChannelRuntimeLease AcquireProviderSync(OpenzaRuntimeContext context, string provider)
+    {
+        try
+        {
+            return Acquire(context.ProviderSyncLockPath(provider), FileAccess.ReadWrite, FileShare.None,
+                $"Another {context.DisplayName} {provider} sync is already running.");
+        }
+        catch (InvalidOperationException exception) when (exception.InnerException is IOException)
+        {
+            throw new PersonalCloudK0ContractException("sync_busy", exception.Message, exception.InnerException);
+        }
+    }
 
     private static ChannelRuntimeLease Acquire(
         string lockPath,

@@ -27,6 +27,17 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task Provider_bridge_lock_contention_returns_stable_sync_busy_code()
+    {
+        var store = await StoreAsync("sync-busy.db");
+        using var held = new FileStream(store.DatabasePath + ".provider-bridge.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var bridge = await BridgeAsync(store, new DeliveryHandler());
+
+        var exception = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => bridge.RunAsync([]));
+        Assert.Equal("sync_busy", exception.Code);
+    }
+
+    [Fact]
     public async Task Openza_completion_does_not_create_provider_delivery_and_legacy_phantoms_are_hidden()
     {
         var store = await StoreAsync("local-completion.db");

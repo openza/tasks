@@ -26,16 +26,18 @@ public sealed class ConnectedSyncApplicationService(
     ITaskStore store,
     IConnectedSyncProviderResolver providers,
     OpenzaRuntimeContext runtime,
-    IPersonalCloudSetupService? personalCloud = null)
+    IPersonalCloudSyncService? personalCloud = null)
 {
     private readonly TaskSyncEngine _syncEngine = new(store);
+    private readonly IPersonalCloudSetupService? desktopSetupService = personalCloud as IPersonalCloudSetupService;
 
     public async Task<ConnectedSyncResult> RunAsync(
         IProgress<PersonalCloudInitialSyncProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        var cloudService = desktopSetupService ?? personalCloud;
         if (store is SqliteTaskStore sqlite)
-            sqlite.PersonalCloudConnection = () => personalCloud?.CurrentConnection;
+            sqlite.PersonalCloudConnection = () => cloudService?.CurrentConnection;
         var bridgeProviders = new List<PersonalCloudConfiguredProvider>();
         // Preserve the caller's context for progress publication. Provider and bridge
         // work retain their separate background passes, outside the host's UI busy gate.
@@ -58,7 +60,8 @@ public sealed class ConnectedSyncApplicationService(
                 }
                 catch (Exception exception)
                 {
-                    results.Add(new SyncSummary(integrationId, false, 0, 0, 0, 0, 0, 0, exception.Message));
+                    results.Add(new SyncSummary(integrationId, false, 0, 0, 0, 0, 0, 0, exception.Message)
+                    { ErrorCode = (exception as PersonalCloudK0ContractException)?.Code });
                 }
             }
             await SyncProvider(IntegrationIds.Todoist);
@@ -70,20 +73,20 @@ public sealed class ConnectedSyncApplicationService(
         PersonalCloudProviderBridgeResult? bridgeResult = null;
         string? cloudError = null;
         string? cloudErrorCode = null;
-        var cloudAttempted = personalCloud?.CurrentConnection is not null;
+        var cloudAttempted = cloudService?.CurrentConnection is not null;
         if (cloudAttempted)
         {
             try
             {
                 cloudResult = await SyncCloudAsync();
-                if ((cloudResult.BlockedCode is null || cloudResult.CanContinueOtherWork) && personalCloud is IPersonalCloudProviderBridgeService bridge)
+                if ((cloudResult.BlockedCode is null || cloudResult.CanContinueOtherWork) && cloudService is IPersonalCloudProviderBridgeService bridge)
                 {
                     bridgeResult = await Task.Run(() => bridge.RunProviderBridgeAsync(bridgeProviders, cancellationToken));
                     var resultPass = await SyncCloudAsync();
                     cloudResult = new PersonalCloudSyncResult(cloudResult.PushedMutations + resultPass.PushedMutations,
                         cloudResult.PulledChanges + resultPass.PulledChanges, resultPass.Checkpoint)
                     { BlockedCode = resultPass.BlockedCode, InitialSyncProgress = resultPass.InitialSyncProgress,
-                        CanContinueOtherWork = resultPass.CanContinueOtherWork };
+                        CanContinueOtherWork = resultPass.CanContinueOtherWork, TaskConflictCount = resultPass.TaskConflictCount };
                 }
             }
             catch (Exception exception)
@@ -97,7 +100,7 @@ public sealed class ConnectedSyncApplicationService(
 
         async Task<PersonalCloudSyncResult> SyncCloudAsync()
         {
-            var result = await personalCloud!.SyncAsync(cancellationToken);
+            var result = await cloudService!.SyncAsync(cancellationToken);
             if (result.InitialSyncProgress is { } value) progress?.Report(value);
             return result;
         }

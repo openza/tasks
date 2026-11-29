@@ -32,7 +32,10 @@ public sealed record ProviderPushResult(
     PendingProviderWriteSummary Planned,
     PendingProviderWriteSummary Applied,
     PendingProviderWriteSummary Remaining,
-    string? Error = null);
+    string? Error = null)
+{
+    public SyncSummary? FullSync { get; init; }
+}
 
 public sealed class ProviderSyncApplicationService(
     ITaskStore store,
@@ -42,6 +45,8 @@ public sealed class ProviderSyncApplicationService(
     public const string TodoistProvider = IntegrationIds.Todoist;
     public const string PushDirection = "push";
     public const string PendingScope = "pending";
+    public const string BothDirection = "both";
+    public const string AllScope = "all";
     private const string TodoistConnectionId = "todoist_default";
 
     public async Task<ProviderSyncPreflight> GetPreflightAsync(
@@ -123,20 +128,50 @@ public sealed class ProviderSyncApplicationService(
         }
     }
 
+    public async Task<ProviderPushResult> SyncBothAsync(
+        string provider,
+        string direction,
+        string scope,
+        CancellationToken cancellationToken = default)
+    {
+        var preflight = await GetPreflightAsync(provider, direction, scope, cancellationToken).ConfigureAwait(false);
+        if (!preflight.Ready)
+        {
+            throw new InvalidOperationException(
+                "Todoist is not ready for CLI sync. Connect and enable it in Openza Tasks Settings first.");
+        }
+
+        var credential = await credentials.GetAsync(ProviderCredentialKeys.TodoistToken, cancellationToken).ConfigureAwait(false);
+        var summary = await new TaskSyncEngine(store)
+            .SyncAsync(providerFactory(credential!, TodoistConnectionId), cancellationToken)
+            .ConfigureAwait(false);
+        var remaining = await store.GetPendingProviderWriteSummaryAsync(provider, cancellationToken).ConfigureAwait(false);
+        return new ProviderPushResult(
+            provider,
+            direction,
+            scope,
+            summary.Success,
+            preflight.Pending,
+            Difference(preflight.Pending, remaining),
+            remaining,
+            summary.Error)
+        { FullSync = summary };
+    }
+
     public static void ValidateContract(string provider, string direction, string scope)
     {
         if (!string.Equals(provider, TodoistProvider, StringComparison.Ordinal))
         {
             throw new ArgumentException("--provider must be todoist. Other providers are not supported by CLI sync yet.");
         }
-        if (!string.Equals(direction, PushDirection, StringComparison.Ordinal))
+        if (string.Equals(direction, PushDirection, StringComparison.Ordinal) &&
+            string.Equals(scope, PendingScope, StringComparison.Ordinal))
         {
-            throw new ArgumentException("--direction must be push. Pull and bidirectional sync remain GUI-only.");
+            return;
         }
-        if (!string.Equals(scope, PendingScope, StringComparison.Ordinal))
-        {
-            throw new ArgumentException("--scope must be pending. CLI sync sends only queued task changes.");
-        }
+        if (string.Equals(direction, BothDirection, StringComparison.Ordinal) &&
+            string.Equals(scope, AllScope, StringComparison.Ordinal)) return;
+        throw new ArgumentException("Use --direction push --scope pending or --direction both --scope all.");
     }
 
     private async Task<string?> TryGetCredentialAsync(CancellationToken cancellationToken)

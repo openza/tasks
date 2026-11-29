@@ -6,26 +6,23 @@ namespace Openza.Tasks.Desktop.Services.Continuity;
 
 public sealed record WindowsPackageEvidence(string Name, string Publisher, string FamilyName, string LocalFolder)
 {
+    private WindowsPackagePlatformContext PlatformContext => new(Name, Publisher, FamilyName, LocalFolder);
+
     public WindowsPackageDataContext Validate(OpenzaChannel channel)
     {
-        ValidateIdentity(channel, Name, Publisher);
-        if (!FamilyName.StartsWith(Name + "_", StringComparison.Ordinal) || FamilyName.Length <= Name.Length + 1)
-            throw new WindowsContinuityException("The package family does not match the continuity identity.");
-        return WindowsPackageDataContext.FromLocalFolder(channel, Name, LocalFolder);
+        try { return PlatformContext.Resolve(channel); }
+        catch (WindowsPackageContextException exception) { throw new WindowsContinuityException(exception.Message); }
     }
-    public string CredentialResource(OpenzaChannel channel) =>
-        $"Openza.Tasks.Desktop/{FamilyName}/{Validate(channel).Runtime.CredentialNamespace}";
+    public string CredentialResource(OpenzaChannel channel)
+    {
+        try { return PlatformContext.CredentialResource(channel); }
+        catch (WindowsPackageContextException exception) { throw new WindowsContinuityException(exception.Message); }
+    }
 
     public static void ValidateIdentity(OpenzaChannel channel, string name, string publisher)
     {
-        var expected = channel switch
-        {
-            OpenzaChannel.Dev => ("Openza.OpenzaTasks.Dev", "CN=Openza"),
-            OpenzaChannel.Production => ("Openza.OpenzaTasks", "CN=DAC3BFD1-0B27-4912-85AF-DB96E18108D1"),
-            _ => throw new WindowsContinuityException("Windows continuity does not support this channel."),
-        };
-        if (name != expected.Item1 || publisher != expected.Item2)
-            throw new WindowsContinuityException("Windows continuity requires the matching package identity and publisher.");
+        try { WindowsPackagePlatformContext.ValidateIdentity(channel, name, publisher); }
+        catch (WindowsPackageContextException exception) { throw new WindowsContinuityException(exception.Message); }
     }
 }
 

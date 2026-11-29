@@ -169,6 +169,11 @@ jobs:
         working-directory: src/Openza.Tasks.Desktop
         run: dotnet test ../Openza.Tasks.Tests/Openza.Tasks.Tests.csproj -c Release --no-restore --logger 'trx;LogFileName=windows-full.trx' --results-directory '${{ runner.temp }}/openza-test-results'
 
+      - name: Build unsigned Dev MSIX and validate packaged CLI
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: ./scripts/windows/package-msix.ps1 -Channel Dev
+
       - name: Upload Windows test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

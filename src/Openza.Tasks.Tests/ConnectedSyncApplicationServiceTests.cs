@@ -23,7 +23,7 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
     [Fact]
     public async Task Providers_then_cloud_bridge_cloud_keep_order_and_combine_only_successful_passes()
     {
-        var cloud = new Cloud(_trace);
+        var cloud = new Cloud(_trace) { FinalTaskConflictCount = 7 };
         var service = await CreateAsync(new(_trace), cloud);
         var progress = new ProgressLog();
         var result = await service.RunAsync(progress);
@@ -35,6 +35,7 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         Assert.Equal((3L, 5L, 20L), ((long)result.PersonalCloud!.PushedMutations, (long)result.PersonalCloud.PulledChanges, result.PersonalCloud.Checkpoint));
         Assert.Equal(new long?[] { 1, 2 }, progress.Values.Select(x => x.Acknowledged));
         Assert.Equal(2, result.PersonalCloud.InitialSyncProgress!.Acknowledged);
+        Assert.Equal(7, result.PersonalCloud.TaskConflictCount);
     }
 
     [Theory]
@@ -225,6 +226,7 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         public bool Cancel { get; init; }
         public int FailureStage { get; init; }
         public string? ContractErrorCode { get; init; }
+        public int FinalTaskConflictCount { get; init; }
         public int SyncCalls { get; private set; }
         public CancellationToken LastToken { get; private set; }
         private readonly PersonalCloudConnectionProfile _connection = new()
@@ -240,6 +242,7 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
             if (FailureStage == 1 || (FailureStage == 3 && SyncCalls == 2)) throw new InvalidOperationException("Synthetic cloud failure");
             return Task.FromResult(new PersonalCloudSyncResult(SyncCalls, SyncCalls + 1, SyncCalls * 10)
             { BlockedCode = DeferredHistory ? "upgrade_required" : Blocked ? "synthetic_block" : null,
+              TaskConflictCount = SyncCalls == 2 ? FinalTaskConflictCount : 0,
               CanContinueOtherWork = DeferredHistory,
               InitialSyncProgress = new("synthetic-instance", "synthetic-device", PersonalCloudInitialSyncPhase.Uploading, SyncCalls, 2) });
         }

@@ -43,6 +43,11 @@ public interface IPersonalCloudDispatchStatusService
     Task<PersonalCloudDispatchStatus?> GetDispatchStatusAsync(CancellationToken cancellationToken = default);
 }
 
+public interface IPersonalCloudReadOnlyDispatchStatusService
+{
+    Task<PersonalCloudDispatchStatus?> GetDispatchStatusReadOnlyAsync(CancellationToken cancellationToken = default);
+}
+
 // One private ledger per profile/origin. No task data, credentials or cloud schema changes.
 // The cross-process file lease covers reservation AND dispatch, serializing the first resume.
 public sealed partial class PersonalCloudDispatchPolicy
@@ -72,6 +77,26 @@ public sealed partial class PersonalCloudDispatchPolicy
     {
         var status = await GetStatusCoreAsync(origin, cancellationToken).ConfigureAwait(false);
         return status with { CatchupTelemetryUnknown = _catchupUnknown.ContainsKey(Origin(origin)) };
+    }
+
+    public Task<PersonalCloudDispatchStatus> GetStatusReadOnlyAsync(Uri origin, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var path = StatePath(origin);
+        var canonicalOrigin = Origin(origin);
+        if (ActiveStorageBrake(path) is { } brake) return Task.FromResult(brake);
+        try
+        {
+            var state = Read(path, canonicalOrigin);
+            if (!File.Exists(path + ".recovering") && !HasFutureClock(state))
+                return Task.FromResult(Status(state, _clock.GetUtcNow()) with
+                { CatchupTelemetryUnknown = _catchupUnknown.ContainsKey(canonicalOrigin) });
+        }
+        catch (Exception exception) when (StorageFailure(exception)) { }
+        var now = _clock.GetUtcNow();
+        return Task.FromResult(new PersonalCloudDispatchStatus("dispatch_state_unavailable", null, now, now.AddSeconds(5), false,
+            0, 0, _limits.EnvelopesPerDay, _limits.RequestsPerDay)
+        { WriteUnitLimit = _limits.WriteUnitsPerDay, CatchupTelemetryUnknown = _catchupUnknown.ContainsKey(canonicalOrigin) });
     }
 
     private async Task<PersonalCloudDispatchStatus> GetStatusCoreAsync(Uri origin, CancellationToken cancellationToken)

@@ -257,6 +257,47 @@ public sealed class PersonalCloudInitialSyncProgressTests : IDisposable
         Assert.Equal(0L, (await service.GetInitialSyncProgressAsync())!.Total);
     }
 
+    [Fact]
+    public async Task Active_progress_is_running_while_cross_process_sync_lease_is_held()
+    {
+        var (store, service, _, _, _) = await CreateAsync();
+        await store.StageUnpublishedTasksForPersonalCloudAsync(Instance, Device);
+        await store.SetPersonalCloudInitialSyncPhaseAsync(Instance, Device, PersonalCloudInitialSyncPhase.Uploading);
+        using var lease = PersonalCloudSyncLease.Acquire(store.DatabasePath);
+
+        Assert.Equal(PersonalCloudInitialSyncPhase.Uploading, (await service.GetInitialSyncProgressAsync())!.Phase);
+        var busy = Assert.Throws<PersonalCloudK0ContractException>(() => PersonalCloudSyncLease.Acquire(store.DatabasePath));
+        Assert.Equal("sync_busy", busy.Code);
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsSmoke")]
+    public async Task Sync_rejects_contention_on_shared_sync_lease_before_cloud_work()
+    {
+        var (store, service, handler, _, _) = await CreateAsync();
+        await store.UpsertTaskAsync(new TaskItem { Id = "lease_pending", Title = "Pending" });
+        await store.StageUnpublishedTasksForPersonalCloudAsync(Instance, Device);
+        var pending = await store.GetPendingPersonalCloudOutboxAsync(Instance, Device);
+        var checkpoint = await store.GetPersonalCloudCheckpointAsync(Instance, Device);
+        var progress = await store.GetPersonalCloudInitialSyncProgressAsync(Instance, Device);
+        var healthRequests = handler.HealthRequests;
+        var mutationPosts = handler.MutationPosts;
+        var reports = handler.Reports.Count;
+        var checkpoints = handler.Checkpoints;
+        using var desktopLease = PersonalCloudSyncLease.Acquire(store.DatabasePath);
+
+        var busy = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => service.SyncAsync());
+
+        Assert.Equal("sync_busy", busy.Code);
+        Assert.Equal(healthRequests, handler.HealthRequests);
+        Assert.Equal(mutationPosts, handler.MutationPosts);
+        Assert.Equal(reports, handler.Reports.Count);
+        Assert.Equal(checkpoints, handler.Checkpoints);
+        Assert.Equal(pending, await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal(checkpoint, await store.GetPersonalCloudCheckpointAsync(Instance, Device));
+        Assert.Equal(progress, await store.GetPersonalCloudInitialSyncProgressAsync(Instance, Device));
+    }
+
     private async Task<(SqliteTaskStore, PersonalCloudSetupService, Handler, PersonalCloudDeviceIdentityClient, Connections)> CreateAsync(bool beginInitialSync = true)
     {
         Directory.CreateDirectory(_directory);

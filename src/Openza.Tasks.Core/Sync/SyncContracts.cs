@@ -48,6 +48,7 @@ public sealed record SyncSummary(
     string? NewSyncToken = null,
     int DateUpdatesSynced = 0)
 {
+    public string? ErrorCode { get; init; }
     public static SyncSummary Failed(string provider, Exception exception) =>
         new(provider, false, 0, 0, 0, 0, 0, 0, exception.Message);
 }

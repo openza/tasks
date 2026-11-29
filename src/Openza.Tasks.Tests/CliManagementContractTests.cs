@@ -780,9 +780,14 @@ public sealed partial class CliContractTests
     public void Personal_cloud_contract_errors_map_to_documented_exit_codes()
     {
         Assert.Equal(6, OpenzaCli.MapPersonalCloudContractExitCode("upgrade_required"));
+        Assert.Equal(6, OpenzaCli.MapPersonalCloudContractExitCode("dispatch_paused"));
+        Assert.Equal(6, OpenzaCli.MapPersonalCloudContractExitCode("local_budget_exceeded"));
         Assert.Equal(2, OpenzaCli.MapPersonalCloudContractExitCode("invalid_request"));
         Assert.Equal(4, OpenzaCli.MapPersonalCloudContractExitCode("version_conflict"));
+        Assert.Equal(4, OpenzaCli.MapPersonalCloudContractExitCode("conflict_changed"));
         Assert.Equal(3, OpenzaCli.MapPersonalCloudContractExitCode("entity_not_found"));
+        Assert.Equal(6, OpenzaCli.MapPersonalCloudContractExitCode("invalid_transition"));
+        Assert.Equal(7, OpenzaCli.MapPersonalCloudContractExitCode("sync_busy"));
     }
 
     [Fact]

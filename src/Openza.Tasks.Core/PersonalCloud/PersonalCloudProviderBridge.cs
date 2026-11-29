@@ -29,8 +29,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
     {
         using var connectionLease = PersonalCloudConnectionLease.AcquireAuthoring(store.DatabasePath);
         // A second process may sync/pull while this one runs, but cannot dispatch this replica's attempts.
-        using var runLease = new FileStream(store.DatabasePath + ".provider-bridge.lock", FileMode.OpenOrCreate,
-            FileAccess.ReadWrite, FileShare.None);
+        using var runLease = AcquireRunLease(store.DatabasePath);
         Openza.Tasks.Core.Services.PrivateFilePermissions.EnsureFile(store.DatabasePath + ".provider-bridge.lock");
         await store.ReconcileUndeliverableProviderCommandsAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);
         if (providers.Count > 0 && !await delivery.IsEnabledAsync(cancellationToken).ConfigureAwait(false))
@@ -205,5 +204,15 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
             command.RequestedChangeSeq, cancellationToken).ConfigureAwait(false);
         await delivery.RetryAsync(retryId, taskId, command.RequestedChangeSeq, command.Source, cancellationToken).ConfigureAwait(false);
         // The new request is downloaded through the normal ordered feed, never fabricated locally.
+    }
+
+    private static FileStream AcquireRunLease(string databasePath)
+    {
+        var path = databasePath + ".provider-bridge.lock";
+        try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException exception)
+        {
+            throw new PersonalCloudK0ContractException("sync_busy", "Another Personal Cloud provider bridge is already running.", exception);
+        }
     }
 }

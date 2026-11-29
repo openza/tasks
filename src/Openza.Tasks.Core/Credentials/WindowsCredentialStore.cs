@@ -1,9 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
-using Openza.Tasks.Core.Credentials;
-
-namespace Openza.Tasks.Desktop.Services;
+namespace Openza.Tasks.Core.Credentials;
 
 public sealed class WindowsCredentialStore(string credentialNamespace) : ICredentialStore
 {
@@ -13,12 +11,22 @@ public sealed class WindowsCredentialStore(string credentialNamespace) : ICreden
     private readonly string _credentialNamespace = string.IsNullOrWhiteSpace(credentialNamespace)
         ? throw new ArgumentException("A credential namespace is required.", nameof(credentialNamespace))
         : credentialNamespace;
+    private readonly Func<string, string?> _readCredential = ReadNative;
+    private readonly bool _writesEnabled = true;
+
+    internal WindowsCredentialStore(string credentialNamespace, Func<string, string?> readCredential)
+        : this(credentialNamespace)
+    {
+        _readCredential = readCredential ?? throw new ArgumentNullException(nameof(readCredential));
+        _writesEnabled = false;
+    }
 
     public Task SaveAsync(string key, string value, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        if (!_writesEnabled) throw new NotSupportedException("An injected Windows credential reader cannot write credentials.");
         EnsureWindows();
 
         var target = TargetName(key);
@@ -62,14 +70,19 @@ public sealed class WindowsCredentialStore(string credentialNamespace) : ICreden
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        return Task.FromResult(_readCredential(TargetName(key)));
+    }
+
+    private static string? ReadNative(string targetName)
+    {
         EnsureWindows();
 
-        if (!CredRead(TargetName(key), GenericCredential, 0, out var credentialPointer))
+        if (!CredRead(targetName, GenericCredential, 0, out var credentialPointer))
         {
             var error = Marshal.GetLastWin32Error();
             if (error == ErrorNotFound)
             {
-                return Task.FromResult<string?>(null);
+                return null;
             }
 
             throw new Win32Exception(error, "Windows Credential Manager could not read the credential.");
@@ -80,12 +93,12 @@ public sealed class WindowsCredentialStore(string credentialNamespace) : ICreden
             var credential = Marshal.PtrToStructure<NativeCredential>(credentialPointer);
             if (credential.CredentialBlob == IntPtr.Zero || credential.CredentialBlobSize == 0)
             {
-                return Task.FromResult<string?>(null);
+                return null;
             }
 
             var blob = new byte[credential.CredentialBlobSize];
             Marshal.Copy(credential.CredentialBlob, blob, 0, blob.Length);
-            return Task.FromResult<string?>(Encoding.UTF8.GetString(blob));
+            return Encoding.UTF8.GetString(blob);
         }
         finally
         {
@@ -97,6 +110,7 @@ public sealed class WindowsCredentialStore(string credentialNamespace) : ICreden
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if (!_writesEnabled) throw new NotSupportedException("An injected Windows credential reader cannot remove credentials.");
         EnsureWindows();
 
         if (!CredDelete(TargetName(key), GenericCredential, 0))
