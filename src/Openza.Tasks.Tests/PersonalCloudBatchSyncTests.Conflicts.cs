@@ -789,6 +789,32 @@ public sealed partial class PersonalCloudBatchSyncTests
     }
 
     [Fact]
+    public async Task Cloud_conflict_choice_preserves_provider_title_and_pending_title_write()
+    {
+        var (store, _) = await ConflictStoreAsync();
+        var rejected = await PatchAsync(store, "task_test", "title", "Synthetic desktop title");
+        await store.ParkPersonalCloudTaskConflictAsync(rejected);
+        var task = (await store.GetTaskAsync("task_test"))!;
+        await store.UpsertTaskAsync(task with
+        {
+            Title = "Synthetic provider title", SourceIntegrationId = IntegrationIds.Todoist,
+            SourceConnectionId = "todoist_default", SourceExternalId = "synthetic_external",
+            SourceProviderTaskId = "synthetic_provider_task", SourceTitle = "Synthetic old title",
+        });
+        var update = new PendingTaskTitleUpdate
+        {
+            Id = "pending_conflict_title", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_provider_task", Title = "Synthetic provider title",
+        };
+        await store.QueueTaskTitleUpdateAsync(update);
+
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, task.Id, keepDesktop: false);
+
+        Assert.Equal("Synthetic provider title", (await store.GetTaskAsync(task.Id))!.Title);
+        Assert.Equal(update.Id, Assert.Single(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist)).Id);
+    }
+
+    [Fact]
     public async Task Unknown_base_is_conservative_and_later_desktop_patch_is_preserved()
     {
         var (store, _) = await ConflictStoreAsync();

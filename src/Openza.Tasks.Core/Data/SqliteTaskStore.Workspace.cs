@@ -108,6 +108,31 @@ public sealed partial class SqliteTaskStore
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;
     }
 
+    private static async Task<Dictionary<string, string>> ReadProviderOwnedTaskTitlesAsync(
+        SqliteConnection connection, IEnumerable<string> taskIds, CancellationToken cancellationToken)
+    {
+        var ids = taskIds.Distinct(StringComparer.Ordinal).ToArray();
+        if (ids.Length == 0) return new(StringComparer.Ordinal);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT t.id,t.title FROM tasks t
+            WHERE t.id IN(SELECT value FROM json_each(@ids))
+              AND (t.integration_id<>@local OR t.provider_connection_id IS NOT NULL OR t.external_id IS NOT NULL
+                OR t.source_integration_id IS NOT NULL OR t.source_connection_id IS NOT NULL
+                OR t.source_external_id IS NOT NULL OR t.source_provider_task_id IS NOT NULL
+                OR EXISTS(SELECT 1 FROM pending_task_title_updates p WHERE p.task_id=t.id)
+                OR EXISTS(SELECT 1 FROM failed_provider_writes f WHERE f.task_id=t.id AND f.type=@type))
+            """;
+        command.Parameters.AddWithValue("@ids", JsonSerializer.Serialize(ids));
+        command.Parameters.AddWithValue("@local", IntegrationIds.Local);
+        command.Parameters.AddWithValue("@type", ProviderWriteTypes.TitleUpdate);
+        var titles = new Dictionary<string, string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            titles.Add(reader.GetString(0), reader.GetString(1));
+        return titles;
+    }
+
     private static async Task<bool> ShouldPreserveDeferredProviderOpenAsync(SqliteConnection connection, string instanceId,
         string id, DateTimeOffset? cloudCompletedAt, CancellationToken cancellationToken)
     {
@@ -169,6 +194,8 @@ public sealed partial class SqliteTaskStore
         }
         var existing = priorTasks ?? (payload.GetProperty("tasks").GetArrayLength() == 0 ? new Dictionary<string, TaskItem>() :
             (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false)).ToDictionary(t => t.Id, StringComparer.Ordinal));
+        var providerOwnedTitles = await ReadProviderOwnedTaskTitlesAsync(connection,
+            payload.GetProperty("tasks").EnumerateArray().Select(item => WText(item, "id")!), cancellationToken).ConfigureAwait(false);
         foreach (var item in payload.GetProperty("tasks").EnumerateArray())
         {
             var id = WText(item, "id")!;
@@ -193,10 +220,11 @@ public sealed partial class SqliteTaskStore
                 cloudCompletedAt, cancellationToken).ConfigureAwait(false);
             var priorSource = prior is null ? null : PersonalCloudK0Mapper.CreateSafeSourceDescriptor(prior);
             var sameSource = source is not null && priorSource is not null && source.IntegrationKind == priorSource.IntegrationKind && source.ExternalIdHash == priorSource.ExternalIdHash;
+            var preserveProviderTitle = prior is not null && (providerOwnedTitles.ContainsKey(id) || source?.IntegrationKind is not null);
             var task = (prior ?? new TaskItem { Id = id }) with
             {
                 SpaceId = WText(item, "spaceId")!, ProjectId = WText(item, "projectId"), ParentId = WText(item, "parentId"),
-                Title = WText(item, "title")!, CompletionState = preserveDeferredProviderOpen ? TaskCompletionState.Open : TaskStatusExtensions.CompletionFromStorageValue(WText(item, "completionState")),
+                Title = preserveProviderTitle ? prior!.Title : WText(item, "title")!, CompletionState = preserveDeferredProviderOpen ? TaskCompletionState.Open : TaskStatusExtensions.CompletionFromStorageValue(WText(item, "completionState")),
                 WorkflowStatus = TaskStatusExtensions.WorkflowFromStorageValue(WText(item, "workflowStatus")), Priority = item.GetProperty("priority").GetInt32(),
                 PlannedOn = WDay(item, "plannedOn"), PlannedAt = WMoment(item, "plannedAt"), DeadlineOn = WDay(item, "deadlineOn"), DeadlineAt = WMoment(item, "deadlineAt"),
                 ScheduledStart = WMoment(item, "scheduledStart"), ScheduledEnd = WMoment(item, "scheduledEnd"),
@@ -272,6 +300,16 @@ public sealed partial class SqliteTaskStore
               AND local_task_id NOT IN(SELECT id FROM incoming_workspace_tasks);
             DELETE FROM task_labels WHERE task_id IN(SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks')
               AND task_id NOT IN(SELECT id FROM incoming_workspace_tasks);
+            DELETE FROM pending_task_title_updates WHERE task_id IN(
+              SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks'
+                AND entity_id NOT IN(SELECT id FROM incoming_workspace_tasks));
+            DELETE FROM pending_task_date_updates WHERE task_id IN(
+              SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks'
+                AND entity_id NOT IN(SELECT id FROM incoming_workspace_tasks));
+            DELETE FROM failed_provider_writes WHERE task_id IN(
+              SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks'
+                AND entity_id NOT IN(SELECT id FROM incoming_workspace_tasks))
+              AND type IN('title-update','date-update');
             DELETE FROM tasks WHERE id IN(SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks')
               AND id NOT IN(SELECT id FROM incoming_workspace_tasks);
             DELETE FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks';

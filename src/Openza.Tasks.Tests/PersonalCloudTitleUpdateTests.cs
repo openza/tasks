@@ -147,7 +147,7 @@ public sealed class PersonalCloudTitleUpdateTests : IDisposable
     }
 
     [Fact]
-    public async Task Replica_refuses_cloud_title_change_for_provider_linked_task()
+    public async Task Replica_skips_cloud_title_change_for_provider_linked_task_and_advances_checkpoint()
     {
         var store = CreateStore("provider-title-replica.db");
         await store.InitializeAsync();
@@ -155,11 +155,12 @@ public sealed class PersonalCloudTitleUpdateTests : IDisposable
         var task = (await store.GetTaskAsync(TaskId))!;
         await store.UpsertTaskAsync(task with { SourceIntegrationId = IntegrationIds.Todoist });
 
-        var error = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => store.ApplyPersonalCloudChangePageAsync(
+        Assert.Equal(2, await store.ApplyPersonalCloudChangePageAsync(
             InstanceId, ReplicaDeviceId, ReadFixture("pulled-title-update-page.json")));
 
-        Assert.Equal("provider_restricted", error.Code);
         Assert.Equal("Validate one task", (await store.GetTaskAsync(TaskId))?.Title);
+        Assert.Equal(2, await store.GetPersonalCloudCheckpointAsync(InstanceId, ReplicaDeviceId));
+        Assert.Equal(2, await ScalarAsync(store.DatabasePath, "SELECT COUNT(*) FROM personal_cloud_applied_changes"));
     }
 
     private static TaskItem CreateTask() => new()

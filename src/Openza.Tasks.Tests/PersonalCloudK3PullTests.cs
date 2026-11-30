@@ -100,6 +100,37 @@ public sealed class PersonalCloudK3PullTests : IDisposable
     }
 
     [Fact]
+    public async Task Bootstrap_removal_clears_pending_provider_title_write_and_diagnostic()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        await store.ApplyPersonalCloudChangePageAsync(InstanceId, DeviceId, ReadFixture("pulled-change-page.json"));
+        var task = (await store.GetTaskAsync("local_00000000000000000000000000000001"))!;
+        await store.UpsertTaskAsync(task with { SourceIntegrationId = IntegrationIds.Todoist, SourceProviderTaskId = "synthetic_provider_task" });
+        var update = new PendingTaskTitleUpdate
+        {
+            Id = "pending_bootstrap_title", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_provider_task", Title = "Synthetic updated title",
+        };
+        await store.QueueTaskTitleUpdateAsync(update);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = update.Id, Type = ProviderWriteTypes.TitleUpdate, TaskId = update.TaskId,
+            Provider = update.Provider, ProviderTaskId = update.ProviderTaskId, Title = update.Title,
+            CreatedAt = update.CreatedAt, FailedAt = DateTimeOffset.UtcNow, ErrorMessage = "Synthetic provider failure.",
+        }));
+        const string emptyBootstrap = """
+            {"protocolVersion":1,"product":"tasks","checkpoint":3,"snapshot":{"spaces":[],"projects":[],"tasks":[],"labels":[],"taskLabels":[],"tombstones":[]}}
+            """;
+
+        await store.ReplacePersonalCloudReplicaFromBootstrapAsync(InstanceId, DeviceId, emptyBootstrap);
+
+        Assert.Null(await store.GetTaskAsync(task.Id));
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
     public async Task One_change_reconstructs_the_task_and_checkpoint_and_repeated_apply_is_harmless()
     {
         var store = CreateStore();

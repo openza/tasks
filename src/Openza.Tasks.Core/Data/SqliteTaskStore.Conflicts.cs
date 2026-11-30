@@ -365,12 +365,13 @@ public sealed partial class SqliteTaskStore
             throw new PersonalCloudK0ContractException("invalid_transition", "Sync the latest cloud record before resolving this task. This edit cannot be safely replayed.");
         if (await HasConflictUploadsAsync(connection, instanceId, conflict.TaskIds, cancellationToken).ConfigureAwait(false))
             throw new PersonalCloudK0ContractException("pending_intents", "Sync the latest desktop edits before choosing a version.");
+        var providerOwnedTitles = await ReadProviderOwnedTaskTitlesAsync(connection, conflict.TaskIds, cancellationToken).ConfigureAwait(false);
         if (!keepDesktop)
         {
             var related = conflict.Dependents.Prepend(conflict).ToArray();
             var dateTasks = related
                 .Where(c => c.Fields.ContainsKey("plannedOn") || c.Fields.ContainsKey("plannedAt")).Select(c => c.Id).ToArray();
-            var titleTasks = related.Where(c => c.Fields.ContainsKey("title")).Select(c => c.Id).ToArray();
+            var titleTasks = related.Where(c => c.Fields.ContainsKey("title") && !providerOwnedTitles.ContainsKey(c.Id)).Select(c => c.Id).ToArray();
             await WorkspaceExecuteAsync(connection, "DELETE FROM pending_task_date_updates WHERE task_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
                 ("@ids", JsonSerializer.Serialize(dateTasks))).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "DELETE FROM failed_provider_writes WHERE type='date-update' AND task_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
@@ -421,8 +422,14 @@ public sealed partial class SqliteTaskStore
         var differing = new Dictionary<string, object?>();
         if (keepDesktop)
             foreach (var field in conflict.Fields.Where(f => !JsonNode.DeepEquals(f.Value, record![f.Key])).ToArray())
-            { record![field.Key] = field.Value?.DeepClone(); differing[field.Key] = field.Value?.DeepClone(); }
+            {
+                if (field.Key == "title" && providerOwnedTitles.ContainsKey(conflict.Id)) continue;
+                record![field.Key] = field.Value?.DeepClone(); differing[field.Key] = field.Value?.DeepClone();
+            }
         if (record is not null) records.Insert(0, record);
+        foreach (var cloudTask in records)
+            if (cloudTask["id"]?.GetValue<string>() is { } taskId && providerOwnedTitles.TryGetValue(taskId, out var providerTitle))
+                cloudTask["title"] = providerTitle;
         using var payload = JsonDocument.Parse(PersonalCloudK0Codec.Serialize(new { spaces = Array.Empty<object>(), projects = Array.Empty<object>(), tasks = records }));
         await ApplyWorkspacePayloadAsync(connection, instanceId, payload.RootElement, cancellationToken, applyStoredTask: true).ConfigureAwait(false);
         await DetachPersonalCloudOrphansAsync(connection, instanceId, includeMissing: false, cancellationToken).ConfigureAwait(false);

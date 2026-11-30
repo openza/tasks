@@ -3282,33 +3282,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             }
             case PersonalCloudTaskTitleUpdatedChange updated:
             {
-                var taskOwnershipCommand = connection.CreateCommand();
-                taskOwnershipCommand.CommandText = """
-                    SELECT integration_id, provider_connection_id, external_id,
-                           source_integration_id, source_connection_id, source_external_id, source_provider_task_id
-                    FROM tasks
-                    WHERE id=@id
-                    """;
-                taskOwnershipCommand.Parameters.AddWithValue("@id", updated.EntityId);
-                await using (var reader = await taskOwnershipCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
-                {
-                    if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                    {
-                        var providerLinked = !string.Equals(reader.GetString(0), IntegrationIds.Local, StringComparison.Ordinal) ||
-                            !reader.IsDBNull(1) || !reader.IsDBNull(2) || !reader.IsDBNull(3) ||
-                            !reader.IsDBNull(4) || !reader.IsDBNull(5) || !reader.IsDBNull(6);
-                        if (providerLinked)
-                        {
-                            var provider = reader.IsDBNull(3) ? reader.GetString(0) : reader.GetString(3);
-                            var owner = string.Equals(provider, IntegrationIds.Todoist, StringComparison.Ordinal)
-                                ? "Todoist"
-                                : IntegrationIds.DisplayName(provider);
-                            throw new PersonalCloudK0ContractException(
-                                "provider_restricted",
-                                $"{owner} owns this task's title; Personal Cloud cannot rename it.");
-                        }
-                    }
-                }
+                if ((await ReadProviderOwnedTaskTitlesAsync(connection, [updated.EntityId], cancellationToken).ConfigureAwait(false))
+                    .ContainsKey(updated.EntityId)) break;
 
                 var updateTaskCommand = connection.CreateCommand();
                 updateTaskCommand.CommandText = """
@@ -3668,6 +3643,19 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
           DELETE FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks';
           DELETE FROM personal_cloud_entity_versions WHERE instance_id=@i AND product='tasks';
           DELETE FROM task_labels WHERE task_id IN(SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks');
+          DELETE FROM pending_task_title_updates WHERE task_id IN(
+            SELECT entity_id FROM personal_cloud_replica_entities p WHERE p.instance_id=@i AND p.product='tasks'
+              AND p.entity_id NOT IN(SELECT value FROM json_each(@incoming_task_ids))
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=@i AND o.entity_id=p.entity_id AND o.acknowledged_at IS NULL));
+          DELETE FROM pending_task_date_updates WHERE task_id IN(
+            SELECT entity_id FROM personal_cloud_replica_entities p WHERE p.instance_id=@i AND p.product='tasks'
+              AND p.entity_id NOT IN(SELECT value FROM json_each(@incoming_task_ids))
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=@i AND o.entity_id=p.entity_id AND o.acknowledged_at IS NULL));
+          DELETE FROM failed_provider_writes WHERE task_id IN(
+            SELECT entity_id FROM personal_cloud_replica_entities p WHERE p.instance_id=@i AND p.product='tasks'
+              AND p.entity_id NOT IN(SELECT value FROM json_each(@incoming_task_ids))
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=@i AND o.entity_id=p.entity_id AND o.acknowledged_at IS NULL))
+            AND type IN('title-update','date-update');
           DELETE FROM tasks WHERE id IN(SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks')
             AND id NOT IN(SELECT value FROM json_each(@incoming_task_ids))
             AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=@i AND o.entity_id=tasks.id AND o.acknowledged_at IS NULL);
@@ -4200,6 +4188,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         missingSourceCommand.Parameters.AddWithValue("@updated_at", ToDbDate(DateTimeOffset.UtcNow));
         await missingSourceCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
+        await ClearPendingProviderWritesForDeletedTaskAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
         command.CommandText = "DELETE FROM tasks WHERE id = @id";
         command.Parameters.AddWithValue("@id", taskId);
@@ -4214,6 +4203,18 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
         var taskCommand = connection.CreateCommand();
+        if (!moveTasksToInbox)
+        {
+            var clearWrites = connection.CreateCommand();
+            clearWrites.CommandText = """
+                DELETE FROM pending_task_title_updates WHERE task_id IN(SELECT id FROM tasks WHERE project_id=@project_id);
+                DELETE FROM pending_task_date_updates WHERE task_id IN(SELECT id FROM tasks WHERE project_id=@project_id);
+                DELETE FROM failed_provider_writes WHERE task_id IN(SELECT id FROM tasks WHERE project_id=@project_id)
+                  AND type IN('title-update','date-update');
+                """;
+            clearWrites.Parameters.AddWithValue("@project_id", projectId);
+            await clearWrites.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
         taskCommand.CommandText = moveTasksToInbox
             ? "UPDATE tasks SET project_id = NULL, workflow_status = CASE WHEN completion_state = 'open' THEN 'inbox' ELSE workflow_status END, updated_at = @updated_at, revision = revision + 1 WHERE project_id = @project_id"
             : "DELETE FROM tasks WHERE project_id = @project_id";
@@ -4230,6 +4231,19 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         await projectCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task ClearPendingProviderWritesForDeletedTaskAsync(
+        SqliteConnection connection, string taskId, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM pending_task_title_updates WHERE task_id=@task_id;
+            DELETE FROM pending_task_date_updates WHERE task_id=@task_id;
+            DELETE FROM failed_provider_writes WHERE task_id=@task_id AND type IN('title-update','date-update');
+            """;
+        command.Parameters.AddWithValue("@task_id", taskId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task CompleteTaskAsync(string taskId, CancellationToken cancellationToken = default)

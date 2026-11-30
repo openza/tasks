@@ -194,6 +194,48 @@ public sealed class TodoistTitleWriteBackTests : IDisposable
         Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
     }
 
+    [Fact]
+    public async Task Deleting_task_clears_pending_title_and_date_writes_and_diagnostics()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var task = new TaskItem
+        {
+            Id = "synthetic_delete_task", Title = "Synthetic task",
+            SourceIntegrationId = IntegrationIds.Todoist, SourceProviderTaskId = "synthetic_remote_task",
+        };
+        await store.UpsertTaskAsync(task);
+        var title = new PendingTaskTitleUpdate
+        {
+            Id = "synthetic_delete_title", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_remote_task", Title = "Synthetic updated title",
+        };
+        var date = new PendingTaskDateUpdate
+        {
+            Id = "synthetic_delete_date", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_remote_task", PlannedOn = new DateOnly(2026, 11, 30),
+        };
+        await store.QueueTaskTitleUpdateAsync(title);
+        await store.QueueTaskDateUpdateAsync(date);
+        foreach (var (id, type) in new[] { (title.Id, ProviderWriteTypes.TitleUpdate), (date.Id, ProviderWriteTypes.DateUpdate) })
+            Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+            {
+                Id = id, Type = type, TaskId = task.Id, Provider = IntegrationIds.Todoist,
+                ProviderTaskId = "synthetic_remote_task", Title = type == ProviderWriteTypes.TitleUpdate ? title.Title : null,
+                PlannedOn = type == ProviderWriteTypes.DateUpdate ? date.PlannedOn : null,
+                CreatedAt = type == ProviderWriteTypes.TitleUpdate ? title.CreatedAt : date.CreatedAt,
+                FailedAt = DateTimeOffset.UtcNow,
+                ErrorMessage = "Synthetic provider failure.",
+            }));
+
+        await store.DeleteTaskAsync(task.Id);
+
+        Assert.Null(await store.GetTaskAsync(task.Id));
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
     private SqliteTaskStore CreateStore()
     {
         Directory.CreateDirectory(_directory);

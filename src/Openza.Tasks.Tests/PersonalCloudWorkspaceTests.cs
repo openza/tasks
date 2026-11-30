@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
@@ -19,6 +20,42 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
         await store.ApplyPersonalCloudChangePageAsync(Instance, Device,
             Page(2, tasks: [With(TaskRecord(version: 2), ("updatedAt", (object?)null))]));
         Assert.Null((await store.GetTaskAsync("task_test"))!.UpdatedAt);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Workspace_echo_keeps_provider_owned_title_with_pending_or_failed_write(bool failed)
+    {
+        var store = Store(); await store.InitializeAsync();
+        var task = new TaskItem
+        {
+            Id = "task_provider_title", Title = "Synthetic updated title", SpaceId = SpaceIds.Default,
+            SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "synthetic-source",
+            SourceProviderTaskId = "synthetic-provider-task", SourceTitle = "Synthetic old title",
+        };
+        await store.UpsertTaskAsync(task);
+        var update = new PendingTaskTitleUpdate
+        {
+            Id = "pending_provider_title", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic-provider-task", Title = task.Title,
+        };
+        await store.QueueTaskTitleUpdateAsync(update);
+        if (failed)
+            Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(update, "Synthetic provider failure.", DateTimeOffset.UtcNow));
+
+        var record = JsonSerializer.SerializeToNode(TaskRecord(task.Id))!.AsObject();
+        record["title"] = "Synthetic old title";
+        record["priority"] = 1;
+        record["source"] = JsonNode.Parse(PersonalCloudK0Codec.Serialize(PersonalCloudK0Mapper.CreateSafeSourceDescriptor(task)!));
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device,
+            Page(1, [Space()], [Project()], [record]));
+
+        var updated = (await store.GetTaskAsync(task.Id))!;
+        Assert.Equal("Synthetic updated title", updated.Title);
+        Assert.Equal(1, updated.Priority);
+        Assert.Equal(failed ? 0 : 1, (await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist)).Count);
+        Assert.Equal(failed ? 1 : 0, (await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist)).Count);
     }
 
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "openza-workspace-tests", Guid.NewGuid().ToString("N"));
@@ -296,6 +333,18 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
                 """;
             await references.ExecuteNonQueryAsync();
         }
+        var removedTitle = new PendingTaskTitleUpdate
+        {
+            Id = "pending_removed_title", TaskId = "task_removed", Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "removed_provider", Title = "Synthetic queued title",
+        };
+        await store.QueueTaskTitleUpdateAsync(removedTitle);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = removedTitle.Id, Type = ProviderWriteTypes.TitleUpdate, TaskId = removedTitle.TaskId,
+            Provider = removedTitle.Provider, ProviderTaskId = removedTitle.ProviderTaskId, Title = removedTitle.Title,
+            CreatedAt = removedTitle.CreatedAt, FailedAt = DateTimeOffset.UtcNow, ErrorMessage = "Synthetic provider failure.",
+        }));
         var bootstrapSource = changedBinding ? PersonalCloudK0Mapper.CreateSafeSourceDescriptor(sourceTask with { SourceExternalId = "other_private_example" })! : source;
         var bootstrap = PersonalCloudK0Codec.Serialize(new { protocolVersion = 1, product = "tasks", checkpoint = 4, snapshot = new {
             spaces = new[] { Space() }, projects = new[] { Project() }, tasks = new[] { With(remote, ("source", bootstrapSource), ("entityVersion", 2)) },
@@ -308,6 +357,8 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
         Assert.Equal(changedBinding ? null : sourceTask.SourceExternalId, task.SourceExternalId);
         Assert.Equal(changedBinding ? null : sourceTask.SourceConnectionId, task.SourceConnectionId);
         Assert.Equal(changedBinding ? null : sourceTask.SourceProviderTaskId, task.SourceProviderTaskId);
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
         Assert.Null(await store.GetTaskAsync("task_removed")); Assert.NotNull(await store.GetTaskAsync("task_unpublished"));
         Assert.Equal(4, await store.GetPersonalCloudCheckpointAsync(Instance, Device));
         await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))

@@ -359,8 +359,11 @@ The existing queue-only contract remains available:
 ```
 
 `sync status` reads local integration state, credential availability, last
-full-sync time, aggregate pending counts (including title writes in JSON), and provider-write error summaries; it
-reveals no task IDs, titles, or tokens and makes no provider request. Status
+full-sync time, aggregate pending counts, and provider-write error summaries;
+`total_pending` includes queued title updates in both JSON and TSV. JSON also
+exposes `data.pending.titleUpdates`; the TSV v1 columns remain unchanged and do
+not add a per-title count. It reveals no task IDs, titles, or tokens and makes
+no provider request. Status
 errors are sanitized to authentication/permission categories or a generic
 failure summary; use `sync failed list` for recorded error details. Errors are
 included in text and JSON output; the TSV v1 schema remains unchanged. `sync run`
