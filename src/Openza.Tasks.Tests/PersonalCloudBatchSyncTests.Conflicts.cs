@@ -815,6 +815,36 @@ public sealed partial class PersonalCloudBatchSyncTests
     }
 
     [Fact]
+    public async Task Cloud_choice_accepts_provider_title_when_local_task_adopts_new_provider_link()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await store.UpdateTaskTitleWithPersonalCloudIntentAsync("task_test", "Synthetic desktop title", 1, Instance, Device);
+        Assert.Null((await store.GetTaskAsync("task_test"))!.SourceIntegrationId);
+        const string cloudTitle = "Synthetic Todoist title";
+        var source = PersonalCloudK0Mapper.CreateSafeSourceDescriptor(new TaskItem
+        {
+            Id = "task_test", Title = cloudTitle, SourceIntegrationId = IntegrationIds.Todoist,
+            SourceConnectionId = "todoist_default", SourceExternalId = "synthetic_external",
+            SourceProviderTaskId = "synthetic_provider_task",
+        })!;
+        var cloudTask = JsonSerializer.SerializeToNode(CloudTask(title: cloudTitle))!.AsObject();
+        cloudTask["source"] = JsonNode.Parse(PersonalCloudK0Codec.Serialize(source));
+        handler.ConflictEntity = "task_test";
+        handler.CurrentCheckpoint = 2;
+        handler.ChangePageJson = PersonalCloudWorkspaceTests.Page(2, tasks: [cloudTask]);
+        var client = await CreateClientAsync(store, handler);
+
+        Assert.Equal(1, (await client.SyncAsync()).TaskConflictCount);
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, "task_test", keepDesktop: false);
+
+        var resolved = (await store.GetTaskAsync("task_test"))!;
+        Assert.Equal(cloudTitle, resolved.Title);
+        Assert.Equal(IntegrationIds.Todoist, resolved.SourceIntegrationId);
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+    }
+
+    [Fact]
     public async Task Unknown_base_is_conservative_and_later_desktop_patch_is_preserved()
     {
         var (store, _) = await ConflictStoreAsync();

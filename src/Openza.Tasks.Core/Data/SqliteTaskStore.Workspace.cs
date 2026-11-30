@@ -220,7 +220,7 @@ public sealed partial class SqliteTaskStore
                 cloudCompletedAt, cancellationToken).ConfigureAwait(false);
             var priorSource = prior is null ? null : PersonalCloudK0Mapper.CreateSafeSourceDescriptor(prior);
             var sameSource = source is not null && priorSource is not null && source.IntegrationKind == priorSource.IntegrationKind && source.ExternalIdHash == priorSource.ExternalIdHash;
-            var preserveProviderTitle = prior is not null && (providerOwnedTitles.ContainsKey(id) || source?.IntegrationKind is not null);
+            var preserveProviderTitle = prior is not null && providerOwnedTitles.ContainsKey(id);
             var task = (prior ?? new TaskItem { Id = id }) with
             {
                 SpaceId = WText(item, "spaceId")!, ProjectId = WText(item, "projectId"), ParentId = WText(item, "parentId"),
