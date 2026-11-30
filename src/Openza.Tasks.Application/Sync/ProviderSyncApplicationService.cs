@@ -177,7 +177,8 @@ public sealed class ProviderSyncApplicationService(
             new PendingProviderWriteSummary(
                 summary.CompletionsSynced - summary.ReopensSynced,
                 summary.ReopensSynced,
-                summary.DateUpdatesSynced),
+                summary.DateUpdatesSynced,
+                summary.TitleUpdatesSynced),
             remaining,
             summary.Error)
         { FullSync = summary };

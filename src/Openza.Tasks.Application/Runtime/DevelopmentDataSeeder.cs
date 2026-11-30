@@ -139,6 +139,7 @@ public static class DevelopmentDataSeeder
             UPDATE sync_routes SET is_enabled = 0;
             DELETE FROM pending_completions;
             DELETE FROM pending_task_date_updates;
+            DELETE FROM pending_task_title_updates;
             DELETE FROM sync_operations WHERE status = 'pending';
             """;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

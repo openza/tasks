@@ -148,6 +148,17 @@ public sealed partial class TaskApplicationService(
                 "provider_restricted",
                 $"{owner} owns this task's title; rename it in {owner} or put the note in Openza's notes.");
         }
+        if (request.Title.IsSpecified &&
+            !string.Equals(request.Title.Value?.Trim(), original.Title.Trim(), StringComparison.Ordinal) &&
+            TaskFieldCapabilities.IsProviderLinked(original) &&
+            PersonalCloudTarget() is not null)
+        {
+            var provider = TaskFieldCapabilities.SourceName(original);
+            var owner = provider == IntegrationIds.Todoist ? "Todoist" : IntegrationIds.DisplayName(provider);
+            throw new PersonalCloudK0ContractException(
+                "provider_restricted",
+                $"{owner} owns this task's title; Personal Cloud cannot rename it. Rename it in {owner} or put the note in Openza's notes.");
+        }
         var target = HasCloudFieldEdits(request) ? PersonalCloudTarget() : null;
         var needsTransaction = request.ParentId.IsSpecified ||
             (target is not null && (request.ReminderAt.IsSpecified || request.ScheduledStart.IsSpecified ||
@@ -392,7 +403,7 @@ public sealed partial class TaskApplicationService(
                 var current = await RequireTaskAsync(original.Id, cancellationToken).ConfigureAwait(false);
                 if (!await Store.TryUpsertTaskWithPendingUpdatesAsync(
                     current with { LocalMetadataJson = request.LocalMetadataJson.Value, UpdatedAt = now },
-                    current.Revision, null, null, cancellationToken).ConfigureAwait(false))
+                    current.Revision, null, null, null, cancellationToken).ConfigureAwait(false))
                     throw new TaskConflictException(original.Id);
                 changed = true;
             }
@@ -431,11 +442,12 @@ public sealed partial class TaskApplicationService(
             ? null
             : ProviderWriteBackPlanner.CreateCompletion(original, completed, now);
         var pendingDate = ProviderWriteBackPlanner.CreateTodoistDateUpdate(original, updated, DateTimeOffset.UtcNow);
+        var pendingTitle = ProviderWriteBackPlanner.CreateTodoistTitleUpdate(original, updated, DateTimeOffset.UtcNow);
         bool updatedSuccessfully;
         if (targetSpaceId != original.SpaceId && Store is SqliteTaskStore moveStore)
         {
             updatedSuccessfully = await moveStore.TryUpsertTaskWithPendingUpdatesAndMoveTaskTreeAsync(
-                updated, expectedRevision, pendingCompletion, pendingDate, cancellationToken).ConfigureAwait(false);
+                updated, expectedRevision, pendingCompletion, pendingDate, pendingTitle, cancellationToken).ConfigureAwait(false);
         }
         else
         {
@@ -443,7 +455,7 @@ public sealed partial class TaskApplicationService(
                 (await GetTaskChildCountsAsync(cancellationToken).ConfigureAwait(false)).GetValueOrDefault(original.Id) > 0)
                 throw new ArgumentException("This task store cannot atomically move a task with subtasks to another space.", nameof(request));
             updatedSuccessfully = await Store.TryUpsertTaskWithPendingUpdatesAsync(
-                updated, expectedRevision, pendingCompletion, pendingDate, cancellationToken).ConfigureAwait(false);
+                updated, expectedRevision, pendingCompletion, pendingDate, pendingTitle, cancellationToken).ConfigureAwait(false);
         }
         if (!updatedSuccessfully)
         {
@@ -528,7 +540,7 @@ public sealed partial class TaskApplicationService(
             UpdatedAt = now,
         };
         var pending = ProviderWriteBackPlanner.CreateCompletion(original, completed, now);
-        if (!await Store.TryUpsertTaskWithPendingUpdatesAsync(updated, expectedRevision ?? original.Revision, pending, null, cancellationToken).ConfigureAwait(false))
+        if (!await Store.TryUpsertTaskWithPendingUpdatesAsync(updated, expectedRevision ?? original.Revision, pending, null, null, cancellationToken).ConfigureAwait(false))
         {
             throw new TaskConflictException(id);
         }

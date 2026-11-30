@@ -445,7 +445,7 @@ public sealed class BackupService(
     {
         await using var connection = await OpenConnectionAsync(databasePath, SqliteOpenMode.ReadOnly, cancellationToken).ConfigureAwait(false);
         long pendingCount = 0;
-        foreach (var table in new[] { "pending_completions", "pending_task_date_updates" })
+        foreach (var table in new[] { "pending_completions", "pending_task_date_updates", "pending_task_title_updates" })
         {
             if (!await HasTableAsync(connection, table, cancellationToken).ConfigureAwait(false)) continue;
             var command = connection.CreateCommand();

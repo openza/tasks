@@ -80,9 +80,9 @@ public sealed partial class CliContractTests
             Assert.Equal(IntegrationIds.Todoist, task.GetProperty("source").GetString());
             Assert.Contains("notes", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
             Assert.Contains("spaceId", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
-            Assert.DoesNotContain("title", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
+            Assert.Contains("title", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
             Assert.Equal(
-                ["spaceId", "projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"],
+                ["title", "spaceId", "projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"],
                 task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()!).ToArray());
             Assert.Equal(providerTask.CreatedAt, task.GetProperty("createdAt").GetDateTimeOffset());
             Assert.Equal(providerTask.UpdatedAt, task.GetProperty("updatedAt").GetDateTimeOffset());
@@ -99,7 +99,7 @@ public sealed partial class CliContractTests
             Assert.Equal(IntegrationIds.Todoist, task.GetProperty("source").GetString());
             Assert.DoesNotContain("spaceId", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
             Assert.Equal(
-                ["projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"],
+                ["title", "projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"],
                 task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()!).ToArray());
         }
 
@@ -145,7 +145,7 @@ public sealed partial class CliContractTests
     }
 
     [Fact]
-    public async Task Provider_linked_title_update_is_restricted_without_personal_cloud()
+    public async Task Todoist_linked_title_update_succeeds_in_json_and_text_without_personal_cloud()
     {
         var store = await CreateStoreAsync();
         var task = new TaskItem
@@ -160,12 +160,79 @@ public sealed partial class CliContractTests
 
         var result = await RunAsync("task", "update", task.Id, "--title", "Synthetic local title", "--format", "json");
 
-        Assert.Equal(6, result.ExitCode);
-        using var error = JsonDocument.Parse(result.Stderr);
-        var message = error.RootElement.GetProperty("error").GetProperty("message").GetString()!;
-        Assert.Contains("rename it in Todoist", message, StringComparison.Ordinal);
-        Assert.Contains("put the note in Openza's notes", message, StringComparison.Ordinal);
-        Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
+        AssertSuccess(result);
+        using (var json = JsonDocument.Parse(result.Stdout))
+        {
+            var updated = json.RootElement.GetProperty("data");
+            Assert.Equal("Synthetic local title", updated.GetProperty("title").GetString());
+            Assert.Contains("title", updated.GetProperty("editableFields").EnumerateArray().Select(field => field.GetString()));
+        }
+        Assert.Equal("Synthetic local title", (await store.GetTaskAsync(task.Id))!.Title);
+        Assert.Equal("Synthetic local title", Assert.Single(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist)).Title);
+
+        var textTask = task with
+        {
+            Id = "task_cli_provider_title_text",
+            Title = "Synthetic original title",
+            SourceExternalId = "synthetic_cli_title_text_source",
+            SourceProviderTaskId = "synthetic_cli_title_text_provider_task",
+        };
+        await store.UpsertTaskAsync(textTask);
+        var textResult = await RunAsync("task", "update", textTask.Id, "--title", "Synthetic text title");
+        AssertSuccess(textResult);
+        Assert.Contains("Synthetic text title", textResult.Stdout, StringComparison.Ordinal);
+        Assert.Equal("Synthetic text title", (await store.GetTaskAsync(textTask.Id))!.Title);
+    }
+
+    [Fact]
+    public async Task Failed_title_update_is_listed_and_discarded_by_cli()
+    {
+        var store = await CreateStoreAsync();
+        var task = new TaskItem
+        {
+            Id = "task_cli_failed_title",
+            Title = "Synthetic failed title task",
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_cli_failed_source",
+            SourceProviderTaskId = "synthetic_cli_failed_remote",
+        };
+        await store.UpsertTaskAsync(task);
+        var update = new PendingTaskTitleUpdate
+        {
+            Id = "title_cli_failed",
+            TaskId = task.Id,
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_cli_failed_remote",
+            Title = "Synthetic failed title",
+        };
+        await store.QueueTaskTitleUpdateAsync(update);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = update.Id,
+            Type = ProviderWriteTypes.TitleUpdate,
+            TaskId = update.TaskId,
+            Provider = update.Provider,
+            ProviderTaskId = update.ProviderTaskId,
+            Title = update.Title,
+            CreatedAt = update.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = update.RetryCount,
+            ErrorMessage = "Synthetic title failure.",
+        }));
+
+        var listed = await RunAsync("sync", "failed", "list", "--format", "json");
+        AssertSuccess(listed);
+        using (var json = JsonDocument.Parse(listed.Stdout))
+        {
+            var failed = Assert.Single(json.RootElement.GetProperty("data").EnumerateArray());
+            Assert.Equal(ProviderWriteTypes.TitleUpdate, failed.GetProperty("type").GetString());
+            Assert.Equal(task.Title, failed.GetProperty("taskTitle").GetString());
+        }
+
+        var discarded = await RunAsync("sync", "failed", "discard", update.Id, "--yes", "--format", "json");
+        AssertSuccess(discarded);
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
     }
 
     [Fact]
@@ -441,15 +508,14 @@ public sealed partial class CliContractTests
         AssertSuccess(showHelp);
         Assert.Contains("editableFields", showHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("CLI-mutable task JSON fields", showHelp.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Provider-linked titles and parent relationships are source-owned", showHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Microsoft To Do titles and provider-linked parent relationships are source-owned", showHelp.Stdout, StringComparison.Ordinal);
 
         var updateHelp = await RunAsync("task", "update", "--help");
         AssertSuccess(updateHelp);
         Assert.Contains("fields supported by task show editableFields", updateHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("Set task JSON status", updateHelp.Stdout, StringComparison.Ordinal);
-        Assert.Contains("provider-owned titles cannot be changed locally", updateHelp.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Rename Todoist titles there", updateHelp.Stdout, StringComparison.Ordinal);
-        Assert.Contains("keep local notes in Openza notes", updateHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Todoist-linked title changes are queued for sync", updateHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Microsoft To Do titles remain provider-owned", updateHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("provider-linked subtasks cannot move alone", updateHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("provider-linked parent relationships are source-owned", updateHelp.Stdout, StringComparison.Ordinal);
     }

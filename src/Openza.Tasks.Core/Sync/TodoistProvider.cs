@@ -6,7 +6,7 @@ using Openza.Tasks.Core.Models;
 
 namespace Openza.Tasks.Core.Sync;
 
-public sealed class TodoistProvider(HttpClient httpClient, string accessToken, string providerConnectionId = "todoist_default") : ITaskDateUpdateProvider, ITaskProjectMoveProvider
+public sealed class TodoistProvider(HttpClient httpClient, string accessToken, string providerConnectionId = "todoist_default") : ITaskDateUpdateProvider, ITaskTitleUpdateProvider, ITaskProjectMoveProvider
 {
     private const string BaseUrl = "https://api.todoist.com/api/v1";
     private const int PageSize = 200;
@@ -52,6 +52,17 @@ public sealed class TodoistProvider(HttpClient httpClient, string accessToken, s
         using var request = CreateRequest(HttpMethod.Post, $"/tasks/{Uri.EscapeDataString(update.ProviderTaskId)}");
         request.Content = new StringContent(
             JsonSerializer.Serialize(BuildDateUpdatePayload(update)),
+            Encoding.UTF8,
+            "application/json");
+        using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task UpdateTaskTitleAsync(PendingTaskTitleUpdate update, CancellationToken cancellationToken = default)
+    {
+        using var request = CreateRequest(HttpMethod.Post, $"/tasks/{Uri.EscapeDataString(update.ProviderTaskId)}");
+        request.Content = new StringContent(
+            JsonSerializer.Serialize(new { content = update.Title }),
             Encoding.UTF8,
             "application/json");
         using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);

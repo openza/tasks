@@ -229,7 +229,7 @@ internal static partial class OpenzaCli
                 {
                     var message = $"Confirmation required to push {pending.Total} queued Todoist changes " +
                         $"({pending.Completions} completions, {pending.Reopens} reopens, " +
-                        $"{pending.DateUpdates} date updates). Re-run with --yes.";
+                        $"{pending.DateUpdates} date updates, {pending.TitleUpdates} title updates). Re-run with --yes.";
                     context.Output.WriteError(ConfirmationRequired, "confirmation_required", message);
                     return ConfirmationRequired;
                 }
@@ -498,7 +498,7 @@ internal static partial class OpenzaCli
     private static Command BuildTaskShowCommand(Option<string> format)
     {
         var id = new Argument<string>("id");
-        var command = new Command("show", "Show one task by exact id. JSON editableFields lists CLI-mutable task JSON fields. status is workflow state; completed is separate. completedAt is the stored Openza completion time; for provider tasks it may be when sync observed completion, not the provider's original time, and is null when unset. Provider-linked titles and parent relationships are source-owned, and linked subtasks cannot change space alone.");
+        var command = new Command("show", "Show one task by exact id. JSON editableFields lists CLI-mutable task JSON fields. status is workflow state; completed is separate. completedAt is the stored Openza completion time; for provider tasks it may be when sync observed completion, not the provider's original time, and is null when unset. Todoist-linked titles can be edited and queued for sync; Microsoft To Do titles and provider-linked parent relationships are source-owned, and linked subtasks cannot change space alone.");
         command.Arguments.Add(id);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
@@ -547,7 +547,7 @@ internal static partial class OpenzaCli
     private static Command BuildTaskUpdateCommand(Option<string> format)
     {
         var id = new Argument<string>("id");
-        var title = new Option<string?>("--title") { Description = "Set a local task title; provider-owned titles cannot be changed locally. Rename Todoist titles there and keep local notes in Openza notes." };
+        var title = new Option<string?>("--title") { Description = "Set a task title; Todoist-linked title changes are queued for sync. Microsoft To Do titles remain provider-owned." };
         var notes = new Option<string?>("--notes") { Description = "Set Openza task notes." };
         var clearNotes = new Option<bool>("--clear-notes") { Description = "Clear Openza task notes." };
         var space = new Option<string?>("--space") { Description = "Move spaces; provider-linked subtasks cannot move alone." };
@@ -569,7 +569,7 @@ internal static partial class OpenzaCli
         var labels = new Option<string[]>("--label") { AllowMultipleArgumentsPerToken = true, Description = "Set task labels; repeat for multiple labels." };
         var clearLabels = new Option<bool>("--clear-labels") { Description = "Remove all task labels." };
         var revision = new Option<long?>("--revision") { Description = "Expected task revision for conflict detection." };
-        var command = new Command("update", "Update fields supported by task show editableFields. Provider-linked titles and parent relationships are source-owned; linked subtasks cannot move spaces alone.");
+        var command = new Command("update", "Update fields supported by task show editableFields. Todoist-linked titles can be edited and queued for sync; Microsoft To Do titles and provider-linked parent relationships are source-owned. Linked subtasks cannot move spaces alone.");
         command.Arguments.Add(id);
         foreach (var option in new Option[] { title, notes, clearNotes, space, project, clearProject, parent, clearParent, status, priority, date, clearDate, deadline, clearDeadline, reminder, clearReminder, scheduledStart, duration, clearSchedule, labels, clearLabels, revision }) command.Options.Add(option);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>

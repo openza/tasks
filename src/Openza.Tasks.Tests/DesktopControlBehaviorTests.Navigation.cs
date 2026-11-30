@@ -1669,7 +1669,7 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
-    public Task Provider_linked_title_edit_is_rejected_in_desktop_when_personal_cloud_is_off() => Run(async context =>
+    public Task Todoist_linked_title_edit_is_saved_in_desktop_without_personal_cloud() => Run(async context =>
     {
         var existing = (await context.Store.GetTaskAsync("task-0"))!;
         var task = existing with
@@ -1686,9 +1686,9 @@ public sealed partial class DesktopControlBehaviorTests
         await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == task.Id));
         context.Vm.DetailTitle = "Synthetic local title";
 
-        Assert.False(await context.Vm.SaveSelectedAsync());
-        Assert.Equal(task.Title, (await context.Store.GetTaskAsync(task.Id))!.Title);
-        Assert.Contains("rename it in Todoist", context.Vm.StatusMessage, StringComparison.Ordinal);
+        Assert.True(await context.Vm.SaveSelectedAsync());
+        Assert.Equal("Synthetic local title", (await context.Store.GetTaskAsync(task.Id))!.Title);
+        Assert.Equal("Synthetic local title", Assert.Single(await context.Store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist)).Title);
     });
 
     [Fact]

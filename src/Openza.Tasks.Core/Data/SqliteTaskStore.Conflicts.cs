@@ -367,10 +367,18 @@ public sealed partial class SqliteTaskStore
             throw new PersonalCloudK0ContractException("pending_intents", "Sync the latest desktop edits before choosing a version.");
         if (!keepDesktop)
         {
-            var dateTasks = conflict.Dependents.Prepend(conflict)
-                .Where(c => c.Fields.ContainsKey("plannedOn") || c.Fields.ContainsKey("plannedAt")).Select(c => c.Id);
+            var related = conflict.Dependents.Prepend(conflict).ToArray();
+            var dateTasks = related
+                .Where(c => c.Fields.ContainsKey("plannedOn") || c.Fields.ContainsKey("plannedAt")).Select(c => c.Id).ToArray();
+            var titleTasks = related.Where(c => c.Fields.ContainsKey("title")).Select(c => c.Id).ToArray();
             await WorkspaceExecuteAsync(connection, "DELETE FROM pending_task_date_updates WHERE task_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
                 ("@ids", JsonSerializer.Serialize(dateTasks))).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, "DELETE FROM failed_provider_writes WHERE type='date-update' AND task_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
+                ("@ids", JsonSerializer.Serialize(dateTasks))).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, "DELETE FROM pending_task_title_updates WHERE task_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
+                ("@ids", JsonSerializer.Serialize(titleTasks))).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, "DELETE FROM failed_provider_writes WHERE type='title-update' AND task_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
+                ("@ids", JsonSerializer.Serialize(titleTasks))).ConfigureAwait(false);
             foreach (var recovery in conflict.Dependents.Prepend(conflict).Where(c => c.RetainsRecoveryCopy))
             {
                 await WorkspaceExecuteAsync(connection, """
