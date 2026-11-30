@@ -499,6 +499,148 @@ public sealed class TaskSyncEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Sync_pending_completions_skips_an_intent_discarded_while_an_earlier_write_is_in_flight()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var first = new PendingCompletion
+        {
+            Id = "completion_inflight_first",
+            TaskId = "task_inflight_first",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_inflight_first",
+            Completed = true,
+            CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-2),
+        };
+        var discarded = new PendingCompletion
+        {
+            Id = "completion_inflight_discarded",
+            TaskId = "task_inflight_discarded",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_inflight_discarded",
+            Completed = true,
+            CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+        };
+        await store.QueueCompletionAsync(first);
+        await store.QueueCompletionAsync(discarded);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = discarded.Id,
+            Type = ProviderWriteTypes.Completion,
+            TaskId = discarded.TaskId,
+            Provider = discarded.Provider,
+            ProviderTaskId = discarded.ProviderTaskId,
+            Completed = discarded.Completed,
+            CompletedAt = discarded.CompletedAt,
+            CreatedAt = discarded.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = discarded.RetryCount,
+            ErrorMessage = "Authentication required (HTTP 401). Reconnect the provider account; this write remains queued.",
+        }));
+
+        var firstStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new FakeProvider
+        {
+            AsyncCompletionFailure = async (completion, cancellationToken) =>
+            {
+                if (completion.Id == first.Id)
+                {
+                    firstStarted.TrySetResult(true);
+                    await releaseFirst.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                return null;
+            },
+        };
+        var sync = new TaskSyncEngine(store).SyncPendingCompletionsAsync(provider);
+        try
+        {
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(await store.DiscardFailedProviderWriteAsync(discarded.Id));
+        }
+        finally
+        {
+            releaseFirst.TrySetResult(true);
+        }
+
+        Assert.Equal(1, await sync.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal([first.Id], provider.CompletionIdsAttempted);
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
+    public async Task Sync_pending_dates_skips_an_intent_discarded_while_an_earlier_write_is_in_flight()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var first = new PendingTaskDateUpdate
+        {
+            Id = "date_inflight_first",
+            TaskId = "task_date_inflight_first",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_date_inflight_first",
+            PlannedOn = new DateOnly(2026, 11, 1),
+            CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-2),
+        };
+        var discarded = new PendingTaskDateUpdate
+        {
+            Id = "date_inflight_discarded",
+            TaskId = "task_date_inflight_discarded",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_date_inflight_discarded",
+            PlannedOn = new DateOnly(2026, 11, 2),
+            CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+        };
+        await store.QueueTaskDateUpdateAsync(first);
+        await store.QueueTaskDateUpdateAsync(discarded);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = discarded.Id,
+            Type = ProviderWriteTypes.DateUpdate,
+            TaskId = discarded.TaskId,
+            Provider = discarded.Provider,
+            ProviderTaskId = discarded.ProviderTaskId,
+            PlannedOn = discarded.PlannedOn,
+            PlannedAt = discarded.PlannedAt,
+            CreatedAt = discarded.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = discarded.RetryCount,
+            ErrorMessage = "Permission denied (HTTP 403). Check provider access; this write remains queued.",
+        }));
+
+        var firstStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new FakeProvider
+        {
+            AsyncDateUpdateFailure = async (update, cancellationToken) =>
+            {
+                if (update.Id == first.Id)
+                {
+                    firstStarted.TrySetResult(true);
+                    await releaseFirst.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                return null;
+            },
+        };
+        var sync = new TaskSyncEngine(store).SyncPendingTaskDateUpdatesAsync(provider);
+        try
+        {
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(await store.DiscardFailedProviderWriteAsync(discarded.Id));
+        }
+        finally
+        {
+            releaseFirst.TrySetResult(true);
+        }
+
+        Assert.Equal(1, await sync.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal([first.Id], provider.DateUpdates.Select(update => update.Id).ToArray());
+        Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
     public async Task Sync_pushes_pending_date_updates_before_completions_for_same_provider_task()
     {
         var store = CreateStore();

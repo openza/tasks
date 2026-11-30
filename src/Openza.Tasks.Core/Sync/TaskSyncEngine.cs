@@ -260,6 +260,9 @@ public sealed class TaskSyncEngine(ITaskStore store)
             .ToHashSet(StringComparer.Ordinal));
         foreach (var completion in completions)
         {
+            if (!(await store.GetPendingCompletionsAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false))
+                    .Contains(completion))
+                continue;
             if (blockedProviderTaskIds.Contains(completion.ProviderTaskId))
                 continue;
             // Preserve pre-bridge queue rows for recovery, but never let them bypass
@@ -348,6 +351,9 @@ public sealed class TaskSyncEngine(ITaskStore store)
         var blockedProviderTaskIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var update in updates)
         {
+            if (!(await store.GetPendingTaskDateUpdatesAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false))
+                    .Contains(update))
+                continue;
             try
             {
                 await dateUpdateProvider.UpdateTaskDateAsync(update, cancellationToken).ConfigureAwait(false);
