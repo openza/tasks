@@ -287,7 +287,9 @@ public sealed class TaskSyncEngine(ITaskStore store)
             }
             catch (Exception exception)
             {
-                if (ShouldCountProviderWriteAttempt(exception))
+                if (GetAuthorizationFailureMessage(exception) is { } authorizationError)
+                    await RecordAuthorizationFailureAsync(completion, authorizationError, cancellationToken).ConfigureAwait(false);
+                else if (ShouldCountProviderWriteAttempt(exception))
                     await RecordCompletionFailureAsync(completion, exception, cancellationToken).ConfigureAwait(false);
                 blockedProviderTaskIds.Add(completion.ProviderTaskId);
                 hasFailures = true;
@@ -361,7 +363,9 @@ public sealed class TaskSyncEngine(ITaskStore store)
             }
             catch (Exception exception)
             {
-                if (ShouldCountProviderWriteAttempt(exception))
+                if (GetAuthorizationFailureMessage(exception) is { } authorizationError)
+                    await RecordAuthorizationFailureAsync(update, authorizationError, cancellationToken).ConfigureAwait(false);
+                else if (ShouldCountProviderWriteAttempt(exception))
                     await RecordDateUpdateFailureAsync(update, exception, cancellationToken).ConfigureAwait(false);
                 blockedProviderTaskIds.Add(update.ProviderTaskId);
                 hasFailures = true;
@@ -390,6 +394,53 @@ public sealed class TaskSyncEngine(ITaskStore store)
             (HttpStatusCode.RequestTimeout or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests),
         _ => true,
     };
+
+    private static string? GetAuthorizationFailureMessage(Exception exception) => exception is HttpRequestException requestException
+        ? requestException.StatusCode switch
+        {
+            HttpStatusCode.Unauthorized => "Authentication required (HTTP 401). Reconnect the provider account; this write remains queued.",
+            HttpStatusCode.Forbidden => "Permission denied (HTTP 403). Check provider access; this write remains queued.",
+            _ => null,
+        }
+        : null;
+
+    private Task<bool> RecordAuthorizationFailureAsync(
+        PendingCompletion completion,
+        string errorMessage,
+        CancellationToken cancellationToken) =>
+        store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = completion.Id,
+            Type = ProviderWriteTypes.Completion,
+            TaskId = completion.TaskId,
+            Provider = completion.Provider,
+            ProviderTaskId = completion.ProviderTaskId,
+            Completed = completion.Completed,
+            CompletedAt = completion.CompletedAt,
+            CreatedAt = completion.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = completion.RetryCount,
+            ErrorMessage = errorMessage,
+        }, cancellationToken);
+
+    private Task<bool> RecordAuthorizationFailureAsync(
+        PendingTaskDateUpdate update,
+        string errorMessage,
+        CancellationToken cancellationToken) =>
+        store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = update.Id,
+            Type = ProviderWriteTypes.DateUpdate,
+            TaskId = update.TaskId,
+            Provider = update.Provider,
+            ProviderTaskId = update.ProviderTaskId,
+            PlannedOn = update.PlannedOn,
+            PlannedAt = update.PlannedAt,
+            CreatedAt = update.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = update.RetryCount,
+            ErrorMessage = errorMessage,
+        }, cancellationToken);
 
     private async Task RecordCompletionFailureAsync(PendingCompletion completion, Exception exception, CancellationToken cancellationToken)
     {

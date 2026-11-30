@@ -139,7 +139,7 @@ public sealed partial class TaskApplicationService(
         if (request.ParentId.IsSpecified && TaskFieldCapabilities.IsProviderLinked(original))
             throw new OperationRestrictedException("Parent changes are not supported for provider-linked tasks; the provider may overwrite local parent changes on the next sync.");
         if (request.Title.IsSpecified &&
-            !string.Equals(request.Title.Value?.Trim(), original.Title, StringComparison.Ordinal) &&
+            !string.Equals(request.Title.Value?.Trim(), original.Title.Trim(), StringComparison.Ordinal) &&
             !TaskFieldCapabilities.CanEdit(original, "title"))
         {
             var provider = TaskFieldCapabilities.SourceName(original);
@@ -201,6 +201,11 @@ public sealed partial class TaskApplicationService(
         if (string.IsNullOrWhiteSpace(title))
         {
             throw new ArgumentException("A task title is required.", nameof(request));
+        }
+        if (request.Title.IsSpecified &&
+            string.Equals(title.Trim(), original.Title.Trim(), StringComparison.Ordinal))
+        {
+            title = original.Title;
         }
 
         var plannedOn = request.PlannedOn.IsSpecified ? request.PlannedOn.Value : original.PlannedOn;
@@ -320,7 +325,8 @@ public sealed partial class TaskApplicationService(
                     changed = true;
                 }
             }
-            if (request.Title.IsSpecified && !string.Equals(original.Title, title, StringComparison.Ordinal))
+            if (request.Title.IsSpecified &&
+                !string.Equals(original.Title.Trim(), title.Trim(), StringComparison.Ordinal))
             {
                 await sqliteStore.UpdateTaskTitleWithPersonalCloudIntentAsync(
                     original.Id, title!, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);

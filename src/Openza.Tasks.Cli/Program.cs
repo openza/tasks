@@ -99,7 +99,7 @@ internal static partial class OpenzaCli
 
     private static Command BuildSyncFailedCommand(Option<string> format)
     {
-        var failed = new Command("failed", "List or discard provider changes that exhausted retries.");
+        var failed = new Command("failed", "List or discard provider changes with recorded failures.");
         var list = new Command("list", "List failed provider changes without changing local data.");
         list.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
@@ -111,7 +111,7 @@ internal static partial class OpenzaCli
             return Success;
         }, cancellationToken));
 
-        var discard = new Command("discard", "Discard a failed provider change; the active pending queue is unchanged.");
+        var discard = new Command("discard", "Discard a failed provider change and any matching pending intent.");
         var id = new Argument<string>("id") { Description = "Failed provider change ID from sync failed list." };
         var yes = new Option<bool>("--yes") { Description = "Confirm discarding this failed provider change; this operation requires --yes." };
         discard.Arguments.Add(id);
@@ -332,15 +332,20 @@ internal static partial class OpenzaCli
               result.Remaining.Total.ToString(CultureInfo.InvariantCulture),
               result.Success.ToString().ToLowerInvariant()]]);
 
-    private static void WriteSyncPreflight(CliOutput output, ProviderSyncPreflight preflight) =>
+    private static void WriteSyncPreflight(CliOutput output, ProviderSyncPreflight preflight)
+    {
+        var providerWriteErrors = string.Join("; ", preflight.ProviderWriteErrors
+            .Select(error => $"{error.Count} {error.Type}: {error.ErrorMessage}"));
         output.Write(
             preflight,
             [["Provider", preflight.Provider], ["Direction", preflight.Direction], ["Scope", preflight.Scope],
              ["Configured", preflight.Configured.ToString()], ["Active", preflight.Active.ToString()],
              ["Credential available", preflight.CredentialAvailable.ToString()],
-             ["Pending", preflight.Pending.Total.ToString(CultureInfo.InvariantCulture)]],
-            ["provider", "direction", "scope", "configured", "active", "credential_available",
-             "pending_completions", "pending_reopens", "pending_date_updates", "total_pending", "last_full_sync_at"],
+             ["Pending", preflight.Pending.Total.ToString(CultureInfo.InvariantCulture)],
+             ["Provider write errors", string.IsNullOrEmpty(providerWriteErrors) ? "None" : providerWriteErrors]],
+             ["provider", "direction", "scope", "configured", "active", "credential_available",
+             "pending_completions", "pending_reopens", "pending_date_updates", "total_pending",
+             "last_full_sync_at"],
             [[preflight.Provider, preflight.Direction, preflight.Scope,
               preflight.Configured.ToString().ToLowerInvariant(), preflight.Active.ToString().ToLowerInvariant(),
               preflight.CredentialAvailable.ToString().ToLowerInvariant(),
@@ -349,6 +354,7 @@ internal static partial class OpenzaCli
               preflight.Pending.DateUpdates.ToString(CultureInfo.InvariantCulture),
               preflight.Pending.Total.ToString(CultureInfo.InvariantCulture),
               preflight.LastFullSyncAt?.ToString("O", CultureInfo.InvariantCulture) ?? ""]]);
+    }
 
     private static Command BuildStatusCommand(Option<string> format)
     {

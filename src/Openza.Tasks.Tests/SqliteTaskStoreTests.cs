@@ -1590,7 +1590,7 @@ public sealed class SqliteTaskStoreTests : IDisposable
         var task = await store.GetTaskAsync(adopted.Id);
         var source = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, includeAdopted: true));
         Assert.NotNull(task);
-        Assert.Equal("Kept locally", task.Title);
+        Assert.Equal("Remote title updated", task.Title);
         Assert.True(task.HasProviderSource);
         Assert.Equal(ProviderSourceAdoptionStates.Adopted, source.AdoptionState);
         Assert.Equal(adopted.Id, source.AdoptedTaskId);
@@ -2291,6 +2291,118 @@ public sealed class SqliteTaskStoreTests : IDisposable
         Assert.Null(descriptionAndNotes.Description);
         Assert.Equal("Existing notes\n\n---\nOld description", descriptionAndNotes.Notes);
         Assert.Null(descriptionAndNotes.SourceDescription);
+    }
+
+    [Fact]
+    public async Task Discard_failed_provider_write_removes_matching_pending_completion_and_date_intent()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var completion = new PendingCompletion
+        {
+            Id = "completion_discard_pending",
+            TaskId = "task_discard_completion",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_discard_completion",
+            Completed = true,
+            CompletedAt = DateTimeOffset.Parse("2026-11-01T09:00:00Z"),
+            CreatedAt = DateTimeOffset.Parse("2026-11-01T09:01:00Z"),
+        };
+        await store.QueueCompletionAsync(completion);
+        var pendingCompletion = Assert.Single(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = pendingCompletion.Id,
+            Type = ProviderWriteTypes.Completion,
+            TaskId = pendingCompletion.TaskId,
+            Provider = pendingCompletion.Provider,
+            ProviderTaskId = pendingCompletion.ProviderTaskId,
+            Completed = pendingCompletion.Completed,
+            CompletedAt = pendingCompletion.CompletedAt,
+            CreatedAt = pendingCompletion.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = pendingCompletion.RetryCount,
+            ErrorMessage = "Authentication required (HTTP 401). Reconnect the provider account; this write remains queued.",
+        }));
+
+        var dateUpdate = new PendingTaskDateUpdate
+        {
+            Id = "date_discard_pending",
+            TaskId = "task_discard_date",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_discard_date",
+            PlannedOn = new DateOnly(2026, 11, 2),
+            CreatedAt = DateTimeOffset.Parse("2026-11-01T09:02:00Z"),
+        };
+        await store.QueueTaskDateUpdateAsync(dateUpdate);
+        var pendingDateUpdate = Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = pendingDateUpdate.Id,
+            Type = ProviderWriteTypes.DateUpdate,
+            TaskId = pendingDateUpdate.TaskId,
+            Provider = pendingDateUpdate.Provider,
+            ProviderTaskId = pendingDateUpdate.ProviderTaskId,
+            PlannedOn = pendingDateUpdate.PlannedOn,
+            PlannedAt = pendingDateUpdate.PlannedAt,
+            CreatedAt = pendingDateUpdate.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = pendingDateUpdate.RetryCount,
+            ErrorMessage = "Permission denied (HTTP 403). Check provider access; this write remains queued.",
+        }));
+
+        Assert.True(await store.DiscardFailedProviderWriteAsync(completion.Id));
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+
+        Assert.True(await store.DiscardFailedProviderWriteAsync(dateUpdate.Id));
+        Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
+    public async Task Discard_failed_provider_write_preserves_a_superseding_pending_intent()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var failedCompletion = new PendingCompletion
+        {
+            Id = "completion_discard_superseded",
+            TaskId = "task_discard_superseded",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_discard_superseded",
+            Completed = true,
+            CompletedAt = DateTimeOffset.Parse("2026-11-01T09:00:00Z"),
+            CreatedAt = DateTimeOffset.Parse("2026-11-01T09:01:00Z"),
+        };
+        await store.QueueCompletionAsync(failedCompletion);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = failedCompletion.Id,
+            Type = ProviderWriteTypes.Completion,
+            TaskId = failedCompletion.TaskId,
+            Provider = failedCompletion.Provider,
+            ProviderTaskId = failedCompletion.ProviderTaskId,
+            Completed = failedCompletion.Completed,
+            CompletedAt = failedCompletion.CompletedAt,
+            CreatedAt = failedCompletion.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = failedCompletion.RetryCount,
+            ErrorMessage = "Authentication required (HTTP 401). Reconnect the provider account; this write remains queued.",
+        }));
+
+        var newerCompletion = failedCompletion with
+        {
+            Completed = false,
+            CompletedAt = null,
+            CreatedAt = failedCompletion.CreatedAt.AddMinutes(1),
+        };
+        await store.QueueCompletionAsync(newerCompletion);
+
+        Assert.True(await store.DiscardFailedProviderWriteAsync(failedCompletion.Id));
+        Assert.Equal(newerCompletion, Assert.Single(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist)));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
     }
 
     private SqliteTaskStore CreateStore()

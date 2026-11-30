@@ -195,6 +195,67 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
         }, CancellationToken.None);
     }
 
+    [Fact]
+    public async Task Queued_provider_authorization_errors_are_visible_and_discard_removes_the_pending_write()
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "openza-provider-auth-write", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
+                await store.InitializeAsync();
+                var task = new TaskItem
+                {
+                    Id = "task_auth_write",
+                    Title = "Synthetic auth task",
+                    SpaceId = SpaceIds.Default,
+                    IntegrationId = IntegrationIds.Local,
+                };
+                await store.UpsertTaskAsync(task);
+                var completion = new PendingCompletion
+                {
+                    Id = "completion_auth_write",
+                    TaskId = task.Id,
+                    Provider = IntegrationIds.Todoist,
+                    ProviderTaskId = "remote_auth_write",
+                    Completed = true,
+                };
+                await store.QueueCompletionAsync(completion);
+                var pending = Assert.Single(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+                Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+                {
+                    Id = pending.Id,
+                    Type = ProviderWriteTypes.Completion,
+                    TaskId = pending.TaskId,
+                    Provider = pending.Provider,
+                    ProviderTaskId = pending.ProviderTaskId,
+                    Completed = pending.Completed,
+                    CompletedAt = pending.CompletedAt,
+                    CreatedAt = pending.CreatedAt,
+                    FailedAt = DateTimeOffset.UtcNow,
+                    RetryCount = pending.RetryCount,
+                    ErrorMessage = "Permission denied (HTTP 403). Check provider access; this write remains queued.",
+                }));
+
+                var viewModel = new MainWindowViewModel(store, new InMemoryCredentialStore());
+                await viewModel.RefreshFailedProviderWritesAsync();
+                var visible = Assert.Single(viewModel.FailedProviderWrites);
+                Assert.Equal("Synthetic auth task", visible.TaskTitle);
+                Assert.Contains("Permission denied (HTTP 403)", visible.ErrorMessage, StringComparison.Ordinal);
+                Assert.Equal(0, visible.RetryCount);
+                Assert.True(viewModel.HasFailedProviderWrites);
+
+                await viewModel.DiscardFailedProviderWriteAsync(completion.Id);
+                Assert.Empty(viewModel.FailedProviderWrites);
+                Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+                return true;
+            }
+            finally { TestDirectory.Delete(directory); }
+        }, CancellationToken.None);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

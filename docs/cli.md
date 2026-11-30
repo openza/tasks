@@ -150,7 +150,7 @@ these fields; nullable values are `null`, and `labels` is an array:
 | Field | Meaning and mutability |
 | --- | --- |
 | `id` | Stable task ID; read-only. |
-| `title` | Task title; editable for local tasks. A provider owns linked titles; rename a Todoist task in Todoist and keep local notes in Openza notes. |
+| `title` | Task title; editable for local tasks. Provider titles overwrite drifted linked-wrapper titles on refresh and relink; rename a Todoist task in Todoist and keep local notes in Openza notes. |
 | `spaceId` | Space ID; editable except a provider-linked subtask cannot change space independently. |
 | `projectId` | Optional project ID; editable when listed in `editableFields`. |
 | `status` | Workflow status (`none`, `inbox`, `next`, `waiting`, `someday`); editable as a local enhancement when listed in `editableFields`, independent of completion. |
@@ -226,9 +226,12 @@ the TSV v1 `deleted`, `id` columns remain frozen.
 Safety restore points created before restore, import, or migration retain the
 newest ten independently of event-backup retention. Failed provider writes are
 separate from active pending intent. Completion and date updates are retried up
-to five attempts; HTTP 404/410 drops the obsolete write. `sync failed list`
-shows failed writes and `sync failed discard ID --yes` discards one. Processing
-continues after a failed provider write.
+to five counted attempts; HTTP 404/410 drops the obsolete write. HTTP 401/403
+errors appear in `sync status` and `sync failed list` without consuming retries;
+those writes remain queued until a successful retry or manual discard. `sync failed list` shows failed writes and
+`sync failed discard ID --yes` removes the error record and any exact matching
+pending intent; a newer replacement intent is preserved. Processing continues
+after a failed provider write.
 
 Subtasks can be created with `task add --parent TASK_ID`. When `--space` is
 omitted, the new subtask uses its parent's space; an explicit different space
@@ -354,10 +357,13 @@ The existing queue-only contract remains available:
 ```
 
 `sync status` reads local integration state, credential availability, last
-full-sync time, and aggregate pending counts; it reveals no task IDs, titles, or
-tokens and makes no provider request. `sync run` requires `--yes` when queued
-work exists; a zero-work push succeeds without confirmation and makes no provider
-request. The flag authorizes all pending writes present when the command acquires
+full-sync time, aggregate pending counts, and provider-write error summaries; it
+reveals no task IDs, titles, or tokens and makes no provider request. Status
+errors are sanitized to authentication/permission categories or a generic
+failure summary; use `sync failed list` for recorded error details. Errors are
+included in text and JSON output; the TSV v1 schema remains unchanged. `sync run`
+requires `--yes` when queued work exists; a zero-work push succeeds without
+confirmation and makes no provider request. The flag authorizes all pending writes present when the command acquires
 the provider-sync lease. A prior status or confirmation count is advisory because
 new local changes may be queued later. A provider that is not already configured,
 active, and credentialed exits `6`.

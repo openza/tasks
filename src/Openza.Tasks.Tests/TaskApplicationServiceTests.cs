@@ -69,6 +69,69 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Provider_linked_padded_title_noop_preserves_the_stored_provider_title_without_personal_cloud()
+    {
+        var (store, service) = await CreateAsync();
+        var task = new TaskItem
+        {
+            Id = "provider_title_whitespace_without_cloud",
+            Title = "  Synthetic Todoist title  ",
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_title_whitespace_source",
+            SourceProviderTaskId = "synthetic_title_whitespace_provider_task",
+        };
+        await store.UpsertTaskAsync(task);
+
+        var updated = await service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            Title = OptionalValue<string?>.Set(" Synthetic Todoist title "),
+        });
+
+        Assert.Equal(task.Title, updated.Title);
+        Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
+    }
+
+    [Fact]
+    public async Task Provider_linked_padded_title_noop_with_personal_cloud_preserves_title_without_outbox_mutation()
+    {
+        var (store, _) = await CreateAsync();
+        var cloud = new PersonalCloudConnectionProfile
+        {
+            InstanceId = "instance_provider_title_noop",
+            DeviceId = "device_provider_title_noop",
+            ServiceOrigin = new Uri("https://synthetic.invalid"),
+            ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow,
+        };
+        var task = new TaskItem
+        {
+            Id = "provider_title_cloud_whitespace",
+            Title = "  Synthetic Todoist title  ",
+            SpaceId = SpaceIds.Default,
+            IntegrationId = IntegrationIds.Local,
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_title_cloud_source",
+            SourceProviderTaskId = "synthetic_title_cloud_provider_task",
+        };
+        await store.CreateTaskWithPersonalCloudIntentAsync(task, cloud.InstanceId, cloud.DeviceId);
+        var before = await store.GetPendingPersonalCloudOutboxAsync(cloud.InstanceId, cloud.DeviceId);
+        var service = new TaskApplicationService(store, () => cloud);
+
+        var updated = await service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            Title = OptionalValue<string?>.Set(" Synthetic Todoist title "),
+        });
+
+        Assert.Equal(task.Title, updated.Title);
+        Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
+        var after = await store.GetPendingPersonalCloudOutboxAsync(cloud.InstanceId, cloud.DeviceId);
+        Assert.Equal(before, after);
+        Assert.Equal(PersonalCloudK0Protocol.CreateTaskOperation, Assert.Single(after).Operation);
+    }
+
+    [Fact]
     public async Task Provider_linked_subtask_cannot_move_to_another_space_on_its_own()
     {
         var (store, service) = await CreateAsync();

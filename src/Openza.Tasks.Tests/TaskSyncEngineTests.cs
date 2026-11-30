@@ -119,6 +119,34 @@ public sealed class TaskSyncEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Sync_successful_provider_retry_clears_queued_authorization_error()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var completion = new PendingCompletion
+        {
+            Id = "completion_authorization_retry",
+            TaskId = "task_authorization_retry",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_authorization_retry",
+            Completed = true,
+        };
+        await store.QueueCompletionAsync(completion);
+        var engine = new TaskSyncEngine(store);
+
+        await engine.SyncPendingProviderWritesWithOutcomeAsync(new FakeProvider
+        {
+            CompletionFailure = _ => new HttpRequestException("Synthetic unauthorized response.", null, HttpStatusCode.Unauthorized),
+        });
+        Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+
+        await engine.SyncPendingProviderWritesWithOutcomeAsync(new FakeProvider());
+
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
     public async Task Sync_completion_failure_blocks_later_same_task_reopen_but_continues_other_tasks()
     {
         var store = CreateStore();
@@ -283,7 +311,23 @@ public sealed class TaskSyncEngineTests : IDisposable
         Assert.Equal(0, outcome.Applied.Total);
         Assert.Equal(0, Assert.Single(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist)).RetryCount);
         Assert.Equal(0, Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist)).RetryCount);
-        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        var failed = await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist);
+        if (failureKind is "unauthorized" or "forbidden")
+        {
+            Assert.Equal(2, failed.Count);
+            var expectedMessage = failureKind == "unauthorized"
+                ? "Authentication required (HTTP 401)"
+                : "Permission denied (HTTP 403)";
+            Assert.All(failed, write =>
+            {
+                Assert.Equal(0, write.RetryCount);
+                Assert.Contains(expectedMessage, write.ErrorMessage, StringComparison.Ordinal);
+            });
+        }
+        else
+        {
+            Assert.Empty(failed);
+        }
         Assert.Contains(completion.Id, provider.CompletionIdsAttempted);
         Assert.Contains(dateUpdate.Id, provider.DateUpdates.Select(update => update.Id));
 
@@ -997,7 +1041,7 @@ public sealed class TaskSyncEngineTests : IDisposable
         Assert.True(result.Success);
         Assert.Equal(1, result.TasksUpdated);
         Assert.NotNull(task);
-        Assert.Equal("Old title", task.Title);
+        Assert.Equal("Remote task updated", task.Title);
         Assert.Equal("Remote task updated", task.SourceTitle);
         Assert.Null(task.Description);
         Assert.Equal("Remote description updated", task.SourceDescription);
@@ -1077,7 +1121,7 @@ public sealed class TaskSyncEngineTests : IDisposable
         Assert.True(restoredSync.Success);
         Assert.NotNull(relinked);
         Assert.Equal(adopted.Id, relinked.Id);
-        Assert.Equal("Detached local title", relinked.Title);
+        Assert.Equal("Provider title after relink", relinked.Title);
         Assert.Equal("Provider title after relink", relinked.SourceTitle);
         Assert.True(relinked.HasProviderSource);
         Assert.Equal(ProviderSourceAdoptionStates.Adopted, sourceAfterRestore.AdoptionState);
@@ -1087,7 +1131,7 @@ public sealed class TaskSyncEngineTests : IDisposable
         returningProvider.Title = "Provider title after subsequent refresh";
         Assert.True((await engine.SyncAsync(returningProvider)).Success);
         var refreshed = await store.GetTaskAsync(adopted.Id);
-        Assert.Equal("Detached local title", refreshed!.Title);
+        Assert.Equal("Provider title after subsequent refresh", refreshed!.Title);
         Assert.Equal("Provider title after subsequent refresh", refreshed.SourceTitle);
     }
 

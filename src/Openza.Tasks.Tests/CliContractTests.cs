@@ -865,6 +865,8 @@ public sealed partial class CliContractTests : IDisposable
         var failedHelp = await RunAsync("sync", "failed", "--help");
         AssertSuccess(failedHelp);
         Assert.Contains("List or discard provider changes", failedHelp.Stdout);
+        Assert.Contains("recorded failures", failedHelp.Stdout);
+        Assert.DoesNotContain("exhausted retries", failedHelp.Stdout);
         AssertSuccess(await RunAsync("sync", "failed", "list", "--help"));
         var discardHelp = await RunAsync("sync", "failed", "discard", "--help");
         AssertSuccess(discardHelp);
@@ -1006,6 +1008,106 @@ public sealed partial class CliContractTests : IDisposable
         var pushed = await RunInProcessAsync(credentials, provider,
             "sync", "run", "--provider", "todoist", "--direction", "push", "--scope", "pending", "--yes", "--format", "tsv");
         AssertTsvSchema(pushed, "provider", "direction", "scope", "planned", "applied", "remaining", "success");
+    }
+
+    [Fact]
+    public async Task Sync_cli_status_and_failed_list_show_queued_authorization_errors()
+    {
+        var store = await CreateStoreAsync();
+        var completion = new PendingCompletion
+        {
+            Id = "completion_auth_status",
+            TaskId = "task_auth_status",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_auth_status",
+            Completed = true,
+        };
+        await store.QueueCompletionAsync(completion);
+        var pending = Assert.Single(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = pending.Id,
+            Type = ProviderWriteTypes.Completion,
+            TaskId = pending.TaskId,
+            Provider = pending.Provider,
+            ProviderTaskId = pending.ProviderTaskId,
+            Completed = pending.Completed,
+            CompletedAt = pending.CompletedAt,
+            CreatedAt = pending.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = pending.RetryCount,
+            ErrorMessage = "Authentication required (HTTP 401). Reconnect the provider account; this write remains queued.",
+        }));
+        var dateUpdate = new PendingTaskDateUpdate
+        {
+            Id = "date_status_private",
+            TaskId = "task_status_private",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_status_private",
+            PlannedOn = new DateOnly(2026, 11, 2),
+        };
+        await store.QueueTaskDateUpdateAsync(dateUpdate);
+        const string privateFailure = "Provider response for private-task-id/private-title included bearer=synthetic-status-token.";
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = dateUpdate.Id,
+            Type = ProviderWriteTypes.DateUpdate,
+            TaskId = dateUpdate.TaskId,
+            Provider = dateUpdate.Provider,
+            ProviderTaskId = dateUpdate.ProviderTaskId,
+            PlannedOn = dateUpdate.PlannedOn,
+            PlannedAt = dateUpdate.PlannedAt,
+            CreatedAt = dateUpdate.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = dateUpdate.RetryCount,
+            ErrorMessage = privateFailure,
+        }));
+
+        var textStatus = await RunAsync("sync", "status", "--provider", "todoist", "--direction", "push", "--scope", "pending");
+        AssertSuccess(textStatus);
+        Assert.Contains("Authentication required (HTTP 401)", textStatus.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Provider write failed", textStatus.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-task-id", textStatus.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-title", textStatus.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("synthetic-status-token", textStatus.Stdout, StringComparison.Ordinal);
+
+        var status = await RunAsync("sync", "status", "--provider", "todoist", "--direction", "push", "--scope", "pending", "--format", "json");
+        AssertSuccess(status);
+        using (var statusDocument = JsonDocument.Parse(status.Stdout))
+        {
+            var errors = statusDocument.RootElement.GetProperty("data").GetProperty("providerWriteErrors").EnumerateArray().ToArray();
+            Assert.Equal(2, errors.Length);
+            var error = Assert.Single(errors, item => item.GetProperty("type").GetString() == ProviderWriteTypes.Completion);
+            Assert.Equal("completion", error.GetProperty("type").GetString());
+            Assert.Contains("Authentication required (HTTP 401)", error.GetProperty("errorMessage").GetString(), StringComparison.Ordinal);
+            Assert.Equal(1, error.GetProperty("count").GetInt32());
+            var safeError = Assert.Single(errors, item => item.GetProperty("type").GetString() == ProviderWriteTypes.DateUpdate);
+            Assert.Equal("Provider write failed. See sync failed list for details.", safeError.GetProperty("errorMessage").GetString());
+            Assert.DoesNotContain("private-task-id", status.Stdout, StringComparison.Ordinal);
+            Assert.DoesNotContain("private-title", status.Stdout, StringComparison.Ordinal);
+            Assert.DoesNotContain("synthetic-status-token", status.Stdout, StringComparison.Ordinal);
+        }
+
+        var failedList = await RunAsync("sync", "failed", "list", "--format", "json");
+        AssertSuccess(failedList);
+        using var failedDocument = JsonDocument.Parse(failedList.Stdout);
+        var failedRows = failedDocument.RootElement.GetProperty("data").EnumerateArray().ToArray();
+        Assert.Equal(2, failedRows.Length);
+        var failed = Assert.Single(failedRows, item => item.GetProperty("id").GetString() == completion.Id);
+        Assert.Equal(completion.Id, failed.GetProperty("id").GetString());
+        Assert.Contains("Authentication required (HTTP 401)", failed.GetProperty("errorMessage").GetString(), StringComparison.Ordinal);
+        Assert.Equal(0, failed.GetProperty("retryCount").GetInt32());
+        Assert.Single(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+
+        var discardedCompletion = await RunAsync("sync", "failed", "discard", completion.Id, "--yes", "--format", "json");
+        AssertSuccess(discardedCompletion);
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        var discardedDate = await RunAsync("sync", "failed", "discard", dateUpdate.Id, "--yes", "--format", "json");
+        AssertSuccess(discardedDate);
+        Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
     }
 
     [Fact]
