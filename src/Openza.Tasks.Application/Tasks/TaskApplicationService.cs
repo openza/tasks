@@ -148,17 +148,6 @@ public sealed partial class TaskApplicationService(
                 "provider_restricted",
                 $"{owner} owns this task's title; rename it in {owner} or put the note in Openza's notes.");
         }
-        if (request.Title.IsSpecified &&
-            !string.Equals(request.Title.Value?.Trim(), original.Title.Trim(), StringComparison.Ordinal) &&
-            TaskFieldCapabilities.IsProviderLinked(original) &&
-            PersonalCloudTarget() is not null)
-        {
-            var provider = TaskFieldCapabilities.SourceName(original);
-            var owner = provider == IntegrationIds.Todoist ? "Todoist" : IntegrationIds.DisplayName(provider);
-            throw new PersonalCloudK0ContractException(
-                "provider_restricted",
-                $"{owner} owns this task's title; Personal Cloud cannot rename it. Rename it in {owner} or put the note in Openza's notes.");
-        }
         var target = HasCloudFieldEdits(request) ? PersonalCloudTarget() : null;
         var needsTransaction = request.ParentId.IsSpecified ||
             (target is not null && (request.ReminderAt.IsSpecified || request.ScheduledStart.IsSpecified ||
@@ -339,9 +328,22 @@ public sealed partial class TaskApplicationService(
             if (request.Title.IsSpecified &&
                 !string.Equals(original.Title.Trim(), title.Trim(), StringComparison.Ordinal))
             {
-                await sqliteStore.UpdateTaskTitleWithPersonalCloudIntentAsync(
-                    original.Id, title!, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
-                entityVersion = checked(entityVersion + 1);
+                if (TaskFieldCapabilities.CanWriteTodoistTitle(original))
+                {
+                    var current = await RequireTaskAsync(original.Id, cancellationToken).ConfigureAwait(false);
+                    var titleUpdated = current with { Title = title!, UpdatedAt = now };
+                    var todoistTitleIntent = ProviderWriteBackPlanner.CreateTodoistTitleUpdate(original, titleUpdated, now)
+                        ?? throw new OperationRestrictedException("Todoist title changes require a writable provider task identity.");
+                    if (!await sqliteStore.TryUpsertTaskWithPendingUpdatesAsync(
+                        titleUpdated, current.Revision, null, null, todoistTitleIntent, cancellationToken).ConfigureAwait(false))
+                        throw new TaskConflictException(original.Id);
+                }
+                else
+                {
+                    await sqliteStore.UpdateTaskTitleWithPersonalCloudIntentAsync(
+                        original.Id, title!, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
+                    entityVersion = checked(entityVersion + 1);
+                }
                 changed = true;
             }
             if (request.Status.IsSpecified && original.WorkflowStatus != request.Status.Value)

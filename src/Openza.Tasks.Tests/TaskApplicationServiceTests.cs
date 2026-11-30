@@ -120,7 +120,7 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Personal_cloud_still_refuses_Todoist_linked_title_renames()
+    public async Task Personal_cloud_connected_Todoist_title_rename_queues_provider_write()
     {
         var (store, _) = await CreateAsync();
         var cloud = new PersonalCloudConnectionProfile
@@ -139,19 +139,19 @@ public sealed class TaskApplicationServiceTests : IDisposable
             SourceExternalId = "synthetic_cloud_title_source",
             SourceProviderTaskId = "synthetic_cloud_title_task",
         };
-        await store.UpsertTaskAsync(task);
+        await store.CreateTaskWithPersonalCloudIntentAsync(task, cloud.InstanceId, cloud.DeviceId);
         var service = new TaskApplicationService(store, () => cloud);
 
-        var error = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => service.UpdateTaskAsync(new UpdateTaskRequest
+        var updated = await service.UpdateTaskAsync(new UpdateTaskRequest
         {
             TaskId = task.Id,
             Title = OptionalValue<string?>.Set("Synthetic cloud title"),
-        }));
+        });
 
-        Assert.Equal("provider_restricted", error.Code);
-        Assert.Contains("Personal Cloud cannot rename it", error.Message, StringComparison.Ordinal);
-        Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
-        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Equal("Synthetic cloud title", updated.Title);
+        var pendingTitle = Assert.Single(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Equal(task.Id, pendingTitle.TaskId);
+        Assert.Equal(task.SourceProviderTaskId, pendingTitle.ProviderTaskId);
     }
 
     [Fact]
