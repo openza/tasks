@@ -58,6 +58,113 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
         Assert.Equal(failed ? 1 : 0, (await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist)).Count);
     }
 
+    [Fact]
+    public async Task Workspace_echo_keeps_local_title_for_the_same_provider_source_without_pending_write()
+    {
+        var store = Store(); await store.InitializeAsync();
+        var task = new TaskItem
+        {
+            Id = "task_same_source_title", Title = "Synthetic local title", SpaceId = SpaceIds.Default,
+            SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "synthetic-same-source",
+            SourceProviderTaskId = "synthetic-same-provider-task", SourceTitle = "Synthetic old source title",
+        };
+        await store.UpsertTaskAsync(task);
+        var record = JsonSerializer.SerializeToNode(TaskRecord(task.Id))!.AsObject();
+        record["title"] = "Synthetic stale cloud title";
+        record["source"] = JsonNode.Parse(PersonalCloudK0Codec.Serialize(PersonalCloudK0Mapper.CreateSafeSourceDescriptor(task)!));
+
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(1, [Space()], [Project()], [record]));
+
+        var updated = (await store.GetTaskAsync(task.Id))!;
+        Assert.Equal("Synthetic local title", updated.Title);
+        Assert.Equal(IntegrationIds.Todoist, updated.SourceIntegrationId);
+    }
+
+    [Fact]
+    public async Task Workspace_unlink_applies_title_from_the_incoming_cloud_record()
+    {
+        var store = Store(); await store.InitializeAsync();
+        var task = new TaskItem
+        {
+            Id = "task_unlinked_title", Title = "Synthetic old title", SpaceId = SpaceIds.Default,
+            SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "synthetic-linked-source",
+            SourceProviderTaskId = "synthetic-linked-task", SourceTitle = "Synthetic old title",
+        };
+        await store.UpsertTaskAsync(task);
+        var record = JsonSerializer.SerializeToNode(TaskRecord(task.Id))!.AsObject();
+        record["title"] = "Synthetic phone rename";
+
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(1, [Space()], [Project()], [record]));
+
+        var updated = (await store.GetTaskAsync(task.Id))!;
+        Assert.Equal("Synthetic phone rename", updated.Title);
+        Assert.Null(updated.SourceIntegrationId);
+        Assert.Null(updated.SourceProviderTaskId);
+    }
+
+    [Fact]
+    public async Task Workspace_relink_applies_title_from_the_different_provider_source()
+    {
+        var store = Store(); await store.InitializeAsync();
+        var task = new TaskItem
+        {
+            Id = "task_relinked_title", Title = "Synthetic old title", SpaceId = SpaceIds.Default,
+            SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "synthetic-old-source",
+            SourceProviderTaskId = "synthetic-old-provider-task", SourceTitle = "Synthetic old title",
+        };
+        await store.UpsertTaskAsync(task);
+        var newSourceTask = new TaskItem
+        {
+            Id = task.Id, Title = "Synthetic new-source title", SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic-new-source", SourceProviderTaskId = "synthetic-new-provider-task",
+        };
+        var source = PersonalCloudK0Mapper.CreateSafeSourceDescriptor(newSourceTask)!;
+        var record = JsonSerializer.SerializeToNode(TaskRecord(task.Id))!.AsObject();
+        record["title"] = source.Title;
+        record["source"] = JsonNode.Parse(PersonalCloudK0Codec.Serialize(source));
+
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(1, [Space()], [Project()], [record]));
+
+        var updated = (await store.GetTaskAsync(task.Id))!;
+        Assert.Equal("Synthetic new-source title", updated.Title);
+        Assert.Equal(IntegrationIds.Todoist, updated.SourceIntegrationId);
+        Assert.NotNull(updated.SourceMetadataJson);
+        Assert.Contains(source.ExternalIdHash, updated.SourceMetadataJson);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Workspace_unlink_keeps_title_while_provider_write_is_pending_or_failed(bool failed)
+    {
+        var store = Store(); await store.InitializeAsync();
+        var task = new TaskItem
+        {
+            Id = "task_unlinked_pending_title", Title = "Synthetic local title", SpaceId = SpaceIds.Default,
+            SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "synthetic-pending-source",
+            SourceProviderTaskId = "synthetic-pending-provider-task", SourceTitle = "Synthetic old source title",
+        };
+        await store.UpsertTaskAsync(task);
+        var update = new PendingTaskTitleUpdate
+        {
+            Id = "pending_unlinked_title", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic-pending-provider-task", Title = task.Title,
+        };
+        await store.QueueTaskTitleUpdateAsync(update);
+        if (failed)
+            Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(update, "Synthetic provider failure.", DateTimeOffset.UtcNow));
+        var record = JsonSerializer.SerializeToNode(TaskRecord(task.Id))!.AsObject();
+        record["title"] = "Synthetic phone rename";
+
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(1, [Space()], [Project()], [record]));
+
+        var updated = (await store.GetTaskAsync(task.Id))!;
+        Assert.Equal("Synthetic local title", updated.Title);
+        Assert.Null(updated.SourceIntegrationId);
+        Assert.Equal(failed ? 0 : 1, (await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist)).Count);
+        Assert.Equal(failed ? 1 : 0, (await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist)).Count);
+    }
+
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "openza-workspace-tests", Guid.NewGuid().ToString("N"));
     private const string Instance = "instance_workspace_test";
     private const string Device = "device_workspace_test";

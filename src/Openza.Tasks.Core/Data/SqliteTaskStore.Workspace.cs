@@ -133,6 +133,28 @@ public sealed partial class SqliteTaskStore
         return titles;
     }
 
+    private static async Task<HashSet<string>> ReadPendingOrFailedTitleUpdateTaskIdsAsync(
+        SqliteConnection connection, IEnumerable<string> taskIds, CancellationToken cancellationToken)
+    {
+        var ids = taskIds.Distinct(StringComparer.Ordinal).ToArray();
+        if (ids.Length == 0) return new(StringComparer.Ordinal);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT task_id FROM pending_task_title_updates
+            WHERE task_id IN(SELECT value FROM json_each(@ids))
+            UNION
+            SELECT task_id FROM failed_provider_writes
+            WHERE task_id IN(SELECT value FROM json_each(@ids)) AND type=@type
+            """;
+        command.Parameters.AddWithValue("@ids", JsonSerializer.Serialize(ids));
+        command.Parameters.AddWithValue("@type", ProviderWriteTypes.TitleUpdate);
+        var taskIdsWithIntent = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            taskIdsWithIntent.Add(reader.GetString(0));
+        return taskIdsWithIntent;
+    }
+
     private static async Task<bool> ShouldPreserveDeferredProviderOpenAsync(SqliteConnection connection, string instanceId,
         string id, DateTimeOffset? cloudCompletedAt, CancellationToken cancellationToken)
     {
@@ -194,7 +216,7 @@ public sealed partial class SqliteTaskStore
         }
         var existing = priorTasks ?? (payload.GetProperty("tasks").GetArrayLength() == 0 ? new Dictionary<string, TaskItem>() :
             (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false)).ToDictionary(t => t.Id, StringComparer.Ordinal));
-        var providerOwnedTitles = await ReadProviderOwnedTaskTitlesAsync(connection,
+        var pendingTitleUpdateTaskIds = await ReadPendingOrFailedTitleUpdateTaskIdsAsync(connection,
             payload.GetProperty("tasks").EnumerateArray().Select(item => WText(item, "id")!), cancellationToken).ConfigureAwait(false);
         foreach (var item in payload.GetProperty("tasks").EnumerateArray())
         {
@@ -220,7 +242,7 @@ public sealed partial class SqliteTaskStore
                 cloudCompletedAt, cancellationToken).ConfigureAwait(false);
             var priorSource = prior is null ? null : PersonalCloudK0Mapper.CreateSafeSourceDescriptor(prior);
             var sameSource = source is not null && priorSource is not null && source.IntegrationKind == priorSource.IntegrationKind && source.ExternalIdHash == priorSource.ExternalIdHash;
-            var preserveProviderTitle = prior is not null && providerOwnedTitles.ContainsKey(id);
+            var preserveProviderTitle = prior is not null && (sameSource || pendingTitleUpdateTaskIds.Contains(id));
             var task = (prior ?? new TaskItem { Id = id }) with
             {
                 SpaceId = WText(item, "spaceId")!, ProjectId = WText(item, "projectId"), ParentId = WText(item, "parentId"),
