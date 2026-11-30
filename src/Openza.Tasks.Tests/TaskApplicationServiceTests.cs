@@ -96,6 +96,30 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Todoist_replica_without_provider_task_identity_cannot_rename_title()
+    {
+        var (store, service) = await CreateAsync();
+        var task = new TaskItem
+        {
+            Id = "provider_title_replica_without_remote_id",
+            Title = "Synthetic Todoist title",
+            SourceIntegrationId = IntegrationIds.Todoist,
+        };
+        await store.UpsertTaskAsync(task);
+
+        Assert.DoesNotContain("title", TaskFieldCapabilities.EditableFields(task));
+        var error = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            Title = OptionalValue<string?>.Set("Synthetic local title"),
+        }));
+
+        Assert.Equal("provider_restricted", error.Code);
+        Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
     public async Task Personal_cloud_still_refuses_Todoist_linked_title_renames()
     {
         var (store, _) = await CreateAsync();

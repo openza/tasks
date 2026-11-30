@@ -48,9 +48,7 @@ public static class ProviderWriteBackPlanner
 
     public static PendingTaskTitleUpdate? CreateTodoistTitleUpdate(TaskItem original, TaskItem updated, DateTimeOffset now)
     {
-        var provider = original.SourceIntegrationId ?? original.IntegrationId;
-        if (!string.Equals(provider, IntegrationIds.Todoist, StringComparison.Ordinal) ||
-            !HasWritableProviderIdentity(original) ||
+        if (!TaskFieldCapabilities.CanWriteTodoistTitle(original) ||
             string.Equals(original.Title.Trim(), updated.Title.Trim(), StringComparison.Ordinal))
         {
             return null;
