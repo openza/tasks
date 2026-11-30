@@ -27,6 +27,7 @@ public sealed partial class SqliteTaskStore
     public async Task<bool> TryDropPendingCompletionAsync(PendingCompletion expected, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
         command.CommandText = """
             DELETE FROM pending_completions
@@ -34,7 +35,33 @@ public sealed partial class SqliteTaskStore
               AND completed=@completed AND completed_at IS @completed_at AND created_at=@created_at AND retry_count=@retry_count
             """;
         AddCompletionIdentity(command, expected);
-        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+        var changed = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+        if (changed)
+            await DeleteFailedProviderWriteForCompletionAsync(connection, expected, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return changed;
+    }
+
+    private static async Task DeleteFailedProviderWriteForCompletionAsync(
+        SqliteConnection connection,
+        PendingCompletion expected,
+        CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM failed_provider_writes
+            WHERE id=@id AND type=@type AND task_id=@task_id AND provider=@provider AND provider_task_id=@provider_task_id
+              AND completed=@completed AND completed_at IS @completed_at AND created_at=@created_at
+            """;
+        command.Parameters.AddWithValue("@id", expected.Id);
+        command.Parameters.AddWithValue("@type", ProviderWriteTypes.Completion);
+        command.Parameters.AddWithValue("@task_id", expected.TaskId);
+        command.Parameters.AddWithValue("@provider", expected.Provider);
+        command.Parameters.AddWithValue("@provider_task_id", expected.ProviderTaskId);
+        command.Parameters.AddWithValue("@completed", expected.Completed ? 1 : 0);
+        command.Parameters.AddWithValue("@completed_at", ToDbValue(expected.CompletedAt));
+        command.Parameters.AddWithValue("@created_at", ToDbDate(expected.CreatedAt));
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<bool> TryUpdatePendingCompletionRetryCountAsync(PendingCompletion expected, int retryCount, CancellationToken cancellationToken = default)
@@ -151,6 +178,7 @@ public sealed partial class SqliteTaskStore
     public async Task<bool> TryDropPendingTaskDateUpdateAsync(PendingTaskDateUpdate expected, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
         command.CommandText = """
             DELETE FROM pending_task_date_updates
@@ -158,7 +186,33 @@ public sealed partial class SqliteTaskStore
               AND planned_on IS @planned_on AND planned_at IS @planned_at AND created_at=@created_at AND retry_count=@retry_count
             """;
         AddTaskDateUpdateIdentity(command, expected);
-        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+        var changed = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
+        if (changed)
+            await DeleteFailedProviderWriteForDateUpdateAsync(connection, expected, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return changed;
+    }
+
+    private static async Task DeleteFailedProviderWriteForDateUpdateAsync(
+        SqliteConnection connection,
+        PendingTaskDateUpdate expected,
+        CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM failed_provider_writes
+            WHERE id=@id AND type=@type AND task_id=@task_id AND provider=@provider AND provider_task_id=@provider_task_id
+              AND planned_on IS @planned_on AND planned_at IS @planned_at AND created_at=@created_at
+            """;
+        command.Parameters.AddWithValue("@id", expected.Id);
+        command.Parameters.AddWithValue("@type", ProviderWriteTypes.DateUpdate);
+        command.Parameters.AddWithValue("@task_id", expected.TaskId);
+        command.Parameters.AddWithValue("@provider", expected.Provider);
+        command.Parameters.AddWithValue("@provider_task_id", expected.ProviderTaskId);
+        command.Parameters.AddWithValue("@planned_on", ToDbValue(expected.PlannedOn));
+        command.Parameters.AddWithValue("@planned_at", ToDbValue(expected.PlannedAt));
+        command.Parameters.AddWithValue("@created_at", ToDbDate(expected.CreatedAt));
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<bool> TryUpdatePendingTaskDateUpdateRetryCountAsync(PendingTaskDateUpdate expected, int retryCount, CancellationToken cancellationToken = default)
