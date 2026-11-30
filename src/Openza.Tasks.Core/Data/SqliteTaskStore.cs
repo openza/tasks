@@ -11,7 +11,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore(string databasePath, bool readOnly = false, TimeProvider? timeProvider = null) : ITaskStore
 {
-    public const int CurrentSchemaVersion = 17;
+    public const int CurrentSchemaVersion = 18;
     public const int MinimumReadOnlySchemaVersion = 5;
 
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
@@ -1550,11 +1550,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             if (!string.Equals(reader.GetString(0), IntegrationIds.Local, StringComparison.Ordinal) ||
                 !reader.IsDBNull(1) || !reader.IsDBNull(2) || !reader.IsDBNull(3))
             {
+                var provider = reader.IsDBNull(2) ? reader.GetString(0) : reader.GetString(2);
+                var owner = string.Equals(provider, IntegrationIds.Todoist, StringComparison.Ordinal)
+                    ? "Todoist"
+                    : IntegrationIds.DisplayName(provider);
                 throw new PersonalCloudK0ContractException(
-                    "invalid_request",
-                    "The source-owned title has no Openza override and cannot be changed through Personal Cloud.");
+                    "provider_restricted",
+                    $"{owner} owns this task's title; rename it in {owner} or put the note in Openza's notes.");
             }
-            if (string.Equals(reader.GetString(4), title, StringComparison.Ordinal))
+            if (string.Equals(reader.GetString(4).Trim(), title.Trim(), StringComparison.Ordinal))
             {
                 throw new PersonalCloudK0ContractException("invalid_request", "The new title must differ from the current title.");
             }
@@ -2481,11 +2485,21 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         string taskId, DateTimeOffset deletedAt, long baseEntityVersion, string instanceId, string deviceId,
         CancellationToken cancellationToken = default)
     {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var entry = await CreateTaskDeleteIntentCoreAsync(connection, taskId, deletedAt, baseEntityVersion,
+            instanceId, deviceId, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return entry;
+    }
+
+    private async Task<PersonalCloudK1OutboxEntry> CreateTaskDeleteIntentCoreAsync(
+        SqliteConnection connection, string taskId, DateTimeOffset deletedAt, long baseEntityVersion,
+        string instanceId, string deviceId, CancellationToken cancellationToken)
+    {
         var normalized = DateTimeOffset.FromUnixTimeMilliseconds(deletedAt.ToUnixTimeMilliseconds());
         var timestamp = normalized.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
         var mutationId = $"mutation_{Guid.NewGuid():N}";
-        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var task = connection.CreateCommand();
         task.CommandText = "SELECT integration_id,provider_connection_id,source_integration_id,source_external_id FROM tasks WHERE id=@id";
         task.Parameters.AddWithValue("@id", taskId);
@@ -2530,7 +2544,6 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         advance.Parameters.AddWithValue("@n",checked(deviceSequence+1));advance.Parameters.AddWithValue("@i",instanceId);advance.Parameters.AddWithValue("@d",deviceId);advance.Parameters.AddWithValue("@s",deviceSequence);
         if(await advance.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false)!=1)throw new InvalidOperationException("The device sequence could not advance.");
         await ParkNewTaskMutationAsync(connection, instanceId, deviceId, mutationId, cancellationToken).ConfigureAwait(false);
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new PersonalCloudK1OutboxEntry{LocalSequence=localSequence,MutationId=mutationId,Product="tasks",InstanceId=instanceId,DeviceId=deviceId,DeviceSequence=deviceSequence,Operation="task.delete",EntityId=taskId,CanonicalJson=json,CanonicalHash=hash,CreatedAt=normalized};
     }
 
@@ -4572,8 +4585,18 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 suggested_space_id = excluded.suggested_space_id,
                 priority = excluded.priority,
                 completion_state = excluded.completion_state,
-                planned_on = excluded.planned_on,
-                planned_at = excluded.planned_at,
+                planned_on = CASE
+                    WHEN EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = excluded.adopted_task_id)
+                         OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = excluded.adopted_task_id AND type = 'date-update')
+                    THEN provider_source_items.planned_on
+                    ELSE excluded.planned_on
+                END,
+                planned_at = CASE
+                    WHEN EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = excluded.adopted_task_id)
+                         OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = excluded.adopted_task_id AND type = 'date-update')
+                    THEN provider_source_items.planned_at
+                    ELSE excluded.planned_at
+                END,
                 deadline_on = excluded.deadline_on,
                 deadline_at = excluded.deadline_at,
                 source_url = excluded.source_url,
@@ -4655,7 +4678,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         var command = connection.CreateCommand();
         command.CommandText = """
             UPDATE tasks
-            SET source_description = @source_description,
+            SET title = @title,
+                source_description = @source_description,
                 space_id = CASE
                     WHEN @parent_id IS NOT NULL AND TRIM(@parent_id) != '' THEN @parent_space_id
                     ELSE space_id
@@ -4690,11 +4714,17 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     json_patch(CASE WHEN json_extract(source_metadata,'$.msToDoStepsApplied')=1 THEN '{"msToDoStepsApplied":true}' ELSE '{}' END,
                             CASE WHEN json_extract(source_metadata,'$.msToDoReminderApplied')=1 THEN '{"msToDoReminderApplied":true}' ELSE '{}' END))),
                 planned_on = CASE
-                    WHEN @sync_planned_date = 1 AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id) THEN @planned_on
+                    WHEN @sync_planned_date = 1
+                         AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
+                         AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id AND type = 'date-update')
+                    THEN @planned_on
                     ELSE planned_on
                 END,
                 planned_at = CASE
-                    WHEN @sync_planned_date = 1 AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id) THEN @planned_at
+                    WHEN @sync_planned_date = 1
+                         AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
+                         AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id AND type = 'date-update')
+                    THEN @planned_at
                     ELSE planned_at
                 END,
                 deadline_on = CASE
@@ -4715,6 +4745,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             WHERE id = @task_id
             """;
         command.Parameters.AddWithValue("@task_id", source.AdoptedTaskId);
+        command.Parameters.AddWithValue("@title", source.Title);
         command.Parameters.AddWithValue("@preserve_completion", preserveCompletion ? 1 : 0);
         command.Parameters.AddWithValue("@sync_planned_date", syncPlannedDate ? 1 : 0);
         command.Parameters.AddWithValue("@source_description", ToDbValue(source.Description));
@@ -5219,6 +5250,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0017_deferred_historical_completions.sql")
                 ?? throw new InvalidOperationException("The deferred historical-completion migration script is missing.");
             using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        }
+        using (var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0018_failed_provider_writes.sql")
+            ?? throw new InvalidOperationException("The failed provider writes migration script is missing."))
+        using (var reader = new StreamReader(source))
+        {
             await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
         }
         await ExecutePragmaAsync(connection, $"PRAGMA user_version = {CurrentSchemaVersion}", cancellationToken).ConfigureAwait(false);

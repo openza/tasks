@@ -95,6 +95,7 @@ public sealed partial class SqliteTaskStore
         var command = connection.CreateCommand();
         command.CommandText = """
             SELECT EXISTS(SELECT 1 FROM pending_completions WHERE task_id=@t)
+                OR EXISTS(SELECT 1 FROM failed_provider_writes WHERE task_id=@t AND type='completion')
                 OR EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.entity_id=@t
                     AND o.operation IN ('task.complete','task.reopen') AND o.acknowledged_at IS NULL
                     AND NOT (o.operation='task.complete' AND EXISTS(

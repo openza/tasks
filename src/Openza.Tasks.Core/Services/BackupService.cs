@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -13,7 +14,9 @@ public sealed class BackupService(
     BackupRetentionPolicy? retentionPolicy = null,
     BackupContext? context = null,
     Func<IDisposable>? databaseReplacementLeaseFactory = null,
-    Func<bool>? personalCloudConnected = null)
+    Func<bool>? personalCloudConnected = null,
+    Action<string>? retentionDeleteFile = null,
+    Action<string>? retentionCleanupDiagnostic = null)
 {
     private static readonly JsonSerializerOptions MetadataJsonOptions = new() { WriteIndented = true };
 
@@ -27,6 +30,9 @@ public sealed class BackupService(
     public BackupContext Context { get; } = context ?? BackupContext.Unknown;
     private Func<IDisposable>? DatabaseReplacementLeaseFactory { get; } = databaseReplacementLeaseFactory;
     private Func<bool>? PersonalCloudConnected { get; } = personalCloudConnected;
+    private Action<string> RetentionDeleteFile { get; } = retentionDeleteFile ?? File.Delete;
+    private Action<string> RetentionCleanupDiagnostic { get; } = retentionCleanupDiagnostic ??
+        (message => Trace.TraceWarning("{0}", message));
 
     public Task<string> CreateBackupAsync(CancellationToken cancellationToken = default) =>
         CreateBackupAsync(BackupReasons.Manual, cancellationToken);
@@ -283,6 +289,16 @@ public sealed class BackupService(
             {
                 File.Delete(restoreTempPath);
             }
+        }
+
+        try
+        {
+            PruneOldBackups(sourcePath, safetyBackupPath);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            RetentionCleanupDiagnostic(
+                $"Database restore completed, but restore-point retention cleanup could not finish ({exception.GetType().Name}); retention limits may not have been met.");
         }
     }
 
@@ -627,13 +643,18 @@ public sealed class BackupService(
         }
     }
 
-    private void PruneOldBackups()
+    private void PruneOldBackups(params string?[] protectedPaths)
     {
         var backups = ListBackupInfo()
             .Where(info => info.HasMetadata)
             .OrderByDescending(info => info.CreatedAt)
             .ToList();
         var retained = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var protectedBackupPaths = protectedPaths
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(path => Path.GetFullPath(path!))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool IsProtected(BackupInfo backup) => protectedBackupPaths.Contains(Path.GetFullPath(backup.Path));
 
         foreach (var backup in backups.Where(IsDailyBackup).Take(RetentionPolicy.DailyBackups))
         {
@@ -656,7 +677,17 @@ public sealed class BackupService(
             retained.Add(backup.Path);
         }
 
-        foreach (var backup in backups.Where(IsSafetyBackup))
+        var safetyBackups = backups.Where(IsSafetyBackup).ToList();
+        var retainedSafetyBackups = safetyBackups.Take(RetentionPolicy.SafetyBackups).ToList();
+        foreach (var protectedSafetyBackup in safetyBackups.Where(IsProtected))
+        {
+            if (retainedSafetyBackups.Contains(protectedSafetyBackup))
+                continue;
+            var replaceIndex = retainedSafetyBackups.FindLastIndex(backup => !IsProtected(backup));
+            if (replaceIndex >= 0)
+                retainedSafetyBackups[replaceIndex] = protectedSafetyBackup;
+        }
+        foreach (var backup in retainedSafetyBackups)
         {
             retained.Add(backup.Path);
         }
@@ -666,13 +697,18 @@ public sealed class BackupService(
             retained.Add(backup.Path);
         }
 
+        foreach (var backup in backups.Where(backup => !IsSafetyBackup(backup) && IsProtected(backup)))
+        {
+            retained.Add(backup.Path);
+        }
+
         foreach (var oldBackup in backups.Where(backup => !retained.Contains(backup.Path)))
         {
-            File.Delete(oldBackup.Path);
+            RetentionDeleteFile(oldBackup.Path);
             var metadataPath = MetadataPath(oldBackup.Path);
             if (File.Exists(metadataPath))
             {
-                File.Delete(metadataPath);
+                RetentionDeleteFile(metadataPath);
             }
         }
     }
@@ -938,7 +974,12 @@ public static class BackupIntegrityStatuses
     public const string Invalid = "invalid";
 }
 
-public sealed record BackupRetentionPolicy(int DailyBackups, int WeeklyBackups, int MonthlyBackups, int EventBackups)
+public sealed record BackupRetentionPolicy(
+    int DailyBackups,
+    int WeeklyBackups,
+    int MonthlyBackups,
+    int EventBackups,
+    int SafetyBackups = 10)
 {
     public static BackupRetentionPolicy Default { get; } = new(14, 8, 12, 20);
 }

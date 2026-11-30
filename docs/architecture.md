@@ -161,7 +161,7 @@ Connected tasks use a wrapper pattern:
 - adding creates a local Openza task wrapper linked back to the source item
 - source items are shown only in their suggested/current space intake
 
-Provider-owned source fields are refreshed into source snapshots and the wrapper's source context. Do not treat this as permission to overwrite every similarly named local field:
+Provider-owned source fields are refreshed into source snapshots and the wrapper's source context. Provider titles are authoritative and overwrite drifted wrapper titles on refresh or relink; this does not permit overwriting every similarly named local field:
 
 - source identity: `source_integration_id`, `source_connection_id`, `source_external_id`, `source_provider_task_id`
 - provider task content: title, description, source project/list name, source priority, source Date/Deadline and completion state (subject to pending local intent)

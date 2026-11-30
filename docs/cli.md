@@ -5,6 +5,7 @@ The CLI is a first-party interface to the same local task data used by Openza Ta
 ```bash
 ./dev-cli.sh status
 ./dev-cli.sh task list --format json
+./dev-cli.sh task list --sort created --desc --created-after 2026-08-01 --format json
 ./dev-cli.sh task add "Prepare release notes" --priority high --label release
 ./dev-cli.sh task update TASK_ID --status next --date 2026-08-16
 ./dev-cli.sh task add "Write draft" --parent TASK_ID --start 2026-08-16T09:00:00-07:00 --duration 60
@@ -27,6 +28,8 @@ openza restore-point create|list|restore
 openza sync status --provider todoist --direction push --scope pending
 openza sync run --provider todoist --direction push --scope pending --yes
 openza sync run --provider todoist --direction both --scope all --yes
+openza sync failed list
+openza sync failed discard CHANGE_ID --yes
 openza personal-cloud status
 openza personal-cloud sync --yes
 openza personal-cloud conflicts list
@@ -55,6 +58,14 @@ It cannot target another origin or a later FIFO entry. Source `./dev-cli.sh`
 commands affect only Dev; the installed CLI uses its own channel's data.
 
 The current JSON contract is `schemaVersion: 2` for successful results and structured errors. Version 2 reflects the finalized task detail/mutation shape and priority fields; the previously installed 0.1.0 CLI emitted version 1. Consumers must branch on `schemaVersion` rather than treating versions 1 and 2 as interchangeable. Successful responses use `data`; failures write an `error` object with the same schema version to stderr.
+
+`task list --sort created` sorts from oldest to newest; add `--desc` for newest
+to oldest. Tasks with equal creation timestamps are ordered by task ID ascending
+in either direction. `--created-after DATE` and `--created-before DATE` accept
+inclusive UTC calendar dates in `YYYY-MM-DD` form and can be combined. A stored
+creation timestamp is normalized to UTC before its date is compared. If both
+bounds are supplied, the after date must not be later than the before date.
+Without `--sort`, task list keeps its existing ordering.
 
 Single-task commands (`task show`, `add`, `update`, `complete`, and `reopen`)
 return one object in `data`; list and search commands return arrays. With
@@ -117,12 +128,110 @@ Task-list views accept `open`,
 `inbox`, `next` (`next-actions` is an alias), `waiting`, `someday`, `today`,
 `calendar`, `overdue`, `completed`, or `all`. Dates use `YYYY-MM-DD`.
 
+Workflow status is independent of completion and project assignment. `none`
+means no workflow status; `inbox` is the default and is not the same as `none`.
+Supported statuses are `none`, `inbox`, `next`, `waiting`, and `someday`.
+
+### Statuses and fields
+
+Workflow status is independent of completion and project assignment:
+
+| Status | Meaning |
+| --- | --- |
+| `none` | No workflow status is assigned. |
+| `inbox` | Default capture status; Inbox view includes open Inbox tasks without a project. |
+| `next` | Selected as a next action. |
+| `waiting` | Waiting on an external event or person. |
+| `someday` | Deferred for possible later action. |
+
+Completion is separate from workflow status. `task show --format json` exposes
+these fields; nullable values are `null`, and `labels` is an array:
+
+| Field | Meaning and mutability |
+| --- | --- |
+| `id` | Stable task ID; read-only. |
+| `title` | Task title; editable for local tasks. Provider titles overwrite drifted linked-wrapper titles on refresh and relink; rename a Todoist task in Todoist and keep local notes in Openza notes. |
+| `spaceId` | Space ID; editable except a provider-linked subtask cannot change space independently. |
+| `projectId` | Optional project ID; editable when listed in `editableFields`. |
+| `status` | Workflow status (`none`, `inbox`, `next`, `waiting`, `someday`); editable as a local enhancement when listed in `editableFields`, independent of completion. |
+| `completed` | Completion flag; editable when listed in `editableFields`, independent of workflow status. |
+| `priority` | `highest`, `high`, `normal`, or `low`; editable when listed in `editableFields`. |
+| `priorityValue` | Numeric priority: `1` highest through `4` low; read-only representation of `priority`. |
+| `plannedOn` | Optional planned date (`YYYY-MM-DD`); editable when listed in `editableFields`. |
+| `plannedAt` | Optional planned instant; read-only through the CLI (`--date` changes `plannedOn`). |
+| `deadlineOn` | Optional deadline date (`YYYY-MM-DD`); editable when listed in `editableFields`. |
+| `deadlineAt` | Optional deadline instant; read-only through the CLI (`--deadline` changes `deadlineOn`). |
+| `notes` | Optional task notes; editable when listed in `editableFields`. |
+| `labels` | Label names attached to the task; editable when listed in `editableFields`. |
+| `isRecurring` | True when the effective recurrence rule is non-empty; read-only derived value. |
+| `recurrenceRule` | Effective recurrence rule; read-only through the CLI. Provider rules are source-owned. |
+| `revision` | Optimistic-concurrency revision; read-only. |
+| `reminderAt` | Optional reminder instant with an explicit UTC offset; editable when listed in `editableFields`. |
+| `parentId` | Optional parent task ID; editable for local tasks and source-owned for provider-linked tasks. |
+| `childCount` | Number of direct subtasks; read-only. |
+| `scheduledStart` | Optional scheduled start instant; editable when listed in `editableFields`. |
+| `scheduledEnd` | Optional scheduled end instant; read-only and calculated from `scheduledStart` and `durationMinutes`. |
+| `durationMinutes` | Optional scheduled duration; editable when listed in `editableFields`. |
+| `source` | `local` or the stable provider integration ID (for example, `todoist`); read-only. |
+| `editableFields` | Read-only list of task JSON field names that the CLI currently supports mutating for this task. Provider-linked `title` and `parentId` are source-owned; linked subtasks also omit `spaceId`. |
+| `createdAt` | Stored creation timestamp; read-only. Local tasks use when they entered Openza. Linked tasks use the provider's creation time when stored, otherwise when they entered Openza. |
+| `updatedAt` | Nullable timestamp of the last stored task update; read-only. |
+| `completedAt` | Nullable Openza-stored completion timestamp; for provider-linked tasks it may record when sync observed completion, not the provider's original completion time; null when unset. Read-only. |
+| `recurrenceOwner` | `local`, the stable provider integration ID, or `null` when not recurring; read-only. |
+
+`editableFields` is authoritative for the particular task and uses the same
+field names as task JSON (`status`, not `workflowStatus`). It lists fields the
+CLI exposes through `task update`, `task complete`, and `task reopen`; it does
+not promise that a provider accepts or stores every edit. Fields such as
+`status` and `notes` are Openza-owned local data. For provider-linked tasks, the
+editable list can include `projectId`, `status`, `completed`, `priority`,
+`plannedOn`, `deadlineOn`, `notes`, `labels`, `reminderAt`, `scheduledStart`, and
+`durationMinutes`. A top-level linked task can also edit `spaceId`; a linked
+subtask cannot change space independently. The provider owns `title` and
+`parentId`, and recurrence is not editable through the CLI. CLI help on
+`task show` and `task update` summarizes these boundaries.
+
+Task JSON remains `schemaVersion: 2` and adds `source` (`local` or the stable
+provider integration ID, such as `todoist`), `editableFields`, `createdAt`,
+nullable `updatedAt` and `completedAt`, and nullable `recurrenceOwner`.
+Provider-linked titles remain source-owned, and
+`isRecurring` reflects the effective rule. `recurrenceOwner` identifies whether
+that rule is local or provider-owned. Task search entries retain `kind` and
+`snippet` and include a full `task` object with the same shape as `task show`;
+project hits include the complete `project` object. Previous summary fields
+remain for compatibility.
+
+Provider-linked subtasks cannot be moved to another space on their own; move
+their parent and subtasks together. This restricted operation returns exit code
+6. Provider-owned titles cannot be renamed locally; rename a Todoist task in
+Todoist or put the note in Openza's notes. This restricted operation returns
+exit code 6 whether Personal Cloud is connected or not.
+
 Reminders use `--reminder 2027-07-01T09:30:00-07:00` on `task add` or
 `task update`; `task update --clear-reminder` clears the value. The instant
 must include `Z` or an explicit UTC offset. JSON task output adds nullable
 `reminderAt`; text task details add `reminder_at`. TSV v1 columns are unchanged.
 Reminders stay on this device and do not send notifications or sync through
 Personal Cloud.
+
+`task delete ID --dry-run` reports the task title and count of all subtasks
+(descendants, including nested levels) without changing data and does not
+require `--yes`. A real `task delete ID --yes` reports the task ID, title, and
+deleted descendant count. Personal Cloud represents each task deletion with
+one `task.delete` mutation for that entity, so subtree deletion stages one per
+task. JSON uses `title`,
+`subtaskCount` for previews and `deletedSubtaskCount` for completed deletions;
+the TSV v1 `deleted`, `id` columns remain frozen.
+
+Safety restore points created before restore, import, or migration retain the
+newest ten independently of event-backup retention. Failed provider writes are
+separate from active pending intent. Completion and date updates are retried up
+to five counted attempts; HTTP 404/410 drops the obsolete write. HTTP 401/403
+errors appear in `sync status` and `sync failed list` without consuming retries;
+those writes remain queued until a successful retry or manual discard. `sync failed list` shows failed writes and
+`sync failed discard ID --yes` removes the error record and any exact matching
+pending intent; a newer replacement intent is preserved. Processing continues
+after a failed provider write.
 
 Subtasks can be created with `task add --parent TASK_ID`. When `--space` is
 omitted, the new subtask uses its parent's space; an explicit different space
@@ -159,7 +268,10 @@ Spaces, projects, and labels can be managed from the CLI as well as listed.
 NAME` renames a space, and `space archive ID --yes` archives one. The final
 active space cannot be archived. Space create/rename/archive results contain
 `id`, `name`, `color`, `icon`, `sortOrder`, and `isArchived` in JSON.
-Space, project, and label colors must be valid hexadecimal or named colors.
+Space, project, and label colors accept `#RRGGBB` hexadecimal values or standard
+named colors such as `red`. Space, project, and label create, rename, update,
+and archive commands use labeled text fields; their list commands retain one
+unlabelled row per reference. JSON and versioned TSV columns are unchanged.
 
 `project create NAME --space SPACE_ID_OR_UNIQUE_NAME` creates a local project;
 `--description`, `--color`, and `--icon` are optional. `project rename ID NAME`
@@ -245,10 +357,13 @@ The existing queue-only contract remains available:
 ```
 
 `sync status` reads local integration state, credential availability, last
-full-sync time, and aggregate pending counts; it reveals no task IDs, titles, or
-tokens and makes no provider request. `sync run` requires `--yes` when queued
-work exists; a zero-work push succeeds without confirmation and makes no provider
-request. The flag authorizes all pending writes present when the command acquires
+full-sync time, aggregate pending counts, and provider-write error summaries; it
+reveals no task IDs, titles, or tokens and makes no provider request. Status
+errors are sanitized to authentication/permission categories or a generic
+failure summary; use `sync failed list` for recorded error details. Errors are
+included in text and JSON output; the TSV v1 schema remains unchanged. `sync run`
+requires `--yes` when queued work exists; a zero-work push succeeds without
+confirmation and makes no provider request. The flag authorizes all pending writes present when the command acquires
 the provider-sync lease. A prior status or confirmation count is advisory because
 new local changes may be queued later. A provider that is not already configured,
 active, and credentialed exits `6`.

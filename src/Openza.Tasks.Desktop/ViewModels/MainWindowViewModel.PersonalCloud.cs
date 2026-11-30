@@ -1,5 +1,7 @@
 using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Data;
+using Openza.Tasks.Core.Models;
+using Openza.Tasks.Application.Sync;
 using Openza.Tasks.Desktop.Services.Continuity;
 
 namespace Openza.Tasks.Desktop.ViewModels;
@@ -200,6 +202,30 @@ public sealed partial class MainWindowViewModel
             PersonalCloudStatusText = "Connected";
     }
     public System.Collections.ObjectModel.ObservableCollection<Openza.Tasks.Core.Data.PersonalCloudProviderRequestStatus> ProviderRequests { get; } = [];
+    public System.Collections.ObjectModel.ObservableCollection<FailedProviderWrite> FailedProviderWrites { get; } = [];
+    public bool HasFailedProviderWrites => FailedProviderWrites.Count > 0;
+
+    public async Task RefreshFailedProviderWritesAsync()
+    {
+        FailedProviderWrites.Clear();
+        foreach (var item in await new ProviderWriteFailureApplicationService(_store).ListAsync())
+            FailedProviderWrites.Add(item);
+        OnPropertyChanged(nameof(HasFailedProviderWrites));
+    }
+
+    public async Task DiscardFailedProviderWriteAsync(string id)
+    {
+        if (!await _syncGate.WaitAsync(0)) return;
+        IsSyncing = true;
+        try
+        {
+            if (!await new ProviderWriteFailureApplicationService(_store).DiscardAsync(id)) return;
+            await RefreshFailedProviderWritesAsync();
+            StatusMessage = "Failed provider change discarded.";
+        }
+        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
+        finally { IsSyncing = false; _syncGate.Release(); }
+    }
 
     private async Task UpsertSpaceWithCloudAsync(Openza.Tasks.Core.Models.SpaceItem space)
     {

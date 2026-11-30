@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net;
+using System.Net.Http;
 using System.Text;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
@@ -7,12 +9,18 @@ namespace Openza.Tasks.Core.Sync;
 
 public sealed class TaskSyncEngine(ITaskStore store)
 {
+    public const int MaxProviderWriteAttempts = 5;
+
     public async Task<SyncSummary> SyncAsync(ISyncProvider provider, CancellationToken cancellationToken = default)
     {
+        var dateUpdateOutcome = new ProviderWriteSyncOutcome(0, false);
+        var completionOutcome = new ProviderWriteSyncOutcome(0, false);
         try
         {
-            var dateUpdatesSynced = await SyncPendingTaskDateUpdatesAsync(provider, cancellationToken).ConfigureAwait(false);
-            var completionsSynced = await SyncPendingCompletionsAsync(provider, cancellationToken).ConfigureAwait(false);
+            dateUpdateOutcome = await SyncPendingTaskDateUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
+            completionOutcome = await SyncPendingCompletionsCoreAsync(
+                provider, cancellationToken, dateUpdateOutcome.BlockedProviderTaskIds).ConfigureAwait(false);
+            var providerWriteFailed = dateUpdateOutcome.HasFailures || completionOutcome.HasFailures;
             var providerReadStartedAt = DateTimeOffset.UtcNow;
             var snapshot = await provider.FetchSnapshotAsync(cancellationToken).ConfigureAwait(false);
             async Task SaveSourceAsync(ProviderSourceItem source)
@@ -118,19 +126,26 @@ public sealed class TaskSyncEngine(ITaskStore store)
             await store.UpdateIntegrationSyncAsync(provider.IntegrationId, DateTimeOffset.UtcNow, snapshot.SyncToken, cancellationToken).ConfigureAwait(false);
             return new SyncSummary(
                 provider.IntegrationId,
-                true,
+                !providerWriteFailed,
                 sourceItemsAdded,
                 sourceItemsUpdated,
                 sourceItemsRemoved,
                 projectsSynced,
                 labelsSynced,
-                completionsSynced,
+                completionOutcome.Synced,
+                providerWriteFailed ? "One or more provider writes failed; retry or review failed changes." : null,
                 NewSyncToken: snapshot.SyncToken,
-                DateUpdatesSynced: dateUpdatesSynced);
+                DateUpdatesSynced: dateUpdateOutcome.Synced)
+            { ReopensSynced = completionOutcome.ReopensSynced };
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            return SyncSummary.Failed(provider.IntegrationId, exception);
+            return SyncSummary.Failed(provider.IntegrationId, exception) with
+            {
+                CompletionsSynced = completionOutcome.Synced,
+                ReopensSynced = completionOutcome.ReopensSynced,
+                DateUpdatesSynced = dateUpdateOutcome.Synced,
+            };
         }
     }
 
@@ -222,10 +237,34 @@ public sealed class TaskSyncEngine(ITaskStore store)
 
     public async Task<int> SyncPendingCompletionsAsync(ISyncProvider provider, CancellationToken cancellationToken = default)
     {
+        var outcome = await SyncPendingCompletionsCoreAsync(provider, cancellationToken).ConfigureAwait(false);
+        return outcome.Synced;
+    }
+
+    private async Task<ProviderWriteSyncOutcome> SyncPendingCompletionsCoreAsync(
+        ISyncProvider provider,
+        CancellationToken cancellationToken,
+        IReadOnlySet<string>? providerTaskIdsBlockedByPriorWrites = null)
+    {
         var completions = await store.GetPendingCompletionsAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false);
         var synced = 0;
+        var reopensSynced = 0;
+        var hasFailures = false;
+        var pendingDateUpdates = await store.GetPendingTaskDateUpdatesAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false);
+        var blockedProviderTaskIds = providerTaskIdsBlockedByPriorWrites is null
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : new HashSet<string>(providerTaskIdsBlockedByPriorWrites, StringComparer.Ordinal);
+        blockedProviderTaskIds.UnionWith(pendingDateUpdates
+            .Where(update => update.RetryCount > 0)
+            .Select(update => update.ProviderTaskId)
+            .ToHashSet(StringComparer.Ordinal));
         foreach (var completion in completions)
         {
+            if (!(await store.GetPendingCompletionsAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false))
+                    .Contains(completion))
+                continue;
+            if (blockedProviderTaskIds.Contains(completion.ProviderTaskId))
+                continue;
             // Preserve pre-bridge queue rows for recovery, but never let them bypass
             // the cloud claim or replay an uncertain recurring-provider action.
             if (store is SqliteTaskStore sqlite && await sqlite.IsPersonalCloudCompletionManagedAsync(completion.TaskId, cancellationToken).ConfigureAwait(false))
@@ -234,36 +273,207 @@ public sealed class TaskSyncEngine(ITaskStore store)
             // later user action; acknowledge only the updates present beforehand.
             var obsoleteDateUpdates = completion.Completed
                 ? (await store.GetPendingTaskDateUpdatesAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false))
-                    .Where(update => update.ProviderTaskId == completion.ProviderTaskId).ToArray()
+                    .Where(update => update.ProviderTaskId == completion.ProviderTaskId && update.RetryCount == 0).ToArray()
                 : [];
-            await provider.CompleteTaskAsync(completion, cancellationToken).ConfigureAwait(false);
-            await store.MarkCompletionSyncedAsync(completion.Id, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await provider.CompleteTaskAsync(completion, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (HttpRequestException exception) when (IsMissingProviderTask(exception))
+            {
+                await store.TryDropPendingCompletionAsync(completion, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+            catch (Exception exception)
+            {
+                if (GetAuthorizationFailureMessage(exception) is { } authorizationError)
+                    await RecordAuthorizationFailureAsync(completion, authorizationError, cancellationToken).ConfigureAwait(false);
+                else if (ShouldCountProviderWriteAttempt(exception))
+                    await RecordCompletionFailureAsync(completion, exception, cancellationToken).ConfigureAwait(false);
+                blockedProviderTaskIds.Add(completion.ProviderTaskId);
+                hasFailures = true;
+                continue;
+            }
+            await store.TryMarkCompletionSyncedAsync(completion, cancellationToken).ConfigureAwait(false);
             foreach (var update in obsoleteDateUpdates)
-                await store.MarkTaskDateUpdateSyncedAsync(update.Id, cancellationToken).ConfigureAwait(false);
+                await store.TryMarkTaskDateUpdateSyncedAsync(update, cancellationToken).ConfigureAwait(false);
 
             synced++;
+            if (!completion.Completed) reopensSynced++;
         }
 
-        return synced;
+        return new ProviderWriteSyncOutcome(synced, hasFailures, reopensSynced);
     }
 
     public async Task<int> SyncPendingTaskDateUpdatesAsync(ISyncProvider provider, CancellationToken cancellationToken = default)
     {
+        var outcome = await SyncPendingTaskDateUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
+        return outcome.Synced;
+    }
+
+    public async Task<PendingProviderWriteSummary> SyncPendingProviderWritesAsync(
+        ISyncProvider provider,
+        CancellationToken cancellationToken = default)
+    {
+        var outcome = await SyncPendingProviderWritesWithOutcomeAsync(provider, cancellationToken).ConfigureAwait(false);
+        return outcome.Applied;
+    }
+
+    public async Task<(PendingProviderWriteSummary Applied, bool HasFailures)> SyncPendingProviderWritesWithOutcomeAsync(
+        ISyncProvider provider,
+        CancellationToken cancellationToken = default)
+    {
+        var dateUpdates = await SyncPendingTaskDateUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
+        var completions = await SyncPendingCompletionsCoreAsync(
+            provider, cancellationToken, dateUpdates.BlockedProviderTaskIds).ConfigureAwait(false);
+        return (
+            new PendingProviderWriteSummary(
+                completions.Synced - completions.ReopensSynced,
+                completions.ReopensSynced,
+                dateUpdates.Synced),
+            dateUpdates.HasFailures || completions.HasFailures);
+    }
+
+    private async Task<ProviderWriteSyncOutcome> SyncPendingTaskDateUpdatesCoreAsync(ISyncProvider provider, CancellationToken cancellationToken)
+    {
         if (provider is not ITaskDateUpdateProvider dateUpdateProvider)
         {
-            return 0;
+            return new ProviderWriteSyncOutcome(0, false);
         }
 
         var updates = await store.GetPendingTaskDateUpdatesAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false);
         var synced = 0;
+        var hasFailures = false;
+        var blockedProviderTaskIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var update in updates)
         {
-            await dateUpdateProvider.UpdateTaskDateAsync(update, cancellationToken).ConfigureAwait(false);
-            await store.MarkTaskDateUpdateSyncedAsync(update.Id, cancellationToken).ConfigureAwait(false);
+            if (!(await store.GetPendingTaskDateUpdatesAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false))
+                    .Contains(update))
+                continue;
+            try
+            {
+                await dateUpdateProvider.UpdateTaskDateAsync(update, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (HttpRequestException exception) when (IsMissingProviderTask(exception))
+            {
+                await store.TryDropPendingTaskDateUpdateAsync(update, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+            catch (Exception exception)
+            {
+                if (GetAuthorizationFailureMessage(exception) is { } authorizationError)
+                    await RecordAuthorizationFailureAsync(update, authorizationError, cancellationToken).ConfigureAwait(false);
+                else if (ShouldCountProviderWriteAttempt(exception))
+                    await RecordDateUpdateFailureAsync(update, exception, cancellationToken).ConfigureAwait(false);
+                blockedProviderTaskIds.Add(update.ProviderTaskId);
+                hasFailures = true;
+                continue;
+            }
+            await store.TryMarkTaskDateUpdateSyncedAsync(update, cancellationToken).ConfigureAwait(false);
             synced++;
         }
 
-        return synced;
+        return new ProviderWriteSyncOutcome(synced, hasFailures, BlockedProviderTaskIds: blockedProviderTaskIds);
+    }
+
+    private sealed record ProviderWriteSyncOutcome(
+        int Synced,
+        bool HasFailures,
+        int ReopensSynced = 0,
+        IReadOnlySet<string>? BlockedProviderTaskIds = null);
+
+    private static bool IsMissingProviderTask(HttpRequestException exception) =>
+        exception.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone;
+
+    private static bool ShouldCountProviderWriteAttempt(Exception exception) => exception switch
+    {
+        TimeoutException or OperationCanceledException => false,
+        HttpRequestException requestException => requestException.StatusCode is not null and not
+            (HttpStatusCode.RequestTimeout or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests),
+        _ => true,
+    };
+
+    private static string? GetAuthorizationFailureMessage(Exception exception) => exception is HttpRequestException requestException
+        ? requestException.StatusCode switch
+        {
+            HttpStatusCode.Unauthorized => "Authentication required (HTTP 401). Reconnect the provider account; this write remains queued.",
+            HttpStatusCode.Forbidden => "Permission denied (HTTP 403). Check provider access; this write remains queued.",
+            _ => null,
+        }
+        : null;
+
+    private Task<bool> RecordAuthorizationFailureAsync(
+        PendingCompletion completion,
+        string errorMessage,
+        CancellationToken cancellationToken) =>
+        store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = completion.Id,
+            Type = ProviderWriteTypes.Completion,
+            TaskId = completion.TaskId,
+            Provider = completion.Provider,
+            ProviderTaskId = completion.ProviderTaskId,
+            Completed = completion.Completed,
+            CompletedAt = completion.CompletedAt,
+            CreatedAt = completion.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = completion.RetryCount,
+            ErrorMessage = errorMessage,
+        }, cancellationToken);
+
+    private Task<bool> RecordAuthorizationFailureAsync(
+        PendingTaskDateUpdate update,
+        string errorMessage,
+        CancellationToken cancellationToken) =>
+        store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = update.Id,
+            Type = ProviderWriteTypes.DateUpdate,
+            TaskId = update.TaskId,
+            Provider = update.Provider,
+            ProviderTaskId = update.ProviderTaskId,
+            PlannedOn = update.PlannedOn,
+            PlannedAt = update.PlannedAt,
+            CreatedAt = update.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = update.RetryCount,
+            ErrorMessage = errorMessage,
+        }, cancellationToken);
+
+    private async Task RecordCompletionFailureAsync(PendingCompletion completion, Exception exception, CancellationToken cancellationToken)
+    {
+        var retryCount = completion.RetryCount + 1;
+        if (retryCount >= MaxProviderWriteAttempts)
+        {
+            if (!await store.TryUpdatePendingCompletionRetryCountAsync(completion, retryCount, cancellationToken).ConfigureAwait(false))
+                return;
+            await store.MovePendingCompletionToFailedAsync(
+                completion with { RetryCount = retryCount }, exception.Message, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        await store.TryUpdatePendingCompletionRetryCountAsync(completion, retryCount, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task RecordDateUpdateFailureAsync(PendingTaskDateUpdate update, Exception exception, CancellationToken cancellationToken)
+    {
+        var retryCount = update.RetryCount + 1;
+        if (retryCount >= MaxProviderWriteAttempts)
+        {
+            if (!await store.TryUpdatePendingTaskDateUpdateRetryCountAsync(update, retryCount, cancellationToken).ConfigureAwait(false))
+                return;
+            await store.MovePendingTaskDateUpdateToFailedAsync(
+                update with { RetryCount = retryCount }, exception.Message, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        await store.TryUpdatePendingTaskDateUpdateRetryCountAsync(update, retryCount, cancellationToken).ConfigureAwait(false);
     }
 
     public static ProviderSourceItem ToProviderSourceItem(

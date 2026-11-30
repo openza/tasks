@@ -2,6 +2,7 @@ using Openza.Tasks.Application.Tasks;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.PersonalCloud;
 
 namespace Openza.Tasks.Tests;
 
@@ -39,6 +40,210 @@ public sealed class TaskApplicationServiceTests : IDisposable
 
         Assert.Equal("project_archived", updated.ProjectId);
         Assert.Equal("space_archived", updated.SpaceId);
+    }
+
+    [Fact]
+    public async Task Provider_linked_title_cannot_be_changed_when_personal_cloud_is_off()
+    {
+        var (store, service) = await CreateAsync();
+        var task = new TaskItem
+        {
+            Id = "provider_title_without_cloud",
+            Title = "Synthetic Todoist title",
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_title_source",
+            SourceProviderTaskId = "synthetic_title_provider_task",
+        };
+        await store.UpsertTaskAsync(task);
+
+        var error = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            Title = OptionalValue<string?>.Set("Synthetic local title"),
+        }));
+
+        Assert.Equal("provider_restricted", error.Code);
+        Assert.Contains("rename it in Todoist", error.Message, StringComparison.Ordinal);
+        Assert.Contains("put the note in Openza's notes", error.Message, StringComparison.Ordinal);
+        Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
+    }
+
+    [Fact]
+    public async Task Provider_linked_padded_title_noop_preserves_the_stored_provider_title_without_personal_cloud()
+    {
+        var (store, service) = await CreateAsync();
+        var task = new TaskItem
+        {
+            Id = "provider_title_whitespace_without_cloud",
+            Title = "  Synthetic Todoist title  ",
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_title_whitespace_source",
+            SourceProviderTaskId = "synthetic_title_whitespace_provider_task",
+        };
+        await store.UpsertTaskAsync(task);
+
+        var updated = await service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            Title = OptionalValue<string?>.Set(" Synthetic Todoist title "),
+        });
+
+        Assert.Equal(task.Title, updated.Title);
+        Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
+    }
+
+    [Fact]
+    public async Task Provider_linked_padded_title_noop_with_personal_cloud_preserves_title_without_outbox_mutation()
+    {
+        var (store, _) = await CreateAsync();
+        var cloud = new PersonalCloudConnectionProfile
+        {
+            InstanceId = "instance_provider_title_noop",
+            DeviceId = "device_provider_title_noop",
+            ServiceOrigin = new Uri("https://synthetic.invalid"),
+            ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow,
+        };
+        var task = new TaskItem
+        {
+            Id = "provider_title_cloud_whitespace",
+            Title = "  Synthetic Todoist title  ",
+            SpaceId = SpaceIds.Default,
+            IntegrationId = IntegrationIds.Local,
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_title_cloud_source",
+            SourceProviderTaskId = "synthetic_title_cloud_provider_task",
+        };
+        await store.CreateTaskWithPersonalCloudIntentAsync(task, cloud.InstanceId, cloud.DeviceId);
+        var before = await store.GetPendingPersonalCloudOutboxAsync(cloud.InstanceId, cloud.DeviceId);
+        var service = new TaskApplicationService(store, () => cloud);
+
+        var updated = await service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            Title = OptionalValue<string?>.Set(" Synthetic Todoist title "),
+        });
+
+        Assert.Equal(task.Title, updated.Title);
+        Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
+        var after = await store.GetPendingPersonalCloudOutboxAsync(cloud.InstanceId, cloud.DeviceId);
+        Assert.Equal(before, after);
+        Assert.Equal(PersonalCloudK0Protocol.CreateTaskOperation, Assert.Single(after).Operation);
+    }
+
+    [Fact]
+    public async Task Provider_linked_subtask_cannot_move_to_another_space_on_its_own()
+    {
+        var (store, service) = await CreateAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_source", Name = "Source" });
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_target", Name = "Target" });
+        await store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "provider_parent",
+            Title = "Synthetic parent",
+            SpaceId = "space_source",
+        });
+        var providerSubtask = new TaskItem
+        {
+            Id = "provider_subtask",
+            Title = "Synthetic provider subtask",
+            SpaceId = "space_source",
+            ParentId = "provider_parent",
+            IntegrationId = IntegrationIds.Todoist,
+            ExternalId = "remote_subtask",
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "remote_subtask",
+            SourceProviderTaskId = "remote_subtask",
+        };
+        var localSubtask = new TaskItem
+        {
+            Id = "local_subtask",
+            Title = "Synthetic Openza subtask",
+            SpaceId = "space_source",
+            ParentId = "provider_parent",
+            IntegrationId = IntegrationIds.Local,
+        };
+        await store.UpsertTaskAsync(providerSubtask);
+        await store.UpsertTaskAsync(localSubtask);
+
+        await Assert.ThrowsAsync<OperationRestrictedException>(() => service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = providerSubtask.Id,
+            Space = OptionalValue<string?>.Set("space_target"),
+        }));
+        await Assert.ThrowsAsync<OperationRestrictedException>(() => service.MoveTaskToSpaceAsync(providerSubtask.Id, "space_target"));
+        Assert.Equal("space_source", (await store.GetTaskAsync(providerSubtask.Id))!.SpaceId);
+
+        var movedLocalSubtask = await service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = localSubtask.Id,
+            Space = OptionalValue<string?>.Set("space_target"),
+        });
+        Assert.Equal("space_target", movedLocalSubtask.SpaceId);
+        Assert.Null(movedLocalSubtask.ParentId);
+    }
+
+    [Fact]
+    public async Task Cloud_provider_replica_without_external_id_reports_provider_capabilities()
+    {
+        var (store, service) = await CreateAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_replica_source", Name = "Source" });
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_replica_target", Name = "Target" });
+        await store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "replica_parent",
+            Title = "Synthetic parent",
+            SpaceId = "space_replica_source",
+        });
+        var replica = new TaskItem
+        {
+            Id = "provider_replica_without_external_id",
+            Title = "Synthetic provider replica",
+            SpaceId = "space_replica_source",
+            ParentId = "replica_parent",
+            IntegrationId = IntegrationIds.Local,
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceConnectionId = "todoist_default",
+            SourceProviderTaskId = "remote_replica",
+        };
+        await store.UpsertTaskAsync(replica);
+        var storedReplica = (await store.GetTaskAsync(replica.Id))!;
+
+        Assert.Equal(IntegrationIds.Todoist, TaskFieldCapabilities.SourceName(storedReplica));
+        Assert.DoesNotContain("spaceId", TaskFieldCapabilities.EditableFields(storedReplica));
+    }
+
+    [Fact]
+    public async Task Cloud_provider_replica_without_external_id_cannot_move_by_itself()
+    {
+        var (store, service) = await CreateAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_replica_guard_source", Name = "Source" });
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_replica_guard_target", Name = "Target" });
+        await store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "replica_guard_parent",
+            Title = "Synthetic parent",
+            SpaceId = "space_replica_guard_source",
+        });
+        var replica = new TaskItem
+        {
+            Id = "provider_replica_guard",
+            Title = "Synthetic provider replica",
+            SpaceId = "space_replica_guard_source",
+            ParentId = "replica_guard_parent",
+            IntegrationId = IntegrationIds.Local,
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceConnectionId = "todoist_default",
+            SourceProviderTaskId = "remote_replica_guard",
+        };
+        await store.UpsertTaskAsync(replica);
+
+        await Assert.ThrowsAsync<OperationRestrictedException>(() => service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = replica.Id,
+            Space = OptionalValue<string?>.Set("space_replica_guard_target"),
+        }));
+        Assert.Equal("space_replica_guard_source", (await store.GetTaskAsync(replica.Id))!.SpaceId);
     }
 
     [Fact]
@@ -85,12 +290,11 @@ public sealed class TaskApplicationServiceTests : IDisposable
         {
             TaskId = original.Id,
             ExpectedRevision = original.Revision,
-            Title = OptionalValue<string?>.Set("Provider task edited"),
             Completed = OptionalValue<bool>.Set(true),
         });
 
         Assert.True(completed.IsCompleted);
-        Assert.Equal("Provider task edited", completed.Title);
+        Assert.Equal("Provider task", completed.Title);
         Assert.Equal(original.Revision + 1, completed.Revision);
         var pending = Assert.Single(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
         Assert.True(pending.Completed);
@@ -111,6 +315,73 @@ public sealed class TaskApplicationServiceTests : IDisposable
 
         await Assert.ThrowsAsync<TaskConflictException>(() => service.DeleteTaskAsync(created.Id, created.Revision));
         Assert.NotNull(await service.GetTaskAsync(created.Id));
+    }
+
+    [Fact]
+    public async Task DeleteTaskAsync_keeps_existing_single_task_behavior_for_desktop()
+    {
+        var (store, service) = await CreateAsync();
+        var parent = new TaskItem { Id = "desktop_single_delete_parent", Title = "Synthetic parent" };
+        var child = new TaskItem { Id = "desktop_single_delete_child", Title = "Synthetic child", ParentId = parent.Id };
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(child);
+        var storedParent = (await store.GetTaskAsync(parent.Id))!;
+
+        await service.DeleteTaskAsync(parent.Id, storedParent.Revision);
+
+        Assert.Null(await store.GetTaskAsync(parent.Id));
+        Assert.NotNull(await store.GetTaskAsync(child.Id));
+    }
+
+    [Fact]
+    public async Task TryDeleteTaskSubtreeAsync_refuses_stale_descendant_revision_without_partial_deletion()
+    {
+        var (store, _) = await CreateAsync();
+        var parent = new TaskItem { Id = "atomic_delete_parent", Title = "Synthetic parent" };
+        var child = new TaskItem { Id = "atomic_delete_child", Title = "Synthetic child", ParentId = parent.Id };
+        var grandchild = new TaskItem { Id = "atomic_delete_grandchild", Title = "Synthetic grandchild", ParentId = child.Id };
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(child);
+        await store.UpsertTaskAsync(grandchild);
+        var storedParent = (await store.GetTaskAsync(parent.Id))!;
+        var storedChild = (await store.GetTaskAsync(child.Id))!;
+        var storedGrandchild = (await store.GetTaskAsync(grandchild.Id))!;
+        var expected = new[] { storedGrandchild, storedChild with { Revision = storedChild.Revision + 1 }, storedParent };
+
+        Assert.False(await store.TryDeleteTaskSubtreeAsync(parent.Id, expected));
+        Assert.NotNull(await store.GetTaskAsync(parent.Id));
+        Assert.NotNull(await store.GetTaskAsync(child.Id));
+        Assert.NotNull(await store.GetTaskAsync(grandchild.Id));
+    }
+
+    [Fact]
+    public async Task Personal_cloud_subtree_delete_requires_one_task_delete_per_entity()
+    {
+        var (store, _) = await CreateAsync();
+        var root = new TaskItem { Id = "cloud_delete_root", Title = "Synthetic cloud root" };
+        var child = new TaskItem { Id = "cloud_delete_child", Title = "Synthetic cloud child", ParentId = root.Id };
+        var grandchild = new TaskItem { Id = "cloud_delete_grandchild", Title = "Synthetic cloud grandchild", ParentId = child.Id };
+        await store.UpsertTaskAsync(root);
+        await store.UpsertTaskAsync(child);
+        await store.UpsertTaskAsync(grandchild);
+        var expected = new[]
+        {
+            (await store.GetTaskAsync(root.Id))!,
+            (await store.GetTaskAsync(child.Id))!,
+            (await store.GetTaskAsync(grandchild.Id))!,
+        };
+        var versions = expected.ToDictionary(task => task.Id, _ => 1L, StringComparer.Ordinal);
+
+        var entries = await store.DeleteTaskSubtreeWithPersonalCloudIntentAsync(
+            root.Id, expected, versions, DateTimeOffset.UtcNow,
+            "instance_subtree_delete_contract", "device_subtree_delete_contract");
+
+        Assert.Equal(3, entries.Count);
+        var mutations = entries.Select(entry => PersonalCloudDeleteCodec.ParseMutation(
+            entry.CanonicalJson, "instance_subtree_delete_contract")).ToArray();
+        Assert.Equal(expected.Select(task => task.Id).ToHashSet(StringComparer.Ordinal),
+            mutations.Select(mutation => mutation.EntityId).ToHashSet(StringComparer.Ordinal));
+        Assert.All(mutations, mutation => Assert.Equal("task.delete", mutation.Operation));
     }
 
     [Fact]

@@ -20,6 +20,27 @@ public sealed class PersonalCloudTaskDeleteTests : IDisposable
     }
 
     [Fact]
+    public async Task Root_task_deleted_change_does_not_tombstone_its_descendant()
+    {
+        var store=Create("subtree.db");await store.InitializeAsync();
+        const string rootId="cloud_delete_root", childId="cloud_delete_child";
+        await store.UpsertTaskAsync(new TaskItem { Id=rootId, SpaceId=SpaceIds.Default, Title="Synthetic root" });
+        await store.UpsertTaskAsync(new TaskItem { Id=childId, SpaceId=SpaceIds.Default, ParentId=rootId, Title="Synthetic child" });
+        var page=Read("pulled-task-deleted-page.json")
+            .Replace("local_00000000000000000000000000000001",rootId,StringComparison.Ordinal)
+            .Replace("\"changeSeq\":9","\"changeSeq\":1",StringComparison.Ordinal)
+            .Replace("\"entityVersion\":9","\"entityVersion\":2",StringComparison.Ordinal)
+            .Replace("\"nextCheckpoint\":9","\"nextCheckpoint\":1",StringComparison.Ordinal);
+
+        Assert.Equal(1,await store.ApplyPersonalCloudChangePageAsync(Instance,Device,page));
+
+        Assert.NotNull(await store.GetTaskAsync(childId));
+        Assert.Equal(1,await Scalar(store.DatabasePath,$"SELECT COUNT(*) FROM tasks WHERE id='{childId}'"));
+        Assert.Equal(1,await Scalar(store.DatabasePath,$"SELECT COUNT(*) FROM personal_cloud_tombstones WHERE entity_id='{rootId}'"));
+        Assert.Equal(0,await Scalar(store.DatabasePath,$"SELECT COUNT(*) FROM personal_cloud_tombstones WHERE entity_id='{childId}'"));
+    }
+
+    [Fact]
     public async Task Source_deletion_hides_task_but_retains_tombstone_and_rolls_back_with_outbox()
     {
         var store=Create("source.db");await store.InitializeAsync();

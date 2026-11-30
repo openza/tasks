@@ -73,7 +73,7 @@ internal static partial class OpenzaCli
             }
         });
 
-        var root = new RootCommand("Openza Tasks command line interface");
+        var root = new RootCommand("Openza Tasks CLI. Workflow status is none (unassigned), inbox (default), next, waiting, or someday; completion is separate. Provider-linked task titles are source-owned; Openza fields include notes, projects, labels, workflow status, and local dates. Colors accept #RRGGBB hex or standard named colors.");
         root.Options.Add(format);
         root.Subcommands.Add(BuildStatusCommand(format));
         root.Subcommands.Add(BuildSearchCommand(format));
@@ -93,7 +93,57 @@ internal static partial class OpenzaCli
         var sync = new Command("sync", "Inspect provider readiness or synchronize Todoist changes.");
         sync.Subcommands.Add(BuildSyncStatusCommand(format, dependencies));
         sync.Subcommands.Add(BuildSyncRunCommand(format, dependencies));
+        sync.Subcommands.Add(BuildSyncFailedCommand(format));
         return sync;
+    }
+
+    private static Command BuildSyncFailedCommand(Option<string> format)
+    {
+        var failed = new Command("failed", "List or discard provider changes with recorded failures.");
+        var list = new Command("list", "List failed provider changes without changing local data.");
+        list.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
+        {
+            var rows = await new ProviderWriteFailureApplicationService(context.Store).ListAsync(cancellationToken);
+            context.Output.Write(rows,
+                rows.Select(item => new[] { item.Id, item.Type, item.TaskTitle, item.ErrorMessage }),
+                ["id", "type", "title", "error"],
+                rows.Select(item => new[] { item.Id, item.Type, item.TaskTitle, item.ErrorMessage }));
+            return Success;
+        }, cancellationToken));
+
+        var discard = new Command("discard", "Discard a failed provider change and any matching pending intent.");
+        var id = new Argument<string>("id") { Description = "Failed provider change ID from sync failed list." };
+        var yes = new Option<bool>("--yes") { Description = "Confirm discarding this failed provider change; this operation requires --yes." };
+        discard.Arguments.Add(id);
+        discard.Options.Add(yes);
+        discard.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var output = new CliOutput(parseResult.GetValue(format) ?? "text");
+            if (!parseResult.GetValue(yes))
+            {
+                output.WriteError(ConfirmationRequired, "confirmation_required", "Discarding a failed provider change requires --yes.");
+                return ConfirmationRequired;
+            }
+            return await ExecuteAsync(parseResult, format, async context =>
+            {
+                var discarded = await new ProviderWriteFailureApplicationService(context.Store)
+                    .DiscardAsync(parseResult.GetValue(id)!, cancellationToken);
+                if (!discarded)
+                {
+                    context.Output.WriteError(NotFoundOrAmbiguous, "not_found_or_ambiguous", "No failed provider change matched the specified ID.");
+                    return NotFoundOrAmbiguous;
+                }
+                var data = new { id = parseResult.GetValue(id), discarded };
+                var discardedValue = discarded ? "true" : "false";
+                context.Output.Write(data, [[data.id!, discardedValue]],
+                    ["id", "discarded"], [[data.id!, discardedValue]]);
+                return Success;
+            }, cancellationToken);
+        });
+
+        failed.Subcommands.Add(list);
+        failed.Subcommands.Add(discard);
+        return failed;
     }
 
     private static Command BuildSyncStatusCommand(Option<string> format, CliDependencies dependencies)
@@ -282,15 +332,20 @@ internal static partial class OpenzaCli
               result.Remaining.Total.ToString(CultureInfo.InvariantCulture),
               result.Success.ToString().ToLowerInvariant()]]);
 
-    private static void WriteSyncPreflight(CliOutput output, ProviderSyncPreflight preflight) =>
+    private static void WriteSyncPreflight(CliOutput output, ProviderSyncPreflight preflight)
+    {
+        var providerWriteErrors = string.Join("; ", preflight.ProviderWriteErrors
+            .Select(error => $"{error.Count} {error.Type}: {error.ErrorMessage}"));
         output.Write(
             preflight,
             [["Provider", preflight.Provider], ["Direction", preflight.Direction], ["Scope", preflight.Scope],
              ["Configured", preflight.Configured.ToString()], ["Active", preflight.Active.ToString()],
              ["Credential available", preflight.CredentialAvailable.ToString()],
-             ["Pending", preflight.Pending.Total.ToString(CultureInfo.InvariantCulture)]],
-            ["provider", "direction", "scope", "configured", "active", "credential_available",
-             "pending_completions", "pending_reopens", "pending_date_updates", "total_pending", "last_full_sync_at"],
+             ["Pending", preflight.Pending.Total.ToString(CultureInfo.InvariantCulture)],
+             ["Provider write errors", string.IsNullOrEmpty(providerWriteErrors) ? "None" : providerWriteErrors]],
+             ["provider", "direction", "scope", "configured", "active", "credential_available",
+             "pending_completions", "pending_reopens", "pending_date_updates", "total_pending",
+             "last_full_sync_at"],
             [[preflight.Provider, preflight.Direction, preflight.Scope,
               preflight.Configured.ToString().ToLowerInvariant(), preflight.Active.ToString().ToLowerInvariant(),
               preflight.CredentialAvailable.ToString().ToLowerInvariant(),
@@ -299,6 +354,7 @@ internal static partial class OpenzaCli
               preflight.Pending.DateUpdates.ToString(CultureInfo.InvariantCulture),
               preflight.Pending.Total.ToString(CultureInfo.InvariantCulture),
               preflight.LastFullSyncAt?.ToString("O", CultureInfo.InvariantCulture) ?? ""]]);
+    }
 
     private static Command BuildStatusCommand(Option<string> format)
     {
@@ -349,9 +405,12 @@ internal static partial class OpenzaCli
                 IncludeCompletedTasks = parseResult.GetValue(includeCompleted),
                 Limit = limitValue,
             }, cancellationToken);
+            var childCounts = await context.Service.GetTaskChildCountsAsync(cancellationToken);
             var data = results.Select(item => new
             {
                 kind = item.Kind.ToString().ToLowerInvariant(), item.Id, item.SpaceId, item.Title, item.Subtitle, item.Snippet,
+                task = item.Task is null ? null : ToTaskRow(item.Task, childCounts.GetValueOrDefault(item.Task.Id)),
+                project = item.Project is null ? null : ToProjectRow(item.Project),
             }).ToList();
             context.Output.Write(data,
                 results.Select(item => new[] { item.Kind.ToString(), item.Id, item.Title, item.Subtitle }),
@@ -377,16 +436,32 @@ internal static partial class OpenzaCli
 
     private static Command BuildTaskListCommand(Option<string> format)
     {
-        var view = new Option<string>("--view") { Description = "View: open, inbox, next (alias: next-actions), waiting, someday, today, calendar, overdue, completed, or all.", DefaultValueFactory = _ => "open" };
+        var view = new Option<string>("--view") { Description = "View: open, inbox, next (alias next-actions), waiting, someday, today, calendar, overdue, completed, or all. Inbox is intake; next is actionable, waiting is blocked, someday is deferred.", DefaultValueFactory = _ => "open" };
         var space = new Option<string?>("--space") { Description = "Space exact ID or unique name." };
         var project = new Option<string?>("--project") { Description = "Project exact ID or unique name." };
         var label = new Option<string?>("--label") { Description = "Label exact ID or unique name." };
         var search = new Option<string?>("--search") { Description = "Filter task title, notes, or source description." };
+        var sort = new Option<string?>("--sort") { Description = "Sort by created timestamp; oldest first unless --desc is set." };
+        var descending = new Option<bool>("--desc") { Description = "Sort newest first with --sort created." };
+        var createdAfter = CreateDateOption("--created-after");
+        createdAfter.Description = "Inclusive UTC calendar-date lower bound for createdAt (YYYY-MM-DD).";
+        var createdBefore = CreateDateOption("--created-before");
+        createdBefore.Description = "Inclusive UTC calendar-date upper bound for createdAt (YYYY-MM-DD).";
         var includeSubtasks = new Option<bool>("--include-subtasks") { Description = "Include nested subtasks; default lists top-level tasks only." };
         var command = new Command("list", "List tasks.");
-        foreach (var option in new Option[] { view, space, project, label, search, includeSubtasks }) command.Options.Add(option);
+        foreach (var option in new Option[] { view, space, project, label, search, sort, descending, createdAfter, createdBefore, includeSubtasks }) command.Options.Add(option);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
+            var sortValue = parseResult.GetValue(sort);
+            if (sortValue is not null && !string.Equals(sortValue, "created", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("--sort must be created.");
+            if (parseResult.GetValue(descending) && sortValue is null)
+                throw new ArgumentException("--desc requires --sort created.");
+            var createdAfterValue = parseResult.GetValue(createdAfter);
+            var createdBeforeValue = parseResult.GetValue(createdBefore);
+            if (createdAfterValue is { } after && createdBeforeValue is { } before && after > before)
+                throw new ArgumentException("--created-after must be on or before --created-before.");
+
             var selectedSpace = ResolveReference(parseResult.GetValue(space), await context.Service.ListSpacesAsync(cancellationToken), x => x.Id, x => x.Name, "space");
             var spaceId = selectedSpace?.Id;
             var selectedProject = ResolveReference(parseResult.GetValue(project), await context.Service.ListProjectsAsync(spaceId, cancellationToken), x => x.Id, x => x.Name, "project");
@@ -400,6 +475,13 @@ internal static partial class OpenzaCli
                 LabelId = selectedLabel?.Id,
                 LabelName = selectedLabel?.Name,
                 SearchText = parseResult.GetValue(search),
+                SortMode = sortValue is null ? TaskSortMode.PriorityThenDate : TaskSortMode.CreatedNewest,
+                SortDirection = sortValue is null
+                    ? TaskSortDirection.Ascending
+                    : parseResult.GetValue(descending) ? TaskSortDirection.Ascending : TaskSortDirection.Descending,
+                CreatedAfter = createdAfterValue,
+                CreatedBefore = createdBeforeValue,
+                StableCreatedSort = sortValue is not null,
                 IncludeSubtasks = true,
             }, cancellationToken);
             if (!includeNestedTasks)
@@ -416,7 +498,7 @@ internal static partial class OpenzaCli
     private static Command BuildTaskShowCommand(Option<string> format)
     {
         var id = new Argument<string>("id");
-        var command = new Command("show", "Show one task by exact id.");
+        var command = new Command("show", "Show one task by exact id. JSON editableFields lists CLI-mutable task JSON fields. status is workflow state; completed is separate. completedAt is the stored Openza completion time; for provider tasks it may be when sync observed completion, not the provider's original time, and is null when unset. Provider-linked titles and parent relationships are source-owned, and linked subtasks cannot change space alone.");
         command.Arguments.Add(id);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
@@ -465,29 +547,29 @@ internal static partial class OpenzaCli
     private static Command BuildTaskUpdateCommand(Option<string> format)
     {
         var id = new Argument<string>("id");
-        var title = new Option<string?>("--title");
-        var notes = new Option<string?>("--notes");
-        var clearNotes = new Option<bool>("--clear-notes");
-        var space = new Option<string?>("--space");
-        var project = new Option<string?>("--project");
-        var clearProject = new Option<bool>("--clear-project");
-        var parent = new Option<string?>("--parent") { Description = "Move the task under this parent task ID." };
-        var clearParent = new Option<bool>("--clear-parent") { Description = "Move the task back to the top level." };
+        var title = new Option<string?>("--title") { Description = "Set a local task title; provider-owned titles cannot be changed locally. Rename Todoist titles there and keep local notes in Openza notes." };
+        var notes = new Option<string?>("--notes") { Description = "Set Openza task notes." };
+        var clearNotes = new Option<bool>("--clear-notes") { Description = "Clear Openza task notes." };
+        var space = new Option<string?>("--space") { Description = "Move spaces; provider-linked subtasks cannot move alone." };
+        var project = new Option<string?>("--project") { Description = "Set the task's project ID." };
+        var clearProject = new Option<bool>("--clear-project") { Description = "Remove the project assignment." };
+        var parent = new Option<string?>("--parent") { Description = "Move the task under this parent task ID; provider-linked parent relationships are source-owned." };
+        var clearParent = new Option<bool>("--clear-parent") { Description = "Move the task back to the top level; provider-linked parent relationships are source-owned." };
         var status = CreateStatusOption();
         var priority = CreatePriorityOption();
         var date = CreateDateOption("--date");
-        var clearDate = new Option<bool>("--clear-date");
+        var clearDate = new Option<bool>("--clear-date") { Description = "Clear the planned date." };
         var deadline = CreateDateOption("--deadline");
         var reminder = CreateReminderOption();
-        var clearDeadline = new Option<bool>("--clear-deadline");
-        var clearReminder = new Option<bool>("--clear-reminder");
+        var clearDeadline = new Option<bool>("--clear-deadline") { Description = "Clear the deadline date." };
+        var clearReminder = new Option<bool>("--clear-reminder") { Description = "Clear the reminder." };
         var scheduledStart = CreateScheduleStartOption();
         var duration = CreateDurationOption();
         var clearSchedule = new Option<bool>("--clear-schedule") { Description = "Clear the scheduled start and duration." };
-        var labels = new Option<string[]>("--label") { AllowMultipleArgumentsPerToken = true };
-        var clearLabels = new Option<bool>("--clear-labels");
+        var labels = new Option<string[]>("--label") { AllowMultipleArgumentsPerToken = true, Description = "Set task labels; repeat for multiple labels." };
+        var clearLabels = new Option<bool>("--clear-labels") { Description = "Remove all task labels." };
         var revision = new Option<long?>("--revision") { Description = "Expected task revision for conflict detection." };
-        var command = new Command("update", "Update task fields; moving spaces moves the task and its subtasks together.");
+        var command = new Command("update", "Update fields supported by task show editableFields. Provider-linked titles and parent relationships are source-owned; linked subtasks cannot move spaces alone.");
         command.Arguments.Add(id);
         foreach (var option in new Option[] { title, notes, clearNotes, space, project, clearProject, parent, clearParent, status, priority, date, clearDate, deadline, clearDeadline, reminder, clearReminder, scheduledStart, duration, clearSchedule, labels, clearLabels, revision }) command.Options.Add(option);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
@@ -536,23 +618,35 @@ internal static partial class OpenzaCli
     {
         var id = new Argument<string>("id");
         var yes = new Option<bool>("--yes");
+        var dryRun = new Option<bool>("--dry-run") { Description = "Show the task title and count of all descendant subtasks without deleting; does not require --yes." };
         var revision = new Option<long?>("--revision") { Description = "Expected task revision for conflict detection." };
         var command = new Command("delete", "Permanently delete a local task.");
         command.Arguments.Add(id);
         command.Options.Add(yes);
+        command.Options.Add(dryRun);
         command.Options.Add(revision);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
+            var taskId = parseResult.GetValue(id)!;
+            var preview = await context.Service.GetTaskDeletionPreviewAsync(taskId, parseResult.GetValue(revision), cancellationToken);
+            if (parseResult.GetValue(dryRun))
+            {
+                context.Output.Write(new { dryRun = true, id = preview.Id, preview.Title, subtaskCount = preview.SubtaskCount },
+                    [["title", preview.Title], ["subtask count", preview.SubtaskCount.ToString(CultureInfo.InvariantCulture)]],
+                    ["deleted", "id"], [["false", preview.Id]]);
+                return Success;
+            }
             if (!parseResult.GetValue(yes))
             {
                 context.Output.WriteError(ConfirmationRequired, "confirmation_required", "Deletion requires --yes.");
                 return ConfirmationRequired;
             }
-            await context.Service.DeleteTaskAsync(parseResult.GetValue(id)!, parseResult.GetValue(revision), cancellationToken);
-            context.Output.Write(new { deleted = true, id = parseResult.GetValue(id) }, [["Deleted", parseResult.GetValue(id)!]],
-                ["deleted", "id"], [["true", parseResult.GetValue(id)!]]);
+            var deleted = await context.Service.DeleteTaskSubtreeWithSummaryAsync(taskId, parseResult.GetValue(revision), cancellationToken);
+            context.Output.Write(new { deleted = true, id = deleted.Id, deleted.Title, deletedSubtaskCount = deleted.SubtaskCount },
+                [["id", deleted.Id], ["title", deleted.Title], ["deleted subtask count", deleted.SubtaskCount.ToString(CultureInfo.InvariantCulture)]],
+                ["deleted", "id"], [["true", deleted.Id]]);
             return Success;
-        }, cancellationToken));
+        }, cancellationToken, readOnlyOverride: parseResult.GetValue(dryRun)));
         return command;
     }
 
@@ -626,7 +720,7 @@ internal static partial class OpenzaCli
     {
         "version_conflict" or "conflict_changed" => Conflict,
         "entity_not_found" or "parent_not_found" => NotFoundOrAmbiguous,
-        "pending_intents" or "identity_mismatch" or "pending_provider_writes" or "cloud_connected" or "invalid_transition" or
+        "pending_intents" or "identity_mismatch" or "pending_provider_writes" or "provider_restricted" or "cloud_connected" or "invalid_transition" or
             "upgrade_required" or "bridge_upgrade_required" or "not_connected" or "dispatch_paused" or
             "daily_quota_exceeded" or "local_budget_exceeded" or "local_operation_budget_exceeded" or
             "cloud_retry_backoff" or "fanout_bound_exceeded" or "catchup_status_unavailable" => OperationRestricted,
@@ -637,10 +731,7 @@ internal static partial class OpenzaCli
 
     private static void WriteTaskList(CliOutput output, IEnumerable<TaskItem> tasks, IReadOnlyDictionary<string, int> childCounts)
     {
-        var rows = tasks.Select(task => new TaskRow(task.Id, task.Title, task.SpaceId, task.ProjectId, task.WorkflowStatus.ToString().ToLowerInvariant(),
-            task.IsCompleted, PriorityName(task.Priority), task.Priority, task.PlannedOn, task.DeadlineOn, task.Notes,
-            task.Labels.Select(label => label.Name).ToArray(), !string.IsNullOrWhiteSpace(task.RecurrenceRule), task.RecurrenceRule, task.Revision, task.ReminderAt,
-            task.ParentId, childCounts.GetValueOrDefault(task.Id), task.ScheduledStart, task.ScheduledEnd, task.DurationMinutes)).ToList();
+        var rows = tasks.Select(task => ToTaskRow(task, childCounts.GetValueOrDefault(task.Id))).ToList();
         output.Write(rows,
             rows.Select(x => new[] { x.Id, x.Title, x.Status, x.Priority, x.PlannedOn?.ToString("yyyy-MM-dd") ?? "", x.Completed.ToString() }),
             ["id", "title", "status", "priority", "planned_on", "completed"],
@@ -655,10 +746,7 @@ internal static partial class OpenzaCli
 
     private static void WriteTaskDetails(CliOutput output, TaskItem task, int childCount)
     {
-        var row = new TaskRow(task.Id, task.Title, task.SpaceId, task.ProjectId, task.WorkflowStatus.ToString().ToLowerInvariant(),
-            task.IsCompleted, PriorityName(task.Priority), task.Priority, task.PlannedOn, task.DeadlineOn, task.Notes,
-            task.Labels.Select(label => label.Name).ToArray(), !string.IsNullOrWhiteSpace(task.RecurrenceRule), task.RecurrenceRule, task.Revision, task.ReminderAt,
-            task.ParentId, childCount, task.ScheduledStart, task.ScheduledEnd, task.DurationMinutes);
+        var row = ToTaskRow(task, childCount);
         var textValues = new[]
         {
             row.Id, row.Title, row.SpaceId, row.ProjectId ?? "", row.Status, row.Completed.ToString().ToLowerInvariant(), row.Priority,
@@ -672,6 +760,19 @@ internal static partial class OpenzaCli
             textValues,
             tsvValues, task.ReminderAt, task.ParentId, childCount, task.ScheduledStart, task.ScheduledEnd, task.DurationMinutes);
     }
+
+    private static TaskRow ToTaskRow(TaskItem task, int childCount) => new(
+        task.Id, task.Title, task.SpaceId, task.ProjectId, task.WorkflowStatus.ToString().ToLowerInvariant(), task.IsCompleted,
+        PriorityName(task.Priority), task.Priority, task.PlannedOn, task.DeadlineOn, task.Notes,
+        task.Labels.Select(label => label.Name).ToArray(), !string.IsNullOrWhiteSpace(task.EffectiveRecurrenceRule),
+        task.EffectiveRecurrenceRule, task.Revision, task.ReminderAt, task.ParentId, childCount,
+        task.ScheduledStart, task.ScheduledEnd, task.DurationMinutes,
+        TaskFieldCapabilities.SourceName(task), TaskFieldCapabilities.EditableFields(task), task.CreatedAt,
+        task.UpdatedAt, task.CompletedAt, TaskFieldCapabilities.RecurrenceOwner(task));
+
+    private static ProjectRow ToProjectRow(ProjectItem project) => new(
+        project.Id, project.SpaceId, project.Name, project.Description, project.Color, project.Icon, project.Status,
+        project.IsArchived, project.IsFavorite);
 
     private static OptionalValue<T> FromOption<T>(ParseResult result, Option<T> option) => result.GetResult(option) is null ? default : OptionalValue<T>.Set(result.GetValue(option));
     private static OptionalValue<T> FromOptionOrClear<T>(ParseResult result, Option<T> option, Option<bool> clear) => result.GetValue(clear) ? OptionalValue<T>.Set(default) : FromOption(result, option);
@@ -757,7 +858,7 @@ internal static partial class OpenzaCli
 
     private static Option<string> CreateStatusOption(string? requiredDefault = null) => new("--status")
     {
-        Description = "Workflow status: none, inbox, next, waiting, or someday. None leaves workflow status unassigned.",
+        Description = "Set task JSON status: none, inbox, next, waiting, or someday. None leaves workflow status unassigned; completion is separate.",
         DefaultValueFactory = requiredDefault is null ? null : _ => requiredDefault,
     };
 
@@ -808,6 +909,8 @@ internal static partial class OpenzaCli
     private sealed record CliContext(OpenzaRuntimeContext Runtime, ITaskStore Store, TaskApplicationService Service,
         JsonPersonalCloudConnectionStore ConnectionStore, CliOutput Output);
     private sealed record ReferenceRow(string Id, string Name, string Detail);
+    private sealed record ProjectRow(string Id, string SpaceId, string Name, string? Description, string Color,
+        string? Icon, string Status, bool IsArchived, bool IsFavorite);
     private sealed record TaskRow(
         string Id,
         string Title,
@@ -829,7 +932,13 @@ internal static partial class OpenzaCli
         int ChildCount,
         DateTimeOffset? ScheduledStart,
         DateTimeOffset? ScheduledEnd,
-        int? DurationMinutes);
+        int? DurationMinutes,
+        string Source,
+        IReadOnlyList<string> EditableFields,
+        DateTimeOffset CreatedAt,
+        DateTimeOffset? UpdatedAt,
+        DateTimeOffset? CompletedAt,
+        string? RecurrenceOwner);
 }
 
 internal sealed record CliDependencies(

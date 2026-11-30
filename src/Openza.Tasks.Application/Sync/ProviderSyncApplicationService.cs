@@ -10,6 +10,8 @@ public static class ProviderCredentialKeys
     public const string TodoistToken = "todoist-token";
 }
 
+public sealed record ProviderWriteErrorSummary(string Type, int Count, string ErrorMessage);
+
 public sealed record ProviderSyncPreflight(
     string Provider,
     string Direction,
@@ -22,6 +24,8 @@ public sealed record ProviderSyncPreflight(
     PendingProviderWriteSummary Pending)
 {
     public bool Ready => Supported && Configured && Active && CredentialAvailable;
+
+    public IReadOnlyList<ProviderWriteErrorSummary> ProviderWriteErrors { get; init; } = [];
 }
 
 public sealed record ProviderPushResult(
@@ -42,6 +46,15 @@ public sealed class ProviderSyncApplicationService(
     ICredentialStore credentials,
     Func<string, string, ISyncProvider> providerFactory)
 {
+    private static string ToStatusErrorMessage(string errorMessage)
+    {
+        if (errorMessage.StartsWith("Authentication required (HTTP 401)", StringComparison.Ordinal))
+            return "Authentication required (HTTP 401). Reconnect the provider account.";
+        if (errorMessage.StartsWith("Permission denied (HTTP 403)", StringComparison.Ordinal))
+            return "Permission denied (HTTP 403). Check provider access.";
+        return "Provider write failed. See sync failed list for details.";
+    }
+
     public const string TodoistProvider = IntegrationIds.Todoist;
     public const string PushDirection = "push";
     public const string PendingScope = "pending";
@@ -60,6 +73,7 @@ public sealed class ProviderSyncApplicationService(
             .FirstOrDefault(item => string.Equals(item.Id, provider, StringComparison.Ordinal));
         var credential = await TryGetCredentialAsync(cancellationToken).ConfigureAwait(false);
         var pending = await store.GetPendingProviderWriteSummaryAsync(provider, cancellationToken).ConfigureAwait(false);
+        var failedWrites = await store.GetFailedProviderWritesAsync(provider, cancellationToken).ConfigureAwait(false);
         return new ProviderSyncPreflight(
             provider,
             direction,
@@ -69,7 +83,13 @@ public sealed class ProviderSyncApplicationService(
             Active: integration?.IsActive == true,
             CredentialAvailable: !string.IsNullOrWhiteSpace(credential),
             integration?.LastSyncAt,
-            pending);
+            pending)
+        {
+            ProviderWriteErrors = failedWrites
+                .GroupBy(write => (write.Type, ErrorMessage: ToStatusErrorMessage(write.ErrorMessage)))
+                .Select(group => new ProviderWriteErrorSummary(group.Key.Type, group.Count(), group.Key.ErrorMessage))
+                .ToArray(),
+        };
     }
 
     public async Task<ProviderPushResult> PushPendingAsync(
@@ -98,20 +118,22 @@ public sealed class ProviderSyncApplicationService(
 
         var credential = await credentials.GetAsync(ProviderCredentialKeys.TodoistToken, cancellationToken).ConfigureAwait(false);
         var engine = new TaskSyncEngine(store);
+        var applied = new PendingProviderWriteSummary(0, 0, 0);
         try
         {
             var syncProvider = providerFactory(credential!, TodoistConnectionId);
-            await engine.SyncPendingTaskDateUpdatesAsync(syncProvider, cancellationToken).ConfigureAwait(false);
-            await engine.SyncPendingCompletionsAsync(syncProvider, cancellationToken).ConfigureAwait(false);
+            var pushOutcome = await engine.SyncPendingProviderWritesWithOutcomeAsync(syncProvider, cancellationToken).ConfigureAwait(false);
+            applied = pushOutcome.Applied;
             var remaining = await store.GetPendingProviderWriteSummaryAsync(provider, cancellationToken).ConfigureAwait(false);
             return new ProviderPushResult(
                 provider,
                 direction,
                 scope,
-                Success: true,
+                Success: !pushOutcome.HasFailures,
                 preflight.Pending,
-                Difference(preflight.Pending, remaining),
-                remaining);
+                applied,
+                remaining,
+                pushOutcome.HasFailures ? "One or more provider writes remain queued or failed." : null);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -122,7 +144,7 @@ public sealed class ProviderSyncApplicationService(
                 scope,
                 Success: false,
                 preflight.Pending,
-                Difference(preflight.Pending, remaining),
+                applied,
                 remaining,
                 exception.Message);
         }
@@ -152,7 +174,10 @@ public sealed class ProviderSyncApplicationService(
             scope,
             summary.Success,
             preflight.Pending,
-            Difference(preflight.Pending, remaining),
+            new PendingProviderWriteSummary(
+                summary.CompletionsSynced - summary.ReopensSynced,
+                summary.ReopensSynced,
+                summary.DateUpdatesSynced),
             remaining,
             summary.Error)
         { FullSync = summary };
@@ -186,11 +211,4 @@ public sealed class ProviderSyncApplicationService(
         }
     }
 
-    private static PendingProviderWriteSummary Difference(
-        PendingProviderWriteSummary before,
-        PendingProviderWriteSummary after) =>
-        new(
-            Math.Max(0, before.Completions - after.Completions),
-            Math.Max(0, before.Reopens - after.Reopens),
-            Math.Max(0, before.DateUpdates - after.DateUpdates));
 }

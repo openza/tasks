@@ -2,9 +2,12 @@ using System.Buffers.Binary;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
+using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Services;
+using Openza.Tasks.Desktop.Services;
+using Openza.Tasks.Desktop.ViewModels;
 
 namespace Openza.Tasks.Tests;
 
@@ -193,6 +196,49 @@ public sealed class BackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Safety_retention_keeps_newest_ten_separately_from_event_backups()
+    {
+        var databasePath = await CreateDatabaseAsync("bounded-safety-retention.db", taskId: "task_bounded_safety_retention");
+        var service = CreateService(databasePath, Path.Combine(_directory, "bounded-safety-retention"),
+            new BackupRetentionPolicy(DailyBackups: 0, WeeklyBackups: 0, MonthlyBackups: 0, EventBackups: 1));
+        var reasons = new[] { BackupReasons.PreRestore, BackupReasons.PreImport, BackupReasons.PreMigration };
+        var safetyPaths = new List<string>();
+
+        for (var index = 0; index < 12; index++)
+        {
+            safetyPaths.Add(await service.CreateBackupAsync(reasons[index % reasons.Length]));
+            await Task.Delay(5);
+        }
+        await service.CreateBackupAsync(BackupReasons.Manual);
+
+        var backups = service.ListBackupInfo();
+        Assert.Equal(10, backups.Count(backup => backup.Reason is BackupReasons.PreRestore or BackupReasons.PreImport or BackupReasons.PreMigration));
+        Assert.DoesNotContain(backups, backup => backup.Path == safetyPaths[0]);
+        Assert.DoesNotContain(backups, backup => backup.Path == safetyPaths[1]);
+        foreach (var path in safetyPaths.Skip(2))
+            Assert.Contains(backups, backup => backup.Path == path);
+        Assert.Single(backups, backup => backup.Reason == BackupReasons.Manual);
+    }
+
+    [Fact]
+    public async Task Repeated_restores_prune_safety_points_after_success_and_preserve_source()
+    {
+        var currentPath = await CreateDatabaseAsync("repeated-restore-current.db", taskId: "task_current_restore");
+        var sourcePath = await CreateDatabaseAsync("repeated-restore-source.db", taskId: "task_restore_source");
+        var service = CreateService(
+            currentPath,
+            Path.Combine(_directory, "repeated-restore-backups"),
+            new BackupRetentionPolicy(DailyBackups: 0, WeeklyBackups: 0, MonthlyBackups: 0, EventBackups: 1, SafetyBackups: 10));
+
+        for (var restore = 0; restore < 12; restore++)
+            await service.RestoreBackupAsync(sourcePath);
+
+        Assert.Equal(10, service.ListBackupInfo().Count(backup =>
+            backup.Reason is BackupReasons.PreRestore or BackupReasons.PreImport or BackupReasons.PreMigration));
+        Assert.True(File.Exists(sourcePath));
+    }
+
+    [Fact]
     [Trait("Category", "WindowsSmoke")]
     public async Task Restore_creates_pre_restore_backup_and_replaces_database()
     {
@@ -236,6 +282,43 @@ public sealed class BackupServiceTests : IDisposable
         Assert.Equal(1, (await store.GetPendingProviderWriteSummaryAsync(IntegrationIds.Todoist)).Completions);
         Assert.Equal(1, (await store.GetPendingProviderWriteSummaryAsync(IntegrationIds.Todoist)).DateUpdates);
         Assert.Empty(service.ListBackupInfo());
+    }
+
+    [Fact]
+    public async Task Restore_allows_gone_and_exhausted_provider_writes_after_active_intent_is_removed()
+    {
+        var currentPath = await CreateDatabaseAsync("provider-write-history-current.db", taskId: "task_current");
+        var restorePointPath = await CreateDatabaseAsync("provider-write-history-snapshot.db", taskId: "task_snapshot");
+        var store = new SqliteTaskStore(currentPath);
+        var goneCompletion = new PendingCompletion
+        {
+            Id = "gone_completion",
+            TaskId = "task_current",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "gone_provider_task",
+            Completed = true,
+        };
+        await store.QueueCompletionAsync(goneCompletion);
+        Assert.True(await store.TryDropPendingCompletionAsync(goneCompletion));
+
+        var exhaustedDate = new PendingTaskDateUpdate
+        {
+            Id = "exhausted_date",
+            TaskId = "task_current",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "exhausted_provider_task",
+            PlannedOn = new DateOnly(2030, 1, 4),
+            RetryCount = 4,
+        };
+        await store.QueueTaskDateUpdateAsync(exhaustedDate);
+        Assert.True(await store.MovePendingTaskDateUpdateToFailedAsync(exhaustedDate, "Synthetic exhausted write.", DateTimeOffset.UtcNow));
+        var service = CreateService(currentPath);
+
+        await service.RestoreBackupAsync(restorePointPath);
+
+        Assert.NotNull(await store.GetTaskAsync("task_snapshot"));
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
     }
 
     [Fact]
@@ -711,6 +794,40 @@ public sealed class BackupServiceTests : IDisposable
         Assert.DoesNotContain(service.ListBackupInfo(), info => info.Path == backup.Path);
         Assert.Contains(service.ListBackupInfo(), info => info.Path == secondBackupPath);
         Assert.False(File.Exists($"{backup.Path}.json"));
+    }
+
+    [Fact]
+    public async Task Restore_succeeds_and_desktop_refreshes_when_retention_delete_fails()
+    {
+        var currentPath = await CreateDatabaseAsync("retention-failure-current.db", taskId: "task_current");
+        var sourcePath = await CreateDatabaseAsync("retention-failure-source.db", taskId: "task_restored");
+        var backupDirectory = Path.Combine(_directory, "retention-failure-points");
+        await CreateService(currentPath, backupDirectory,
+            new BackupRetentionPolicy(0, 0, 0, 1)).CreateBackupAsync(BackupReasons.Manual);
+
+        var diagnostics = new List<string>();
+        var restoreService = new BackupService(
+            currentPath,
+            backupDirectory,
+            new BackupRetentionPolicy(0, 0, 0, 0, SafetyBackups: 10),
+            retentionDeleteFile: _ => throw new UnauthorizedAccessException("synthetic deletion failure"),
+            retentionCleanupDiagnostic: diagnostics.Add);
+        var store = new SqliteTaskStore(currentPath);
+        await store.InitializeAsync();
+        var preferences = new DesktopPreferencesStore(Path.Combine(_directory, "retention-failure-settings.json"));
+        await preferences.SaveAsync(new() { AutomaticRestorePointsEnabled = false, ShowGetStarted = false });
+        var viewModel = new MainWindowViewModel(
+            store,
+            new InMemoryCredentialStore(),
+            preferencesStore: preferences,
+            backupService: restoreService);
+        await viewModel.InitializeAsync();
+
+        Assert.True(await viewModel.RestoreDatabaseAsync(sourcePath));
+        Assert.Contains(viewModel.Tasks, item => item.Task.Id == "task_restored");
+        Assert.DoesNotContain(viewModel.Tasks, item => item.Task.Id == "task_current");
+        Assert.Contains(diagnostics, message => message.Contains("retention", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("Database restored", viewModel.StatusMessage, StringComparison.Ordinal);
     }
 
     private BackupService CreateService(

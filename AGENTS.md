@@ -3,18 +3,18 @@
 Also follow the shared Openza guidance in `../AGENTS.md`. Keep this file limited to Tasks-specific constraints and commands.
 
 ## Current Platform Focus
-- Linux Snap and Windows (Avalonia MSIX replacing the WinUI Store app) are both active development and delivery targets.
+- Linux Snap and Windows Avalonia MSIX are active delivery targets; the Microsoft Store currently serves the Avalonia host.
 - WinUI stays frozen with no new releases as the continuity baseline. Preview continuity remains rejected. Store submission and installs always need the maintainer's explicit approval.
 - The optional Windows CI job remains a nonblocking early warning; it does not establish native package acceptance.
 - Keep shared Core, Application and Desktop code cross-platform and Windows-compatible. Do not add Linux-only assumptions; keep OS-specific behavior behind platform services.
 
 ## Project Structure & Module Organization
-- `src/Openza.Tasks/` retains the frozen Windows-native WinUI 3 app as the existing Store host and continuity baseline for the Avalonia MSIX replacement. Its last Microsoft Store release is final; do not maintain, release or remove this project.
+- `src/Openza.Tasks/` retains the frozen Windows-native WinUI 3 app as a historical continuity baseline; do not maintain, release or remove this project.
 - `src/Openza.Tasks.Desktop/` holds the cross-platform Avalonia desktop app for active Linux Snap and Windows MSIX development and delivery. Keep platform services under `Services/`, window composition under `Shell/`, and testable presentation state under `ViewModels/`.
 - `src/Openza.Tasks.Application/` holds UI-independent application operations and runtime coordination over Core.
 - `src/Openza.Tasks.Core/` holds SQLite data access, migration, import/export, provider sync, credentials abstractions, and testable business logic.
 - `src/Openza.Tasks.Tests/` holds xUnit tests for Core and both application hosts.
-- Existing Microsoft Store users remain on the final WinUI release until a future Avalonia replacement passes the Windows transition gates. Keep both projects; the frozen Store app receives no further releases or maintenance. The legacy Flutter app remains on the `legacy-flutter-app` branch only.
+- Keep both projects: the Microsoft Store serves the Avalonia host, while WinUI remains frozen for authorized transition validation. Store submission, installation and package replacement require maintainer approval. The legacy Flutter app remains on the `legacy-flutter-app` branch only.
 - Historical Rust sync work is preserved in git history and older releases. Do not add its binary to either active host.
 - `assets/` stores icons, images, and bundled resources used at runtime.
 - `docs/` and `scripts/` provide developer documentation and tooling. The user guide lives in the [openza/website](https://github.com/openza/website) repository and is published at [openza.org/tasks](https://openza.org/tasks/).
@@ -47,7 +47,7 @@ Also follow the shared Openza guidance in `../AGENTS.md`. Keep this file limited
 - The fresh-start rule excludes automatic import of legacy Flutter-era stores. A separately authorized, guarded WinUI-to-Avalonia package transition is a different scope; it does not authorize searching for or importing other old app stores. Continuity supports Dev and Production only; installed apps must not be replaced without explicit authorization.
 - Package-local SQLite copies are restore points, not durable backups. Durable backup means OneDrive app-folder backup or explicit user export.
 - Do not fight MSIX AppData virtualization to place automatic restore points under `%LOCALAPPDATA%\Openza`; use package `LocalState` for restore points.
-- Preserve channel identities and version lanes: Dev `Openza.OpenzaTasks.Dev` / `0.1.N.0` from `0.1.1.0`, Preview `Openza.OpenzaTasks.Preview` / `0.N.B.0`, Production `Openza.OpenzaTasks` / `1.N.P.0`. Dev uses this lane so Avalonia can upgrade the June WinUI Dev baseline `0.1.0.0` without lowering its version.
+- Preserve channel identities and version lanes: Dev `Openza.OpenzaTasks.Dev` / `0.1.N.0` from `0.1.1.0`, Preview `Openza.OpenzaTasks.Preview` / `0.N.B.0`, Production `Openza.OpenzaTasks` / `1.N.P.0`. Dev uses this lane so Avalonia package updates do not lower the installed package version.
 
 ## Release status in docs
 - Release status (version numbers, Snap revisions or channels per version, "prepared", "submitted", "live", "checked on <date>") is recorded only in `CHANGELOG.md` and GitHub Releases. The Snap Store and Microsoft Store pages are the live source.
@@ -76,7 +76,7 @@ Also follow the shared Openza guidance in `../AGENTS.md`. Keep this file limited
 ## Agent-Specific Instructions
 - Never work on `main`/`master`; always use a feature/fix branch.
 - Obsidian is out of scope unless explicitly brought back into scope.
-- Do not change WinUI settings or controls; retain the project for the final Store baseline and future continuity validation.
+- Do not change WinUI settings or controls; retain the frozen project as a historical baseline for future authorized continuity validation.
 - Treat both Production (`Openza.OpenzaTasks`) and Preview (`Openza.OpenzaTasks.Preview`) as the user's live daily apps. Do not close, stop, build over, install, update, relaunch, or otherwise disrupt either package unless the user explicitly confirms that specific action.
 - Treat the installed Linux app and its real data as a live daily driver. Source launches must remain on the built-in Dev channel; use `OPENZA_TASKS_DEV_DATA_DIR` only for disposable Dev isolation, and do not install, upload, or release Snap packages unless explicitly requested.
 - Test builds, installs, and launches against the dev package (`Openza.OpenzaTasks.Dev`) first by default. If Preview validation is needed and the app is running or may be in use, stop and ask before proceeding.

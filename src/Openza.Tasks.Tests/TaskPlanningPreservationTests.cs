@@ -104,7 +104,7 @@ public sealed class TaskPlanningPreservationTests : IDisposable
         await command.ExecuteNonQueryAsync();
         original = (await store.GetTaskAsync(original.Id))!;
         var updated = await new TaskApplicationService(store).UpdateTaskAsync(new()
-        { TaskId = original.Id, ExpectedRevision = original.Revision, Title = OptionalValue<string?>.Set("Edited wrapper") });
+        { TaskId = original.Id, ExpectedRevision = original.Revision, Notes = OptionalValue<string?>.Set("Synthetic unrelated note") });
         AssertPlanning(original, updated);
         Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
     }

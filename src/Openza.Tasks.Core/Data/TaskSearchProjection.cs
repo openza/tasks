@@ -28,6 +28,7 @@ internal static class TaskSearchProjection
                     Snippet = BuildSearchSnippet(tokens, task.Notes, task.SourceDescription),
                     Score = CalculateSearchScore(query.SearchText, tokens, task.Title, task.Notes, task.SourceDescription),
                     ProjectId = task.ProjectId,
+                    Task = task,
                 };
             })
             .OrderByDescending(result => result.Score)
@@ -45,6 +46,7 @@ internal static class TaskSearchProjection
                 Subtitle = project.IsCompleted ? "Completed project" : "Project",
                 Snippet = BuildSearchSnippet(tokens, project.Description),
                 Score = CalculateSearchScore(query.SearchText, tokens, project.Name, project.Description),
+                Project = project,
             })
             .OrderByDescending(result => result.Score)
             .ThenBy(result => result.Title, StringComparer.CurrentCultureIgnoreCase);

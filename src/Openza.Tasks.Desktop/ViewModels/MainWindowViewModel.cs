@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Application.Sync;
+using Openza.Tasks.Application.Runtime;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Models;
@@ -19,6 +20,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 {
     private const int SubtaskPreviewLimit = 5;
     private const string TodoistTokenKey = "todoist-token";
+    private const string ManualSyncBusyStatusMessage = "Another sync is already running.";
     private readonly ITaskStore _store;
     private readonly TaskApplicationService _taskService;
     private readonly ICredentialStore _credentials;
@@ -131,7 +133,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         GitHubIssueService? gitHubIssueService = null,
         IPersonalCloudSetupService? personalCloudSetup = null,
         Openza.Tasks.Desktop.Services.Continuity.WindowsContinuitySession? continuitySession = null,
-        TimeZoneInfo? reminderTimeZone = null)
+        TimeZoneInfo? reminderTimeZone = null,
+        OpenzaRuntimeContext? syncRuntimeOverride = null)
     {
         _store = store;
         _reminderTimeZone = reminderTimeZone ?? TimeZoneInfo.Local;
@@ -163,7 +166,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _connectedSync = new ConnectedSyncApplicationService(store,
             new DesktopSyncProviderResolver(_credentials, _preferencesStore, _microsoftAuth,
                 _todoistSyncProviderFactory, _microsoftSyncProviderFactory),
-            DesktopDataPaths.Runtime, _personalCloudSetup);
+            syncRuntimeOverride ?? DesktopDataPaths.Runtime, _personalCloudSetup);
         _backupService = new Lazy<BackupService?>(() => backupService ?? (store is SqliteTaskStore sqliteStore
             ? new BackupService(
                 sqliteStore.DatabasePath,
@@ -1726,6 +1729,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         // Network work has its own gate and cannot queue navigation behind a provider.
         if (!await _syncGate.WaitAsync(0)) return;
+        var previousLastSyncResult = LastSyncResult;
+        var previousStatusMessage = StatusMessage;
+        var previousStatusWasPersistent = IsStatusMessagePersistent;
         IsSyncing = true;
         try
         {
@@ -1733,10 +1739,30 @@ public sealed partial class MainWindowViewModel : ObservableObject
             LastSyncResult = "Syncing connected apps…";
             StatusMessage = LastSyncResult;
             var result = await _connectedSync.RunAsync(new SyncProgressReporter(this));
+            await RefreshFailedProviderWritesAsync();
             var summaries = result.Providers;
             var personalCloud = result.PersonalCloud;
             var bridgeResult = result.ProviderBridge;
             var personalCloudError = result.PersonalCloudError;
+            var syncBusy = summaries.Any(summary => summary.ErrorCode == "sync_busy") ||
+                result.PersonalCloudErrorCode == "sync_busy" || personalCloud?.BlockedCode == "sync_busy";
+            summaries = summaries.Where(summary => summary.ErrorCode != "sync_busy").ToArray();
+            if (result.PersonalCloudErrorCode == "sync_busy") personalCloudError = null;
+            if (personalCloud?.BlockedCode == "sync_busy") personalCloud = null;
+            if (syncBusy && summaries.Count == 0 && personalCloud is null && personalCloudError is null && bridgeResult is null)
+            {
+                LastSyncResult = previousLastSyncResult;
+                if (showMissingConnection)
+                {
+                    StatusMessage = ManualSyncBusyStatusMessage;
+                }
+                else
+                {
+                    StatusMessage = previousStatusMessage;
+                    IsStatusMessagePersistent = previousStatusWasPersistent;
+                }
+                return;
+            }
             if (result.CloudAttempted)
             {
                 await RefreshPersonalCloudSyncResultAsync(personalCloud);
@@ -1778,6 +1804,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (bridgeResult is not null) resultMessages.Add(bridgeResult.Summary);
             LastSyncResult = $"{DateTimeOffset.Now:g} · " + string.Join("; ", resultMessages);
             if (summaries.Any(summary => !summary.Success) || personalCloudError is not null) SetPersistentStatusMessage(LastSyncResult);
+            else if (syncBusy && showMissingConnection) StatusMessage = ManualSyncBusyStatusMessage;
             else StatusMessage = LastSyncResult;
         }
         catch (Exception exception)
@@ -1907,6 +1934,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         IsStatusMessagePersistent = false;
         StatusMessage = string.Empty;
+    }
+
+    public void ClearManualSyncBusyStatusMessage()
+    {
+        if (!IsStatusMessagePersistent && string.Equals(StatusMessage, ManualSyncBusyStatusMessage, StringComparison.Ordinal))
+            StatusMessage = string.Empty;
     }
 
     private async Task<TodoistFilingResult> TryApplyTodoistPostImportFilingAsync(ProviderSourceItem source)
@@ -2438,20 +2471,28 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return succeeded && valid;
     }
 
-    private TaskDetailDraft CaptureDetailSaveDraft(string taskId) => new(
-        taskId,
-        DetailTitle.Trim(),
-        DetailNotes,
-        StatusFromIndex(DetailStatusIndex),
-        Math.Clamp(DetailPriorityIndex + 1, 1, 4),
-        DetailProject?.ProjectId,
-        DetailDate is null ? null : DateOnly.FromDateTime(DetailDate.Value.LocalDateTime),
-        DetailDeadline is null ? null : DateOnly.FromDateTime(DetailDeadline.Value.LocalDateTime),
-        DetailLabels == string.Join(", ", DetailLabelItems)
-            ? ResolveLabels(DetailLabelItems, SelectedTask?.Task.Labels)
-            : ParseLabels(DetailLabels),
-        _sourceDateMismatchAcknowledgementKey,
-        _detailEditVersion, DetailReminder);
+    private TaskDetailDraft CaptureDetailSaveDraft(string taskId)
+    {
+        var selectedTask = SelectedTask?.Task;
+        var title = selectedTask is not null && string.Equals(selectedTask.Id, taskId, StringComparison.Ordinal) &&
+                    TaskFieldCapabilities.IsProviderLinked(selectedTask)
+            ? DetailTitle
+            : DetailTitle.Trim();
+        return new TaskDetailDraft(
+            taskId,
+            title,
+            DetailNotes,
+            StatusFromIndex(DetailStatusIndex),
+            Math.Clamp(DetailPriorityIndex + 1, 1, 4),
+            DetailProject?.ProjectId,
+            DetailDate is null ? null : DateOnly.FromDateTime(DetailDate.Value.LocalDateTime),
+            DetailDeadline is null ? null : DateOnly.FromDateTime(DetailDeadline.Value.LocalDateTime),
+            DetailLabels == string.Join(", ", DetailLabelItems)
+                ? ResolveLabels(DetailLabelItems, SelectedTask?.Task.Labels)
+                : ParseLabels(DetailLabels),
+            _sourceDateMismatchAcknowledgementKey,
+            _detailEditVersion, DetailReminder);
+    }
 
     public async Task DeleteSelectedAsync()
     {

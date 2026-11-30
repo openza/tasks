@@ -29,7 +29,7 @@ public sealed class DesktopExactDateEditingTests
         Assert.Equal(before.Revision, unchanged.Revision);
         Assert.Null(unchanged.PlannedOn); Assert.Null(unchanged.DeadlineOn);
         Assert.Equal(pending, (await fixture.OutboxAsync()).Count);
-        vm.DetailTitle = "Unrelated title edit";
+        vm.DetailNotes = "Synthetic unrelated note";
         Assert.True(await vm.SaveSelectedAsync());
         var edited = (await fixture.Store.GetTaskAsync(before.Id))!;
         Assert.Equal(ExactDateFixture.Planned, edited.PlannedAt);

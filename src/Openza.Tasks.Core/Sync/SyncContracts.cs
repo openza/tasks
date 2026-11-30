@@ -49,6 +49,7 @@ public sealed record SyncSummary(
     int DateUpdatesSynced = 0)
 {
     public string? ErrorCode { get; init; }
+    public int ReopensSynced { get; init; }
     public static SyncSummary Failed(string provider, Exception exception) =>
         new(provider, false, 0, 0, 0, 0, 0, 0, exception.Message);
 }

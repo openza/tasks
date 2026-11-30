@@ -20,7 +20,7 @@ internal static partial class OpenzaCli
     private static Command BuildSpaceCreateCommand(Option<string> format)
     {
         var name = new Argument<string>("name");
-        var color = new Option<string?>("--color") { Description = "Space color in the desktop-supported color value." };
+        var color = new Option<string?>("--color") { Description = "Color as #RRGGBB hex or a standard named color (for example, red)." };
         var icon = new Option<string?>("--icon") { Description = "Optional space icon." };
         var command = new Command("create", "Create a space.");
         command.Arguments.Add(name);
@@ -88,7 +88,7 @@ internal static partial class OpenzaCli
         var name = new Argument<string>("name");
         var space = new Option<string?>("--space") { Description = "Target space exact ID or unique name." };
         var description = new Option<string?>("--description");
-        var color = new Option<string?>("--color") { Description = "Project color in the desktop-supported color value." };
+        var color = new Option<string?>("--color") { Description = "Color as #RRGGBB hex or a standard named color (for example, red)." };
         var icon = new Option<string?>("--icon");
         var command = new Command("create", "Create a project in a specific space.");
         command.Arguments.Add(name);
@@ -126,7 +126,7 @@ internal static partial class OpenzaCli
         var name = new Option<string?>("--name");
         var description = new Option<string?>("--description");
         var clearDescription = new Option<bool>("--clear-description");
-        var color = new Option<string?>("--color");
+        var color = new Option<string?>("--color") { Description = "Color as #RRGGBB hex or a standard named color (for example, red)." };
         var icon = new Option<string?>("--icon");
         var clearIcon = new Option<bool>("--clear-icon");
         var status = new Option<string?>("--status") { Description = "Project lifecycle status: active, completed, or archived." };
@@ -197,7 +197,7 @@ internal static partial class OpenzaCli
     private static Command BuildLabelCreateCommand(Option<string> format)
     {
         var name = new Argument<string>("name");
-        var color = new Option<string?>("--color");
+        var color = new Option<string?>("--color") { Description = "Color as #RRGGBB hex or a standard named color (for example, red)." };
         var description = new Option<string?>("--description");
         var command = new Command("create", "Create a label; an existing case-insensitive name is returned unchanged.");
         command.Arguments.Add(name);
@@ -333,7 +333,7 @@ internal static partial class OpenzaCli
     private static void WriteSpace(CliOutput output, SpaceItem space)
     {
         var data = new { space.Id, space.Name, space.Color, space.Icon, space.SortOrder, space.IsArchived };
-        output.Write(data, [[space.Id, space.Name, space.Color, space.Icon ?? "", space.SortOrder.ToString(CultureInfo.InvariantCulture), space.IsArchived.ToString()]],
+        output.Write(data, [["id  " + space.Id], ["name  " + space.Name], ["color  " + space.Color], ["icon  " + (space.Icon ?? "")], ["sort order  " + space.SortOrder.ToString(CultureInfo.InvariantCulture)], ["archived  " + space.IsArchived.ToString()]],
             ["id", "name", "color", "icon", "sort_order", "is_archived"],
             [[space.Id, space.Name, space.Color, space.Icon ?? "", space.SortOrder.ToString(CultureInfo.InvariantCulture), space.IsArchived.ToString().ToLowerInvariant()]]);
     }
@@ -341,8 +341,8 @@ internal static partial class OpenzaCli
     private static void WriteProject(CliOutput output, ProjectItem project)
     {
         var data = new { project.Id, project.SpaceId, project.Name, project.Description, project.Color, project.Icon, project.Status, project.IsArchived, project.IsFavorite };
-        output.Write(data, [[project.Id, project.SpaceId, project.Name, project.Description ?? "", project.Color, project.Icon ?? "", project.Status,
-                project.IsArchived.ToString(), project.IsFavorite.ToString()]],
+        output.Write(data, [["id  " + project.Id], ["space  " + project.SpaceId], ["name  " + project.Name], ["description  " + (project.Description ?? "")], ["color  " + project.Color], ["icon  " + (project.Icon ?? "")], ["status  " + project.Status],
+                ["archived  " + project.IsArchived.ToString()], ["favorite  " + project.IsFavorite.ToString()]],
             ["id", "space_id", "name", "description", "color", "icon", "status", "is_archived", "is_favorite"],
             [[project.Id, project.SpaceId, project.Name, project.Description ?? "", project.Color, project.Icon ?? "", project.Status,
                 project.IsArchived.ToString().ToLowerInvariant(), project.IsFavorite.ToString().ToLowerInvariant()]]);
@@ -351,12 +351,12 @@ internal static partial class OpenzaCli
     private static void WriteLabel(CliOutput output, LabelItem label)
     {
         var data = new { label.Id, label.Name, label.Color, label.Description };
-        output.Write(data, [[label.Id, label.Name, label.Color, label.Description ?? ""]],
+        output.Write(data, [["id  " + label.Id], ["name  " + label.Name], ["color  " + label.Color], ["description  " + (label.Description ?? "")]],
             ["id", "name", "color", "description"], [[label.Id, label.Name, label.Color, label.Description ?? ""]]);
     }
 
     private static void WriteDeleted(CliOutput output, string id) =>
-        output.Write(new { deleted = true, id }, [["Deleted", id]], ["deleted", "id"], [["true", id]]);
+        output.Write(new { deleted = true, id }, [["deleted  true"], ["id  " + id]], ["deleted", "id"], [["true", id]]);
 
     private static void WriteBackupInfo(CliOutput output, BackupInfo backup)
     {

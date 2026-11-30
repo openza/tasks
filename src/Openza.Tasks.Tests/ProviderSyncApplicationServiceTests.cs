@@ -1,3 +1,4 @@
+using System.Net;
 using Openza.Tasks.Application.Sync;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
@@ -53,6 +54,72 @@ public sealed class ProviderSyncApplicationServiceTests : IDisposable
         Assert.Equal(0, result.Remaining.Total);
     }
 
+    [Theory]
+    [InlineData("push")]
+    [InlineData("both")]
+    public async Task Sync_succeeds_when_new_rows_are_queued_during_provider_write(string direction)
+    {
+        var store = await CreateReadyStoreAsync();
+        await QueuePendingWritesAsync(store);
+        var credentials = new InMemoryCredentialStore();
+        await credentials.SaveAsync(ProviderCredentialKeys.TodoistToken, "test-token");
+        var provider = new FakeProvider
+        {
+            AllowSnapshot = direction == "both",
+            DateUpdateCallback = (update, cancellationToken) => store.QueueTaskDateUpdateAsync(new PendingTaskDateUpdate
+            {
+                Id = "date_queued_during_push",
+                TaskId = "task_queued_during_push",
+                Provider = IntegrationIds.Todoist,
+                ProviderTaskId = "remote_queued_during_push",
+                PlannedOn = new DateOnly(2026, 8, 19),
+            }, cancellationToken),
+        };
+        var service = new ProviderSyncApplicationService(store, credentials, (_, _) => provider);
+
+        var result = direction == "push"
+            ? await service.PushPendingAsync("todoist", direction, "pending")
+            : await service.SyncBothAsync("todoist", direction, "all");
+
+        Assert.True(result.Success);
+        Assert.Equal(1, result.Remaining.DateUpdates);
+        Assert.Equal(0, Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist)).RetryCount);
+    }
+
+    [Theory]
+    [InlineData("push")]
+    [InlineData("both")]
+    public async Task Sync_succeeds_when_personal_cloud_manages_a_queued_completion(string direction)
+    {
+        var store = await CreateReadyStoreAsync();
+        const string instance = "instance_managed_completion_push";
+        const string device = "device_managed_completion_push";
+        const string taskId = "task_managed_completion_push";
+        await store.CreateTaskWithPersonalCloudIntentAsync(new TaskItem { Id = taskId, Title = "Synthetic managed completion" }, instance, device);
+        await store.CompleteTaskWithPersonalCloudIntentAsync(taskId, DateTimeOffset.UtcNow, 1, instance, device);
+        await store.QueueCompletionAsync(new PendingCompletion
+        {
+            Id = "completion_managed_by_personal_cloud",
+            TaskId = taskId,
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_managed_provider_task",
+            Completed = true,
+        });
+        var credentials = new InMemoryCredentialStore();
+        await credentials.SaveAsync(ProviderCredentialKeys.TodoistToken, "test-token");
+        var provider = new FakeProvider { AllowSnapshot = direction == "both" };
+        var service = new ProviderSyncApplicationService(store, credentials, (_, _) => provider);
+
+        var result = direction == "push"
+            ? await service.PushPendingAsync("todoist", direction, "pending")
+            : await service.SyncBothAsync("todoist", direction, "all");
+
+        Assert.True(result.Success);
+        Assert.Equal(0, result.Applied.Total);
+        Assert.Equal(1, result.Remaining.Completions);
+        Assert.Empty(provider.Calls);
+    }
+
     [Fact]
     public async Task Full_sync_fetches_snapshot_and_applies_saved_todoist_routing()
     {
@@ -106,10 +173,10 @@ public sealed class ProviderSyncApplicationServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("date", 0, 1, 1, 1)]
-    [InlineData("completion", 1, 0, 1, 1)]
+    [InlineData("date", 2, 1, 0, 0)]
+    [InlineData("completion", 2, 0, 1, 0)]
     [InlineData("reopen", 2, 0, 0, 1)]
-    public async Task Push_failure_keeps_failed_and_unattempted_rows_for_retry(
+    public async Task Push_failure_keeps_failed_row_for_retry_and_continues_queue(
         string failOn,
         int applied,
         int remainingDates,
@@ -126,10 +193,61 @@ public sealed class ProviderSyncApplicationServiceTests : IDisposable
         var result = await service.PushPendingAsync("todoist", "push", "pending");
 
         Assert.False(result.Success);
+        Assert.Equal(["date", "completion", "reopen"], provider.Calls);
         Assert.Equal(applied, result.Applied.Total);
         Assert.Equal(remainingDates, result.Remaining.DateUpdates);
         Assert.Equal(remainingCompletions, result.Remaining.Completions);
         Assert.Equal(remainingReopens, result.Remaining.Reopens);
+    }
+
+    [Theory]
+    [InlineData("push", 404)]
+    [InlineData("push", 410)]
+    [InlineData("both", 404)]
+    [InlineData("both", 410)]
+    public async Task Missing_provider_targets_are_not_counted_as_applied_writes(string direction, int statusCode)
+    {
+        var store = await CreateReadyStoreAsync();
+        await QueuePendingWritesAsync(store);
+        var credentials = new InMemoryCredentialStore();
+        await credentials.SaveAsync(ProviderCredentialKeys.TodoistToken, "test-token");
+        var provider = new StatusCodeProvider((HttpStatusCode)statusCode);
+        var service = new ProviderSyncApplicationService(store, credentials, (_, _) => provider);
+
+        var result = direction == "push"
+            ? await service.PushPendingAsync("todoist", direction, "pending")
+            : await service.SyncBothAsync("todoist", direction, "all");
+
+        Assert.True(result.Success);
+        Assert.Equal(2, result.Applied.Total);
+        Assert.Equal(0, result.Remaining.Total);
+    }
+
+    [Theory]
+    [InlineData("push")]
+    [InlineData("both")]
+    public async Task Writes_moved_to_failed_state_are_not_counted_as_applied(string direction)
+    {
+        var store = await CreateReadyStoreAsync();
+        await QueuePendingWritesAsync(store);
+        var credentials = new InMemoryCredentialStore();
+        await credentials.SaveAsync(ProviderCredentialKeys.TodoistToken, "test-token");
+        var provider = new StatusCodeProvider(HttpStatusCode.InternalServerError);
+        var service = new ProviderSyncApplicationService(store, credentials, (_, _) => provider);
+        ProviderPushResult? result = null;
+
+        for (var attempt = 0; attempt < TaskSyncEngine.MaxProviderWriteAttempts; attempt++)
+        {
+            result = direction == "push"
+                ? await service.PushPendingAsync("todoist", direction, "pending")
+                : await service.SyncBothAsync("todoist", direction, "all");
+        }
+
+        Assert.NotNull(result);
+        Assert.False(result.Success);
+        Assert.Equal(0, result.Applied.Total);
+        Assert.Equal(0, result.Remaining.Total);
+        Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
     }
 
     [Theory]
@@ -215,18 +333,22 @@ public sealed class ProviderSyncApplicationServiceTests : IDisposable
         public string IntegrationId => IntegrationIds.Todoist;
         public List<string> Calls { get; } = [];
         public string? FailOn { get; init; }
+        public bool AllowSnapshot { get; init; }
+        public Func<PendingTaskDateUpdate, CancellationToken, Task>? DateUpdateCallback { get; init; }
 
-        public Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("Push-only sync must not fetch a snapshot.");
+        public Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default) => AllowSnapshot
+            ? Task.FromResult(new ProviderSnapshot([], [], []))
+            : throw new InvalidOperationException("Push-only sync must not fetch a snapshot.");
 
-        public Task UpdateTaskDateAsync(PendingTaskDateUpdate update, CancellationToken cancellationToken = default)
+        public async Task UpdateTaskDateAsync(PendingTaskDateUpdate update, CancellationToken cancellationToken = default)
         {
             Calls.Add("date");
+            if (DateUpdateCallback is not null)
+                await DateUpdateCallback(update, cancellationToken);
             if (FailOn == "date")
             {
                 throw new HttpRequestException("simulated provider failure");
             }
-            return Task.CompletedTask;
         }
 
         public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default)
@@ -262,5 +384,19 @@ public sealed class ProviderSyncApplicationServiceTests : IDisposable
         }
 
         public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class StatusCodeProvider(HttpStatusCode failureStatusCode) : ISyncProvider, ITaskDateUpdateProvider
+    {
+        public string IntegrationId => IntegrationIds.Todoist;
+
+        public Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ProviderSnapshot([], [], []));
+
+        public Task UpdateTaskDateAsync(PendingTaskDateUpdate update, CancellationToken cancellationToken = default) =>
+            Task.FromException(new HttpRequestException("Synthetic provider response.", null, failureStatusCode));
+
+        public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 }
