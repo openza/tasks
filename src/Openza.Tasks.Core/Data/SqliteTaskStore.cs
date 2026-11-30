@@ -3282,6 +3282,34 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             }
             case PersonalCloudTaskTitleUpdatedChange updated:
             {
+                var taskOwnershipCommand = connection.CreateCommand();
+                taskOwnershipCommand.CommandText = """
+                    SELECT integration_id, provider_connection_id, external_id,
+                           source_integration_id, source_connection_id, source_external_id, source_provider_task_id
+                    FROM tasks
+                    WHERE id=@id
+                    """;
+                taskOwnershipCommand.Parameters.AddWithValue("@id", updated.EntityId);
+                await using (var reader = await taskOwnershipCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        var providerLinked = !string.Equals(reader.GetString(0), IntegrationIds.Local, StringComparison.Ordinal) ||
+                            !reader.IsDBNull(1) || !reader.IsDBNull(2) || !reader.IsDBNull(3) ||
+                            !reader.IsDBNull(4) || !reader.IsDBNull(5) || !reader.IsDBNull(6);
+                        if (providerLinked)
+                        {
+                            var provider = reader.IsDBNull(3) ? reader.GetString(0) : reader.GetString(3);
+                            var owner = string.Equals(provider, IntegrationIds.Todoist, StringComparison.Ordinal)
+                                ? "Todoist"
+                                : IntegrationIds.DisplayName(provider);
+                            throw new PersonalCloudK0ContractException(
+                                "provider_restricted",
+                                $"{owner} owns this task's title; Personal Cloud cannot rename it.");
+                        }
+                    }
+                }
+
                 var updateTaskCommand = connection.CreateCommand();
                 updateTaskCommand.CommandText = """
                     UPDATE tasks
