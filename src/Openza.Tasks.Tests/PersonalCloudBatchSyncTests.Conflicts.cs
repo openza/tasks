@@ -151,6 +151,49 @@ public sealed partial class PersonalCloudBatchSyncTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Recovery_copy_choice_clears_pending_or_failed_provider_title_write(bool failed)
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        var task = new TaskItem
+        {
+            Id = "task_recovery_title", Title = "Synthetic recovery title", SpaceId = "space_test",
+            SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "synthetic-recovery-source",
+            SourceProviderTaskId = "synthetic-recovery-provider-task",
+        };
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(task, Instance, Device);
+        var source = new ProviderSourceItem
+        {
+            Id = "provider_recovery_title", IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
+            ExternalId = "synthetic-recovery-source", ProviderTaskId = "synthetic-recovery-provider-task", Title = task.Title,
+            AdoptionState = ProviderSourceAdoptionStates.Adopted, AdoptedTaskId = task.Id,
+        };
+        await store.UpsertProviderSourceItemAsync(source);
+        var update = new PendingTaskTitleUpdate
+        {
+            Id = "pending_recovery_title", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = source.ProviderTaskId, Title = "Synthetic pending provider title",
+        };
+        await store.QueueTaskTitleUpdateAsync(update);
+        if (failed)
+            Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(update, "Synthetic provider failure.", DateTimeOffset.UtcNow));
+
+        handler.ConflictEntity = task.Id;
+        handler.ConflictCode = "source_identity_conflict";
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+        Assert.Equal(task.Id, Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance)).TaskId);
+        await store.StageUnpublishedTasksForPersonalCloudAsync(Instance, Device);
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, task.Id, keepDesktop: false);
+
+        var recoveryCopy = (await store.GetTaskAsync(task.Id))!;
+        Assert.True(await store.IsPersonalCloudTaskRecoveryCopyAsync(Instance, task.Id));
+        Assert.Null(recoveryCopy.SourceIntegrationId);
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task A_step_survives_remote_parent_deletion_even_with_an_already_staged_relationship(bool alreadyStaged)
     {
         var (store, handler) = await ConflictStoreAsync();
