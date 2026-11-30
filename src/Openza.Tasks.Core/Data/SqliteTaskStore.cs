@@ -4400,6 +4400,17 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     private static async Task QueueTaskTitleUpdateCoreAsync(SqliteConnection connection, PendingTaskTitleUpdate update, CancellationToken cancellationToken)
     {
         await EnsurePendingTaskTitleUpdatesTableAsync(connection, cancellationToken).ConfigureAwait(false);
+        var clearSupersededFailures = connection.CreateCommand();
+        clearSupersededFailures.CommandText = """
+            DELETE FROM failed_provider_writes
+            WHERE type=@type AND provider=@provider AND provider_task_id=@provider_task_id AND id<>@id
+            """;
+        clearSupersededFailures.Parameters.AddWithValue("@type", ProviderWriteTypes.TitleUpdate);
+        clearSupersededFailures.Parameters.AddWithValue("@provider", update.Provider);
+        clearSupersededFailures.Parameters.AddWithValue("@provider_task_id", update.ProviderTaskId);
+        clearSupersededFailures.Parameters.AddWithValue("@id", update.Id);
+        await clearSupersededFailures.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
         var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO pending_task_title_updates

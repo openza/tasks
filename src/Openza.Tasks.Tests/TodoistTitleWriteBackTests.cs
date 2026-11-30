@@ -157,6 +157,43 @@ public sealed class TodoistTitleWriteBackTests : IDisposable
         Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
     }
 
+    [Fact]
+    public async Task Replacing_title_intent_clears_the_superseded_failure()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var oldUpdate = new PendingTaskTitleUpdate
+        {
+            Id = "synthetic_title_old",
+            TaskId = "synthetic_local_task",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_remote_task",
+            Title = "Synthetic first title",
+            RetryCount = TaskSyncEngine.MaxProviderWriteAttempts,
+        };
+        await store.QueueTaskTitleUpdateAsync(oldUpdate);
+        Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(oldUpdate, "Synthetic first failure.", DateTimeOffset.UtcNow));
+
+        var newUpdate = oldUpdate with
+        {
+            Id = "synthetic_title_new",
+            Title = "Synthetic replacement title",
+        };
+        await store.QueueTaskTitleUpdateAsync(newUpdate);
+
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        var pending = Assert.Single(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Equal(newUpdate.Id, pending.Id);
+        Assert.Equal(newUpdate.Title, pending.Title);
+
+        Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(newUpdate, "Synthetic replacement failure.", DateTimeOffset.UtcNow));
+        var failed = Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.Equal(newUpdate.Id, failed.Id);
+        Assert.True(await store.DiscardFailedProviderWriteAsync(failed.Id));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+    }
+
     private SqliteTaskStore CreateStore()
     {
         Directory.CreateDirectory(_directory);
