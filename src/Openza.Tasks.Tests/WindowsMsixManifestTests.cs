@@ -47,8 +47,8 @@ public sealed class WindowsMsixManifestTests
 
         Assert.Equal(4, components.Length);
         Assert.All(components, component => Assert.True(ushort.TryParse(component, out _)));
-        Assert.Equal("1.6.0.0", versionText);
-        Assert.True(Version.Parse(versionText) > new Version(1, 5, 0, 0));
+        Assert.Equal("1.7.0.0", versionText);
+        Assert.True(Version.Parse(versionText) > new Version(1, 6, 0, 0));
         Assert.Equal(0, Version.Parse(versionText).Revision);
     }
 
@@ -57,7 +57,7 @@ public sealed class WindowsMsixManifestTests
 
     [Theory]
     [InlineData("Dev", "Package.Dev.appxmanifest", "0.1.3.0")]
-    [InlineData("Production", "Package.appxmanifest", "1.6.0.0")]
+    [InlineData("Production", "Package.appxmanifest", "1.7.0.0")]
     public void Manifest_preserves_WinUI_identity_and_increases_version(string channel, string baselineFile, string version)
     {
         var root = RepositoryRoot();
