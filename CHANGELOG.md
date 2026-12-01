@@ -4,6 +4,15 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+## [1.7.0] - Unreleased
+
+### Added
+- Improved CLI support for task and workspace workflows; failed provider writes can be viewed and discarded in Desktop and CLI.
+
+### Fixed
+- Improved provider sync and backup/restore reliability, including restore-point retention.
+- Renaming a Todoist-linked task in Desktop or CLI now also renames it in Todoist.
+
 ## [1.6.0] - Unreleased
 
 ### Added
