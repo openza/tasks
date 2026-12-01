@@ -328,9 +328,22 @@ public sealed partial class TaskApplicationService(
             if (request.Title.IsSpecified &&
                 !string.Equals(original.Title.Trim(), title.Trim(), StringComparison.Ordinal))
             {
-                await sqliteStore.UpdateTaskTitleWithPersonalCloudIntentAsync(
-                    original.Id, title!, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
-                entityVersion = checked(entityVersion + 1);
+                if (TaskFieldCapabilities.CanWriteTodoistTitle(original))
+                {
+                    var current = await RequireTaskAsync(original.Id, cancellationToken).ConfigureAwait(false);
+                    var titleUpdated = current with { Title = title!, UpdatedAt = now };
+                    var todoistTitleIntent = ProviderWriteBackPlanner.CreateTodoistTitleUpdate(original, titleUpdated, now)
+                        ?? throw new OperationRestrictedException("Todoist title changes require a writable provider task identity.");
+                    if (!await sqliteStore.TryUpsertTaskWithPendingUpdatesAsync(
+                        titleUpdated, current.Revision, null, null, todoistTitleIntent, cancellationToken).ConfigureAwait(false))
+                        throw new TaskConflictException(original.Id);
+                }
+                else
+                {
+                    await sqliteStore.UpdateTaskTitleWithPersonalCloudIntentAsync(
+                        original.Id, title!, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
+                    entityVersion = checked(entityVersion + 1);
+                }
                 changed = true;
             }
             if (request.Status.IsSpecified && original.WorkflowStatus != request.Status.Value)
@@ -392,7 +405,7 @@ public sealed partial class TaskApplicationService(
                 var current = await RequireTaskAsync(original.Id, cancellationToken).ConfigureAwait(false);
                 if (!await Store.TryUpsertTaskWithPendingUpdatesAsync(
                     current with { LocalMetadataJson = request.LocalMetadataJson.Value, UpdatedAt = now },
-                    current.Revision, null, null, cancellationToken).ConfigureAwait(false))
+                    current.Revision, null, null, null, cancellationToken).ConfigureAwait(false))
                     throw new TaskConflictException(original.Id);
                 changed = true;
             }
@@ -431,11 +444,12 @@ public sealed partial class TaskApplicationService(
             ? null
             : ProviderWriteBackPlanner.CreateCompletion(original, completed, now);
         var pendingDate = ProviderWriteBackPlanner.CreateTodoistDateUpdate(original, updated, DateTimeOffset.UtcNow);
+        var pendingTitle = ProviderWriteBackPlanner.CreateTodoistTitleUpdate(original, updated, DateTimeOffset.UtcNow);
         bool updatedSuccessfully;
         if (targetSpaceId != original.SpaceId && Store is SqliteTaskStore moveStore)
         {
             updatedSuccessfully = await moveStore.TryUpsertTaskWithPendingUpdatesAndMoveTaskTreeAsync(
-                updated, expectedRevision, pendingCompletion, pendingDate, cancellationToken).ConfigureAwait(false);
+                updated, expectedRevision, pendingCompletion, pendingDate, pendingTitle, cancellationToken).ConfigureAwait(false);
         }
         else
         {
@@ -443,7 +457,7 @@ public sealed partial class TaskApplicationService(
                 (await GetTaskChildCountsAsync(cancellationToken).ConfigureAwait(false)).GetValueOrDefault(original.Id) > 0)
                 throw new ArgumentException("This task store cannot atomically move a task with subtasks to another space.", nameof(request));
             updatedSuccessfully = await Store.TryUpsertTaskWithPendingUpdatesAsync(
-                updated, expectedRevision, pendingCompletion, pendingDate, cancellationToken).ConfigureAwait(false);
+                updated, expectedRevision, pendingCompletion, pendingDate, pendingTitle, cancellationToken).ConfigureAwait(false);
         }
         if (!updatedSuccessfully)
         {
@@ -528,7 +542,7 @@ public sealed partial class TaskApplicationService(
             UpdatedAt = now,
         };
         var pending = ProviderWriteBackPlanner.CreateCompletion(original, completed, now);
-        if (!await Store.TryUpsertTaskWithPendingUpdatesAsync(updated, expectedRevision ?? original.Revision, pending, null, cancellationToken).ConfigureAwait(false))
+        if (!await Store.TryUpsertTaskWithPendingUpdatesAsync(updated, expectedRevision ?? original.Revision, pending, null, null, cancellationToken).ConfigureAwait(false))
         {
             throw new TaskConflictException(id);
         }

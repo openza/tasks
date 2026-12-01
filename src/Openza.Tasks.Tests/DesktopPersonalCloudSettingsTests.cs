@@ -189,6 +189,25 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 Assert.Empty(viewModel.FailedProviderWrites);
                 Assert.False(viewModel.HasFailedProviderWrites);
                 Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+
+                var titleUpdate = new PendingTaskTitleUpdate
+                {
+                    Id = "title_failed_write",
+                    TaskId = task.Id,
+                    Provider = IntegrationIds.Todoist,
+                    ProviderTaskId = "remote_failed_title",
+                    Title = "Synthetic failed title",
+                    RetryCount = TaskSyncEngine.MaxProviderWriteAttempts,
+                };
+                await store.QueueTaskTitleUpdateAsync(titleUpdate);
+                Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(titleUpdate, "Synthetic title refusal.", DateTimeOffset.UtcNow));
+                await viewModel.RefreshFailedProviderWritesAsync();
+                var visibleTitle = Assert.Single(viewModel.FailedProviderWrites);
+                Assert.Equal(ProviderWriteTypes.TitleUpdate, visibleTitle.Type);
+                Assert.Equal("Synthetic failed task", visibleTitle.TaskTitle);
+                await viewModel.DiscardFailedProviderWriteAsync(titleUpdate.Id);
+                Assert.Empty(viewModel.FailedProviderWrites);
+                Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
                 return true;
             }
             finally { TestDirectory.Delete(directory); }

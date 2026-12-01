@@ -161,10 +161,10 @@ Connected tasks use a wrapper pattern:
 - adding creates a local Openza task wrapper linked back to the source item
 - source items are shown only in their suggested/current space intake
 
-Provider-owned source fields are refreshed into source snapshots and the wrapper's source context. Provider titles are authoritative and overwrite drifted wrapper titles on refresh or relink; this does not permit overwriting every similarly named local field:
+Provider-owned source fields are refreshed into source snapshots and the wrapper's source context. Provider titles normally overwrite drifted wrapper titles on refresh or relink. A pending or failed Todoist title update protects the queued Openza title until Todoist acknowledges it; afterward, provider renames flow into the wrapper again. This does not permit overwriting every similarly named local field:
 
 - source identity: `source_integration_id`, `source_connection_id`, `source_external_id`, `source_provider_task_id`
-- provider task content: title, description, source project/list name, source priority, source Date/Deadline and completion state (subject to pending local intent)
+- provider task content: title (with Todoist write-back through a pending local intent), description (read-only), source project/list name, source priority, source Date/Deadline and completion state (subject to pending local intent)
 - provider snapshot data in `provider_source_items.snapshot_json` and task `source_metadata`
 
 Openza enhancements generally survive provider refresh, subject to the explicit date/hierarchy exceptions in the [behavior baseline](behavior-contracts.md):
@@ -176,7 +176,7 @@ Openza enhancements generally survive provider refresh, subject to the explicit 
 - local notes and local metadata
 - local labels
 
-This keeps Todoist and Microsoft To Do useful as sources while preserving Openza enhancements. Current write-back includes completion/reopen and a bounded Todoist Date update path for non-recurring source tasks; see `ProviderWriteBackPlanner` and the [behavior contracts](behavior-contracts.md). Do not generalize it into arbitrary provider field editing.
+This keeps Todoist and Microsoft To Do useful as sources while preserving Openza enhancements. Current write-back includes completion/reopen, bounded Todoist Date updates for non-recurring source tasks, and Todoist title updates sent as a content-only task patch; see `ProviderWriteBackPlanner` and the [behavior contracts](behavior-contracts.md). Microsoft To Do titles and provider descriptions remain read-only. Do not generalize this into arbitrary provider field editing.
 
 ## Sync Routes
 

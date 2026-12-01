@@ -151,6 +151,49 @@ public sealed partial class PersonalCloudBatchSyncTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Recovery_copy_choice_clears_pending_or_failed_provider_title_write(bool failed)
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        var task = new TaskItem
+        {
+            Id = "task_recovery_title", Title = "Synthetic recovery title", SpaceId = "space_test",
+            SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "synthetic-recovery-source",
+            SourceProviderTaskId = "synthetic-recovery-provider-task",
+        };
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(task, Instance, Device);
+        var source = new ProviderSourceItem
+        {
+            Id = "provider_recovery_title", IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
+            ExternalId = "synthetic-recovery-source", ProviderTaskId = "synthetic-recovery-provider-task", Title = task.Title,
+            AdoptionState = ProviderSourceAdoptionStates.Adopted, AdoptedTaskId = task.Id,
+        };
+        await store.UpsertProviderSourceItemAsync(source);
+        var update = new PendingTaskTitleUpdate
+        {
+            Id = "pending_recovery_title", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = source.ProviderTaskId, Title = "Synthetic pending provider title",
+        };
+        await store.QueueTaskTitleUpdateAsync(update);
+        if (failed)
+            Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(update, "Synthetic provider failure.", DateTimeOffset.UtcNow));
+
+        handler.ConflictEntity = task.Id;
+        handler.ConflictCode = "source_identity_conflict";
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+        Assert.Equal(task.Id, Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance)).TaskId);
+        await store.StageUnpublishedTasksForPersonalCloudAsync(Instance, Device);
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, task.Id, keepDesktop: false);
+
+        var recoveryCopy = (await store.GetTaskAsync(task.Id))!;
+        Assert.True(await store.IsPersonalCloudTaskRecoveryCopyAsync(Instance, task.Id));
+        Assert.Null(recoveryCopy.SourceIntegrationId);
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task A_step_survives_remote_parent_deletion_even_with_an_already_staged_relationship(bool alreadyStaged)
     {
         var (store, handler) = await ConflictStoreAsync();
@@ -786,6 +829,62 @@ public sealed partial class PersonalCloudBatchSyncTests
         await store.EnsureNoPendingPersonalCloudIntentsAsync();
         var missing = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => store.ResolvePersonalCloudTaskConflictAsync(Instance, "task_test", keepDesktop));
         Assert.Equal("entity_not_found", missing.Code);
+    }
+
+    [Fact]
+    public async Task Cloud_conflict_choice_preserves_provider_title_and_pending_title_write()
+    {
+        var (store, _) = await ConflictStoreAsync();
+        var rejected = await PatchAsync(store, "task_test", "title", "Synthetic desktop title");
+        await store.ParkPersonalCloudTaskConflictAsync(rejected);
+        var task = (await store.GetTaskAsync("task_test"))!;
+        await store.UpsertTaskAsync(task with
+        {
+            Title = "Synthetic provider title", SourceIntegrationId = IntegrationIds.Todoist,
+            SourceConnectionId = "todoist_default", SourceExternalId = "synthetic_external",
+            SourceProviderTaskId = "synthetic_provider_task", SourceTitle = "Synthetic old title",
+        });
+        var update = new PendingTaskTitleUpdate
+        {
+            Id = "pending_conflict_title", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_provider_task", Title = "Synthetic provider title",
+        };
+        await store.QueueTaskTitleUpdateAsync(update);
+
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, task.Id, keepDesktop: false);
+
+        Assert.Equal("Synthetic provider title", (await store.GetTaskAsync(task.Id))!.Title);
+        Assert.Equal(update.Id, Assert.Single(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist)).Id);
+    }
+
+    [Fact]
+    public async Task Cloud_choice_accepts_provider_title_when_local_task_adopts_new_provider_link()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await store.UpdateTaskTitleWithPersonalCloudIntentAsync("task_test", "Synthetic desktop title", 1, Instance, Device);
+        Assert.Null((await store.GetTaskAsync("task_test"))!.SourceIntegrationId);
+        const string cloudTitle = "Synthetic Todoist title";
+        var source = PersonalCloudK0Mapper.CreateSafeSourceDescriptor(new TaskItem
+        {
+            Id = "task_test", Title = cloudTitle, SourceIntegrationId = IntegrationIds.Todoist,
+            SourceConnectionId = "todoist_default", SourceExternalId = "synthetic_external",
+            SourceProviderTaskId = "synthetic_provider_task",
+        })!;
+        var cloudTask = JsonSerializer.SerializeToNode(CloudTask(title: cloudTitle))!.AsObject();
+        cloudTask["source"] = JsonNode.Parse(PersonalCloudK0Codec.Serialize(source));
+        handler.ConflictEntity = "task_test";
+        handler.CurrentCheckpoint = 2;
+        handler.ChangePageJson = PersonalCloudWorkspaceTests.Page(2, tasks: [cloudTask]);
+        var client = await CreateClientAsync(store, handler);
+
+        Assert.Equal(1, (await client.SyncAsync()).TaskConflictCount);
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, "task_test", keepDesktop: false);
+
+        var resolved = (await store.GetTaskAsync("task_test"))!;
+        Assert.Equal(cloudTitle, resolved.Title);
+        Assert.Equal(IntegrationIds.Todoist, resolved.SourceIntegrationId);
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
     }
 
     [Fact]

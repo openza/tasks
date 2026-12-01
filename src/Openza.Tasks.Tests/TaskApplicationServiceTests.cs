@@ -43,7 +43,7 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Provider_linked_title_cannot_be_changed_when_personal_cloud_is_off()
+    public async Task Todoist_linked_title_change_updates_task_and_queues_provider_write_without_personal_cloud()
     {
         var (store, service) = await CreateAsync();
         var task = new TaskItem
@@ -56,6 +56,34 @@ public sealed class TaskApplicationServiceTests : IDisposable
         };
         await store.UpsertTaskAsync(task);
 
+        var updated = await service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            Title = OptionalValue<string?>.Set("Synthetic local title"),
+        });
+
+        Assert.Equal("Synthetic local title", updated.Title);
+        Assert.Equal("Synthetic local title", (await store.GetTaskAsync(task.Id))!.Title);
+        var queued = Assert.Single(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Equal(task.Id, queued.TaskId);
+        Assert.Equal("synthetic_title_provider_task", queued.ProviderTaskId);
+        Assert.Equal("Synthetic local title", queued.Title);
+    }
+
+    [Fact]
+    public async Task Microsoft_To_Do_linked_title_remains_provider_owned()
+    {
+        var (store, service) = await CreateAsync();
+        var task = new TaskItem
+        {
+            Id = "provider_title_microsoft",
+            Title = "Synthetic Microsoft To Do title",
+            SourceIntegrationId = IntegrationIds.MicrosoftToDo,
+            SourceExternalId = "synthetic_microsoft_source",
+            SourceProviderTaskId = "synthetic_microsoft_provider_task",
+        };
+        await store.UpsertTaskAsync(task);
+
         var error = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => service.UpdateTaskAsync(new UpdateTaskRequest
         {
             TaskId = task.Id,
@@ -63,9 +91,67 @@ public sealed class TaskApplicationServiceTests : IDisposable
         }));
 
         Assert.Equal("provider_restricted", error.Code);
-        Assert.Contains("rename it in Todoist", error.Message, StringComparison.Ordinal);
-        Assert.Contains("put the note in Openza's notes", error.Message, StringComparison.Ordinal);
         Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.MicrosoftToDo));
+    }
+
+    [Fact]
+    public async Task Todoist_replica_without_provider_task_identity_cannot_rename_title()
+    {
+        var (store, service) = await CreateAsync();
+        var task = new TaskItem
+        {
+            Id = "provider_title_replica_without_remote_id",
+            Title = "Synthetic Todoist title",
+            SourceIntegrationId = IntegrationIds.Todoist,
+        };
+        await store.UpsertTaskAsync(task);
+
+        Assert.DoesNotContain("title", TaskFieldCapabilities.EditableFields(task));
+        var error = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            Title = OptionalValue<string?>.Set("Synthetic local title"),
+        }));
+
+        Assert.Equal("provider_restricted", error.Code);
+        Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
+    public async Task Personal_cloud_connected_Todoist_title_rename_queues_provider_write()
+    {
+        var (store, _) = await CreateAsync();
+        var cloud = new PersonalCloudConnectionProfile
+        {
+            InstanceId = "cloud_instance_title_test",
+            DeviceId = "device_title_test",
+            ServiceOrigin = new Uri("https://synthetic.invalid"),
+            ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow,
+        };
+        var task = new TaskItem
+        {
+            Id = "provider_title_cloud_test",
+            Title = "Synthetic Todoist title",
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_cloud_title_source",
+            SourceProviderTaskId = "synthetic_cloud_title_task",
+        };
+        await store.CreateTaskWithPersonalCloudIntentAsync(task, cloud.InstanceId, cloud.DeviceId);
+        var service = new TaskApplicationService(store, () => cloud);
+
+        var updated = await service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            Title = OptionalValue<string?>.Set("Synthetic cloud title"),
+        });
+
+        Assert.Equal("Synthetic cloud title", updated.Title);
+        var pendingTitle = Assert.Single(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Equal(task.Id, pendingTitle.TaskId);
+        Assert.Equal(task.SourceProviderTaskId, pendingTitle.ProviderTaskId);
     }
 
     [Fact]
@@ -90,6 +176,7 @@ public sealed class TaskApplicationServiceTests : IDisposable
 
         Assert.Equal(task.Title, updated.Title);
         Assert.Equal(task.Title, (await store.GetTaskAsync(task.Id))!.Title);
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
     }
 
     [Fact]

@@ -44,6 +44,7 @@ public sealed partial class SqliteTaskStore
             missingSourceCommand.Parameters.AddWithValue("@updated_at", ToDbDate(DateTimeOffset.UtcNow));
             await missingSourceCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
+            await ClearPendingProviderWritesForDeletedTaskAsync(connection, task.Id, cancellationToken).ConfigureAwait(false);
             var deleteCommand = connection.CreateCommand();
             deleteCommand.CommandText = "DELETE FROM tasks WHERE id = @task_id";
             deleteCommand.Parameters.AddWithValue("@task_id", task.Id);

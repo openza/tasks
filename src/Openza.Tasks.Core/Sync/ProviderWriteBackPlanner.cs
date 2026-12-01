@@ -46,6 +46,25 @@ public static class ProviderWriteBackPlanner
         };
     }
 
+    public static PendingTaskTitleUpdate? CreateTodoistTitleUpdate(TaskItem original, TaskItem updated, DateTimeOffset now)
+    {
+        if (!TaskFieldCapabilities.CanWriteTodoistTitle(original) ||
+            string.Equals(original.Title.Trim(), updated.Title.Trim(), StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return new PendingTaskTitleUpdate
+        {
+            Id = $"title_{updated.Id}_{now.ToUnixTimeMilliseconds()}",
+            TaskId = updated.Id,
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = BuildProviderTaskId(original),
+            Title = updated.Title,
+            CreatedAt = now,
+        };
+    }
+
     public static DateTimeOffset? PreserveExactTime(
         DateOnly? selectedDate,
         DateOnly? existingDate,

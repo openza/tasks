@@ -4,6 +4,7 @@ public static class ProviderWriteTypes
 {
     public const string Completion = "completion";
     public const string DateUpdate = "date-update";
+    public const string TitleUpdate = "title-update";
 }
 
 public sealed record FailedProviderWrite
@@ -18,6 +19,7 @@ public sealed record FailedProviderWrite
     public DateTimeOffset? CompletedAt { get; init; }
     public DateOnly? PlannedOn { get; init; }
     public DateTimeOffset? PlannedAt { get; init; }
+    public string? Title { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset FailedAt { get; init; }
     public int RetryCount { get; init; }

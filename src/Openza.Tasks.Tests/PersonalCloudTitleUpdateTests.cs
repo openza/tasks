@@ -146,6 +146,23 @@ public sealed class PersonalCloudTitleUpdateTests : IDisposable
         Assert.Equal(2, await ScalarAsync(store.DatabasePath, "SELECT COUNT(*) FROM personal_cloud_applied_changes"));
     }
 
+    [Fact]
+    public async Task Replica_skips_cloud_title_change_for_provider_linked_task_and_advances_checkpoint()
+    {
+        var store = CreateStore("provider-title-replica.db");
+        await store.InitializeAsync();
+        await store.ApplyPersonalCloudChangePageAsync(InstanceId, ReplicaDeviceId, ReadFixture("pulled-change-page.json"));
+        var task = (await store.GetTaskAsync(TaskId))!;
+        await store.UpsertTaskAsync(task with { SourceIntegrationId = IntegrationIds.Todoist });
+
+        Assert.Equal(2, await store.ApplyPersonalCloudChangePageAsync(
+            InstanceId, ReplicaDeviceId, ReadFixture("pulled-title-update-page.json")));
+
+        Assert.Equal("Validate one task", (await store.GetTaskAsync(TaskId))?.Title);
+        Assert.Equal(2, await store.GetPersonalCloudCheckpointAsync(InstanceId, ReplicaDeviceId));
+        Assert.Equal(2, await ScalarAsync(store.DatabasePath, "SELECT COUNT(*) FROM personal_cloud_applied_changes"));
+    }
+
     private static TaskItem CreateTask() => new()
     {
         Id = TaskId,

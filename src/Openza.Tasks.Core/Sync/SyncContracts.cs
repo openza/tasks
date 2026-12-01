@@ -21,6 +21,11 @@ public interface ITaskDateUpdateProvider : ISyncProvider
     Task UpdateTaskDateAsync(PendingTaskDateUpdate update, CancellationToken cancellationToken = default);
 }
 
+public interface ITaskTitleUpdateProvider : ISyncProvider
+{
+    Task UpdateTaskTitleAsync(PendingTaskTitleUpdate update, CancellationToken cancellationToken = default);
+}
+
 public interface ITaskProjectMoveProvider : ISyncProvider
 {
     Task MoveTaskAsync(string taskId, string projectId, CancellationToken cancellationToken = default);
@@ -46,7 +51,8 @@ public sealed record SyncSummary(
     int CompletionsSynced,
     string? Error = null,
     string? NewSyncToken = null,
-    int DateUpdatesSynced = 0)
+    int DateUpdatesSynced = 0,
+    int TitleUpdatesSynced = 0)
 {
     public string? ErrorCode { get; init; }
     public int ReopensSynced { get; init; }

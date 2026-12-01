@@ -37,8 +37,8 @@ public interface ITaskStore
     Task RecordSyncRouteRunAsync(SyncRouteRunInfo run, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<SyncRouteRunInfo>> GetSyncRouteRunsAsync(string? routeId = null, CancellationToken cancellationToken = default);
     Task UpsertTaskAsync(TaskItem task, CancellationToken cancellationToken = default);
-    Task UpsertTaskWithPendingUpdatesAsync(TaskItem task, PendingCompletion? completion, PendingTaskDateUpdate? dateUpdate, CancellationToken cancellationToken = default);
-    Task<bool> TryUpsertTaskWithPendingUpdatesAsync(TaskItem task, long expectedRevision, PendingCompletion? completion, PendingTaskDateUpdate? dateUpdate, CancellationToken cancellationToken = default);
+    Task UpsertTaskWithPendingUpdatesAsync(TaskItem task, PendingCompletion? completion, PendingTaskDateUpdate? dateUpdate, PendingTaskTitleUpdate? titleUpdate = null, CancellationToken cancellationToken = default);
+    Task<bool> TryUpsertTaskWithPendingUpdatesAsync(TaskItem task, long expectedRevision, PendingCompletion? completion, PendingTaskDateUpdate? dateUpdate, PendingTaskTitleUpdate? titleUpdate = null, CancellationToken cancellationToken = default);
     Task MoveTaskToSpaceAsync(string taskId, string targetSpaceId, CancellationToken cancellationToken = default);
     Task UpsertProjectAsync(ProjectItem project, CancellationToken cancellationToken = default);
     Task UpsertLabelAsync(LabelItem label, CancellationToken cancellationToken = default);
@@ -71,6 +71,14 @@ public interface ITaskStore
     Task<bool> TryDropPendingTaskDateUpdateAsync(PendingTaskDateUpdate expected, CancellationToken cancellationToken = default);
     Task<bool> TryUpdatePendingTaskDateUpdateRetryCountAsync(PendingTaskDateUpdate expected, int retryCount, CancellationToken cancellationToken = default);
     Task<bool> MovePendingTaskDateUpdateToFailedAsync(PendingTaskDateUpdate update, string errorMessage, DateTimeOffset failedAt, CancellationToken cancellationToken = default);
+    Task QueueTaskTitleUpdateAsync(PendingTaskTitleUpdate update, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<PendingTaskTitleUpdate>> GetPendingTaskTitleUpdatesAsync(string provider, CancellationToken cancellationToken = default);
+    Task MarkTaskTitleUpdateSyncedAsync(string updateId, CancellationToken cancellationToken = default);
+    Task DropPendingTaskTitleUpdateAsync(string updateId, CancellationToken cancellationToken = default);
+    Task<bool> TryMarkTaskTitleUpdateSyncedAsync(PendingTaskTitleUpdate expected, CancellationToken cancellationToken = default);
+    Task<bool> TryDropPendingTaskTitleUpdateAsync(PendingTaskTitleUpdate expected, CancellationToken cancellationToken = default);
+    Task<bool> TryUpdatePendingTaskTitleUpdateRetryCountAsync(PendingTaskTitleUpdate expected, int retryCount, CancellationToken cancellationToken = default);
+    Task<bool> MovePendingTaskTitleUpdateToFailedAsync(PendingTaskTitleUpdate update, string errorMessage, DateTimeOffset failedAt, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<FailedProviderWrite>> GetFailedProviderWritesAsync(string? provider = null, CancellationToken cancellationToken = default);
     Task<bool> DiscardFailedProviderWriteAsync(string id, CancellationToken cancellationToken = default);
     Task SetIntegrationConfiguredAsync(string id, bool configured, CancellationToken cancellationToken = default);

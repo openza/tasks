@@ -1011,6 +1011,40 @@ public sealed partial class CliContractTests : IDisposable
     }
 
     [Fact]
+    public async Task Sync_status_includes_title_updates_in_json_and_tsv_total_without_changing_columns()
+    {
+        var store = await CreateStoreAsync();
+        await store.SetIntegrationConfiguredAsync(IntegrationIds.Todoist, true);
+        await store.SetIntegrationActiveAsync(IntegrationIds.Todoist, true);
+        await store.QueueTaskTitleUpdateAsync(new PendingTaskTitleUpdate
+        {
+            Id = "cli_title_status", TaskId = "cli_title_task", Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_cli_title", Title = "Synthetic CLI title",
+        });
+        var credentials = new InMemoryCredentialStore();
+        var provider = new CliFakeProvider();
+
+        var json = await RunInProcessAsync(credentials, provider,
+            "sync", "status", "--provider", "todoist", "--direction", "push", "--scope", "pending", "--format", "json");
+        using (var document = JsonDocument.Parse(json.Stdout))
+        {
+            var pending = document.RootElement.GetProperty("data").GetProperty("pending");
+            Assert.Equal(1, pending.GetProperty("titleUpdates").GetInt32());
+            Assert.Equal(1, pending.GetProperty("total").GetInt32());
+        }
+
+        var tsv = await RunInProcessAsync(credentials, provider,
+            "sync", "status", "--provider", "todoist", "--direction", "push", "--scope", "pending", "--format", "tsv");
+        AssertTsvSchema(tsv,
+            "provider", "direction", "scope", "configured", "active", "credential_available",
+            "pending_completions", "pending_reopens", "pending_date_updates", "total_pending", "last_full_sync_at");
+        var lines = tsv.Stdout.Split('\n');
+        var columns = lines[0].Split('\t');
+        var values = lines[1].Split('\t');
+        Assert.Equal("1", values[Array.IndexOf(columns, "total_pending")]);
+    }
+
+    [Fact]
     public async Task Sync_cli_status_and_failed_list_show_queued_authorization_errors()
     {
         var store = await CreateStoreAsync();

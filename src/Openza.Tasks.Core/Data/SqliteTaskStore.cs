@@ -11,7 +11,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore(string databasePath, bool readOnly = false, TimeProvider? timeProvider = null) : ITaskStore
 {
-    public const int CurrentSchemaVersion = 18;
+    public const int CurrentSchemaVersion = 19;
     public const int MinimumReadOnlySchemaVersion = 5;
 
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
@@ -3282,6 +3282,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             }
             case PersonalCloudTaskTitleUpdatedChange updated:
             {
+                if ((await ReadProviderOwnedTaskTitlesAsync(connection, [updated.EntityId], cancellationToken).ConfigureAwait(false))
+                    .ContainsKey(updated.EntityId)) break;
+
                 var updateTaskCommand = connection.CreateCommand();
                 updateTaskCommand.CommandText = """
                     UPDATE tasks
@@ -3640,6 +3643,19 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
           DELETE FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks';
           DELETE FROM personal_cloud_entity_versions WHERE instance_id=@i AND product='tasks';
           DELETE FROM task_labels WHERE task_id IN(SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks');
+          DELETE FROM pending_task_title_updates WHERE task_id IN(
+            SELECT entity_id FROM personal_cloud_replica_entities p WHERE p.instance_id=@i AND p.product='tasks'
+              AND p.entity_id NOT IN(SELECT value FROM json_each(@incoming_task_ids))
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=@i AND o.entity_id=p.entity_id AND o.acknowledged_at IS NULL));
+          DELETE FROM pending_task_date_updates WHERE task_id IN(
+            SELECT entity_id FROM personal_cloud_replica_entities p WHERE p.instance_id=@i AND p.product='tasks'
+              AND p.entity_id NOT IN(SELECT value FROM json_each(@incoming_task_ids))
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=@i AND o.entity_id=p.entity_id AND o.acknowledged_at IS NULL));
+          DELETE FROM failed_provider_writes WHERE task_id IN(
+            SELECT entity_id FROM personal_cloud_replica_entities p WHERE p.instance_id=@i AND p.product='tasks'
+              AND p.entity_id NOT IN(SELECT value FROM json_each(@incoming_task_ids))
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=@i AND o.entity_id=p.entity_id AND o.acknowledged_at IS NULL))
+            AND type IN('title-update','date-update');
           DELETE FROM tasks WHERE id IN(SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks')
             AND id NOT IN(SELECT value FROM json_each(@incoming_task_ids))
             AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=@i AND o.entity_id=tasks.id AND o.acknowledged_at IS NULL);
@@ -3736,6 +3752,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         TaskItem task,
         PendingCompletion? completion,
         PendingTaskDateUpdate? dateUpdate,
+        PendingTaskTitleUpdate? titleUpdate = null,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -3750,6 +3767,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         {
             await QueueTaskDateUpdateCoreAsync(connection, dateUpdate, cancellationToken).ConfigureAwait(false);
         }
+        if (titleUpdate is not null)
+        {
+            await QueueTaskTitleUpdateCoreAsync(connection, titleUpdate, cancellationToken).ConfigureAwait(false);
+        }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -3758,6 +3779,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         long expectedRevision,
         PendingCompletion? completion,
         PendingTaskDateUpdate? dateUpdate,
+        PendingTaskTitleUpdate? titleUpdate = null,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -3782,6 +3804,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         {
             await QueueTaskDateUpdateCoreAsync(connection, dateUpdate, cancellationToken).ConfigureAwait(false);
         }
+        if (titleUpdate is not null)
+        {
+            await QueueTaskTitleUpdateCoreAsync(connection, titleUpdate, cancellationToken).ConfigureAwait(false);
+        }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return true;
     }
@@ -3791,6 +3817,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         long expectedRevision,
         PendingCompletion? completion,
         PendingTaskDateUpdate? dateUpdate,
+        PendingTaskTitleUpdate? titleUpdate = null,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -3833,6 +3860,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await QueueCompletionCoreAsync(connection, completion, cancellationToken).ConfigureAwait(false);
         if (dateUpdate is not null)
             await QueueTaskDateUpdateCoreAsync(connection, dateUpdate, cancellationToken).ConfigureAwait(false);
+        if (titleUpdate is not null)
+            await QueueTaskTitleUpdateCoreAsync(connection, titleUpdate, cancellationToken).ConfigureAwait(false);
 
         var updateSources = connection.CreateCommand();
         updateSources.CommandText = """
@@ -4159,6 +4188,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         missingSourceCommand.Parameters.AddWithValue("@updated_at", ToDbDate(DateTimeOffset.UtcNow));
         await missingSourceCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
+        await ClearPendingProviderWritesForDeletedTaskAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
         command.CommandText = "DELETE FROM tasks WHERE id = @id";
         command.Parameters.AddWithValue("@id", taskId);
@@ -4173,6 +4203,18 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
         var taskCommand = connection.CreateCommand();
+        if (!moveTasksToInbox)
+        {
+            var clearWrites = connection.CreateCommand();
+            clearWrites.CommandText = """
+                DELETE FROM pending_task_title_updates WHERE task_id IN(SELECT id FROM tasks WHERE project_id=@project_id);
+                DELETE FROM pending_task_date_updates WHERE task_id IN(SELECT id FROM tasks WHERE project_id=@project_id);
+                DELETE FROM failed_provider_writes WHERE task_id IN(SELECT id FROM tasks WHERE project_id=@project_id)
+                  AND type IN('title-update','date-update');
+                """;
+            clearWrites.Parameters.AddWithValue("@project_id", projectId);
+            await clearWrites.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
         taskCommand.CommandText = moveTasksToInbox
             ? "UPDATE tasks SET project_id = NULL, workflow_status = CASE WHEN completion_state = 'open' THEN 'inbox' ELSE workflow_status END, updated_at = @updated_at, revision = revision + 1 WHERE project_id = @project_id"
             : "DELETE FROM tasks WHERE project_id = @project_id";
@@ -4189,6 +4231,19 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         await projectCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task ClearPendingProviderWritesForDeletedTaskAsync(
+        SqliteConnection connection, string taskId, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM pending_task_title_updates WHERE task_id=@task_id;
+            DELETE FROM pending_task_date_updates WHERE task_id=@task_id;
+            DELETE FROM failed_provider_writes WHERE task_id=@task_id AND type IN('title-update','date-update');
+            """;
+        command.Parameters.AddWithValue("@task_id", taskId);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task CompleteTaskAsync(string taskId, CancellationToken cancellationToken = default)
@@ -4284,6 +4339,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         var completions = 0;
         var reopens = 0;
         var dateUpdates = 0;
+        var titleUpdates = 0;
 
         if (await TableExistsAsync(connection, "pending_completions", cancellationToken).ConfigureAwait(false))
         {
@@ -4313,7 +4369,16 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
         }
 
-        return new PendingProviderWriteSummary(completions, reopens, dateUpdates);
+        if (await TableExistsAsync(connection, "pending_task_title_updates", cancellationToken).ConfigureAwait(false))
+        {
+            var command = connection.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM pending_task_title_updates WHERE provider = @provider";
+            command.Parameters.AddWithValue("@provider", provider);
+            titleUpdates = Convert.ToInt32(
+                await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
+        }
+
+        return new PendingProviderWriteSummary(completions, reopens, dateUpdates, titleUpdates);
     }
 
     public async Task MarkCompletionSyncedAsync(string completionId, CancellationToken cancellationToken = default)
@@ -4368,6 +4433,60 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task QueueTaskTitleUpdateAsync(PendingTaskTitleUpdate update, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await QueueTaskTitleUpdateCoreAsync(connection, update, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task QueueTaskTitleUpdateCoreAsync(SqliteConnection connection, PendingTaskTitleUpdate update, CancellationToken cancellationToken)
+    {
+        await EnsurePendingTaskTitleUpdatesTableAsync(connection, cancellationToken).ConfigureAwait(false);
+        var clearSupersededFailures = connection.CreateCommand();
+        clearSupersededFailures.CommandText = """
+            DELETE FROM failed_provider_writes
+            WHERE type=@type AND provider=@provider AND provider_task_id=@provider_task_id AND id<>@id
+            """;
+        clearSupersededFailures.Parameters.AddWithValue("@type", ProviderWriteTypes.TitleUpdate);
+        clearSupersededFailures.Parameters.AddWithValue("@provider", update.Provider);
+        clearSupersededFailures.Parameters.AddWithValue("@provider_task_id", update.ProviderTaskId);
+        clearSupersededFailures.Parameters.AddWithValue("@id", update.Id);
+        await clearSupersededFailures.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO pending_task_title_updates
+                (id, task_id, provider, provider_task_id, title, created_at, retry_count)
+            VALUES (@id, @task_id, @provider, @provider_task_id, @title, @created_at, @retry_count)
+            ON CONFLICT(provider, provider_task_id) DO UPDATE SET
+                id = excluded.id,
+                task_id = excluded.task_id,
+                title = excluded.title,
+                created_at = excluded.created_at,
+                retry_count = excluded.retry_count
+            """;
+        command.Parameters.AddWithValue("@id", update.Id);
+        command.Parameters.AddWithValue("@task_id", update.TaskId);
+        command.Parameters.AddWithValue("@provider", update.Provider);
+        command.Parameters.AddWithValue("@provider_task_id", update.ProviderTaskId);
+        command.Parameters.AddWithValue("@title", update.Title);
+        command.Parameters.AddWithValue("@created_at", ToDbDate(update.CreatedAt));
+        command.Parameters.AddWithValue("@retry_count", update.RetryCount);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+        var sourceTitle = connection.CreateCommand();
+        sourceTitle.CommandText = """
+            UPDATE provider_source_items
+            SET title=@title, updated_at=@updated_at
+            WHERE integration_id=@provider AND adopted_task_id=@task_id
+            """;
+        sourceTitle.Parameters.AddWithValue("@title", update.Title);
+        sourceTitle.Parameters.AddWithValue("@updated_at", ToDbDate(update.CreatedAt));
+        sourceTitle.Parameters.AddWithValue("@provider", update.Provider);
+        sourceTitle.Parameters.AddWithValue("@task_id", update.TaskId);
+        await sourceTitle.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<PendingTaskDateUpdate>> GetPendingTaskDateUpdatesAsync(string provider, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -4404,10 +4523,85 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     public async Task MarkTaskDateUpdateSyncedAsync(string updateId, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
         command.CommandText = "DELETE FROM pending_task_date_updates WHERE id = @id";
         command.Parameters.AddWithValue("@id", updateId);
+        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1)
+        {
+            var clear = connection.CreateCommand();
+            clear.CommandText = "DELETE FROM failed_provider_writes WHERE id=@id AND type=@type";
+            clear.Parameters.AddWithValue("@id", updateId);
+            clear.Parameters.AddWithValue("@type", ProviderWriteTypes.DateUpdate);
+            await clear.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<PendingTaskTitleUpdate>> GetPendingTaskTitleUpdatesAsync(string provider, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await EnsurePendingTaskTitleUpdatesTableAsync(connection, cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, task_id, provider, provider_task_id, title, created_at, retry_count
+            FROM pending_task_title_updates
+            WHERE provider = @provider
+            ORDER BY created_at
+            """;
+        command.Parameters.AddWithValue("@provider", provider);
+
+        var updates = new List<PendingTaskTitleUpdate>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            updates.Add(new PendingTaskTitleUpdate
+            {
+                Id = reader.GetString(0),
+                TaskId = reader.GetString(1),
+                Provider = reader.GetString(2),
+                ProviderTaskId = reader.GetString(3),
+                Title = reader.GetString(4),
+                CreatedAt = ReadDate(reader, 5) ?? DateTimeOffset.UtcNow,
+                RetryCount = reader.GetInt32(6),
+            });
+        }
+
+        return updates;
+    }
+
+    public async Task MarkTaskTitleUpdateSyncedAsync(string updateId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM pending_task_title_updates WHERE id = @id";
+        command.Parameters.AddWithValue("@id", updateId);
+        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1)
+        {
+            var clear = connection.CreateCommand();
+            clear.CommandText = "DELETE FROM failed_provider_writes WHERE id=@id AND type=@type";
+            clear.Parameters.AddWithValue("@id", updateId);
+            clear.Parameters.AddWithValue("@type", ProviderWriteTypes.TitleUpdate);
+            await clear.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task DropPendingTaskTitleUpdateAsync(string updateId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM pending_task_title_updates WHERE id = @id";
+        command.Parameters.AddWithValue("@id", updateId);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        var clear = connection.CreateCommand();
+        clear.CommandText = "DELETE FROM failed_provider_writes WHERE id=@id AND type=@type";
+        clear.Parameters.AddWithValue("@id", updateId);
+        clear.Parameters.AddWithValue("@type", ProviderWriteTypes.TitleUpdate);
+        await clear.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public Task SetIntegrationConfiguredAsync(string id, bool configured, CancellationToken cancellationToken = default)
@@ -4577,7 +4771,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     @source_url, @recurrence_rule, @snapshot_json, @adoption_state, @adopted_task_id, @first_seen_at, @last_seen_at, @updated_at)
             ON CONFLICT(provider_connection_id, external_id) DO UPDATE SET
                 provider_task_id = excluded.provider_task_id,
-                title = excluded.title,
+                title = CASE
+                    WHEN EXISTS (SELECT 1 FROM pending_task_title_updates WHERE task_id = provider_source_items.adopted_task_id)
+                         OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = provider_source_items.adopted_task_id AND type = 'title-update')
+                    THEN provider_source_items.title
+                    ELSE excluded.title
+                END,
                 description = excluded.description,
                 source_project_id = excluded.source_project_id,
                 source_project_name = excluded.source_project_name,
@@ -4678,7 +4877,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         var command = connection.CreateCommand();
         command.CommandText = """
             UPDATE tasks
-            SET title = @title,
+            SET title = CASE
+                    WHEN EXISTS (SELECT 1 FROM pending_task_title_updates WHERE task_id = @task_id)
+                         OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id AND type = 'title-update')
+                    THEN title
+                    ELSE @title
+                END,
                 source_description = @source_description,
                 space_id = CASE
                     WHEN @parent_id IS NOT NULL AND TRIM(@parent_id) != '' THEN @parent_space_id
@@ -5258,6 +5462,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         {
             await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
         }
+        using (var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0019_pending_task_title_updates.sql")
+            ?? throw new InvalidOperationException("The pending task title updates migration script is missing."))
+        using (var reader = new StreamReader(source))
+        {
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        }
+        await AddColumnIfMissingAsync(connection, "failed_provider_writes", "title", "TEXT", cancellationToken).ConfigureAwait(false);
         await ExecutePragmaAsync(connection, $"PRAGMA user_version = {CurrentSchemaVersion}", cancellationToken).ConfigureAwait(false);
     }
 
@@ -5972,6 +6183,24 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
               provider_task_id TEXT NOT NULL,
               planned_on TEXT,
               planned_at INTEGER,
+              created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+              retry_count INTEGER NOT NULL DEFAULT 0,
+              UNIQUE(provider, provider_task_id)
+            );
+            """;
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task EnsurePendingTaskTitleUpdatesTableAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS pending_task_title_updates (
+              id TEXT PRIMARY KEY NOT NULL,
+              task_id TEXT NOT NULL,
+              provider TEXT NOT NULL,
+              provider_task_id TEXT NOT NULL,
+              title TEXT NOT NULL,
               created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
               retry_count INTEGER NOT NULL DEFAULT 0,
               UNIQUE(provider, provider_task_id)

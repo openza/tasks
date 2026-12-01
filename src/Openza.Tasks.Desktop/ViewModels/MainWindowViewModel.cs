@@ -1795,7 +1795,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 await LoadTodoistRoutingRulesCoreAsync();
             });
             var resultMessages = summaries.Select(summary => summary.Success
-                ? $"{IntegrationIds.DisplayName(summary.Provider)} synced · {summary.TasksAdded} new, {summary.TasksUpdated} updated, {summary.CompletionsSynced} completions, {summary.DateUpdatesSynced} date changes"
+                ? $"{IntegrationIds.DisplayName(summary.Provider)} synced · {summary.TasksAdded} new, {summary.TasksUpdated} updated, {summary.CompletionsSynced} completions, {summary.DateUpdatesSynced} date changes, {summary.TitleUpdatesSynced} title changes"
                 : $"{IntegrationIds.DisplayName(summary.Provider)} sync failed: {summary.Error}").ToList();
             if (personalCloud is not null)
                 resultMessages.Add(CloudSyncSummary(personalCloud, $"Personal Cloud synced · {personalCloud.PushedMutations} uploaded, {personalCloud.PulledChanges} downloaded"));

@@ -217,6 +217,28 @@ public sealed class SyncProviderTests
     }
 
     [Fact]
+    public async Task TodoistProvider_updates_task_title_with_content_only_payload()
+    {
+        var handler = new FakeHttpMessageHandler(_ => Empty(HttpStatusCode.OK));
+        var provider = new TodoistProvider(new HttpClient(handler), "synthetic-token");
+
+        await provider.UpdateTaskTitleAsync(new PendingTaskTitleUpdate
+        {
+            TaskId = "synthetic_local_task",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_remote_task",
+            Title = "Synthetic updated title",
+        });
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, request.Method);
+        Assert.Equal("/api/v1/tasks/synthetic_remote_task", request.Uri.AbsolutePath);
+        using var payload = JsonDocument.Parse(request.Content);
+        Assert.Equal(["content"], payload.RootElement.EnumerateObject().Select(property => property.Name).ToArray());
+        Assert.Equal("Synthetic updated title", payload.RootElement.GetProperty("content").GetString());
+    }
+
+    [Fact]
     public async Task TodoistProvider_maps_floating_due_datetime_from_date_field()
     {
         var handler = new FakeHttpMessageHandler(request =>
