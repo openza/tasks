@@ -155,6 +155,23 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Local_title_trim_is_saved_as_a_real_change()
+    {
+        var (store, service) = await CreateAsync();
+        var task = new TaskItem { Id = "local_title_trim", Title = "  Synthetic local title  " };
+        await store.UpsertTaskAsync(task);
+
+        var updated = await service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            Title = OptionalValue<string?>.Set("Synthetic local title"),
+        });
+
+        Assert.Equal("Synthetic local title", updated.Title);
+        Assert.Equal("Synthetic local title", (await store.GetTaskAsync(task.Id))!.Title);
+    }
+
+    [Fact]
     public async Task Provider_linked_padded_title_noop_preserves_the_stored_provider_title_without_personal_cloud()
     {
         var (store, service) = await CreateAsync();

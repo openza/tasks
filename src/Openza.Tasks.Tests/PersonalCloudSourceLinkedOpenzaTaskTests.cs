@@ -147,7 +147,9 @@ public sealed class PersonalCloudSourceLinkedOpenzaTaskTests : IDisposable
         };
         await store.UpsertTaskAsync(adopted with { PlannedOn = localDate });
         await store.QueueTaskDateUpdateAsync(failedUpdate);
-        Assert.True(await store.MovePendingTaskDateUpdateToFailedAsync(failedUpdate, "Synthetic failure.", DateTimeOffset.UtcNow));
+        Assert.True(await store.TryUpdatePendingTaskDateUpdateRetryCountAsync(failedUpdate, TaskSyncEngine.MaxProviderWriteAttempts));
+        Assert.True(await store.MovePendingTaskDateUpdateToFailedAsync(
+            failedUpdate with { RetryCount = TaskSyncEngine.MaxProviderWriteAttempts }, "Synthetic failure.", DateTimeOffset.UtcNow));
 
         var firstUndatedObservation = DateTimeOffset.UtcNow.AddMinutes(1);
         await store.UpsertProviderSourceItemAsync(source with { PlannedOn = null, LastSeenAt = firstUndatedObservation });

@@ -5,6 +5,7 @@ using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
+using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Tests;
 
@@ -151,7 +152,7 @@ public sealed partial class PersonalCloudBatchSyncTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Recovery_copy_choice_clears_pending_or_failed_provider_title_write(bool failed)
+    public async Task Recovery_copy_choice_clears_pending_or_failed_provider_writes(bool failed)
     {
         var (store, handler) = await ConflictStoreAsync();
         var task = new TaskItem
@@ -174,8 +175,30 @@ public sealed partial class PersonalCloudBatchSyncTests
             ProviderTaskId = source.ProviderTaskId, Title = "Synthetic pending provider title",
         };
         await store.QueueTaskTitleUpdateAsync(update);
+        var dateUpdate = new PendingTaskDateUpdate
+        {
+            Id = "pending_recovery_date", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = source.ProviderTaskId, PlannedOn = new DateOnly(2026, 9, 20),
+        };
+        await store.QueueTaskDateUpdateAsync(dateUpdate);
+        var completion = new PendingCompletion
+        {
+            Id = "pending_recovery_completion", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = source.ProviderTaskId, Completed = true,
+        };
+        await store.QueueCompletionAsync(completion);
         if (failed)
-            Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(update, "Synthetic provider failure.", DateTimeOffset.UtcNow));
+        {
+            Assert.True(await store.TryUpdatePendingTaskTitleUpdateRetryCountAsync(update, TaskSyncEngine.MaxProviderWriteAttempts));
+            Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(
+                update with { RetryCount = TaskSyncEngine.MaxProviderWriteAttempts }, "Synthetic provider failure.", DateTimeOffset.UtcNow));
+            Assert.True(await store.TryUpdatePendingTaskDateUpdateRetryCountAsync(dateUpdate, TaskSyncEngine.MaxProviderWriteAttempts));
+            Assert.True(await store.MovePendingTaskDateUpdateToFailedAsync(
+                dateUpdate with { RetryCount = TaskSyncEngine.MaxProviderWriteAttempts }, "Synthetic provider failure.", DateTimeOffset.UtcNow));
+            Assert.True(await store.TryUpdatePendingCompletionRetryCountAsync(completion, TaskSyncEngine.MaxProviderWriteAttempts));
+            Assert.True(await store.MovePendingCompletionToFailedAsync(
+                completion with { RetryCount = TaskSyncEngine.MaxProviderWriteAttempts }, "Synthetic provider failure.", DateTimeOffset.UtcNow));
+        }
 
         handler.ConflictEntity = task.Id;
         handler.ConflictCode = "source_identity_conflict";
@@ -188,6 +211,8 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.True(await store.IsPersonalCloudTaskRecoveryCopyAsync(Instance, task.Id));
         Assert.Null(recoveryCopy.SourceIntegrationId);
         Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
         Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
     }
 

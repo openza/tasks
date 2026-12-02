@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
@@ -63,6 +64,33 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
         await store.PrepareProviderObservedReopensAsync(Instance, Device, "supported:test");
 
         Assert.DoesNotContain(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device),
+            entry => entry.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation && entry.EntityId == taskId);
+        Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist),
+            write => write.Type == ProviderWriteTypes.Completion && write.TaskId == taskId);
+    }
+
+    [Fact]
+    public async Task Orphan_authorization_diagnostic_does_not_block_observed_reopen()
+    {
+        var (store, _, _, taskId) = await CreateAsync();
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            var insert = connection.CreateCommand();
+            insert.CommandText = """
+                INSERT INTO failed_provider_writes
+                    (id,type,task_id,provider,provider_task_id,completed,created_at,failed_at,retry_count,error_message)
+                VALUES('orphan_observed_reopen_completion','completion',@task_id,'todoist',
+                    'synthetic_observed_provider_task',1,strftime('%s','now'),strftime('%s','now'),0,
+                    'Authentication required (HTTP 401). Reconnect the provider account.')
+                """;
+            insert.Parameters.AddWithValue("@task_id", taskId);
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        await store.PrepareProviderObservedReopensAsync(Instance, Device, "supported:test");
+
+        Assert.Contains(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device),
             entry => entry.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation && entry.EntityId == taskId);
         Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist),
             write => write.Type == ProviderWriteTypes.Completion && write.TaskId == taskId);

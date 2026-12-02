@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Tests;
 
@@ -2403,6 +2404,385 @@ public sealed class SqliteTaskStoreTests : IDisposable
         Assert.True(await store.DiscardFailedProviderWriteAsync(failedCompletion.Id));
         Assert.Equal(newerCompletion, Assert.Single(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist)));
         Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
+    public async Task Delete_task_clears_pending_completion_date_title_intents_and_diagnostics()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var task = new TaskItem { Id = "task_delete_provider_intents", Title = "Synthetic task" };
+        await store.UpsertTaskAsync(task);
+        var completion = new PendingCompletion
+        {
+            Id = "delete_completion_intent", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic-provider-task", Completed = true,
+        };
+        var dateUpdate = new PendingTaskDateUpdate
+        {
+            Id = "delete_date_intent", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic-provider-task", PlannedOn = new DateOnly(2026, 11, 10),
+        };
+        var titleUpdate = new PendingTaskTitleUpdate
+        {
+            Id = "delete_title_intent", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic-provider-task", Title = "Synthetic queued title",
+        };
+        await store.QueueCompletionAsync(completion);
+        await store.QueueTaskDateUpdateAsync(dateUpdate);
+        await store.QueueTaskTitleUpdateAsync(titleUpdate);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = completion.Id, Type = ProviderWriteTypes.Completion, TaskId = completion.TaskId,
+            Provider = completion.Provider, ProviderTaskId = completion.ProviderTaskId, Completed = completion.Completed,
+            CompletedAt = completion.CompletedAt, CreatedAt = completion.CreatedAt, FailedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = "Synthetic completion failure.",
+        }));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = dateUpdate.Id, Type = ProviderWriteTypes.DateUpdate, TaskId = dateUpdate.TaskId,
+            Provider = dateUpdate.Provider, ProviderTaskId = dateUpdate.ProviderTaskId, PlannedOn = dateUpdate.PlannedOn,
+            PlannedAt = dateUpdate.PlannedAt, CreatedAt = dateUpdate.CreatedAt, FailedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = "Synthetic date failure.",
+        }));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = titleUpdate.Id, Type = ProviderWriteTypes.TitleUpdate, TaskId = titleUpdate.TaskId,
+            Provider = titleUpdate.Provider, ProviderTaskId = titleUpdate.ProviderTaskId, Title = titleUpdate.Title,
+            CreatedAt = titleUpdate.CreatedAt, FailedAt = DateTimeOffset.UtcNow, ErrorMessage = "Synthetic title failure.",
+        }));
+
+        await store.DeleteTaskAsync(task.Id);
+
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
+    public async Task Legacy_completion_success_and_drop_clear_matching_diagnostics()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        async Task QueueWithDiagnosticAsync(PendingCompletion completion)
+        {
+            await store.QueueCompletionAsync(completion);
+            Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+            {
+                Id = completion.Id, Type = ProviderWriteTypes.Completion, TaskId = completion.TaskId,
+                Provider = completion.Provider, ProviderTaskId = completion.ProviderTaskId, Completed = completion.Completed,
+                CompletedAt = completion.CompletedAt, CreatedAt = completion.CreatedAt, FailedAt = DateTimeOffset.UtcNow,
+                ErrorMessage = "Synthetic provider failure.",
+            }));
+        }
+
+        var synced = new PendingCompletion
+        {
+            Id = "completion_legacy_success", TaskId = "task_legacy_success", Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_legacy_success", Completed = true,
+        };
+        await QueueWithDiagnosticAsync(synced);
+        await store.MarkCompletionSyncedAsync(synced.Id);
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+
+        var dropped = synced with { Id = "completion_legacy_drop", TaskId = "task_legacy_drop", ProviderTaskId = "remote_legacy_drop" };
+        await QueueWithDiagnosticAsync(dropped);
+        await store.DropPendingCompletionAsync(dropped.Id);
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
+    public async Task Delete_project_clears_pending_completion_and_diagnostic_for_removed_tasks()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        const string projectId = "project_delete_provider_intent";
+        var task = new TaskItem
+        {
+            Id = "task_project_delete_provider_intent", Title = "Synthetic project task",
+            ProjectId = projectId, SpaceId = SpaceIds.Default,
+        };
+        await store.UpsertProjectAsync(new ProjectItem { Id = projectId, Name = "Synthetic project", SpaceId = SpaceIds.Default });
+        await store.UpsertTaskAsync(task);
+        var completion = new PendingCompletion
+        {
+            Id = "project_delete_completion", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic-provider-task", Completed = true,
+        };
+        await store.QueueCompletionAsync(completion);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = completion.Id, Type = ProviderWriteTypes.Completion, TaskId = completion.TaskId,
+            Provider = completion.Provider, ProviderTaskId = completion.ProviderTaskId,
+            Completed = completion.Completed, CompletedAt = completion.CompletedAt, CreatedAt = completion.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow, ErrorMessage = "Synthetic completion failure.",
+        }));
+
+        await store.DeleteProjectAsync(projectId, moveTasksToInbox: false);
+
+        Assert.Null(await store.GetTaskAsync(task.Id));
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
+    public async Task Clearing_stale_authorization_error_does_not_delete_superseding_intent_with_reused_id()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var createdAt = DateTimeOffset.Parse("2026-11-19T12:00:00Z");
+        var oldPending = new PendingTaskTitleUpdate
+        {
+            Id = "reused_provider_write_id", TaskId = "task_old_intent", Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_old_intent", Title = "Synthetic old title", CreatedAt = createdAt,
+        };
+        await store.QueueTaskTitleUpdateAsync(oldPending);
+        var oldIntent = new FailedProviderWrite
+        {
+            Id = oldPending.Id, Type = ProviderWriteTypes.TitleUpdate, TaskId = oldPending.TaskId,
+            Provider = oldPending.Provider, ProviderTaskId = oldPending.ProviderTaskId, Title = oldPending.Title,
+            CreatedAt = createdAt, FailedAt = createdAt.AddMinutes(1), RetryCount = oldPending.RetryCount,
+            ErrorMessage = "Authentication required (HTTP 401). Synthetic expired authorization.",
+        };
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(oldIntent));
+        Assert.True(await store.TryDropPendingTaskTitleUpdateAsync(oldPending));
+        var newerPending = oldPending with
+        {
+            TaskId = "task_new_intent", ProviderTaskId = "remote_new_intent", Title = "Synthetic newer title",
+            CreatedAt = createdAt.AddMinutes(2),
+        };
+        await store.QueueTaskTitleUpdateAsync(newerPending);
+        var newerIntent = oldIntent with
+        {
+            TaskId = newerPending.TaskId, ProviderTaskId = newerPending.ProviderTaskId, Title = newerPending.Title,
+            CreatedAt = newerPending.CreatedAt, FailedAt = createdAt.AddMinutes(3),
+            ErrorMessage = "Permission denied (HTTP 403). Synthetic newer authorization.",
+        };
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(newerIntent));
+
+        await store.ClearPendingProviderWriteErrorAsync(oldIntent);
+
+        var remaining = Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.Equal("task_new_intent", remaining.TaskId);
+        Assert.Equal("Synthetic newer title", remaining.Title);
+        Assert.StartsWith("Permission denied (HTTP 403)", remaining.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ClearOrphanedProviderWriteDiagnostics_removes_only_low_retry_auth_orphans()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        const string authError = "Authentication required (HTTP 401). Reconnect the provider account; this write remains queued.";
+
+        FailedProviderWrite Failure(
+            string id,
+            string type,
+            string taskId,
+            string providerTaskId,
+            DateTimeOffset createdAt,
+            int retryCount = 0,
+            bool? completed = null,
+            DateTimeOffset? completedAt = null,
+            DateOnly? plannedOn = null,
+            DateTimeOffset? plannedAt = null,
+            string? title = null,
+            string? provider = null,
+            string? errorMessage = null) => new()
+        {
+            Id = id,
+            Type = type,
+            TaskId = taskId,
+            Provider = provider ?? IntegrationIds.Todoist,
+            ProviderTaskId = providerTaskId,
+            Completed = completed,
+            CompletedAt = completedAt,
+            PlannedOn = plannedOn,
+            PlannedAt = plannedAt,
+            Title = title,
+            CreatedAt = createdAt,
+            FailedAt = now,
+            RetryCount = retryCount,
+            ErrorMessage = errorMessage ?? authError,
+        };
+
+        var queuedCompletion = new PendingCompletion
+        {
+            Id = "synthetic_queued_completion",
+            TaskId = "synthetic_queued_completion_task",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_queued_completion_provider_task",
+            Completed = true,
+            CompletedAt = now,
+            CreatedAt = now,
+        };
+        var orphanCompletion = queuedCompletion with
+        {
+            Id = "synthetic_orphan_completion",
+            TaskId = "synthetic_orphan_completion_task",
+            ProviderTaskId = "synthetic_orphan_completion_provider_task",
+            CreatedAt = now.AddSeconds(1),
+        };
+        var queuedDate = new PendingTaskDateUpdate
+        {
+            Id = "synthetic_queued_date",
+            TaskId = "synthetic_queued_date_task",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_queued_date_provider_task",
+            PlannedOn = new DateOnly(2026, 10, 6),
+            CreatedAt = now,
+        };
+        var orphanDate = queuedDate with
+        {
+            Id = "synthetic_orphan_date",
+            TaskId = "synthetic_orphan_date_task",
+            ProviderTaskId = "synthetic_orphan_date_provider_task",
+            PlannedOn = new DateOnly(2026, 10, 7),
+            CreatedAt = now.AddSeconds(1),
+        };
+        var terminalDate = queuedDate with
+        {
+            Id = "synthetic_terminal_date",
+            TaskId = "synthetic_terminal_date_task",
+            ProviderTaskId = "synthetic_terminal_date_provider_task",
+            PlannedOn = new DateOnly(2026, 10, 8),
+            CreatedAt = now.AddSeconds(2),
+            RetryCount = TaskSyncEngine.MaxProviderWriteAttempts,
+        };
+        var queuedTitle = new PendingTaskTitleUpdate
+        {
+            Id = "synthetic_queued_title",
+            TaskId = "synthetic_queued_title_task",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_queued_title_provider_task",
+            Title = "Synthetic queued title",
+            CreatedAt = now,
+        };
+        var orphanTitle = queuedTitle with
+        {
+            Id = "synthetic_orphan_title",
+            TaskId = "synthetic_orphan_title_task",
+            ProviderTaskId = "synthetic_orphan_title_provider_task",
+            Title = "Synthetic orphan title",
+            CreatedAt = now.AddSeconds(1),
+        };
+        var reusedOldTitle = queuedTitle with
+        {
+            Id = "synthetic_reused_title_id",
+            TaskId = "synthetic_old_title_task",
+            ProviderTaskId = "synthetic_old_title_provider_task",
+            Title = "Synthetic old title",
+            CreatedAt = now.AddSeconds(2),
+        };
+        var reusedNewTitle = reusedOldTitle with
+        {
+            TaskId = "synthetic_new_title_task",
+            ProviderTaskId = "synthetic_new_title_provider_task",
+            Title = "Synthetic new title",
+            CreatedAt = now.AddSeconds(3),
+        };
+        var nonAuthOrphanDate = queuedDate with
+        {
+            Id = "synthetic_non_auth_orphan_date",
+            TaskId = "synthetic_non_auth_orphan_task",
+            ProviderTaskId = "synthetic_non_auth_orphan_provider_task",
+            PlannedOn = new DateOnly(2026, 10, 9),
+            CreatedAt = now.AddSeconds(4),
+        };
+        var otherProviderOrphan = queuedTitle with
+        {
+            Id = "synthetic_other_provider_orphan",
+            TaskId = "synthetic_other_provider_task",
+            Provider = IntegrationIds.MicrosoftToDo,
+            ProviderTaskId = "synthetic_other_provider_provider_task",
+            Title = "Synthetic other provider title",
+            CreatedAt = now.AddSeconds(5),
+        };
+
+        await store.QueueCompletionAsync(queuedCompletion);
+        await store.QueueCompletionAsync(orphanCompletion);
+        await store.QueueTaskDateUpdateAsync(queuedDate);
+        await store.QueueTaskDateUpdateAsync(orphanDate);
+        await store.QueueTaskDateUpdateAsync(terminalDate);
+        await store.QueueTaskTitleUpdateAsync(queuedTitle);
+        await store.QueueTaskTitleUpdateAsync(orphanTitle);
+        await store.QueueTaskTitleUpdateAsync(reusedOldTitle);
+        await store.QueueTaskDateUpdateAsync(nonAuthOrphanDate);
+        await store.QueueTaskTitleUpdateAsync(otherProviderOrphan);
+
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(Failure(
+            queuedCompletion.Id, ProviderWriteTypes.Completion, queuedCompletion.TaskId, queuedCompletion.ProviderTaskId,
+            queuedCompletion.CreatedAt, completed: queuedCompletion.Completed, completedAt: queuedCompletion.CompletedAt)));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(Failure(
+            orphanCompletion.Id, ProviderWriteTypes.Completion, orphanCompletion.TaskId, orphanCompletion.ProviderTaskId,
+            orphanCompletion.CreatedAt, completed: orphanCompletion.Completed, completedAt: orphanCompletion.CompletedAt)));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(Failure(
+            queuedDate.Id, ProviderWriteTypes.DateUpdate, queuedDate.TaskId, queuedDate.ProviderTaskId,
+            queuedDate.CreatedAt, plannedOn: queuedDate.PlannedOn)));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(Failure(
+            orphanDate.Id, ProviderWriteTypes.DateUpdate, orphanDate.TaskId, orphanDate.ProviderTaskId,
+            orphanDate.CreatedAt, plannedOn: orphanDate.PlannedOn,
+            errorMessage: "Permission denied (HTTP 403). Reconnect the provider account; this write remains queued.")));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(Failure(
+            queuedTitle.Id, ProviderWriteTypes.TitleUpdate, queuedTitle.TaskId, queuedTitle.ProviderTaskId,
+            queuedTitle.CreatedAt, title: queuedTitle.Title)));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(Failure(
+            orphanTitle.Id, ProviderWriteTypes.TitleUpdate, orphanTitle.TaskId, orphanTitle.ProviderTaskId,
+            orphanTitle.CreatedAt, title: orphanTitle.Title)));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(Failure(
+            reusedOldTitle.Id, ProviderWriteTypes.TitleUpdate, reusedOldTitle.TaskId, reusedOldTitle.ProviderTaskId,
+            reusedOldTitle.CreatedAt, title: reusedOldTitle.Title)));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(Failure(
+            nonAuthOrphanDate.Id, ProviderWriteTypes.DateUpdate, nonAuthOrphanDate.TaskId, nonAuthOrphanDate.ProviderTaskId,
+            nonAuthOrphanDate.CreatedAt, plannedOn: nonAuthOrphanDate.PlannedOn, errorMessage: "Synthetic server failure.")));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(Failure(
+            otherProviderOrphan.Id, ProviderWriteTypes.TitleUpdate, otherProviderOrphan.TaskId, otherProviderOrphan.ProviderTaskId,
+            otherProviderOrphan.CreatedAt, title: otherProviderOrphan.Title, provider: IntegrationIds.MicrosoftToDo)));
+        Assert.True(await store.MovePendingTaskDateUpdateToFailedAsync(terminalDate, authError, now.AddMinutes(1)));
+
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = """
+                DELETE FROM pending_completions WHERE id=@orphan_completion;
+                DELETE FROM pending_task_date_updates WHERE id IN (@orphan_date, @non_auth_orphan_date);
+                DELETE FROM pending_task_title_updates WHERE id IN (@orphan_title, @reused_id, @other_provider_orphan);
+                """;
+            command.Parameters.AddWithValue("@orphan_completion", orphanCompletion.Id);
+            command.Parameters.AddWithValue("@orphan_date", orphanDate.Id);
+            command.Parameters.AddWithValue("@non_auth_orphan_date", nonAuthOrphanDate.Id);
+            command.Parameters.AddWithValue("@orphan_title", orphanTitle.Id);
+            command.Parameters.AddWithValue("@reused_id", reusedOldTitle.Id);
+            command.Parameters.AddWithValue("@other_provider_orphan", otherProviderOrphan.Id);
+            await command.ExecuteNonQueryAsync();
+        }
+        await store.QueueTaskTitleUpdateAsync(reusedNewTitle);
+
+        var readOnlyStore = new SqliteTaskStore(store.DatabasePath, readOnly: true);
+        await readOnlyStore.InitializeAsync();
+        var beforeCleanup = await readOnlyStore.GetFailedProviderWritesAsync(IntegrationIds.Todoist);
+        Assert.Equal(9, beforeCleanup.Count);
+        Assert.Contains(beforeCleanup, write => write.Id == orphanDate.Id);
+
+        Assert.Equal(4, await store.ClearOrphanedProviderWriteDiagnosticsAsync(IntegrationIds.Todoist));
+
+        var remaining = await store.GetFailedProviderWritesAsync();
+        Assert.Equal(6, remaining.Count);
+        Assert.Contains(remaining, write => write.Id == queuedCompletion.Id);
+        Assert.Contains(remaining, write => write.Id == queuedDate.Id);
+        Assert.Contains(remaining, write => write.Id == queuedTitle.Id);
+        Assert.Contains(remaining, write => write.Id == terminalDate.Id && write.RetryCount == TaskSyncEngine.MaxProviderWriteAttempts);
+        Assert.Contains(remaining, write => write.Id == nonAuthOrphanDate.Id);
+        Assert.Contains(remaining, write => write.Id == otherProviderOrphan.Id);
+        Assert.DoesNotContain(remaining, write => write.Id == orphanCompletion.Id);
+        Assert.DoesNotContain(remaining, write => write.Id == orphanDate.Id);
+        Assert.DoesNotContain(remaining, write => write.Id == orphanTitle.Id);
+        Assert.DoesNotContain(remaining, write => write.Id == reusedOldTitle.Id);
+        Assert.Contains(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist),
+            update => update.Id == reusedNewTitle.Id && update.Title == reusedNewTitle.Title);
     }
 
     private SqliteTaskStore CreateStore()

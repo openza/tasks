@@ -202,8 +202,10 @@ public sealed partial class TaskApplicationService(
         {
             throw new ArgumentException("A task title is required.", nameof(request));
         }
-        if (request.Title.IsSpecified &&
-            string.Equals(title.Trim(), original.Title.Trim(), StringComparison.Ordinal))
+        var titleUnchanged = TaskFieldCapabilities.IsProviderLinked(original)
+            ? string.Equals(title.Trim(), original.Title.Trim(), StringComparison.Ordinal)
+            : string.Equals(title, original.Title, StringComparison.Ordinal);
+        if (request.Title.IsSpecified && titleUnchanged)
         {
             title = original.Title;
         }
@@ -325,8 +327,10 @@ public sealed partial class TaskApplicationService(
                     changed = true;
                 }
             }
-            if (request.Title.IsSpecified &&
-                !string.Equals(original.Title.Trim(), title.Trim(), StringComparison.Ordinal))
+            var titleChanged = TaskFieldCapabilities.IsProviderLinked(original)
+                ? !string.Equals(original.Title.Trim(), title.Trim(), StringComparison.Ordinal)
+                : !string.Equals(original.Title, title, StringComparison.Ordinal);
+            if (request.Title.IsSpecified && titleChanged)
             {
                 if (TaskFieldCapabilities.CanWriteTodoistTitle(original))
                 {

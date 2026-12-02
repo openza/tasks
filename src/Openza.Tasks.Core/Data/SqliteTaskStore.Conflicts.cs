@@ -369,14 +369,20 @@ public sealed partial class SqliteTaskStore
         if (!keepDesktop)
         {
             var related = conflict.Dependents.Prepend(conflict).ToArray();
+            var recoveryTaskIds = related.Where(c => c.RetainsRecoveryCopy).Select(c => c.Id).Distinct().ToArray();
             var dateTasks = related
-                .Where(c => c.Fields.ContainsKey("plannedOn") || c.Fields.ContainsKey("plannedAt")).Select(c => c.Id).ToArray();
+                .Where(c => c.Fields.ContainsKey("plannedOn") || c.Fields.ContainsKey("plannedAt")).Select(c => c.Id)
+                .Concat(recoveryTaskIds).Distinct().ToArray();
             var titleTasks = related.Where(c => c.Fields.ContainsKey("title") && !providerOwnedTitles.ContainsKey(c.Id)).Select(c => c.Id)
                 .Concat(related.Where(c => c.RetainsRecoveryCopy).Select(c => c.Id)).Distinct().ToArray();
             await WorkspaceExecuteAsync(connection, "DELETE FROM pending_task_date_updates WHERE task_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
                 ("@ids", JsonSerializer.Serialize(dateTasks))).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "DELETE FROM failed_provider_writes WHERE type='date-update' AND task_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
                 ("@ids", JsonSerializer.Serialize(dateTasks))).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, "DELETE FROM pending_completions WHERE task_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
+                ("@ids", JsonSerializer.Serialize(recoveryTaskIds))).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, "DELETE FROM failed_provider_writes WHERE type='completion' AND task_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
+                ("@ids", JsonSerializer.Serialize(recoveryTaskIds))).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "DELETE FROM pending_task_title_updates WHERE task_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
                 ("@ids", JsonSerializer.Serialize(titleTasks))).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "DELETE FROM failed_provider_writes WHERE type='title-update' AND task_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
