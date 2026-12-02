@@ -2525,6 +2525,49 @@ public sealed class SqliteTaskStoreTests : IDisposable
         Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
     }
 
+    [Fact]
+    public async Task Clearing_stale_authorization_error_does_not_delete_superseding_intent_with_reused_id()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var createdAt = DateTimeOffset.Parse("2026-11-19T12:00:00Z");
+        var oldPending = new PendingTaskTitleUpdate
+        {
+            Id = "reused_provider_write_id", TaskId = "task_old_intent", Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_old_intent", Title = "Synthetic old title", CreatedAt = createdAt,
+        };
+        await store.QueueTaskTitleUpdateAsync(oldPending);
+        var oldIntent = new FailedProviderWrite
+        {
+            Id = oldPending.Id, Type = ProviderWriteTypes.TitleUpdate, TaskId = oldPending.TaskId,
+            Provider = oldPending.Provider, ProviderTaskId = oldPending.ProviderTaskId, Title = oldPending.Title,
+            CreatedAt = createdAt, FailedAt = createdAt.AddMinutes(1), RetryCount = oldPending.RetryCount,
+            ErrorMessage = "Authentication required (HTTP 401). Synthetic expired authorization.",
+        };
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(oldIntent));
+        Assert.True(await store.TryDropPendingTaskTitleUpdateAsync(oldPending));
+        var newerPending = oldPending with
+        {
+            TaskId = "task_new_intent", ProviderTaskId = "remote_new_intent", Title = "Synthetic newer title",
+            CreatedAt = createdAt.AddMinutes(2),
+        };
+        await store.QueueTaskTitleUpdateAsync(newerPending);
+        var newerIntent = oldIntent with
+        {
+            TaskId = newerPending.TaskId, ProviderTaskId = newerPending.ProviderTaskId, Title = newerPending.Title,
+            CreatedAt = newerPending.CreatedAt, FailedAt = createdAt.AddMinutes(3),
+            ErrorMessage = "Permission denied (HTTP 403). Synthetic newer authorization.",
+        };
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(newerIntent));
+
+        await store.ClearPendingProviderWriteErrorAsync(oldIntent);
+
+        var remaining = Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.Equal("task_new_intent", remaining.TaskId);
+        Assert.Equal("Synthetic newer title", remaining.Title);
+        Assert.StartsWith("Permission denied (HTTP 403)", remaining.ErrorMessage, StringComparison.Ordinal);
+    }
+
     private SqliteTaskStore CreateStore()
     {
         Directory.CreateDirectory(_directory);

@@ -4787,6 +4787,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 provider_task_id = excluded.provider_task_id,
                 title = CASE
                     WHEN EXISTS (SELECT 1 FROM pending_task_title_updates WHERE task_id = provider_source_items.adopted_task_id)
+                      OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = provider_source_items.adopted_task_id
+                          AND type='title-update' AND retry_count>=@max_retry)
                     THEN provider_source_items.title
                     ELSE excluded.title
                 END,
@@ -4799,11 +4801,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 completion_state = excluded.completion_state,
                 planned_on = CASE
                     WHEN EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = excluded.adopted_task_id)
+                      OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = excluded.adopted_task_id
+                          AND type='date-update' AND retry_count>=@max_retry)
                     THEN provider_source_items.planned_on
                     ELSE excluded.planned_on
                 END,
                 planned_at = CASE
                     WHEN EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = excluded.adopted_task_id)
+                      OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = excluded.adopted_task_id
+                          AND type='date-update' AND retry_count>=@max_retry)
                     THEN provider_source_items.planned_at
                     ELSE excluded.planned_at
                 END,
@@ -4842,6 +4848,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         command.Parameters.AddWithValue("@first_seen_at", ToDbDate(source.FirstSeenAt));
         command.Parameters.AddWithValue("@last_seen_at", source.LastSeenAt.ToUnixTimeMilliseconds());
         command.Parameters.AddWithValue("@updated_at", ToDbValue(source.UpdatedAt));
+        command.Parameters.AddWithValue("@max_retry", TaskSyncEngine.MaxProviderWriteAttempts);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -4890,6 +4897,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             UPDATE tasks
             SET title = CASE
                     WHEN EXISTS (SELECT 1 FROM pending_task_title_updates WHERE task_id = @task_id)
+                      OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id=@task_id
+                          AND type='title-update' AND retry_count>=@max_retry)
                     THEN title
                     ELSE @title
                 END,
@@ -4930,12 +4939,16 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 planned_on = CASE
                     WHEN @sync_planned_date = 1
                          AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
+                         AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id=@task_id
+                             AND type='date-update' AND retry_count>=@max_retry)
                     THEN @planned_on
                     ELSE planned_on
                 END,
                 planned_at = CASE
                     WHEN @sync_planned_date = 1
                          AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
+                         AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id=@task_id
+                             AND type='date-update' AND retry_count>=@max_retry)
                     THEN @planned_at
                     ELSE planned_at
                 END,
@@ -4957,6 +4970,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             WHERE id = @task_id
             """;
         command.Parameters.AddWithValue("@task_id", source.AdoptedTaskId);
+        command.Parameters.AddWithValue("@max_retry", TaskSyncEngine.MaxProviderWriteAttempts);
         command.Parameters.AddWithValue("@title", source.Title);
         command.Parameters.AddWithValue("@preserve_completion", preserveCompletion ? 1 : 0);
         command.Parameters.AddWithValue("@sync_planned_date", syncPlannedDate ? 1 : 0);

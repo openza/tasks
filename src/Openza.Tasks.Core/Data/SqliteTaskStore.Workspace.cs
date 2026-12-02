@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
+using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Core.Data;
 
@@ -120,10 +121,13 @@ public sealed partial class SqliteTaskStore
               AND (t.integration_id<>@local OR t.provider_connection_id IS NOT NULL OR t.external_id IS NOT NULL
                 OR t.source_integration_id IS NOT NULL OR t.source_connection_id IS NOT NULL
                 OR t.source_external_id IS NOT NULL OR t.source_provider_task_id IS NOT NULL
-                OR EXISTS(SELECT 1 FROM pending_task_title_updates p WHERE p.task_id=t.id))
+                OR EXISTS(SELECT 1 FROM pending_task_title_updates p WHERE p.task_id=t.id)
+                OR EXISTS(SELECT 1 FROM failed_provider_writes f WHERE f.task_id=t.id
+                    AND f.type='title-update' AND f.retry_count>=@max_retry))
             """;
         command.Parameters.AddWithValue("@ids", JsonSerializer.Serialize(ids));
         command.Parameters.AddWithValue("@local", IntegrationIds.Local);
+        command.Parameters.AddWithValue("@max_retry", TaskSyncEngine.MaxProviderWriteAttempts);
         var titles = new Dictionary<string, string>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -131,7 +135,7 @@ public sealed partial class SqliteTaskStore
         return titles;
     }
 
-    private static async Task<HashSet<string>> ReadPendingTitleUpdateTaskIdsAsync(
+    private static async Task<HashSet<string>> ReadTitleUpdateIntentTaskIdsAsync(
         SqliteConnection connection, IEnumerable<string> taskIds, CancellationToken cancellationToken)
     {
         var ids = taskIds.Distinct(StringComparer.Ordinal).ToArray();
@@ -140,8 +144,13 @@ public sealed partial class SqliteTaskStore
         command.CommandText = """
             SELECT task_id FROM pending_task_title_updates
             WHERE task_id IN(SELECT value FROM json_each(@ids))
+            UNION
+            SELECT task_id FROM failed_provider_writes
+            WHERE type='title-update' AND retry_count>=@max_retry
+              AND task_id IN(SELECT value FROM json_each(@ids))
             """;
         command.Parameters.AddWithValue("@ids", JsonSerializer.Serialize(ids));
+        command.Parameters.AddWithValue("@max_retry", TaskSyncEngine.MaxProviderWriteAttempts);
         var taskIdsWithIntent = new HashSet<string>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -210,7 +219,7 @@ public sealed partial class SqliteTaskStore
         }
         var existing = priorTasks ?? (payload.GetProperty("tasks").GetArrayLength() == 0 ? new Dictionary<string, TaskItem>() :
             (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false)).ToDictionary(t => t.Id, StringComparer.Ordinal));
-        var pendingTitleUpdateTaskIds = await ReadPendingTitleUpdateTaskIdsAsync(connection,
+        var titleIntentTaskIds = await ReadTitleUpdateIntentTaskIdsAsync(connection,
             payload.GetProperty("tasks").EnumerateArray().Select(item => WText(item, "id")!), cancellationToken).ConfigureAwait(false);
         foreach (var item in payload.GetProperty("tasks").EnumerateArray())
         {
@@ -236,7 +245,7 @@ public sealed partial class SqliteTaskStore
                 cloudCompletedAt, cancellationToken).ConfigureAwait(false);
             var priorSource = prior is null ? null : PersonalCloudK0Mapper.CreateSafeSourceDescriptor(prior);
             var sameSource = source is not null && priorSource is not null && source.IntegrationKind == priorSource.IntegrationKind && source.ExternalIdHash == priorSource.ExternalIdHash;
-            var preserveProviderTitle = prior is not null && (sameSource || pendingTitleUpdateTaskIds.Contains(id));
+            var preserveProviderTitle = prior is not null && (sameSource || titleIntentTaskIds.Contains(id));
             var task = (prior ?? new TaskItem { Id = id }) with
             {
                 SpaceId = WText(item, "spaceId")!, ProjectId = WText(item, "projectId"), ParentId = WText(item, "parentId"),

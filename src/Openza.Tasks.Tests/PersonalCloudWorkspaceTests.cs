@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
+using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Tests;
 
@@ -42,7 +43,11 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
         };
         await store.QueueTaskTitleUpdateAsync(update);
         if (failed)
-            Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(update, "Synthetic provider failure.", DateTimeOffset.UtcNow));
+        {
+            Assert.True(await store.TryUpdatePendingTaskTitleUpdateRetryCountAsync(update, TaskSyncEngine.MaxProviderWriteAttempts));
+            Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(
+                update with { RetryCount = TaskSyncEngine.MaxProviderWriteAttempts }, "Synthetic provider failure.", DateTimeOffset.UtcNow));
+        }
 
         var record = JsonSerializer.SerializeToNode(TaskRecord(task.Id))!.AsObject();
         record["title"] = "Synthetic old title";
@@ -189,14 +194,18 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
         };
         await store.QueueTaskTitleUpdateAsync(update);
         if (failed)
-            Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(update, "Synthetic provider failure.", DateTimeOffset.UtcNow));
+        {
+            Assert.True(await store.TryUpdatePendingTaskTitleUpdateRetryCountAsync(update, TaskSyncEngine.MaxProviderWriteAttempts));
+            Assert.True(await store.MovePendingTaskTitleUpdateToFailedAsync(
+                update with { RetryCount = TaskSyncEngine.MaxProviderWriteAttempts }, "Synthetic provider failure.", DateTimeOffset.UtcNow));
+        }
         var record = JsonSerializer.SerializeToNode(TaskRecord(task.Id))!.AsObject();
         record["title"] = "Synthetic phone rename";
 
         await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(1, [Space()], [Project()], [record]));
 
         var updated = (await store.GetTaskAsync(task.Id))!;
-        Assert.Equal(failed ? "Synthetic phone rename" : "Synthetic local title", updated.Title);
+        Assert.Equal("Synthetic local title", updated.Title);
         Assert.Null(updated.SourceIntegrationId);
         Assert.Equal(failed ? 0 : 1, (await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist)).Count);
         Assert.Equal(failed ? 1 : 0, (await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist)).Count);

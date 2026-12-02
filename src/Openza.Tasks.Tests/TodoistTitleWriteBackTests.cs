@@ -34,7 +34,7 @@ public sealed class TodoistTitleWriteBackTests : IDisposable
     }
 
     [Fact]
-    public async Task Pending_title_update_protects_local_title_but_diagnostic_only_failure_does_not()
+    public async Task Pending_and_retry_exhausted_title_updates_protect_local_title_until_discard()
     {
         var store = CreateStore();
         await store.InitializeAsync();
@@ -59,14 +59,38 @@ public sealed class TodoistTitleWriteBackTests : IDisposable
         var failed = Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
         Assert.Equal(ProviderWriteTypes.TitleUpdate, failed.Type);
         Assert.Equal(TaskSyncEngine.MaxProviderWriteAttempts, failed.RetryCount);
-        Assert.Equal("Synthetic Todoist title", (await store.GetTaskAsync(task.Id))!.Title);
-        Assert.Equal("Synthetic Todoist title", Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, includeAdopted: true)).Title);
+        Assert.Equal("Synthetic Openza title", (await store.GetTaskAsync(task.Id))!.Title);
+        Assert.Equal("Synthetic Openza title", Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, includeAdopted: true)).Title);
 
         Assert.True(await store.DiscardFailedProviderWriteAsync(failed.Id));
         Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
         Assert.True((await engine.SyncAsync(provider)).Success);
         Assert.Equal("Synthetic Todoist title", (await store.GetTaskAsync(task.Id))!.Title);
         Assert.Equal("Synthetic Todoist title", Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, includeAdopted: true)).Title);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task Non_auth_title_failure_clears_stale_authorization_diagnostic(HttpStatusCode authorizationStatus)
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var provider = new TitleProvider();
+        var engine = new TaskSyncEngine(store);
+        var task = await CreateAdoptedTaskAsync(store, provider, engine);
+        await QueueTitleAsync(store, task, "Synthetic title retry");
+        provider.TitleUpdateFailure = _ => new HttpRequestException("Synthetic authorization response.", null, authorizationStatus);
+
+        await engine.SyncPendingProviderWritesWithOutcomeAsync(provider);
+        var authorization = Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.Contains(authorizationStatus == HttpStatusCode.Unauthorized ? "HTTP 401" : "HTTP 403", authorization.ErrorMessage, StringComparison.Ordinal);
+
+        provider.TitleUpdateFailure = _ => new HttpRequestException("Synthetic server error.", null, HttpStatusCode.InternalServerError);
+        await engine.SyncPendingProviderWritesWithOutcomeAsync(provider);
+
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.Equal(1, Assert.Single(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist)).RetryCount);
     }
 
     [Theory]

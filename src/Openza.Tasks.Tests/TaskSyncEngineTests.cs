@@ -146,8 +146,10 @@ public sealed class TaskSyncEngineTests : IDisposable
         Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
     }
 
-    [Fact]
-    public async Task Sync_non_auth_failure_clears_stale_authorization_diagnostic()
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task Sync_non_auth_failure_clears_stale_authorization_diagnostic(HttpStatusCode authorizationStatus)
     {
         var store = CreateStore();
         await store.InitializeAsync();
@@ -164,10 +166,10 @@ public sealed class TaskSyncEngineTests : IDisposable
 
         await engine.SyncPendingProviderWritesWithOutcomeAsync(new FakeProvider
         {
-            CompletionFailure = _ => new HttpRequestException("Synthetic unauthorized response.", null, HttpStatusCode.Unauthorized),
+            CompletionFailure = _ => new HttpRequestException("Synthetic authorization response.", null, authorizationStatus),
         });
         var authorization = Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
-        Assert.StartsWith("Authentication required (HTTP 401)", authorization.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(authorizationStatus == HttpStatusCode.Unauthorized ? "HTTP 401" : "HTTP 403", authorization.ErrorMessage, StringComparison.Ordinal);
         Assert.DoesNotContain("this write remains queued", authorization.ErrorMessage, StringComparison.Ordinal);
 
         await engine.SyncPendingProviderWritesWithOutcomeAsync(new FakeProvider
@@ -177,6 +179,36 @@ public sealed class TaskSyncEngineTests : IDisposable
 
         Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
         Assert.Equal(1, Assert.Single(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist)).RetryCount);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task Sync_non_auth_date_failure_clears_stale_authorization_diagnostic(HttpStatusCode authorizationStatus)
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var update = new PendingTaskDateUpdate
+        {
+            Id = "date_stale_auth_retry", TaskId = "task_date_stale_auth_retry", Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_date_stale_auth_retry", PlannedOn = new DateOnly(2026, 11, 12),
+        };
+        await store.QueueTaskDateUpdateAsync(update);
+        var engine = new TaskSyncEngine(store);
+
+        await engine.SyncPendingProviderWritesWithOutcomeAsync(new FakeProvider
+        {
+            DateUpdateFailure = _ => new HttpRequestException("Synthetic authorization response.", null, authorizationStatus),
+        });
+        Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+
+        await engine.SyncPendingProviderWritesWithOutcomeAsync(new FakeProvider
+        {
+            DateUpdateFailure = _ => new HttpRequestException("Synthetic server error.", null, HttpStatusCode.InternalServerError),
+        });
+
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.Equal(1, Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist)).RetryCount);
     }
 
     [Fact]
@@ -216,21 +248,22 @@ public sealed class TaskSyncEngineTests : IDisposable
         {
             Id = titleUpdate.Id, Type = ProviderWriteTypes.TitleUpdate, TaskId = titleUpdate.TaskId,
             Provider = titleUpdate.Provider, ProviderTaskId = titleUpdate.ProviderTaskId, Title = titleUpdate.Title,
-            CreatedAt = titleUpdate.CreatedAt, FailedAt = DateTimeOffset.UtcNow, ErrorMessage = "Synthetic title failure.",
+            CreatedAt = titleUpdate.CreatedAt, FailedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = "Authentication required (HTTP 401). Synthetic authorization failure.",
         }));
         Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
         {
             Id = dateUpdate.Id, Type = ProviderWriteTypes.DateUpdate, TaskId = dateUpdate.TaskId,
             Provider = dateUpdate.Provider, ProviderTaskId = dateUpdate.ProviderTaskId, PlannedOn = dateUpdate.PlannedOn,
             PlannedAt = dateUpdate.PlannedAt, CreatedAt = dateUpdate.CreatedAt, FailedAt = DateTimeOffset.UtcNow,
-            ErrorMessage = "Synthetic date failure.",
+            ErrorMessage = "Permission denied (HTTP 403). Synthetic authorization failure.",
         }));
         Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
         {
             Id = completion.Id, Type = ProviderWriteTypes.Completion, TaskId = completion.TaskId,
             Provider = completion.Provider, ProviderTaskId = completion.ProviderTaskId, Completed = completion.Completed,
             CompletedAt = completion.CompletedAt, CreatedAt = completion.CreatedAt, FailedAt = DateTimeOffset.UtcNow,
-            ErrorMessage = "Synthetic completion failure.",
+            ErrorMessage = "Authentication required (HTTP 401). Synthetic authorization failure.",
         }));
         await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
         {

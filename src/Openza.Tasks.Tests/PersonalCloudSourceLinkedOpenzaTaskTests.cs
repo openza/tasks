@@ -114,7 +114,7 @@ public sealed class PersonalCloudSourceLinkedOpenzaTaskTests : IDisposable
             LastSeenAt = DateTimeOffset.UtcNow.AddMinutes(1),
         });
 
-        Assert.Equal(new DateOnly(2026, 9, 20), (await store.GetTaskAsync(adopted.Id))!.PlannedOn);
+        Assert.Equal(localDate, (await store.GetTaskAsync(adopted.Id))!.PlannedOn);
         Assert.Equal(ProviderWriteTypes.DateUpdate,
             Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist)).Type);
     }
@@ -147,11 +147,13 @@ public sealed class PersonalCloudSourceLinkedOpenzaTaskTests : IDisposable
         };
         await store.UpsertTaskAsync(adopted with { PlannedOn = localDate });
         await store.QueueTaskDateUpdateAsync(failedUpdate);
-        Assert.True(await store.MovePendingTaskDateUpdateToFailedAsync(failedUpdate, "Synthetic failure.", DateTimeOffset.UtcNow));
+        Assert.True(await store.TryUpdatePendingTaskDateUpdateRetryCountAsync(failedUpdate, TaskSyncEngine.MaxProviderWriteAttempts));
+        Assert.True(await store.MovePendingTaskDateUpdateToFailedAsync(
+            failedUpdate with { RetryCount = TaskSyncEngine.MaxProviderWriteAttempts }, "Synthetic failure.", DateTimeOffset.UtcNow));
 
         var firstUndatedObservation = DateTimeOffset.UtcNow.AddMinutes(1);
         await store.UpsertProviderSourceItemAsync(source with { PlannedOn = null, LastSeenAt = firstUndatedObservation });
-        Assert.Null((await store.GetTaskAsync(adopted.Id))!.PlannedOn);
+        Assert.Equal(localDate, (await store.GetTaskAsync(adopted.Id))!.PlannedOn);
         var failed = Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
         Assert.True(await store.DiscardFailedProviderWriteAsync(failed.Id));
 

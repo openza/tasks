@@ -299,7 +299,13 @@ public sealed class TaskSyncEngine(ITaskStore store)
                     await RecordAuthorizationFailureAsync(completion, authorizationError, cancellationToken).ConfigureAwait(false);
                 else
                 {
-                    await store.ClearPendingProviderWriteErrorAsync(completion.Id, ProviderWriteTypes.Completion, cancellationToken).ConfigureAwait(false);
+                    await store.ClearPendingProviderWriteErrorAsync(new FailedProviderWrite
+                    {
+                        Id = completion.Id, Type = ProviderWriteTypes.Completion, TaskId = completion.TaskId,
+                        Provider = completion.Provider, ProviderTaskId = completion.ProviderTaskId,
+                        Completed = completion.Completed, CompletedAt = completion.CompletedAt,
+                        CreatedAt = completion.CreatedAt, RetryCount = completion.RetryCount,
+                    }, cancellationToken).ConfigureAwait(false);
                     if (ShouldCountProviderWriteAttempt(exception))
                         await RecordCompletionFailureAsync(completion, exception, cancellationToken).ConfigureAwait(false);
                 }
@@ -391,7 +397,13 @@ public sealed class TaskSyncEngine(ITaskStore store)
                     await RecordAuthorizationFailureAsync(update, authorizationError, cancellationToken).ConfigureAwait(false);
                 else
                 {
-                    await store.ClearPendingProviderWriteErrorAsync(update.Id, ProviderWriteTypes.DateUpdate, cancellationToken).ConfigureAwait(false);
+                    await store.ClearPendingProviderWriteErrorAsync(new FailedProviderWrite
+                    {
+                        Id = update.Id, Type = ProviderWriteTypes.DateUpdate, TaskId = update.TaskId,
+                        Provider = update.Provider, ProviderTaskId = update.ProviderTaskId,
+                        PlannedOn = update.PlannedOn, PlannedAt = update.PlannedAt,
+                        CreatedAt = update.CreatedAt, RetryCount = update.RetryCount,
+                    }, cancellationToken).ConfigureAwait(false);
                     if (ShouldCountProviderWriteAttempt(exception))
                         await RecordDateUpdateFailureAsync(update, exception, cancellationToken).ConfigureAwait(false);
                 }
@@ -439,7 +451,12 @@ public sealed class TaskSyncEngine(ITaskStore store)
                     await RecordAuthorizationFailureAsync(update, authorizationError, cancellationToken).ConfigureAwait(false);
                 else
                 {
-                    await store.ClearPendingProviderWriteErrorAsync(update.Id, ProviderWriteTypes.TitleUpdate, cancellationToken).ConfigureAwait(false);
+                    await store.ClearPendingProviderWriteErrorAsync(new FailedProviderWrite
+                    {
+                        Id = update.Id, Type = ProviderWriteTypes.TitleUpdate, TaskId = update.TaskId,
+                        Provider = update.Provider, ProviderTaskId = update.ProviderTaskId,
+                        Title = update.Title, CreatedAt = update.CreatedAt, RetryCount = update.RetryCount,
+                    }, cancellationToken).ConfigureAwait(false);
                     if (ShouldCountProviderWriteAttempt(exception))
                         await RecordTitleUpdateFailureAsync(update, exception, cancellationToken).ConfigureAwait(false);
                 }

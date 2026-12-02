@@ -454,13 +454,31 @@ public sealed partial class SqliteTaskStore
         return failed;
     }
 
-    public async Task ClearPendingProviderWriteErrorAsync(string id, string type, CancellationToken cancellationToken = default)
+    public async Task ClearPendingProviderWriteErrorAsync(FailedProviderWrite expected, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM failed_provider_writes WHERE id=@id AND type=@type";
-        command.Parameters.AddWithValue("@id", id);
-        command.Parameters.AddWithValue("@type", type);
+        command.CommandText = """
+            DELETE FROM failed_provider_writes
+            WHERE id=@id AND type=@type AND task_id=@task_id AND provider=@provider AND provider_task_id=@provider_task_id
+              AND completed IS @completed AND completed_at IS @completed_at
+              AND planned_on IS @planned_on AND planned_at IS @planned_at AND title IS @title
+              AND created_at=@created_at AND retry_count=@retry_count
+              AND (error_message LIKE 'Authentication required (HTTP 401)%'
+                   OR error_message LIKE 'Permission denied (HTTP 403)%')
+            """;
+        command.Parameters.AddWithValue("@id", expected.Id);
+        command.Parameters.AddWithValue("@type", expected.Type);
+        command.Parameters.AddWithValue("@task_id", expected.TaskId);
+        command.Parameters.AddWithValue("@provider", expected.Provider);
+        command.Parameters.AddWithValue("@provider_task_id", expected.ProviderTaskId);
+        command.Parameters.AddWithValue("@completed", expected.Completed is { } completed ? (completed ? 1 : 0) : DBNull.Value);
+        command.Parameters.AddWithValue("@completed_at", ToDbValue(expected.CompletedAt));
+        command.Parameters.AddWithValue("@planned_on", ToDbValue(expected.PlannedOn));
+        command.Parameters.AddWithValue("@planned_at", ToDbValue(expected.PlannedAt));
+        command.Parameters.AddWithValue("@title", ToDbValue(expected.Title));
+        command.Parameters.AddWithValue("@created_at", ToDbDate(expected.CreatedAt));
+        command.Parameters.AddWithValue("@retry_count", expected.RetryCount);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
