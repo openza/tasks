@@ -114,7 +114,7 @@ public sealed class PersonalCloudSourceLinkedOpenzaTaskTests : IDisposable
             LastSeenAt = DateTimeOffset.UtcNow.AddMinutes(1),
         });
 
-        Assert.Equal(localDate, (await store.GetTaskAsync(adopted.Id))!.PlannedOn);
+        Assert.Equal(new DateOnly(2026, 9, 20), (await store.GetTaskAsync(adopted.Id))!.PlannedOn);
         Assert.Equal(ProviderWriteTypes.DateUpdate,
             Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist)).Type);
     }
@@ -151,7 +151,7 @@ public sealed class PersonalCloudSourceLinkedOpenzaTaskTests : IDisposable
 
         var firstUndatedObservation = DateTimeOffset.UtcNow.AddMinutes(1);
         await store.UpsertProviderSourceItemAsync(source with { PlannedOn = null, LastSeenAt = firstUndatedObservation });
-        Assert.Equal(localDate, (await store.GetTaskAsync(adopted.Id))!.PlannedOn);
+        Assert.Null((await store.GetTaskAsync(adopted.Id))!.PlannedOn);
         var failed = Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
         Assert.True(await store.DiscardFailedProviderWriteAsync(failed.Id));
 

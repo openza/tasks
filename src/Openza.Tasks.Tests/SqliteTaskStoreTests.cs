@@ -2405,6 +2405,126 @@ public sealed class SqliteTaskStoreTests : IDisposable
         Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
     }
 
+    [Fact]
+    public async Task Delete_task_clears_pending_completion_date_title_intents_and_diagnostics()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var task = new TaskItem { Id = "task_delete_provider_intents", Title = "Synthetic task" };
+        await store.UpsertTaskAsync(task);
+        var completion = new PendingCompletion
+        {
+            Id = "delete_completion_intent", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic-provider-task", Completed = true,
+        };
+        var dateUpdate = new PendingTaskDateUpdate
+        {
+            Id = "delete_date_intent", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic-provider-task", PlannedOn = new DateOnly(2026, 11, 10),
+        };
+        var titleUpdate = new PendingTaskTitleUpdate
+        {
+            Id = "delete_title_intent", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic-provider-task", Title = "Synthetic queued title",
+        };
+        await store.QueueCompletionAsync(completion);
+        await store.QueueTaskDateUpdateAsync(dateUpdate);
+        await store.QueueTaskTitleUpdateAsync(titleUpdate);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = completion.Id, Type = ProviderWriteTypes.Completion, TaskId = completion.TaskId,
+            Provider = completion.Provider, ProviderTaskId = completion.ProviderTaskId, Completed = completion.Completed,
+            CompletedAt = completion.CompletedAt, CreatedAt = completion.CreatedAt, FailedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = "Synthetic completion failure.",
+        }));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = dateUpdate.Id, Type = ProviderWriteTypes.DateUpdate, TaskId = dateUpdate.TaskId,
+            Provider = dateUpdate.Provider, ProviderTaskId = dateUpdate.ProviderTaskId, PlannedOn = dateUpdate.PlannedOn,
+            PlannedAt = dateUpdate.PlannedAt, CreatedAt = dateUpdate.CreatedAt, FailedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = "Synthetic date failure.",
+        }));
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = titleUpdate.Id, Type = ProviderWriteTypes.TitleUpdate, TaskId = titleUpdate.TaskId,
+            Provider = titleUpdate.Provider, ProviderTaskId = titleUpdate.ProviderTaskId, Title = titleUpdate.Title,
+            CreatedAt = titleUpdate.CreatedAt, FailedAt = DateTimeOffset.UtcNow, ErrorMessage = "Synthetic title failure.",
+        }));
+
+        await store.DeleteTaskAsync(task.Id);
+
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
+    public async Task Legacy_completion_success_and_drop_clear_matching_diagnostics()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        async Task QueueWithDiagnosticAsync(PendingCompletion completion)
+        {
+            await store.QueueCompletionAsync(completion);
+            Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+            {
+                Id = completion.Id, Type = ProviderWriteTypes.Completion, TaskId = completion.TaskId,
+                Provider = completion.Provider, ProviderTaskId = completion.ProviderTaskId, Completed = completion.Completed,
+                CompletedAt = completion.CompletedAt, CreatedAt = completion.CreatedAt, FailedAt = DateTimeOffset.UtcNow,
+                ErrorMessage = "Synthetic provider failure.",
+            }));
+        }
+
+        var synced = new PendingCompletion
+        {
+            Id = "completion_legacy_success", TaskId = "task_legacy_success", Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_legacy_success", Completed = true,
+        };
+        await QueueWithDiagnosticAsync(synced);
+        await store.MarkCompletionSyncedAsync(synced.Id);
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+
+        var dropped = synced with { Id = "completion_legacy_drop", TaskId = "task_legacy_drop", ProviderTaskId = "remote_legacy_drop" };
+        await QueueWithDiagnosticAsync(dropped);
+        await store.DropPendingCompletionAsync(dropped.Id);
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
+    public async Task Delete_project_clears_pending_completion_and_diagnostic_for_removed_tasks()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        const string projectId = "project_delete_provider_intent";
+        var task = new TaskItem
+        {
+            Id = "task_project_delete_provider_intent", Title = "Synthetic project task",
+            ProjectId = projectId, SpaceId = SpaceIds.Default,
+        };
+        await store.UpsertProjectAsync(new ProjectItem { Id = projectId, Name = "Synthetic project", SpaceId = SpaceIds.Default });
+        await store.UpsertTaskAsync(task);
+        var completion = new PendingCompletion
+        {
+            Id = "project_delete_completion", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic-provider-task", Completed = true,
+        };
+        await store.QueueCompletionAsync(completion);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = completion.Id, Type = ProviderWriteTypes.Completion, TaskId = completion.TaskId,
+            Provider = completion.Provider, ProviderTaskId = completion.ProviderTaskId,
+            Completed = completion.Completed, CompletedAt = completion.CompletedAt, CreatedAt = completion.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow, ErrorMessage = "Synthetic completion failure.",
+        }));
+
+        await store.DeleteProjectAsync(projectId, moveTasksToInbox: false);
+
+        Assert.Null(await store.GetTaskAsync(task.Id));
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+    }
+
     private SqliteTaskStore CreateStore()
     {
         Directory.CreateDirectory(_directory);

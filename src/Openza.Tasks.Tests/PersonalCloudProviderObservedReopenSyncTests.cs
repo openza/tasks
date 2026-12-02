@@ -43,7 +43,7 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
     }
 
     [Fact]
-    public async Task Failed_provider_completion_keeps_observed_reopen_from_overwriting_local_completion()
+    public async Task Failed_provider_completion_diagnostic_does_not_block_observed_reopen()
     {
         var (store, _, _, taskId) = await CreateAsync();
         var completion = new PendingCompletion
@@ -62,7 +62,7 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
 
         await store.PrepareProviderObservedReopensAsync(Instance, Device, "supported:test");
 
-        Assert.DoesNotContain(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device),
+        Assert.Contains(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device),
             entry => entry.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation && entry.EntityId == taskId);
         Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist),
             write => write.Type == ProviderWriteTypes.Completion && write.TaskId == taskId);

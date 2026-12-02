@@ -100,7 +100,7 @@ public sealed class PersonalCloudK3PullTests : IDisposable
     }
 
     [Fact]
-    public async Task Bootstrap_removal_clears_pending_provider_title_write_and_diagnostic()
+    public async Task Bootstrap_removal_clears_pending_provider_writes_and_diagnostics()
     {
         var store = CreateStore();
         await store.InitializeAsync();
@@ -119,6 +119,19 @@ public sealed class PersonalCloudK3PullTests : IDisposable
             Provider = update.Provider, ProviderTaskId = update.ProviderTaskId, Title = update.Title,
             CreatedAt = update.CreatedAt, FailedAt = DateTimeOffset.UtcNow, ErrorMessage = "Synthetic provider failure.",
         }));
+        var completion = new PendingCompletion
+        {
+            Id = "pending_bootstrap_completion", TaskId = task.Id, Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_provider_task", Completed = true,
+        };
+        await store.QueueCompletionAsync(completion);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = completion.Id, Type = ProviderWriteTypes.Completion, TaskId = completion.TaskId,
+            Provider = completion.Provider, ProviderTaskId = completion.ProviderTaskId, Completed = completion.Completed,
+            CompletedAt = completion.CompletedAt, CreatedAt = completion.CreatedAt, FailedAt = DateTimeOffset.UtcNow,
+            ErrorMessage = "Synthetic completion failure.",
+        }));
         const string emptyBootstrap = """
             {"protocolVersion":1,"product":"tasks","checkpoint":3,"snapshot":{"spaces":[],"projects":[],"tasks":[],"labels":[],"taskLabels":[],"tombstones":[]}}
             """;
@@ -127,6 +140,7 @@ public sealed class PersonalCloudK3PullTests : IDisposable
 
         Assert.Null(await store.GetTaskAsync(task.Id));
         Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
         Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
     }
 

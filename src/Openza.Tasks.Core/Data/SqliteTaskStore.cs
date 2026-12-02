@@ -1525,6 +1525,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         string deviceId,
         CancellationToken cancellationToken = default)
     {
+        title = title.Trim();
+        if (string.IsNullOrWhiteSpace(title))
+            throw new PersonalCloudK0ContractException("invalid_request", "A task title is required.");
         var mutationId = $"mutation_{Guid.NewGuid():N}";
         var createdAt = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         var timestamp = createdAt.ToUniversalTime().ToString(
@@ -1558,7 +1561,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     "provider_restricted",
                     $"{owner} owns this task's title; rename it in {owner} or put the note in Openza's notes.");
             }
-            if (string.Equals(reader.GetString(4).Trim(), title.Trim(), StringComparison.Ordinal))
+            if (string.Equals(reader.GetString(4), title, StringComparison.Ordinal))
             {
                 throw new PersonalCloudK0ContractException("invalid_request", "The new title must differ from the current title.");
             }
@@ -3643,6 +3646,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
           DELETE FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks';
           DELETE FROM personal_cloud_entity_versions WHERE instance_id=@i AND product='tasks';
           DELETE FROM task_labels WHERE task_id IN(SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks');
+          DELETE FROM pending_completions WHERE task_id IN(
+            SELECT entity_id FROM personal_cloud_replica_entities p WHERE p.instance_id=@i AND p.product='tasks'
+              AND p.entity_id NOT IN(SELECT value FROM json_each(@incoming_task_ids))
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=@i AND o.entity_id=p.entity_id AND o.acknowledged_at IS NULL));
           DELETE FROM pending_task_title_updates WHERE task_id IN(
             SELECT entity_id FROM personal_cloud_replica_entities p WHERE p.instance_id=@i AND p.product='tasks'
               AND p.entity_id NOT IN(SELECT value FROM json_each(@incoming_task_ids))
@@ -3655,7 +3662,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             SELECT entity_id FROM personal_cloud_replica_entities p WHERE p.instance_id=@i AND p.product='tasks'
               AND p.entity_id NOT IN(SELECT value FROM json_each(@incoming_task_ids))
               AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=@i AND o.entity_id=p.entity_id AND o.acknowledged_at IS NULL))
-            AND type IN('title-update','date-update');
+            AND type IN('completion','title-update','date-update');
           DELETE FROM tasks WHERE id IN(SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks')
             AND id NOT IN(SELECT value FROM json_each(@incoming_task_ids))
             AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=@i AND o.entity_id=tasks.id AND o.acknowledged_at IS NULL);
@@ -4209,8 +4216,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             clearWrites.CommandText = """
                 DELETE FROM pending_task_title_updates WHERE task_id IN(SELECT id FROM tasks WHERE project_id=@project_id);
                 DELETE FROM pending_task_date_updates WHERE task_id IN(SELECT id FROM tasks WHERE project_id=@project_id);
+                DELETE FROM pending_completions WHERE task_id IN(SELECT id FROM tasks WHERE project_id=@project_id);
                 DELETE FROM failed_provider_writes WHERE task_id IN(SELECT id FROM tasks WHERE project_id=@project_id)
-                  AND type IN('title-update','date-update');
+                  AND type IN('completion','title-update','date-update');
                 """;
             clearWrites.Parameters.AddWithValue("@project_id", projectId);
             await clearWrites.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -4238,9 +4246,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     {
         var command = connection.CreateCommand();
         command.CommandText = """
+            DELETE FROM pending_completions WHERE task_id=@task_id;
             DELETE FROM pending_task_title_updates WHERE task_id=@task_id;
             DELETE FROM pending_task_date_updates WHERE task_id=@task_id;
-            DELETE FROM failed_provider_writes WHERE task_id=@task_id AND type IN('title-update','date-update');
+            DELETE FROM failed_provider_writes WHERE task_id=@task_id AND type IN('completion','title-update','date-update');
             """;
         command.Parameters.AddWithValue("@task_id", taskId);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -4396,6 +4405,11 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         command.CommandText = "DELETE FROM pending_completions WHERE id = @id";
         command.Parameters.AddWithValue("@id", completionId);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        var clear = connection.CreateCommand();
+        clear.CommandText = "DELETE FROM failed_provider_writes WHERE id=@id AND type=@type";
+        clear.Parameters.AddWithValue("@id", completionId);
+        clear.Parameters.AddWithValue("@type", ProviderWriteTypes.Completion);
+        await clear.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -4773,7 +4787,6 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 provider_task_id = excluded.provider_task_id,
                 title = CASE
                     WHEN EXISTS (SELECT 1 FROM pending_task_title_updates WHERE task_id = provider_source_items.adopted_task_id)
-                         OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = provider_source_items.adopted_task_id AND type = 'title-update')
                     THEN provider_source_items.title
                     ELSE excluded.title
                 END,
@@ -4786,13 +4799,11 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 completion_state = excluded.completion_state,
                 planned_on = CASE
                     WHEN EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = excluded.adopted_task_id)
-                         OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = excluded.adopted_task_id AND type = 'date-update')
                     THEN provider_source_items.planned_on
                     ELSE excluded.planned_on
                 END,
                 planned_at = CASE
                     WHEN EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = excluded.adopted_task_id)
-                         OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = excluded.adopted_task_id AND type = 'date-update')
                     THEN provider_source_items.planned_at
                     ELSE excluded.planned_at
                 END,
@@ -4879,7 +4890,6 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             UPDATE tasks
             SET title = CASE
                     WHEN EXISTS (SELECT 1 FROM pending_task_title_updates WHERE task_id = @task_id)
-                         OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id AND type = 'title-update')
                     THEN title
                     ELSE @title
                 END,
@@ -4920,14 +4930,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 planned_on = CASE
                     WHEN @sync_planned_date = 1
                          AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
-                         AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id AND type = 'date-update')
                     THEN @planned_on
                     ELSE planned_on
                 END,
                 planned_at = CASE
                     WHEN @sync_planned_date = 1
                          AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
-                         AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id AND type = 'date-update')
                     THEN @planned_at
                     ELSE planned_at
                 END,

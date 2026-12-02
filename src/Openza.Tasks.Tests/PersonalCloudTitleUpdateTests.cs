@@ -65,20 +65,18 @@ public sealed class PersonalCloudTitleUpdateTests : IDisposable
     }
 
     [Fact]
-    public async Task Store_title_guard_normalizes_padded_noop_without_creating_cloud_mutation()
+    public async Task Store_title_guard_accepts_trimmed_local_title_change()
     {
         var store = CreateStore("padded-noop.db");
         await store.InitializeAsync();
         var task = CreateTask() with { Title = "  Padded cloud title  " };
         await store.CreateTaskWithPersonalCloudIntentAsync(task, InstanceId, SourceDeviceId);
-        var before = await store.GetPendingPersonalCloudOutboxAsync(InstanceId, SourceDeviceId);
+        var updated = await store.UpdateTaskTitleWithPersonalCloudIntentAsync(
+            TaskId, " Padded cloud title ", 1, InstanceId, SourceDeviceId);
 
-        var error = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => store.UpdateTaskTitleWithPersonalCloudIntentAsync(
-            TaskId, " Padded cloud title ", 1, InstanceId, SourceDeviceId));
-
-        Assert.Equal("invalid_request", error.Code);
-        Assert.Equal(task.Title, (await store.GetTaskAsync(TaskId))!.Title);
-        Assert.Equal(before, await store.GetPendingPersonalCloudOutboxAsync(InstanceId, SourceDeviceId));
+        Assert.Equal(2, updated.DeviceSequence);
+        Assert.Equal("Padded cloud title", (await store.GetTaskAsync(TaskId))!.Title);
+        Assert.Equal("Padded cloud title", PersonalCloudTitleUpdateCodec.ParseMutation(updated.CanonicalJson, InstanceId).Payload.Title);
     }
 
     [Fact]

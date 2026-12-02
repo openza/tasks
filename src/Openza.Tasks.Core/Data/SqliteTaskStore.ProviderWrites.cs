@@ -8,10 +8,17 @@ public sealed partial class SqliteTaskStore
     public async Task DropPendingCompletionAsync(string completionId, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
         command.CommandText = "DELETE FROM pending_completions WHERE id = @id";
         command.Parameters.AddWithValue("@id", completionId);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        var clear = connection.CreateCommand();
+        clear.CommandText = "DELETE FROM failed_provider_writes WHERE id=@id AND type=@type";
+        clear.Parameters.AddWithValue("@id", completionId);
+        clear.Parameters.AddWithValue("@type", ProviderWriteTypes.Completion);
+        await clear.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task UpdatePendingCompletionRetryCountAsync(string completionId, int retryCount, CancellationToken cancellationToken = default)
@@ -440,11 +447,21 @@ public sealed partial class SqliteTaskStore
                 CreatedAt = ReadDate(reader, 9) ?? DateTimeOffset.UtcNow,
                 FailedAt = ReadDate(reader, 10) ?? DateTimeOffset.UtcNow,
                 RetryCount = reader.GetInt32(11),
-                ErrorMessage = reader.GetString(12),
+                ErrorMessage = reader.GetString(12).Replace("; this write remains queued", "", StringComparison.Ordinal),
                 Title = reader.IsDBNull(13) ? null : reader.GetString(13),
             });
         }
         return failed;
+    }
+
+    public async Task ClearPendingProviderWriteErrorAsync(string id, string type, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM failed_provider_writes WHERE id=@id AND type=@type";
+        command.Parameters.AddWithValue("@id", id);
+        command.Parameters.AddWithValue("@type", type);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<bool> DiscardFailedProviderWriteAsync(string id, CancellationToken cancellationToken = default)

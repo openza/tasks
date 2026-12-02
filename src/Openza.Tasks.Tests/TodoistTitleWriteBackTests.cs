@@ -34,7 +34,7 @@ public sealed class TodoistTitleWriteBackTests : IDisposable
     }
 
     [Fact]
-    public async Task Pending_and_failed_title_updates_protect_local_title_until_discard()
+    public async Task Pending_title_update_protects_local_title_but_diagnostic_only_failure_does_not()
     {
         var store = CreateStore();
         await store.InitializeAsync();
@@ -59,8 +59,8 @@ public sealed class TodoistTitleWriteBackTests : IDisposable
         var failed = Assert.Single(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
         Assert.Equal(ProviderWriteTypes.TitleUpdate, failed.Type);
         Assert.Equal(TaskSyncEngine.MaxProviderWriteAttempts, failed.RetryCount);
-        Assert.Equal("Synthetic Openza title", (await store.GetTaskAsync(task.Id))!.Title);
-        Assert.Equal("Synthetic Openza title", Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, includeAdopted: true)).Title);
+        Assert.Equal("Synthetic Todoist title", (await store.GetTaskAsync(task.Id))!.Title);
+        Assert.Equal("Synthetic Todoist title", Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, includeAdopted: true)).Title);
 
         Assert.True(await store.DiscardFailedProviderWriteAsync(failed.Id));
         Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));

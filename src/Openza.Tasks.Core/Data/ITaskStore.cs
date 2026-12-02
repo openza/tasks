@@ -62,6 +62,7 @@ public interface ITaskStore
     Task<bool> TryUpdatePendingCompletionRetryCountAsync(PendingCompletion expected, int retryCount, CancellationToken cancellationToken = default);
     Task<bool> MovePendingCompletionToFailedAsync(PendingCompletion completion, string errorMessage, DateTimeOffset failedAt, CancellationToken cancellationToken = default);
     Task<bool> RecordPendingProviderWriteErrorAsync(FailedProviderWrite failure, CancellationToken cancellationToken = default);
+    Task ClearPendingProviderWriteErrorAsync(string id, string type, CancellationToken cancellationToken = default);
     Task QueueTaskDateUpdateAsync(PendingTaskDateUpdate update, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<PendingTaskDateUpdate>> GetPendingTaskDateUpdatesAsync(string provider, CancellationToken cancellationToken = default);
     Task MarkTaskDateUpdateSyncedAsync(string updateId, CancellationToken cancellationToken = default);
