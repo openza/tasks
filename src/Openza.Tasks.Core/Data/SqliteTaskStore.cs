@@ -4423,6 +4423,17 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     {
         await EnsurePendingTaskDateUpdatesTableAsync(connection, cancellationToken).ConfigureAwait(false);
         var (plannedOn, plannedAt) = NormalizeDatePair(update.PlannedOn, update.PlannedAt);
+        var clearSupersededFailures = connection.CreateCommand();
+        clearSupersededFailures.CommandText = """
+            DELETE FROM failed_provider_writes
+            WHERE type=@type AND provider=@provider AND provider_task_id=@provider_task_id AND id<>@id
+            """;
+        clearSupersededFailures.Parameters.AddWithValue("@type", ProviderWriteTypes.DateUpdate);
+        clearSupersededFailures.Parameters.AddWithValue("@provider", update.Provider);
+        clearSupersededFailures.Parameters.AddWithValue("@provider_task_id", update.ProviderTaskId);
+        clearSupersededFailures.Parameters.AddWithValue("@id", update.Id);
+        await clearSupersededFailures.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
         var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO pending_task_date_updates

@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Core.Data;
 
@@ -452,6 +453,96 @@ public sealed partial class SqliteTaskStore
             });
         }
         return failed;
+    }
+
+    public async Task<int> ClearOrphanedProviderWriteDiagnosticsAsync(
+        string provider,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        if (!await TableExistsAsync(connection, "failed_provider_writes", cancellationToken).ConfigureAwait(false))
+            return 0;
+
+        var failedColumns = await GetTableColumnNamesAsync(connection, "failed_provider_writes", cancellationToken).ConfigureAwait(false);
+        var supportedTypeParameters = new List<string>();
+        var pendingIntentMatches = new List<string>();
+
+        if (await TableExistsAsync(connection, "pending_completions", cancellationToken).ConfigureAwait(false))
+        {
+            supportedTypeParameters.Add("@completion_type");
+            pendingIntentMatches.Add("""
+                (type=@completion_type AND EXISTS (
+                    SELECT 1 FROM pending_completions AS pending
+                    WHERE pending.id=failed_provider_writes.id
+                      AND pending.task_id=failed_provider_writes.task_id
+                      AND pending.provider=failed_provider_writes.provider
+                      AND pending.provider_task_id=failed_provider_writes.provider_task_id
+                      AND pending.completed IS failed_provider_writes.completed
+                      AND pending.completed_at IS failed_provider_writes.completed_at
+                      AND pending.created_at IS failed_provider_writes.created_at
+                      AND pending.retry_count=failed_provider_writes.retry_count
+                ))
+                """);
+        }
+
+        if (await TableExistsAsync(connection, "pending_task_date_updates", cancellationToken).ConfigureAwait(false))
+        {
+            supportedTypeParameters.Add("@date_type");
+            pendingIntentMatches.Add("""
+                (type=@date_type AND EXISTS (
+                    SELECT 1 FROM pending_task_date_updates AS pending
+                    WHERE pending.id=failed_provider_writes.id
+                      AND pending.task_id=failed_provider_writes.task_id
+                      AND pending.provider=failed_provider_writes.provider
+                      AND pending.provider_task_id=failed_provider_writes.provider_task_id
+                      AND pending.planned_on IS failed_provider_writes.planned_on
+                      AND pending.planned_at IS failed_provider_writes.planned_at
+                      AND pending.created_at IS failed_provider_writes.created_at
+                      AND pending.retry_count=failed_provider_writes.retry_count
+                ))
+                """);
+        }
+
+        if (failedColumns.Contains("title") &&
+            await TableExistsAsync(connection, "pending_task_title_updates", cancellationToken).ConfigureAwait(false))
+        {
+            supportedTypeParameters.Add("@title_type");
+            pendingIntentMatches.Add("""
+                (type=@title_type AND EXISTS (
+                    SELECT 1 FROM pending_task_title_updates AS pending
+                    WHERE pending.id=failed_provider_writes.id
+                      AND pending.task_id=failed_provider_writes.task_id
+                      AND pending.provider=failed_provider_writes.provider
+                      AND pending.provider_task_id=failed_provider_writes.provider_task_id
+                      AND pending.title IS failed_provider_writes.title
+                      AND pending.created_at IS failed_provider_writes.created_at
+                      AND pending.retry_count=failed_provider_writes.retry_count
+                ))
+                """);
+        }
+
+        if (supportedTypeParameters.Count == 0)
+            return 0;
+
+        var command = connection.CreateCommand();
+        command.CommandText = $"""
+            DELETE FROM failed_provider_writes
+            WHERE provider=@provider
+              AND retry_count < @max_attempts
+              AND type IN ({string.Join(", ", supportedTypeParameters)})
+              AND (error_message LIKE 'Authentication required (HTTP 401)%'
+                   OR error_message LIKE 'Permission denied (HTTP 403)%')
+              AND NOT ({string.Join(" OR ", pendingIntentMatches)})
+            """;
+        command.Parameters.AddWithValue("@provider", provider);
+        command.Parameters.AddWithValue("@max_attempts", TaskSyncEngine.MaxProviderWriteAttempts);
+        if (supportedTypeParameters.Contains("@completion_type"))
+            command.Parameters.AddWithValue("@completion_type", ProviderWriteTypes.Completion);
+        if (supportedTypeParameters.Contains("@date_type"))
+            command.Parameters.AddWithValue("@date_type", ProviderWriteTypes.DateUpdate);
+        if (supportedTypeParameters.Contains("@title_type"))
+            command.Parameters.AddWithValue("@title_type", ProviderWriteTypes.TitleUpdate);
+        return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task ClearPendingProviderWriteErrorAsync(FailedProviderWrite expected, CancellationToken cancellationToken = default)

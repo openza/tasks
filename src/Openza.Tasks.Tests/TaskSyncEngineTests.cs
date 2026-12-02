@@ -212,7 +212,7 @@ public sealed class TaskSyncEngineTests : IDisposable
     }
 
     [Fact]
-    public async Task Provider_refresh_ignores_orphan_title_date_and_completion_diagnostics()
+    public async Task Provider_refresh_cleans_orphan_title_date_and_completion_diagnostics()
     {
         var store = CreateStore();
         await store.InitializeAsync();
@@ -283,7 +283,7 @@ public sealed class TaskSyncEngineTests : IDisposable
         Assert.Equal(provider.Title, refreshed.Title);
         Assert.Equal(provider.PlannedOn, refreshed.PlannedOn);
         Assert.Equal(TaskCompletionState.Open, refreshed.CompletionState);
-        Assert.Equal(3, (await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist)).Count);
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
     }
 
     [Fact]
@@ -507,6 +507,106 @@ public sealed class TaskSyncEngineTests : IDisposable
         Assert.Equal("remote_1", update.ProviderTaskId);
         Assert.Equal(new DateOnly(2026, 6, 2), update.PlannedOn);
         Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
+    public async Task Replacing_an_auth_failed_date_intent_clears_its_diagnostic_before_a_later_server_failure()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var createdAt = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var earlier = new PendingTaskDateUpdate
+        {
+            Id = "synthetic_date_intent_earlier",
+            TaskId = "synthetic_date_task",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_date_provider_task",
+            PlannedOn = new DateOnly(2026, 10, 4),
+            CreatedAt = createdAt,
+        };
+        await store.QueueTaskDateUpdateAsync(earlier);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = earlier.Id,
+            Type = ProviderWriteTypes.DateUpdate,
+            TaskId = earlier.TaskId,
+            Provider = earlier.Provider,
+            ProviderTaskId = earlier.ProviderTaskId,
+            PlannedOn = earlier.PlannedOn,
+            CreatedAt = earlier.CreatedAt,
+            FailedAt = createdAt.AddSeconds(1),
+            RetryCount = earlier.RetryCount,
+            ErrorMessage = "Authentication required (HTTP 401). Reconnect the provider account; this write remains queued.",
+        }));
+
+        var replacement = earlier with
+        {
+            Id = "synthetic_date_intent_replacement",
+            PlannedOn = new DateOnly(2026, 10, 5),
+            CreatedAt = createdAt.AddMinutes(1),
+        };
+        await store.QueueTaskDateUpdateAsync(replacement);
+
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        var pending = Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Equal(replacement.Id, pending.Id);
+
+        var provider = new FakeProvider
+        {
+            DateUpdateFailure = update => update.Id == replacement.Id
+                ? new HttpRequestException("Synthetic provider server error.", null, HttpStatusCode.InternalServerError)
+                : null,
+        };
+        await new TaskSyncEngine(store).SyncPendingTaskDateUpdatesAsync(provider);
+
+        pending = Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+        Assert.Equal(replacement.Id, pending.Id);
+        Assert.Equal(1, pending.RetryCount);
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
+        Assert.Equal(replacement.Id, Assert.Single(provider.DateUpdates).Id);
+    }
+
+    [Fact]
+    public async Task Provider_sync_clears_orphaned_auth_diagnostics_before_refresh()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var orphan = new PendingTaskTitleUpdate
+        {
+            Id = "synthetic_orphan_auth_title",
+            TaskId = "synthetic_orphan_auth_task",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "synthetic_orphan_auth_provider_task",
+            Title = "Synthetic orphan title",
+            CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+        };
+        await store.QueueTaskTitleUpdateAsync(orphan);
+        Assert.True(await store.RecordPendingProviderWriteErrorAsync(new FailedProviderWrite
+        {
+            Id = orphan.Id,
+            Type = ProviderWriteTypes.TitleUpdate,
+            TaskId = orphan.TaskId,
+            Provider = orphan.Provider,
+            ProviderTaskId = orphan.ProviderTaskId,
+            Title = orphan.Title,
+            CreatedAt = orphan.CreatedAt,
+            FailedAt = DateTimeOffset.UtcNow,
+            RetryCount = orphan.RetryCount,
+            ErrorMessage = "Authentication required (HTTP 401). Reconnect the provider account; this write remains queued.",
+        }));
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM pending_task_title_updates WHERE id=@id";
+            command.Parameters.AddWithValue("@id", orphan.Id);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var summary = await new TaskSyncEngine(store).SyncAsync(new FakeProvider { IncludeActiveTask = false });
+
+        Assert.True(summary.Success);
+        Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.Todoist));
     }
 
     [Fact]

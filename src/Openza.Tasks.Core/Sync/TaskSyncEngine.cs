@@ -9,6 +9,7 @@ namespace Openza.Tasks.Core.Sync;
 
 public sealed class TaskSyncEngine(ITaskStore store)
 {
+    // Existing failed-write rows interpret retry_count against this persisted threshold.
     public const int MaxProviderWriteAttempts = 5;
 
     public async Task<SyncSummary> SyncAsync(ISyncProvider provider, CancellationToken cancellationToken = default)
@@ -18,6 +19,7 @@ public sealed class TaskSyncEngine(ITaskStore store)
         var completionOutcome = new ProviderWriteSyncOutcome(0, false);
         try
         {
+            await store.ClearOrphanedProviderWriteDiagnosticsAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false);
             dateUpdateOutcome = await SyncPendingTaskDateUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
             titleUpdateOutcome = await SyncPendingTaskTitleUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
             completionOutcome = await SyncPendingCompletionsCoreAsync(
@@ -242,6 +244,7 @@ public sealed class TaskSyncEngine(ITaskStore store)
 
     public async Task<int> SyncPendingCompletionsAsync(ISyncProvider provider, CancellationToken cancellationToken = default)
     {
+        await store.ClearOrphanedProviderWriteDiagnosticsAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false);
         var outcome = await SyncPendingCompletionsCoreAsync(provider, cancellationToken).ConfigureAwait(false);
         return outcome.Synced;
     }
@@ -326,12 +329,14 @@ public sealed class TaskSyncEngine(ITaskStore store)
 
     public async Task<int> SyncPendingTaskDateUpdatesAsync(ISyncProvider provider, CancellationToken cancellationToken = default)
     {
+        await store.ClearOrphanedProviderWriteDiagnosticsAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false);
         var outcome = await SyncPendingTaskDateUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
         return outcome.Synced;
     }
 
     public async Task<int> SyncPendingTaskTitleUpdatesAsync(ISyncProvider provider, CancellationToken cancellationToken = default)
     {
+        await store.ClearOrphanedProviderWriteDiagnosticsAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false);
         var outcome = await SyncPendingTaskTitleUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
         return outcome.Synced;
     }
@@ -348,6 +353,7 @@ public sealed class TaskSyncEngine(ITaskStore store)
         ISyncProvider provider,
         CancellationToken cancellationToken = default)
     {
+        await store.ClearOrphanedProviderWriteDiagnosticsAsync(provider.IntegrationId, cancellationToken).ConfigureAwait(false);
         var dateUpdates = await SyncPendingTaskDateUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
         var titleUpdates = await SyncPendingTaskTitleUpdatesCoreAsync(provider, cancellationToken).ConfigureAwait(false);
         var completions = await SyncPendingCompletionsCoreAsync(
