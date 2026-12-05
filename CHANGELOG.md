@@ -4,7 +4,13 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
-## [1.7.0] - Unreleased
+## [1.7.1] - Unreleased
+
+### Fixed
+- Provider sync clears outdated authorization warnings when the corresponding write is no longer queued. Pending writes remain queued after an authorization error without using a retry, and writes that have exhausted their retries still protect local edits.
+- The task editor saves whitespace-only cleanup of existing titles.
+
+## [1.7.0] - 2026-12-01
 
 ### Added
 - Improved CLI support for task and workspace workflows; failed provider writes can be viewed and discarded in Desktop and CLI.
