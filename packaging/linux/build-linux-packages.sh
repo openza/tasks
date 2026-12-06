@@ -104,8 +104,8 @@ fi
 
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openza-linux-pkg.XXXXXX")"
 cleanup() {
-  if [[ -d "$work_dir/sign-gnupg" ]]; then
-    GNUPGHOME="$work_dir/sign-gnupg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+  if [[ -d "$work_dir/rpmsign-gnupg" ]]; then
+    GNUPGHOME="$work_dir/rpmsign-gnupg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
   fi
   rm -rf -- "$work_dir"
 }
