@@ -90,6 +90,7 @@ jobs:
         with:
           name: openza-linux-staged-binaries
           path: ${{ runner.temp }}/openza-stage
+          include-hidden-files: true
           retention-days: 1
           if-no-files-found: error
 
