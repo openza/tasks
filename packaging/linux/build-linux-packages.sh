@@ -216,15 +216,24 @@ if [[ -n "$gpg_private_key" ]]; then
   mkdir -p "$sign_gnupg"
   chmod 700 "$sign_gnupg"
 
-  gpg_pass_args=()
-  gpg_sign_pass_args=""
+  gpg_wrapper="$work_dir/gpg-wrapper.sh"
   if [[ -n "${OPENZA_GPG_PASSPHRASE:-}" ]]; then
     pass_file="$work_dir/rpm-passphrase"
     printf '%s' "$OPENZA_GPG_PASSPHRASE" > "$pass_file"
     chmod 600 "$pass_file"
     gpg_pass_args=(--pinentry-mode loopback --passphrase-file "$pass_file")
-    gpg_sign_pass_args="--pinentry-mode loopback --passphrase-file \"$pass_file\""
+    cat >"$gpg_wrapper" <<EOF
+#!/bin/sh
+exec "$(command -v gpg)" --batch --pinentry-mode loopback --passphrase-file "$pass_file" "\$@"
+EOF
+  else
+    gpg_pass_args=()
+    cat >"$gpg_wrapper" <<EOF
+#!/bin/sh
+exec "$(command -v gpg)" --batch "\$@"
+EOF
   fi
+  chmod 700 "$gpg_wrapper"
 
   GNUPGHOME="$sign_gnupg" gpg --batch "${gpg_pass_args[@]}" --import "$gpg_private_key" >/dev/null 2>&1
   rpm_gpg_key_id="$(GNUPGHOME="$sign_gnupg" gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
@@ -235,8 +244,7 @@ if [[ -n "$gpg_private_key" ]]; then
 
   GNUPGHOME="$sign_gnupg" rpmsign \
     --define "_gpg_name $rpm_gpg_key_id" \
-    --define "__gpg $(command -v gpg)" \
-    --define "__gpg_sign_cmd %{__gpg} --batch --no-verbose --no-armor --no-secmem-warning ${gpg_sign_pass_args} -u \"%{_gpg_name}\" -sbo %{__signature_filename} --digest-algo sha256 %{__plaintext_filename}" \
+    --define "__gpg $gpg_wrapper" \
     --addsign "$rpm_path" >/dev/null
 fi
 
