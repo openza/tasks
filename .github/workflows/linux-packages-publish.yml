@@ -154,7 +154,7 @@ jobs:
       - name: Install Linux packaging and repo tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes desktop-file-utils dpkg-dev apt-utils createrepo-c libarchive-tools rpm gnupg
+          sudo apt-get install --yes desktop-file-utils dpkg-dev apt-utils createrepo-c libarchive-tools rpm gnupg zstd
           nfpm_ver="2.49.0"
           nfpm_sha="2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7"
           curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${nfpm_ver}/nfpm_${nfpm_ver}_Linux_x86_64.tar.gz" -o /tmp/nfpm.tar.gz
