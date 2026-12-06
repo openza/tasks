@@ -12,12 +12,22 @@ fi
 keyfile="/etc/pki/rpm-gpg/RPM-GPG-KEY-openza-tasks"
 repo_file="/etc/yum.repos.d/openza-tasks.repo"
 
+has_existing_rpm_repo() {
+  for f in /etc/yum.repos.d/*.repo; do
+    [ -f "$f" ] || continue
+    if grep -Eq '^[[:space:]]*[^#]*packages\.openza\.org/rpm' "$f" 2>/dev/null; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 if [ -f "$keyfile" ] \
   && [ "${OPENZA_SKIP_REPO_SETUP:-0}" != "1" ] \
   && [ ! -f /etc/default/openza-tasks-no-repo ] \
   && [ -d /etc/yum.repos.d ] \
   && [ ! -f "$repo_file" ] \
-  && ! grep -Rqs 'packages\.openza\.org/rpm' /etc/yum.repos.d 2>/dev/null; then
+  && ! has_existing_rpm_repo; then
   cat >"$repo_file" <<'EOF'
 [openza-tasks]
 name=Openza Tasks
