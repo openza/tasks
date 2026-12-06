@@ -107,7 +107,7 @@ jobs:
           bash packaging/linux/build-linux-packages.sh --output-dir artifacts/linux
           deb_file="$(ls artifacts/linux/openza-tasks_*_amd64.deb)"
           rpm_file="$(ls artifacts/linux/openza-tasks-*.x86_64.rpm)"
-          bash packaging/linux/inspect-linux-packages.sh --deb "$deb_file" --rpm "$rpm_file"
+          bash packaging/linux/inspect-linux-packages.sh --deb "$deb_file" --rpm "$rpm_file" --require-keyring
 
       - name: Smoke test .deb install and CLI
         run: |

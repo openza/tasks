@@ -6,10 +6,11 @@ deb_path=""
 rpm_path=""
 expected_channel="Production"
 require_keyring="0"
+require_rpm_signature="0"
 
 usage() {
   cat <<'EOF' >&2
-Usage: inspect-linux-packages.sh --deb <file.deb> --rpm <file.rpm> [--channel Production] [--require-keyring]
+Usage: inspect-linux-packages.sh --deb <file.deb> --rpm <file.rpm> [--channel Production] [--require-keyring] [--require-rpm-signature]
 EOF
   exit 2
 }
@@ -30,6 +31,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --require-keyring)
       require_keyring="1"
+      shift
+      ;;
+    --require-rpm-signature)
+      require_rpm_signature="1"
       shift
       ;;
     -h|--help)
@@ -132,6 +137,12 @@ verify_common_tree "$rpm_root" "RPM"
 
 if [[ "$require_keyring" == "1" ]]; then
   test -s "$rpm_root/etc/pki/rpm-gpg/RPM-GPG-KEY-openza-tasks"
+  if command -v gpg >/dev/null 2>&1; then
+    deb_key_fpr="$(gpg --batch --show-keys --with-colons "$deb_root/usr/share/keyrings/openza-tasks-archive-keyring.gpg" | awk -F: '$1 == "fpr" { print $10; exit }')"
+    rpm_key_fpr="$(gpg --batch --show-keys --with-colons "$rpm_root/etc/pki/rpm-gpg/RPM-GPG-KEY-openza-tasks" | awk -F: '$1 == "fpr" { print $10; exit }')"
+    test -n "$deb_key_fpr"
+    test "$deb_key_fpr" = "$rpm_key_fpr"
+  fi
 fi
 
 if command -v rpm >/dev/null 2>&1; then
@@ -143,15 +154,20 @@ if command -v rpm >/dev/null 2>&1; then
   grep -Fq 'libsecret' <<<"$rpm_deps"
   grep -Fq 'libicu' <<<"$rpm_deps"
 
-  if [[ "$require_keyring" == "1" ]]; then
+  if [[ "$require_keyring" == "1" || "$require_rpm_signature" == "1" ]]; then
     rpm_db="$work_dir/rpmdb"
     mkdir -p "$rpm_db"
-    rpm --dbpath "$rpm_db" --import "$rpm_root/etc/pki/rpm-gpg/RPM-GPG-KEY-openza-tasks"
-    rpm_check_out="$(rpm --dbpath "$rpm_db" -K "$rpm_path")"
-    rpm_check_status="${rpm_check_out##*: }"
-    test "$rpm_check_status" = "digests signatures OK"
-    rpm_sig="$(rpm --dbpath "$rpm_db" -qp --qf '%{SIGPGP:pgpsig}%{SIGGPG:pgpsig}' "$rpm_path" 2>/dev/null)"
-    test -n "$rpm_sig"
+    rpm_sig="$(rpm --dbpath "$rpm_db" -qp --qf '%|SIGPGP?{%{SIGPGP:pgpsig}}:{}|%|SIGGPG?{%{SIGGPG:pgpsig}}:{}|' "$rpm_path" 2>/dev/null)"
+    if [[ "$require_rpm_signature" == "1" ]]; then
+      test -n "$rpm_sig"
+    fi
+    if [[ -n "$rpm_sig" ]]; then
+      test -s "$rpm_root/etc/pki/rpm-gpg/RPM-GPG-KEY-openza-tasks"
+      rpm --dbpath "$rpm_db" --import "$rpm_root/etc/pki/rpm-gpg/RPM-GPG-KEY-openza-tasks"
+      rpm_check_out="$(rpm --dbpath "$rpm_db" -K "$rpm_path")"
+      rpm_check_status="${rpm_check_out##*: }"
+      test "$rpm_check_status" = "digests signatures OK"
+    fi
   fi
 fi
 

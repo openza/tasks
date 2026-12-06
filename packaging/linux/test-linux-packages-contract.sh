@@ -80,6 +80,14 @@ grep -Fq 'openza-tasks.repo' "$script_dir/scripts/postremove-rpm.sh"
 grep -Fq 'Exec=/usr/bin/openza-tasks %U' "$script_dir/openza-tasks.desktop"
 grep -Fq 'Icon=openza-tasks' "$script_dir/openza-tasks.desktop"
 
+keyring_file="$script_dir/openza-tasks-archive-keyring.asc"
+test -s "$keyring_file"
+if command -v gpg >/dev/null 2>&1; then
+  keyring_fpr="$(gpg --batch --show-keys --with-colons "$keyring_file" | awk -F: '$1 == "fpr" { print $10; exit }')"
+  test "$keyring_fpr" = "3B845FFF9828514EAE9F9C0A7827BC53011F051E"
+fi
+grep -Fq 'packaging/linux/openza-tasks-archive-keyring.asc' "$repo_root/.github/workflows/linux-packages-publish.yml"
+
 # Verify launcher ICU probe and fallback behavior (normal + ICU hidden + user override).
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openza-launcher-test.XXXXXX")"
 trap 'rm -rf -- "$work_dir"' EXIT

@@ -156,7 +156,8 @@ jobs:
           bash packaging/linux/inspect-linux-packages.sh \
             --deb "$deb_file" \
             --rpm "$rpm_file" \
-            --require-keyring
+            --require-keyring \
+            --require-rpm-signature
 
           bash packaging/linux/build-package-repo.sh \
             --packages-dir artifacts/linux \

@@ -86,7 +86,13 @@ jobs:
           fi
 
           GNUPGHOME="$work_gpg/gnupg" gpg --batch "${pass_args[@]}" --import "$work_gpg/private.asc"
-          GNUPGHOME="$work_gpg/gnupg" gpg --batch --armor --export > "$work_gpg/public.asc"
+
+          expected_fpr="$(gpg --batch --show-keys --with-colons packaging/linux/openza-tasks-archive-keyring.asc | awk -F: '$1 == "fpr" { print $10; exit }')"
+          actual_fpr="$(GNUPGHOME="$work_gpg/gnupg" gpg --batch --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
+          if [ -z "$expected_fpr" ] || [ -z "$actual_fpr" ] || [ "$actual_fpr" != "$expected_fpr" ]; then
+            echo "GPG private key fingerprint ($actual_fpr) does not match packaging/linux/openza-tasks-archive-keyring.asc ($expected_fpr)." >&2
+            exit 1
+          fi
 
           version_args=()
           if [ -n "$INPUT_VERSION" ]; then
@@ -95,7 +101,7 @@ jobs:
 
           bash packaging/linux/build-linux-packages.sh \
             --output-dir artifacts/linux \
-            --gpg-public-key "$work_gpg/public.asc" \
+            --gpg-public-key packaging/linux/openza-tasks-archive-keyring.asc \
             --gpg-private-key "$work_gpg/private.asc" \
             "${version_args[@]}"
 
@@ -104,7 +110,8 @@ jobs:
           bash packaging/linux/inspect-linux-packages.sh \
             --deb "$deb_file" \
             --rpm "$rpm_file" \
-            --require-keyring
+            --require-keyring \
+            --require-rpm-signature
 
       - name: Smoke test .deb and .rpm packages
         run: |
