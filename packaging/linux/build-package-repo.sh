@@ -168,9 +168,9 @@ if [[ -n "$existing_repo_dir" && -d "$existing_repo_dir" ]]; then
       exit 1
     fi
 
-    # Require a valid cryptographic signature from our signing key before trusting InRelease
+    # Require a valid cryptographic signature from our signing key (primary or signing subkey) before trusting InRelease
     verify_status="$(GNUPGHOME="$verify_gnupg" gpg --batch --status-fd 1 --verify "$existing_inrelease" 2>/dev/null)"
-    grep -Fq "[GNUPG:] VALIDSIG $gpg_key_id" <<<"$verify_status" || {
+    awk -v fpr="$gpg_key_id" '$1 == "[GNUPG:]" && $2 == "VALIDSIG" && ($3 == fpr || $12 == fpr) { ok = 1 } END { exit !ok }' <<<"$verify_status" || {
       echo "Retained InRelease is not validly signed by the release signing key." >&2
       exit 1
     }
