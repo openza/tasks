@@ -24,7 +24,7 @@ Installing either package automatically registers the signed `https://packages.o
    Never commit `openza-gpg-private.asc`; store a backup offline and delete the local file after adding it to GitHub Secrets.
 
 3. **Create the GitHub Actions environment and secrets**
-   In `openza/tasks` → **Settings → Environments**, create an environment named **`linux-packages`** and add these secrets:
+   In `openza/tasks` → **Settings → Environments**, create an environment named **`linux-packages`**, restrict **Deployment branches and tags** to `main` and `v*` release tags (and optionally require maintainer review), and add these secrets:
    - `OPENZA_LINUX_GPG_PRIVATE_KEY`: full ASCII-armored private key from `openza-gpg-private.asc`
    - `OPENZA_LINUX_GPG_PASSPHRASE`: passphrase for the GPG key (leave empty if none)
    - `CLOUDFLARE_R2_ACCOUNT_ID`: Cloudflare account ID
