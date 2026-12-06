@@ -2,10 +2,13 @@
 set -Eeuo pipefail
 trap 'printf "Package repository build failed at line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
 packages_dir=""
 output_dir=""
 existing_repo_dir=""
 gpg_private_key_file=""
+gpg_public_key_file=""
 gpg_key_id=""
 keep_versions="5"
 allow_overwrite="0"
@@ -15,8 +18,10 @@ usage() {
 Usage: build-package-repo.sh --packages-dir <dir> --output-dir <dir> --gpg-private-key <path> [options]
 
 Options:
+  --gpg-public-key <path>    ASCII-armored GPG public key to publish as openza-tasks.asc and
+                             verify signatures against (default: packaging/linux/openza-tasks-archive-keyring.asc)
   --existing-repo-dir <dir>  Previously published repo synced from R2; retained packages are
-                             cryptographically verified against the signing key before indexing
+                             cryptographically verified against the public key before indexing
   --keep-versions <n>        Number of newest versions to retain per format (default: 5)
   --allow-overwrite          Allow replacing an already-published package version
 
@@ -42,6 +47,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --gpg-private-key)
       gpg_private_key_file="$2"
+      shift 2
+      ;;
+    --gpg-public-key)
+      gpg_public_key_file="$2"
       shift 2
       ;;
     --keep-versions)
@@ -71,6 +80,13 @@ if [[ ! -d "$packages_dir" ]]; then
 fi
 if [[ ! -f "$gpg_private_key_file" ]]; then
   echo "GPG private key file not found: $gpg_private_key_file" >&2
+  exit 1
+fi
+if [[ -z "$gpg_public_key_file" && -f "$script_dir/openza-tasks-archive-keyring.asc" ]]; then
+  gpg_public_key_file="$script_dir/openza-tasks-archive-keyring.asc"
+fi
+if [[ -z "$gpg_public_key_file" || ! -f "$gpg_public_key_file" ]]; then
+  echo "GPG public key file not found: ${gpg_public_key_file:-<none>}" >&2
   exit 1
 fi
 
@@ -126,13 +142,18 @@ rpm_packages_dir="$rpm_root/packages"
 
 mkdir -p "$apt_pool" "$apt_binary_dir" "$rpm_packages_dir"
 
-# Export public key first so we can verify any retained packages against it
-gpg --batch --yes --armor --export "$gpg_key_id" > "$output_dir/openza-tasks.gpg"
+# Publish the committed/supplied armored public key as openza-tasks.asc and verify against it
+cp "$gpg_public_key_file" "$output_dir/openza-tasks.asc"
 
 verify_gnupg="$work_dir/verify-gnupg"
 mkdir -p "$verify_gnupg"
 chmod 700 "$verify_gnupg"
-GNUPGHOME="$verify_gnupg" gpg --batch --import "$output_dir/openza-tasks.gpg" >/dev/null 2>&1
+GNUPGHOME="$verify_gnupg" gpg --batch --import "$output_dir/openza-tasks.asc" >/dev/null 2>&1
+public_key_fpr="$(GNUPGHOME="$verify_gnupg" gpg --batch --list-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
+if [[ -z "$public_key_fpr" || "$public_key_fpr" != "$gpg_key_id" ]]; then
+  echo "GPG public key fingerprint ($public_key_fpr) does not match private key fingerprint ($gpg_key_id)." >&2
+  exit 1
+fi
 
 if [[ -n "$existing_repo_dir" && -d "$existing_repo_dir" ]]; then
   shopt -s nullglob
@@ -252,7 +273,7 @@ PY
   if [[ ${#existing_rpms[@]} -gt 0 ]]; then
     rpm_verify_db="$work_dir/rpm-verify-db"
     mkdir -p "$rpm_verify_db"
-    rpm --dbpath "$rpm_verify_db" --import "$output_dir/openza-tasks.gpg"
+    rpm --dbpath "$rpm_verify_db" --import "$output_dir/openza-tasks.asc"
     for existing_rpm in "${existing_rpms[@]}"; do
       rpm_check_out="$(rpm --dbpath "$rpm_verify_db" -K "$existing_rpm")"
       rpm_check_status="${rpm_check_out##*: }"
@@ -287,30 +308,57 @@ fi
 cp -f "${deb_files[@]}" "$apt_pool/"
 cp -f "${rpm_files[@]}" "$rpm_packages_dir/"
 
-# Retain only the newest N versions per format so R2 storage stays compact
+# Retain only the newest N versions per format so R2 storage stays compact,
+# while never pruning packages being published in the current run.
 prune_old_files() {
   local dir="$1"
   local pattern="$2"
   local keep="$3"
+  shift 3
+  local protected_paths=("$@")
   local files=()
   mapfile -t files < <(find "$dir" -maxdepth 1 -type f -name "$pattern" | sort -V)
   local count="${#files[@]}"
   if (( count > keep )); then
-    local remove_count=$(( count - keep ))
-    for (( i = 0; i < remove_count; i++ )); do
-      rm -f "${files[$i]}"
+    local remove_target=$(( count - keep ))
+    local removed=0
+    local candidate base prot prot_base skip
+    for candidate in "${files[@]}"; do
+      if (( removed >= remove_target )); then
+        break
+      fi
+      base="$(basename "$candidate")"
+      skip=0
+      for prot in "${protected_paths[@]}"; do
+        prot_base="$(basename "$prot")"
+        if [[ "$base" == "$prot_base" ]]; then
+          skip=1
+          break
+        fi
+      done
+      if (( skip == 0 )); then
+        rm -f "$candidate"
+        removed=$(( removed + 1 ))
+      fi
     done
   fi
 }
 
-prune_old_files "$apt_pool" 'openza-tasks_*.deb' "$keep_versions"
-prune_old_files "$rpm_packages_dir" 'openza-tasks-*.rpm' "$keep_versions"
+prune_old_files "$apt_pool" 'openza-tasks_*.deb' "$keep_versions" "${deb_files[@]}"
+prune_old_files "$rpm_packages_dir" 'openza-tasks-*.rpm' "$keep_versions" "${rpm_files[@]}"
 
-# Generate APT repository metadata
+# Generate APT repository metadata (with Acquire-By-Hash for atomic CDN updates)
 (
   cd "$apt_root"
   dpkg-scanpackages --multiversion --arch amd64 pool/main > dists/stable/main/binary-amd64/Packages
   gzip -9c dists/stable/main/binary-amd64/Packages > dists/stable/main/binary-amd64/Packages.gz
+
+  by_hash_dir="dists/stable/main/binary-amd64/by-hash/SHA256"
+  mkdir -p "$by_hash_dir"
+  for idx in dists/stable/main/binary-amd64/Packages dists/stable/main/binary-amd64/Packages.gz; do
+    idx_sha="$(sha256sum "$idx" | awk '{ print $1 }')"
+    cp -f "$idx" "$by_hash_dir/$idx_sha"
+  done
 
   apt-ftparchive \
     -o APT::FTPArchive::Release::Origin="Openza" \
@@ -320,6 +368,7 @@ prune_old_files "$rpm_packages_dir" 'openza-tasks-*.rpm' "$keep_versions"
     -o APT::FTPArchive::Release::Architectures="amd64" \
     -o APT::FTPArchive::Release::Components="main" \
     -o APT::FTPArchive::Release::Description="Openza Tasks Linux APT repository" \
+    -o APT::FTPArchive::Release::Acquire-By-Hash="yes" \
     release dists/stable > dists/stable/Release
 
   gpg --batch --yes "${gpg_pass_args[@]}" --default-key "$gpg_key_id" \

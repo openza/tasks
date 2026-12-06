@@ -15,7 +15,9 @@ sources_file="/etc/apt/sources.list.d/openza-tasks.sources"
 if [ -f "$keyring" ] \
   && [ "${OPENZA_SKIP_REPO_SETUP:-0}" != "1" ] \
   && [ ! -f /etc/default/openza-tasks-no-repo ] \
-  && [ -d /etc/apt/sources.list.d ]; then
+  && [ -d /etc/apt/sources.list.d ] \
+  && [ ! -f "$sources_file" ] \
+  && ! grep -Rqs 'packages\.openza\.org/apt' /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null; then
   cat >"$sources_file" <<'EOF'
 Types: deb
 URIs: https://packages.openza.org/apt

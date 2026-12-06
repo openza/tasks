@@ -11,6 +11,7 @@ gpg_public_key=""
 gpg_private_key=""
 skip_publish="0"
 prebuilt_stage_dir=""
+stage_only_dir=""
 
 usage() {
   cat <<'EOF' >&2
@@ -23,6 +24,7 @@ Options:
                              (default: packaging/linux/openza-tasks-archive-keyring.asc if present)
   --gpg-private-key <path>   GPG private key file for signing the RPM package
   --prebuilt-stage-dir <dir> Reuse an already-published stage directory instead of running dotnet publish
+  --stage-only <dir>         Publish and stage binaries into <dir> and exit without packaging or signing
 EOF
   exit 2
 }
@@ -50,6 +52,10 @@ while [[ $# -gt 0 ]]; do
       skip_publish="1"
       shift 2
       ;;
+    --stage-only)
+      stage_only_dir="$2"
+      shift 2
+      ;;
     -h|--help)
       usage
       ;;
@@ -69,14 +75,21 @@ if [[ -z "$version" ]]; then
   exit 1
 fi
 
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+  echo "Invalid Openza Tasks package version: $version" >&2
+  exit 1
+fi
+
 if [[ -z "$gpg_public_key" && -f "$script_dir/openza-tasks-archive-keyring.asc" ]]; then
   gpg_public_key="$script_dir/openza-tasks-archive-keyring.asc"
 fi
 
-command -v nfpm >/dev/null 2>&1 || {
-  echo "nfpm is required to build .deb and .rpm packages." >&2
-  exit 2
-}
+if [[ -z "$stage_only_dir" ]]; then
+  command -v nfpm >/dev/null 2>&1 || {
+    echo "nfpm is required to build .deb and .rpm packages." >&2
+    exit 2
+  }
+fi
 
 if [[ "$skip_publish" != "1" ]]; then
   command -v dotnet >/dev/null 2>&1 || {
@@ -125,11 +138,18 @@ else
     -p:DebugType=None \
     -p:DebugSymbols=false
 
+  if [[ -n "$stage_only_dir" ]]; then
+    stage_dir="$stage_only_dir"
+  fi
   mkdir -p "$stage_dir/opt/openza-tasks/desktop" "$stage_dir/opt/openza-tasks/cli"
   install -m 0755 "$desktop_out/Openza.Tasks.Desktop" "$stage_dir/opt/openza-tasks/desktop/Openza.Tasks.Desktop"
   install -m 0644 "$desktop_out/.openza-channel" "$stage_dir/opt/openza-tasks/desktop/.openza-channel"
   install -m 0755 "$cli_out/openza" "$stage_dir/opt/openza-tasks/cli/openza"
   install -m 0644 "$cli_out/.openza-channel" "$stage_dir/opt/openza-tasks/cli/.openza-channel"
+  if [[ -n "$stage_only_dir" ]]; then
+    echo "Staged Linux binaries in $stage_dir (version $version)."
+    exit 0
+  fi
 fi
 
 deb_config="$work_dir/nfpm-deb.yaml"

@@ -88,14 +88,18 @@ if command -v gpg >/dev/null 2>&1; then
 fi
 grep -Fq 'packaging/linux/openza-tasks-archive-keyring.asc' "$repo_root/.github/workflows/linux-packages-publish.yml"
 grep -Fq 'aws s3api head-bucket' "$repo_root/.github/workflows/linux-packages-publish.yml"
+grep -Fq 'openza-tasks.asc' "$script_dir/build-package-repo.sh"
+grep -Fq 'Acquire-By-Hash="yes"' "$script_dir/build-package-repo.sh"
+grep -Fq 'packages\.openza\.org/apt' "$script_dir/scripts/postinstall-deb.sh"
+grep -Fq 'packages\.openza\.org/rpm' "$script_dir/scripts/postinstall-rpm.sh"
 
-# Verify launcher ICU probe and fallback behavior (normal + ICU hidden + user override).
+# Verify launcher ICU probe, fallback, and cache-dir resilience (normal + ICU hidden + unset HOME + user overrides).
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openza-launcher-test.XXXXXX")"
 trap 'rm -rf -- "$work_dir"' EXIT
 
 cat >"$work_dir/stub-bin" <<'EOF'
 #!/bin/sh
-printf 'invariant=%s\n' "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT-<unset>}"
+printf 'invariant=%s;extract=%s\n' "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT-<unset>}" "${DOTNET_BUNDLE_EXTRACT_BASE_DIR-<unset>}"
 EOF
 chmod +x "$work_dir/stub-bin"
 
@@ -114,6 +118,10 @@ for launcher_name in openza-tasks-launch openza-cli-launch; do
   launcher_src="$script_dir/$launcher_name"
   grep -Fq 'DOTNET_SYSTEM_GLOBALIZATION_INVARIANT' "$launcher_src"
   grep -Fq 'libicuuc' "$launcher_src"
+  if grep -Fq '/usr/lib/libicuuc.so.*' "$launcher_src"; then
+    echo "Launcher must not glob /usr/lib/libicuuc.so.* (32-bit on Fedora/RHEL): $launcher_src" >&2
+    exit 1
+  fi
 
   # 1. Normal host (with 64-bit ICU present if host has it): verify stub exec and clean stderr when ICU exists.
   normal_copy="$work_dir/${launcher_name}.normal"
@@ -121,8 +129,8 @@ for launcher_name in openza-tasks-launch openza-cli-launch; do
   chmod +x "$normal_copy"
 
   if (command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -Eq 'libicuuc\.so\.[^[:space:]]+.*x86-64'); then
-    out_normal="$(env -u DOTNET_SYSTEM_GLOBALIZATION_INVARIANT XDG_CACHE_HOME="$work_dir/cache" "$normal_copy" 2>"$work_dir/err.normal")"
-    test "$out_normal" = "invariant=<unset>"
+    out_normal="$(env -u DOTNET_SYSTEM_GLOBALIZATION_INVARIANT -u DOTNET_BUNDLE_EXTRACT_BASE_DIR XDG_CACHE_HOME="$work_dir/cache" "$normal_copy" 2>"$work_dir/err.normal")"
+    [[ "$out_normal" == invariant=\<unset\>\;extract="$work_dir/cache/openza-tasks/dotnet/"* ]]
     test ! -s "$work_dir/err.normal"
   fi
 
@@ -139,22 +147,31 @@ text = text.replace("/usr/lib/x86_64-linux-gnu/", f"{wd}/empty-lib/")
 text = text.replace("/usr/lib64/", f"{wd}/empty-lib/")
 text = text.replace("/lib/x86_64-linux-gnu/", f"{wd}/empty-lib/")
 text = text.replace("/lib64/", f"{wd}/empty-lib/")
-text = text.replace("/usr/lib/", f"{wd}/empty-lib/")
 lines = text.splitlines()
 lines[-1] = f'exec "{wd}/stub-bin" "$@"'
 open(dst, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
   chmod +x "$hidden_copy"
 
-  out_hidden="$(env -u DOTNET_SYSTEM_GLOBALIZATION_INVARIANT PATH="$work_dir/empty-bin" XDG_CACHE_HOME="$work_dir/cache" "$hidden_copy" 2>"$work_dir/err.hidden")"
-  test "$out_hidden" = "invariant=1"
+  out_hidden="$(env -u DOTNET_SYSTEM_GLOBALIZATION_INVARIANT -u DOTNET_BUNDLE_EXTRACT_BASE_DIR PATH="$work_dir/empty-bin" XDG_CACHE_HOME="$work_dir/cache" "$hidden_copy" 2>"$work_dir/err.hidden")"
+  [[ "$out_hidden" == invariant=1\;extract="$work_dir/cache/openza-tasks/dotnet/"* ]]
   test "$(wc -l < "$work_dir/err.hidden")" -eq 1
   grep -Fq 'libicuuc' "$work_dir/err.hidden"
 
   # 3. Hidden ICU with user-provided DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0: preserve value and stay quiet.
-  out_override="$(env DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0 PATH="$work_dir/empty-bin" XDG_CACHE_HOME="$work_dir/cache" "$hidden_copy" 2>"$work_dir/err.override")"
-  test "$out_override" = "invariant=0"
+  out_override="$(env DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0 DOTNET_BUNDLE_EXTRACT_BASE_DIR="/custom/extract" PATH="$work_dir/empty-bin" XDG_CACHE_HOME="$work_dir/cache" "$hidden_copy" 2>"$work_dir/err.override")"
+  test "$out_override" = "invariant=0;extract=/custom/extract"
   test ! -s "$work_dir/err.override"
+
+  # 4. Unset HOME and XDG_CACHE_HOME under set -u: must not abort before exec.
+  out_nohome="$(env -u HOME -u XDG_CACHE_HOME -u DOTNET_BUNDLE_EXTRACT_BASE_DIR DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0 "$normal_copy" 2>"$work_dir/err.nohome")"
+  test "$out_nohome" = "invariant=0;extract=<unset>"
+  test ! -s "$work_dir/err.nohome"
+
+  # 5. Unwritable cache dir: must not abort before exec.
+  out_ro="$(env -u DOTNET_BUNDLE_EXTRACT_BASE_DIR DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0 XDG_CACHE_HOME="/dev/null/cannot-mkdir" "$normal_copy" 2>"$work_dir/err.ro")"
+  test "$out_ro" = "invariant=0;extract=<unset>"
+  test ! -s "$work_dir/err.ro"
 done
 
 echo "Openza Tasks Linux .deb/.rpm packaging contract is consistent."

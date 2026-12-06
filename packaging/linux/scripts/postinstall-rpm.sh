@@ -15,7 +15,9 @@ repo_file="/etc/yum.repos.d/openza-tasks.repo"
 if [ -f "$keyfile" ] \
   && [ "${OPENZA_SKIP_REPO_SETUP:-0}" != "1" ] \
   && [ ! -f /etc/default/openza-tasks-no-repo ] \
-  && [ -d /etc/yum.repos.d ]; then
+  && [ -d /etc/yum.repos.d ] \
+  && [ ! -f "$repo_file" ] \
+  && ! grep -Rqs 'packages\.openza\.org/rpm' /etc/yum.repos.d 2>/dev/null; then
   cat >"$repo_file" <<'EOF'
 [openza-tasks]
 name=Openza Tasks

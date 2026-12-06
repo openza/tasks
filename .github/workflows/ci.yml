@@ -162,6 +162,7 @@ jobs:
           bash packaging/linux/build-package-repo.sh \
             --packages-dir artifacts/linux \
             --output-dir "$test_gpg/repo" \
+            --gpg-public-key "$test_gpg/public.asc" \
             --gpg-private-key "$test_gpg/private.asc"
 
           rm -rf "$test_gpg"

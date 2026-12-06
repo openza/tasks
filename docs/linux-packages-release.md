@@ -49,18 +49,23 @@ bash packaging/linux/inspect-linux-packages.sh \
   --rpm artifacts/linux/openza-tasks-<version>-1.x86_64.rpm
 ```
 
-Set `OPENZA_SKIP_REPO_SETUP=1` during local test installs if you want to skip writing `/etc/apt/sources.list.d/openza-tasks.sources` or `/etc/yum.repos.d/openza-tasks.repo`.
+To skip writing `/etc/apt/sources.list.d/openza-tasks.sources` or `/etc/yum.repos.d/openza-tasks.repo` during local test installs, pass `OPENZA_SKIP_REPO_SETUP=1` after `sudo` (so `sudo` does not strip it):
+
+```bash
+sudo OPENZA_SKIP_REPO_SETUP=1 apt-get install ./artifacts/linux/openza-tasks_<version>_amd64.deb
+sudo OPENZA_SKIP_REPO_SETUP=1 dnf install ./artifacts/linux/openza-tasks-<version>-1.x86_64.rpm
+```
 
 ## Publishing a release
 
 1. Tag and verify the release as usual (`v<version>`). The Release Validation workflow automatically builds and smoke-tests the `.deb` and `.rpm` packages.
 2. Open **Actions → Publish Linux Packages (.deb / .rpm)** and click **Run workflow**:
-   - Optionally run once with **`dry_run: true`** to verify GPG signing, key fingerprint matching, repository generation, and read-only Cloudflare R2 bucket access without uploading or deleting anything.
-   - Run with **`dry_run: false`** to sign and sync the updated APT and RPM repositories to `https://packages.openza.org`.
+   - Optionally run once with **`dry_run: true`** (allowed from `main` or a `v<version>` tag) to verify GPG signing, key fingerprint matching, read-only Cloudflare R2 bucket access, retained-package verification, the overwrite guard, and repository generation without uploading or deleting anything.
+   - For a real publish (**`dry_run: false`**), select the **`v<version>`** release tag (untagged branches are rejected and the tag must match `Directory.Build.props`) to sign and publish the updated APT and RPM repositories to `https://packages.openza.org`.
 3. Download the verified `.deb`, `.rpm`, and `.sha256` files from the workflow artifact and attach them to the GitHub Release for `v<version>`.
 
 ## Repository layout on `packages.openza.org`
 
-- `https://packages.openza.org/openza-tasks.gpg` — public GPG signing key
-- `https://packages.openza.org/apt/` — signed APT repository (`Suites: stable`, `Components: main`, `Architectures: amd64`)
+- `https://packages.openza.org/openza-tasks.asc` — ASCII-armored public GPG signing key
+- `https://packages.openza.org/apt/` — signed APT repository (`Suites: stable`, `Components: main`, `Architectures: amd64`, `Acquire-By-Hash: yes`)
 - `https://packages.openza.org/rpm/x86_64/` — signed RPM repository (`repodata/repomd.xml` + `repomd.xml.asc`)

@@ -10,7 +10,7 @@ has_system_icu() {
       return 0
     fi
   done
-  for lib in /usr/lib/x86_64-linux-gnu/libicuuc.so.* /usr/lib64/libicuuc.so.* /lib/x86_64-linux-gnu/libicuuc.so.* /lib64/libicuuc.so.* /usr/lib/libicuuc.so.*; do
+  for lib in /usr/lib/x86_64-linux-gnu/libicuuc.so.* /usr/lib64/libicuuc.so.* /lib/x86_64-linux-gnu/libicuuc.so.* /lib64/libicuuc.so.*; do
     if [ -e "$lib" ]; then
       return 0
     fi
@@ -23,10 +23,14 @@ if [ -z "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT+x}" ] && ! has_system_icu; then
   printf '%s\n' "openza: system ICU (libicuuc) not found; falling back to invariant globalization mode." >&2
 fi
 
-cache_root="${XDG_CACHE_HOME:-$HOME/.cache}"
-extract_root="$cache_root/openza-tasks/dotnet/cli"
-mkdir -p "$extract_root"
-chmod 700 "$extract_root"
-export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$extract_root"
+if [ -z "${DOTNET_BUNDLE_EXTRACT_BASE_DIR:-}" ]; then
+  cache_root="${XDG_CACHE_HOME:-${HOME:+${HOME}/.cache}}"
+  if [ -n "$cache_root" ]; then
+    extract_root="$cache_root/openza-tasks/dotnet/cli"
+    if mkdir -p "$extract_root" 2>/dev/null && chmod 700 "$extract_root" 2>/dev/null; then
+      export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$extract_root"
+    fi
+  fi
+fi
 
 exec /opt/openza-tasks/cli/openza "$@"
