@@ -199,7 +199,8 @@ if [[ -n "$existing_repo_dir" && -d "$existing_repo_dir" ]]; then
     verified_release="$work_dir/verified-release"
     GNUPGHOME="$verify_gnupg" gpg --batch --output "$verified_release" --decrypt "$existing_inrelease" >/dev/null 2>&1
 
-    python3 - "$verified_release" "$existing_packages" "$existing_repo_dir/apt" "${existing_debs[@]}" <<'PY'
+    verified_debs_list="$work_dir/verified-debs.txt"
+    python3 - "$verified_release" "$existing_packages" "$existing_repo_dir/apt" "${existing_debs[@]}" > "$verified_debs_list" <<'PY'
 import hashlib
 import os
 import sys
@@ -261,13 +262,19 @@ for deb_path in deb_paths:
     rel = os.path.relpath(deb_path, apt_dir).replace(os.sep, "/")
     expected = signed_debs.get(rel)
     if not expected:
-        raise SystemExit(f"Retained .deb not present in signed Packages index: {rel}")
+        print(f"Skipping unindexed .deb from existing repo: {rel}", file=sys.stderr)
+        continue
     actual = sha256_file(deb_path)
     if actual != expected:
         raise SystemExit(f"Retained .deb failed SHA256 check ({rel}): expected {expected}, got {actual}")
+    print(deb_path)
 PY
 
-    cp -f "${existing_debs[@]}" "$apt_pool/"
+    verified_existing_debs=()
+    mapfile -t verified_existing_debs < "$verified_debs_list"
+    if [[ ${#verified_existing_debs[@]} -gt 0 ]]; then
+      cp -f "${verified_existing_debs[@]}" "$apt_pool/"
+    fi
   fi
 
   if [[ ${#existing_rpms[@]} -gt 0 ]]; then
