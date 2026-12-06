@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+cache_root="${XDG_CACHE_HOME:-$HOME/.cache}"
+extract_root="$cache_root/openza-tasks/dotnet/desktop"
+mkdir -p "$extract_root"
+chmod 700 "$extract_root"
+export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$extract_root"
+
+exec /opt/openza-tasks/desktop/Openza.Tasks.Desktop "$@"

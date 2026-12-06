@@ -75,3 +75,53 @@ jobs:
           name: openza-tasks-release-snap
           path: ${{ steps.snapcraft.outputs.snap }}
           if-no-files-found: error
+
+  build-linux-packages:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes desktop-file-utils libarchive-tools rpm gnupg
+          nfpm_ver="2.49.0"
+          nfpm_sha="2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${nfpm_ver}/nfpm_${nfpm_ver}_Linux_x86_64.tar.gz" -o /tmp/nfpm.tar.gz
+          echo "${nfpm_sha}  /tmp/nfpm.tar.gz" | sha256sum --check -
+          sudo tar -xzf /tmp/nfpm.tar.gz -C /usr/local/bin nfpm
+          rm -f /tmp/nfpm.tar.gz
+
+      - name: Validate Linux .deb/.rpm packaging contract
+        run: bash packaging/linux/test-linux-packages-contract.sh
+
+      - name: Build and inspect .deb and .rpm packages
+        run: |
+          bash packaging/linux/build-linux-packages.sh --output-dir artifacts/linux
+          deb_file="$(ls artifacts/linux/openza-tasks_*_amd64.deb)"
+          rpm_file="$(ls artifacts/linux/openza-tasks-*.x86_64.rpm)"
+          bash packaging/linux/inspect-linux-packages.sh --deb "$deb_file" --rpm "$rpm_file"
+
+      - name: Smoke test .deb install and CLI
+        run: |
+          deb_file="$(ls artifacts/linux/openza-tasks_*_amd64.deb)"
+          sudo apt-get install --yes "./$deb_file"
+          openza --help
+          openza --version
+
+      - name: Preserve verified Linux packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openza-tasks-release-linux-packages
+          path: |
+            artifacts/linux/*.deb
+            artifacts/linux/*.rpm
+            artifacts/linux/*.sha256
+          if-no-files-found: error

@@ -46,7 +46,7 @@ grep -Fq '<release version="1.7.1" date="2026-12-05" />' "$repo_root/snap/gui/co
 grep -Fq 'release: edge' "$repo_root/.github/workflows/snap-store.yml"
 ! grep -Eq 'release: (stable|candidate|beta)' "$repo_root/.github/workflows/snap-store.yml"
 
-! grep -R -E 'build-(deb|appimage)\.sh|\.deb|\.AppImage' \
+! grep -R -E 'build-appimage\.sh|\.AppImage' \
   "$repo_root/README.md" \
   "$repo_root/docs/architecture.md" \
   "$repo_root/docs/cli.md" \
@@ -56,4 +56,4 @@ grep -Fq 'release: edge' "$repo_root/.github/workflows/snap-store.yml"
   "$repo_root/.github/workflows/release.yml" \
   "$repo_root/.github/workflows/snap-store.yml"
 
-echo "Openza Tasks Snap metadata and Snap-only public Linux references are consistent."
+echo "Openza Tasks Snap metadata and Linux packaging references are consistent."

@@ -1,0 +1,60 @@
+# Linux `.deb` and `.rpm` Release Runbook
+
+Openza Tasks ships native 64-bit (`amd64` / `x86_64`) `.deb` and `.rpm` packages alongside the Snap package. Both formats bundle the Avalonia desktop app (`/usr/bin/openza-tasks`), the CLI (`/usr/bin/openza`), desktop metadata, and the system keyring dependency (`libsecret-tools` on Debian/Ubuntu, `libsecret` on Fedora/RPM distros).
+
+Installing either package automatically registers the signed `https://packages.openza.org` repository so users receive future `stable` updates through their OS software updater (`apt` or `dnf`).
+
+## One-time maintainer setup
+
+1. **Create the Cloudflare R2 bucket and custom domain**
+   - In the Cloudflare dashboard, open **R2 Object Storage** and create a bucket (for example, `openza-packages`).
+   - Open the bucket's **Settings → Public access → Custom Domains** and attach `packages.openza.org`.
+   - Under **R2 → Manage R2 API Tokens**, create a token with **Object Read & Write** permission scoped to that bucket. Save the Account ID, Access Key ID, and Secret Access Key.
+
+2. **Generate a GPG signing key**
+   Run on a trusted machine:
+   ```bash
+   gpg --full-generate-key
+   ```
+   Choose **RSA and RSA**, **4096 bits**, and an identity such as `Openza Packages <packages@openza.org>`. Export the private key for GitHub Actions and the public key for verification:
+   ```bash
+   gpg --armor --export-secret-keys "Openza Packages" > openza-gpg-private.asc
+   gpg --armor --export "Openza Packages" > packaging/linux/openza-tasks-archive-keyring.asc
+   ```
+   Never commit `openza-gpg-private.asc`; store a backup offline and delete the local file after adding it to GitHub Secrets.
+
+3. **Create the GitHub Actions environment and secrets**
+   In `openza/tasks` → **Settings → Environments**, create an environment named **`linux-packages`** and add these secrets:
+   - `OPENZA_LINUX_GPG_PRIVATE_KEY`: full ASCII-armored private key from `openza-gpg-private.asc`
+   - `OPENZA_LINUX_GPG_PASSPHRASE`: passphrase for the GPG key (leave empty if none)
+   - `CLOUDFLARE_R2_ACCOUNT_ID`: Cloudflare account ID
+   - `CLOUDFLARE_R2_BUCKET`: R2 bucket name (for example, `openza-packages`)
+   - `CLOUDFLARE_R2_ACCESS_KEY_ID`: R2 API Access Key ID
+   - `CLOUDFLARE_R2_SECRET_ACCESS_KEY`: R2 API Secret Access Key
+
+## Local build and verification
+
+Requires `.NET 10 SDK` and `nfpm`:
+
+```bash
+bash packaging/linux/build-linux-packages.sh --output-dir artifacts/linux
+bash packaging/linux/inspect-linux-packages.sh \
+  --deb artifacts/linux/openza-tasks_<version>_amd64.deb \
+  --rpm artifacts/linux/openza-tasks-<version>-1.x86_64.rpm
+```
+
+Set `OPENZA_SKIP_REPO_SETUP=1` during local test installs if you want to skip writing `/etc/apt/sources.list.d/openza-tasks.sources` or `/etc/yum.repos.d/openza-tasks.repo`.
+
+## Publishing a release
+
+1. Tag and verify the release as usual (`v<version>`). The Release Validation workflow automatically builds and smoke-tests the `.deb` and `.rpm` packages.
+2. Open **Actions → Publish Linux Packages (.deb / .rpm)** and click **Run workflow**:
+   - Optionally run once with **`dry_run: true`** to verify signing and repository generation without uploading.
+   - Run with **`dry_run: false`** to sign and sync the updated APT and RPM repositories to `https://packages.openza.org`.
+3. Download the verified `.deb`, `.rpm`, and `.sha256` files from the workflow artifact and attach them to the GitHub Release for `v<version>`.
+
+## Repository layout on `packages.openza.org`
+
+- `https://packages.openza.org/openza-tasks.gpg` — public GPG signing key
+- `https://packages.openza.org/apt/` — signed APT repository (`Suites: stable`, `Components: main`, `Architectures: amd64`)
+- `https://packages.openza.org/rpm/x86_64/` — signed RPM repository (`repodata/repomd.xml` + `repomd.xml.asc`)

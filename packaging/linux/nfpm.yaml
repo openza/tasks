@@ -1,0 +1,83 @@
+name: openza-tasks
+arch: amd64
+platform: linux
+version: "${OPENZA_VERSION}"
+release: "1"
+section: utils
+priority: optional
+maintainer: "Openza <https://github.com/openza/tasks/issues>"
+vendor: Openza
+homepage: https://openza.org/tasks/
+license: MIT
+description: |
+  Local-first task management
+  Openza Tasks is a local-first task manager for Linux with optional Todoist
+  and Microsoft To Do synchronization, GitHub issue integration, OneDrive
+  backup, and optional Personal Cloud sync. The package includes the Avalonia
+  desktop app and the openza command-line interface sharing one local database.
+
+contents:
+  - src: "${OPENZA_STAGE_DIR}/opt/openza-tasks/desktop/Openza.Tasks.Desktop"
+    dst: /opt/openza-tasks/desktop/Openza.Tasks.Desktop
+    file_info:
+      mode: 0755
+  - src: "${OPENZA_STAGE_DIR}/opt/openza-tasks/desktop/.openza-channel"
+    dst: /opt/openza-tasks/desktop/.openza-channel
+    file_info:
+      mode: 0644
+  - src: "${OPENZA_STAGE_DIR}/opt/openza-tasks/cli/openza"
+    dst: /opt/openza-tasks/cli/openza
+    file_info:
+      mode: 0755
+  - src: "${OPENZA_STAGE_DIR}/opt/openza-tasks/cli/.openza-channel"
+    dst: /opt/openza-tasks/cli/.openza-channel
+    file_info:
+      mode: 0644
+  - src: "${OPENZA_REPO_ROOT}/packaging/linux/openza-tasks-launch"
+    dst: /usr/bin/openza-tasks
+    file_info:
+      mode: 0755
+  - src: "${OPENZA_REPO_ROOT}/packaging/linux/openza-cli-launch"
+    dst: /usr/bin/openza
+    file_info:
+      mode: 0755
+  - src: "${OPENZA_REPO_ROOT}/packaging/linux/openza-tasks.desktop"
+    dst: /usr/share/applications/openza-tasks.desktop
+    file_info:
+      mode: 0644
+  - src: "${OPENZA_REPO_ROOT}/assets/icons/icon-512.png"
+    dst: /usr/share/icons/hicolor/512x512/apps/openza-tasks.png
+    file_info:
+      mode: 0644
+  - src: "${OPENZA_REPO_ROOT}/snap/gui/com.openza.Tasks.metainfo.xml"
+    dst: /usr/share/metainfo/com.openza.Tasks.metainfo.xml
+    file_info:
+      mode: 0644
+
+overrides:
+  deb:
+    depends:
+      - libfontconfig1
+      - libfreetype6
+      - libice6
+      - libicu76 | libicu74 | libicu72 | libicu70 | libicu67
+      - libsecret-tools
+      - libsm6
+      - libssl3t64 | libssl3
+      - libx11-6
+    scripts:
+      postinstall: "${OPENZA_REPO_ROOT}/packaging/linux/scripts/postinstall-deb.sh"
+      postremove: "${OPENZA_REPO_ROOT}/packaging/linux/scripts/postremove-deb.sh"
+  rpm:
+    depends:
+      - fontconfig
+      - freetype
+      - libICE
+      - libSM
+      - libX11
+      - libicu
+      - libsecret
+      - openssl-libs
+    scripts:
+      postinstall: "${OPENZA_REPO_ROOT}/packaging/linux/scripts/postinstall-rpm.sh"
+      postremove: "${OPENZA_REPO_ROOT}/packaging/linux/scripts/postremove-rpm.sh"

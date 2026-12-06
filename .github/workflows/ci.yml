@@ -103,6 +103,103 @@ jobs:
       - name: Validate Snap packaging contract
         run: bash packaging/snap/test-snap-package.sh
 
+      - name: Validate Linux .deb/.rpm packaging contract
+        run: bash packaging/linux/test-linux-packages-contract.sh
+
+  build-linux-packages:
+    needs: changes
+    if: (github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group') && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('global.json', '**/*.csproj', '**/*.props', '**/*.targets', '**/packages.lock.json', '**/[Nn]u[Gg]et.[Cc]onfig') }}
+
+      - name: Install Linux packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes desktop-file-utils dpkg-dev apt-utils createrepo-c libarchive-tools rpm gnupg
+          nfpm_ver="2.49.0"
+          nfpm_sha="2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${nfpm_ver}/nfpm_${nfpm_ver}_Linux_x86_64.tar.gz" -o /tmp/nfpm.tar.gz
+          echo "${nfpm_sha}  /tmp/nfpm.tar.gz" | sha256sum --check -
+          sudo tar -xzf /tmp/nfpm.tar.gz -C /usr/local/bin nfpm
+          rm -f /tmp/nfpm.tar.gz
+
+      - name: Build and inspect .deb and .rpm packages (with test GPG key)
+        run: |
+          test_gpg="$(mktemp -d)"
+          chmod 700 "$test_gpg"
+          GNUPGHOME="$test_gpg" gpg --batch --passphrase '' --quick-generate-key "Openza CI Test <ci@openza.org>" rsa3072 sign 1d
+          GNUPGHOME="$test_gpg" gpg --batch --armor --export > "$test_gpg/public.asc"
+          GNUPGHOME="$test_gpg" gpg --batch --armor --export-secret-keys > "$test_gpg/private.asc"
+
+          bash packaging/linux/build-linux-packages.sh \
+            --output-dir artifacts/linux \
+            --gpg-public-key "$test_gpg/public.asc" \
+            --gpg-private-key "$test_gpg/private.asc"
+
+          deb_file="$(ls artifacts/linux/openza-tasks_*_amd64.deb)"
+          rpm_file="$(ls artifacts/linux/openza-tasks-*.x86_64.rpm)"
+
+          bash packaging/linux/inspect-linux-packages.sh \
+            --deb "$deb_file" \
+            --rpm "$rpm_file" \
+            --require-keyring
+
+          bash packaging/linux/build-package-repo.sh \
+            --packages-dir artifacts/linux \
+            --output-dir "$test_gpg/repo" \
+            --gpg-private-key "$test_gpg/private.asc"
+
+          rm -rf "$test_gpg"
+
+      - name: Smoke test .deb install and CLI on Ubuntu
+        run: |
+          deb_file="$(ls artifacts/linux/openza-tasks_*_amd64.deb)"
+          sudo apt-get install --yes "./$deb_file"
+          test -f /etc/apt/sources.list.d/openza-tasks.sources
+          openza --help
+          openza --version
+          sudo apt-get purge --yes openza-tasks
+          test ! -f /etc/apt/sources.list.d/openza-tasks.sources
+
+      - name: Smoke test .rpm install and CLI on Fedora container
+        run: |
+          rpm_file="$(basename "$(ls artifacts/linux/openza-tasks-*.x86_64.rpm)")"
+          docker run --rm \
+            -v "$PWD/artifacts/linux:/pkg:ro" \
+            fedora:latest \
+            sh -eu -c "
+              dnf install -y --nogpgcheck '/pkg/$rpm_file'
+              test -f /etc/yum.repos.d/openza-tasks.repo
+              openza --help
+              openza --version
+              dnf remove -y openza-tasks
+              test ! -f /etc/yum.repos.d/openza-tasks.repo
+            "
+
+      - name: Preserve Linux packages for CI inspection
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openza-tasks-linux-packages
+          path: |
+            artifacts/linux/*.deb
+            artifacts/linux/*.rpm
+            artifacts/linux/*.sha256
+          if-no-files-found: error
+
   build-snap:
     needs: changes
     if: (github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group') && needs.changes.outputs.code == 'true'
