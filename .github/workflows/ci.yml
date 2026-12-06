@@ -129,7 +129,7 @@ jobs:
       - name: Install Linux packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes desktop-file-utils dpkg-dev apt-utils createrepo-c libarchive-tools rpm gnupg
+          sudo apt-get install --yes desktop-file-utils dpkg-dev apt-utils createrepo-c libarchive-tools rpm gnupg zstd
           nfpm_ver="2.49.0"
           nfpm_sha="2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7"
           curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${nfpm_ver}/nfpm_${nfpm_ver}_Linux_x86_64.tar.gz" -o /tmp/nfpm.tar.gz
@@ -145,13 +145,20 @@ jobs:
           GNUPGHOME="$test_gpg" gpg --batch --armor --export > "$test_gpg/public.asc"
           GNUPGHOME="$test_gpg" gpg --batch --armor --export-secret-keys > "$test_gpg/private.asc"
 
+          # Stage binaries once, then build Pass 1 (current version) into artifacts/linux
           bash packaging/linux/build-linux-packages.sh \
+            --stage-only "$test_gpg/stage"
+
+          bash packaging/linux/build-linux-packages.sh \
+            --prebuilt-stage-dir "$test_gpg/stage" \
             --output-dir artifacts/linux \
             --gpg-public-key "$test_gpg/public.asc" \
             --gpg-private-key "$test_gpg/private.asc"
 
           deb_file="$(ls artifacts/linux/openza-tasks_*_amd64.deb)"
           rpm_file="$(ls artifacts/linux/openza-tasks-*.x86_64.rpm)"
+          deb_base="$(basename "$deb_file")"
+          rpm_base="$(basename "$rpm_file")"
 
           bash packaging/linux/inspect-linux-packages.sh \
             --deb "$deb_file" \
@@ -159,11 +166,56 @@ jobs:
             --require-keyring \
             --require-rpm-signature
 
+          # Pass 1: build initial signed APT and RPM repo
           bash packaging/linux/build-package-repo.sh \
             --packages-dir artifacts/linux \
-            --output-dir "$test_gpg/repo" \
+            --output-dir "$test_gpg/repo1" \
             --gpg-public-key "$test_gpg/public.asc" \
             --gpg-private-key "$test_gpg/private.asc"
+
+          # Record Pass 1 mtimes and previous-generation metadata hashes
+          touch -t 202501010000 "$test_gpg/repo1/apt/pool/main/o/openza-tasks/$deb_base"
+          touch -t 202501010000 "$test_gpg/repo1/rpm/x86_64/packages/$rpm_base"
+          pass1_deb_mtime="$(stat -c %Y "$test_gpg/repo1/apt/pool/main/o/openza-tasks/$deb_base")"
+          pass1_rpm_mtime="$(stat -c %Y "$test_gpg/repo1/rpm/x86_64/packages/$rpm_base")"
+          pass1_sha512="$(find "$test_gpg/repo1/apt/dists/stable/main/binary-amd64/by-hash/SHA512" -type f -printf '%f\n' | head -n 1)"
+          pass1_repodata="$(find "$test_gpg/repo1/rpm/x86_64/repodata" -type f -name '*primary.xml*' -printf '%f\n' | head -n 1)"
+
+          # Inject unindexed orphan .deb and .rpm (0.0.1) into repo1 to verify Pass 2 skips them
+          bash packaging/linux/build-linux-packages.sh \
+            --version 0.0.1 \
+            --prebuilt-stage-dir "$test_gpg/stage" \
+            --output-dir "$test_gpg/pkg-orphan" \
+            --gpg-public-key "$test_gpg/public.asc" \
+            --gpg-private-key "$test_gpg/private.asc"
+          cp "$test_gpg/pkg-orphan/openza-tasks_0.0.1_amd64.deb" "$test_gpg/repo1/apt/pool/main/o/openza-tasks/"
+          cp "$test_gpg/pkg-orphan/openza-tasks-0.0.1-1.x86_64.rpm" "$test_gpg/repo1/rpm/x86_64/packages/"
+
+          # Pass 2: package a second version (99.0.0) and build repo2 against repo1 via --existing-repo-dir
+          bash packaging/linux/build-linux-packages.sh \
+            --version 99.0.0 \
+            --prebuilt-stage-dir "$test_gpg/stage" \
+            --output-dir "$test_gpg/pkg2" \
+            --gpg-public-key "$test_gpg/public.asc" \
+            --gpg-private-key "$test_gpg/private.asc"
+
+          (
+            cd "$test_gpg"
+            bash "$GITHUB_WORKSPACE/packaging/linux/build-package-repo.sh" \
+              --packages-dir "$test_gpg/pkg2" \
+              --existing-repo-dir ./repo1 \
+              --output-dir "$test_gpg/repo2" \
+              --gpg-public-key "$test_gpg/public.asc" \
+              --gpg-private-key "$test_gpg/private.asc"
+          )
+
+          # Assert Pass 1 packages kept with preserved mtimes, orphans skipped, and prior by-hash/repodata retained
+          test "$(stat -c %Y "$test_gpg/repo2/apt/pool/main/o/openza-tasks/$deb_base")" = "$pass1_deb_mtime"
+          test "$(stat -c %Y "$test_gpg/repo2/rpm/x86_64/packages/$rpm_base")" = "$pass1_rpm_mtime"
+          test ! -f "$test_gpg/repo2/apt/pool/main/o/openza-tasks/openza-tasks_0.0.1_amd64.deb"
+          test ! -f "$test_gpg/repo2/rpm/x86_64/packages/openza-tasks-0.0.1-1.x86_64.rpm"
+          test -f "$test_gpg/repo2/apt/dists/stable/main/binary-amd64/by-hash/SHA512/$pass1_sha512"
+          test -f "$test_gpg/repo2/rpm/x86_64/repodata/$pass1_repodata"
 
           # Verify apt-get update fetches Acquire-By-Hash indexes over HTTP with zero 404s
           apt_test="$(mktemp -d)"
@@ -173,9 +225,9 @@ jobs:
           mkdir -p "$apt_test/apt-sources" "$apt_test/apt-lists/partial"
           chmod -R 777 "$apt_test/apt-lists"
           http_log="$apt_test/http.log"
-          python3 -m http.server 18080 --bind 127.0.0.1 --directory "$test_gpg/repo" >"$http_log" 2>&1 &
+          python3 -m http.server 18080 --bind 127.0.0.1 --directory "$test_gpg/repo2" >"$http_log" 2>&1 &
           http_pid=$!
-          trap 'kill "$http_pid" 2>/dev/null || true; rm -rf "$test_gpg" "$apt_test"' EXIT
+          trap 'kill "$http_pid" 2>/dev/null || true; GNUPGHOME="$test_gpg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -rf "$test_gpg" "$apt_test"' EXIT
           sleep 1
           printf 'Types: deb\nURIs: http://127.0.0.1:18080/apt\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: %s\n' \
             "$apt_test/keyring.gpg" > "$apt_test/apt-sources/openza-test.sources"
@@ -193,6 +245,7 @@ jobs:
             exit 1
           fi
 
+          GNUPGHOME="$test_gpg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
           rm -rf "$test_gpg" "$apt_test"
 
       - name: Smoke test .deb install and CLI on Ubuntu

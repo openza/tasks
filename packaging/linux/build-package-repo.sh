@@ -90,12 +90,16 @@ if [[ -z "$gpg_public_key_file" || ! -f "$gpg_public_key_file" ]]; then
   exit 1
 fi
 
-for cmd in dpkg-scanpackages apt-ftparchive createrepo_c gpg gzip python3 rpm; do
+for cmd in dpkg-scanpackages apt-ftparchive createrepo_c gpg gzip python3 rpm zstd; do
   command -v "$cmd" >/dev/null 2>&1 || {
     echo "Missing required tool: $cmd" >&2
     exit 2
   }
 done
+
+if [[ -n "$existing_repo_dir" && -d "$existing_repo_dir" ]]; then
+  existing_repo_dir="$(cd -- "$existing_repo_dir" && pwd)"
+fi
 
 shopt -s nullglob
 deb_files=("$packages_dir"/*.deb)
@@ -112,7 +116,16 @@ if [[ ${#rpm_files[@]} -eq 0 ]]; then
 fi
 
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openza-repo-build.XXXXXX")"
-trap 'rm -rf -- "$work_dir"' EXIT
+cleanup() {
+  if [[ -d "$work_dir/gnupg" ]]; then
+    GNUPGHOME="$work_dir/gnupg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+  fi
+  if [[ -d "$work_dir/verify-gnupg" ]]; then
+    GNUPGHOME="$work_dir/verify-gnupg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+  fi
+  rm -rf -- "$work_dir"
+}
+trap cleanup EXIT
 
 gnupg_home="$work_dir/gnupg"
 mkdir -p "$gnupg_home"
@@ -181,11 +194,11 @@ if [[ -n "$existing_repo_dir" && -d "$existing_repo_dir" ]]; then
     existing_rpms+=("$f")
   done
 
-  if [[ ${#existing_debs[@]} -gt 0 ]]; then
-    existing_inrelease="$existing_repo_dir/apt/dists/stable/InRelease"
-    existing_packages="$existing_repo_dir/apt/dists/stable/main/binary-amd64/Packages"
-    if [[ ! -f "$existing_inrelease" || ! -f "$existing_packages" ]]; then
-      echo "Refusing to index unauthenticated retained .deb files: missing signed InRelease or Packages index." >&2
+  existing_inrelease="$existing_repo_dir/apt/dists/stable/InRelease"
+  existing_packages="$existing_repo_dir/apt/dists/stable/main/binary-amd64/Packages"
+  if [[ ${#existing_debs[@]} -gt 0 || -f "$existing_inrelease" ]]; then
+    if [[ ! -f "$existing_inrelease" ]]; then
+      echo "Refusing to index unauthenticated retained .deb files: missing signed InRelease index." >&2
       exit 1
     fi
 
@@ -198,6 +211,13 @@ if [[ -n "$existing_repo_dir" && -d "$existing_repo_dir" ]]; then
 
     verified_release="$work_dir/verified-release"
     GNUPGHOME="$verify_gnupg" gpg --batch --output "$verified_release" --decrypt "$existing_inrelease" >/dev/null 2>&1
+  fi
+
+  if [[ ${#existing_debs[@]} -gt 0 ]]; then
+    if [[ ! -f "$existing_packages" ]]; then
+      echo "Refusing to index unauthenticated retained .deb files: missing Packages index." >&2
+      exit 1
+    fi
 
     verified_debs_list="$work_dir/verified-debs.txt"
     python3 - "$verified_release" "$existing_packages" "$existing_repo_dir/apt" "${existing_debs[@]}" > "$verified_debs_list" <<'PY'
@@ -280,9 +300,9 @@ PY
   prev_rpm_repodata_list="$work_dir/prev-rpm-repodata.txt"
   : > "$prev_rpm_repodata_list"
 
-  if [[ ${#existing_rpms[@]} -gt 0 ]]; then
-    existing_repomd="$existing_repo_dir/rpm/x86_64/repodata/repomd.xml"
-    existing_repomd_asc="$existing_repo_dir/rpm/x86_64/repodata/repomd.xml.asc"
+  existing_repomd="$existing_repo_dir/rpm/x86_64/repodata/repomd.xml"
+  existing_repomd_asc="$existing_repo_dir/rpm/x86_64/repodata/repomd.xml.asc"
+  if [[ ${#existing_rpms[@]} -gt 0 || ( -f "$existing_repomd" && -f "$existing_repomd_asc" ) ]]; then
     if [[ ! -f "$existing_repomd" || ! -f "$existing_repomd_asc" ]]; then
       echo "Existing RPM pool has .rpm files but is missing signed repodata/repomd.xml(.asc); refusing to index unverified packages." >&2
       exit 1

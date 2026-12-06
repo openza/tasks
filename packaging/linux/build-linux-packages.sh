@@ -103,7 +103,13 @@ if command -v desktop-file-validate >/dev/null 2>&1; then
 fi
 
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openza-linux-pkg.XXXXXX")"
-trap 'rm -rf -- "$work_dir"' EXIT
+cleanup() {
+  if [[ -d "$work_dir/rpmsign-gnupg" ]]; then
+    GNUPGHOME="$work_dir/rpmsign-gnupg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+  fi
+  rm -rf -- "$work_dir"
+}
+trap cleanup EXIT
 
 stage_dir="$work_dir/stage"
 if [[ "$skip_publish" == "1" ]]; then
