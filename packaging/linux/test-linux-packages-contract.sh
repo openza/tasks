@@ -87,6 +87,7 @@ if command -v gpg >/dev/null 2>&1; then
   test "$keyring_fpr" = "3B845FFF9828514EAE9F9C0A7827BC53011F051E"
 fi
 grep -Fq 'packaging/linux/openza-tasks-archive-keyring.asc' "$repo_root/.github/workflows/linux-packages-publish.yml"
+grep -Fq 'aws s3api head-bucket' "$repo_root/.github/workflows/linux-packages-publish.yml"
 
 # Verify launcher ICU probe and fallback behavior (normal + ICU hidden + user override).
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openza-launcher-test.XXXXXX")"

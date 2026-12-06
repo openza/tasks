@@ -55,7 +55,7 @@ Set `OPENZA_SKIP_REPO_SETUP=1` during local test installs if you want to skip wr
 
 1. Tag and verify the release as usual (`v<version>`). The Release Validation workflow automatically builds and smoke-tests the `.deb` and `.rpm` packages.
 2. Open **Actions → Publish Linux Packages (.deb / .rpm)** and click **Run workflow**:
-   - Optionally run once with **`dry_run: true`** to verify signing and repository generation without uploading.
+   - Optionally run once with **`dry_run: true`** to verify GPG signing, key fingerprint matching, repository generation, and read-only Cloudflare R2 bucket access without uploading or deleting anything.
    - Run with **`dry_run: false`** to sign and sync the updated APT and RPM repositories to `https://packages.openza.org`.
 3. Download the verified `.deb`, `.rpm`, and `.sha256` files from the workflow artifact and attach them to the GitHub Release for `v<version>`.
 
