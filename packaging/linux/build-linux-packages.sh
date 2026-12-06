@@ -236,7 +236,7 @@ if [[ -n "$gpg_private_key" ]]; then
   GNUPGHOME="$sign_gnupg" rpmsign \
     --define "_gpg_name $rpm_gpg_key_id" \
     --define "__gpg $(command -v gpg)" \
-    --define "__gpg_sign_cmd %{__gpg} gpg --batch --no-verbose --no-armor --no-secmem-warning ${gpg_sign_pass_args} -u \"%{_gpg_name}\" -sbo %{__signature_filename} --digest-algo sha256 %{__plaintext_filename}" \
+    --define "__gpg_sign_cmd %{__gpg} --batch --no-verbose --no-armor --no-secmem-warning ${gpg_sign_pass_args} -u \"%{_gpg_name}\" -sbo %{__signature_filename} --digest-algo sha256 %{__plaintext_filename}" \
     --addsign "$rpm_path" >/dev/null
 fi
 
