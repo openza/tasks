@@ -172,7 +172,7 @@ jobs:
           test -f /etc/apt/sources.list.d/openza-tasks.sources
           openza --help
           openza --version
-          sudo apt-get purge --yes openza-tasks
+          sudo apt-get remove --yes openza-tasks
           test ! -f /etc/apt/sources.list.d/openza-tasks.sources
 
       - name: Smoke test .rpm install and CLI on Fedora container

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-if [ "${1:-}" = "purge" ]; then
+if [ "${1:-}" = "remove" ] || [ "${1:-}" = "purge" ]; then
   rm -f /etc/apt/sources.list.d/openza-tasks.sources
 fi
 
