@@ -138,7 +138,11 @@ if command -v rpm >/dev/null 2>&1; then
     rpm_db="$work_dir/rpmdb"
     mkdir -p "$rpm_db"
     rpm --dbpath "$rpm_db" --import "$rpm_root/etc/pki/rpm-gpg/RPM-GPG-KEY-openza-tasks"
-    rpm --dbpath "$rpm_db" -K "$rpm_path" | grep -Fq 'digests signatures OK'
+    rpm_check_out="$(rpm --dbpath "$rpm_db" -K "$rpm_path")"
+    rpm_check_status="${rpm_check_out##*: }"
+    test "$rpm_check_status" = "digests signatures OK"
+    rpm_sig="$(rpm --dbpath "$rpm_db" -qp --qf '%{SIGPGP:pgpsig}%{SIGGPG:pgpsig}' "$rpm_path" 2>/dev/null)"
+    test -n "$rpm_sig"
   fi
 fi
 

@@ -136,9 +136,29 @@ GNUPGHOME="$verify_gnupg" gpg --batch --import "$output_dir/openza-tasks.gpg" >/
 
 if [[ -n "$existing_repo_dir" && -d "$existing_repo_dir" ]]; then
   shopt -s nullglob
-  existing_debs=("$existing_repo_dir"/apt/pool/main/o/openza-tasks/*.deb)
-  existing_rpms=("$existing_repo_dir"/rpm/x86_64/packages/*.rpm)
+  raw_existing_debs=("$existing_repo_dir"/apt/pool/main/o/openza-tasks/*.deb)
+  raw_existing_rpms=("$existing_repo_dir"/rpm/x86_64/packages/*.rpm)
   shopt -u nullglob
+
+  # When allow_overwrite is enabled, skip retained files that the current run is replacing
+  # so a retry after an interrupted upload can recover cleanly.
+  existing_debs=()
+  for f in "${raw_existing_debs[@]}"; do
+    base="$(basename "$f")"
+    if [[ "$allow_overwrite" == "1" && -f "$packages_dir/$base" ]]; then
+      continue
+    fi
+    existing_debs+=("$f")
+  done
+
+  existing_rpms=()
+  for f in "${raw_existing_rpms[@]}"; do
+    base="$(basename "$f")"
+    if [[ "$allow_overwrite" == "1" && -f "$packages_dir/$base" ]]; then
+      continue
+    fi
+    existing_rpms+=("$f")
+  done
 
   if [[ ${#existing_debs[@]} -gt 0 ]]; then
     existing_inrelease="$existing_repo_dir/apt/dists/stable/InRelease"
@@ -147,6 +167,13 @@ if [[ -n "$existing_repo_dir" && -d "$existing_repo_dir" ]]; then
       echo "Refusing to index unauthenticated retained .deb files: missing signed InRelease or Packages index." >&2
       exit 1
     fi
+
+    # Require a valid cryptographic signature from our signing key before trusting InRelease
+    verify_status="$(GNUPGHOME="$verify_gnupg" gpg --batch --status-fd 1 --verify "$existing_inrelease" 2>/dev/null)"
+    grep -Fq "[GNUPG:] VALIDSIG $gpg_key_id" <<<"$verify_status" || {
+      echo "Retained InRelease is not validly signed by the release signing key." >&2
+      exit 1
+    }
 
     verified_release="$work_dir/verified-release"
     GNUPGHOME="$verify_gnupg" gpg --batch --output "$verified_release" --decrypt "$existing_inrelease" >/dev/null 2>&1
@@ -227,10 +254,13 @@ PY
     mkdir -p "$rpm_verify_db"
     rpm --dbpath "$rpm_verify_db" --import "$output_dir/openza-tasks.gpg"
     for existing_rpm in "${existing_rpms[@]}"; do
-      rpm --dbpath "$rpm_verify_db" -K "$existing_rpm" | grep -Fq 'digests signatures OK' || {
+      rpm_check_out="$(rpm --dbpath "$rpm_verify_db" -K "$existing_rpm")"
+      rpm_check_status="${rpm_check_out##*: }"
+      rpm_sig="$(rpm --dbpath "$rpm_verify_db" -qp --qf '%{SIGPGP:pgpsig}%{SIGGPG:pgpsig}' "$existing_rpm" 2>/dev/null)"
+      if [[ "$rpm_check_status" != "digests signatures OK" || -z "$rpm_sig" ]]; then
         echo "Retained .rpm failed GPG signature verification: $existing_rpm" >&2
         exit 1
-      }
+      fi
       cp -f "$existing_rpm" "$rpm_packages_dir/"
     done
   fi
