@@ -88,10 +88,16 @@ if command -v gpg >/dev/null 2>&1; then
 fi
 grep -Fq 'packaging/linux/openza-tasks-archive-keyring.asc' "$repo_root/.github/workflows/linux-packages-publish.yml"
 grep -Fq 'aws s3api head-bucket' "$repo_root/.github/workflows/linux-packages-publish.yml"
+grep -Fq 'persist-credentials: false' "$repo_root/.github/workflows/linux-packages-publish.yml"
 grep -Fq 'openza-tasks.asc' "$script_dir/build-package-repo.sh"
 grep -Fq 'Acquire-By-Hash="yes"' "$script_dir/build-package-repo.sh"
+grep -Fq 'by-hash_base/SHA512' "$script_dir/build-package-repo.sh" || grep -Fq 'SHA512' "$script_dir/build-package-repo.sh"
 grep -Fq 'packages\.openza\.org/apt' "$script_dir/scripts/postinstall-deb.sh"
 grep -Fq 'packages\.openza\.org/rpm' "$script_dir/scripts/postinstall-rpm.sh"
+grep -Fq '# Managed by openza-tasks package' "$script_dir/scripts/postinstall-deb.sh"
+grep -Fq '# Managed by openza-tasks package' "$script_dir/scripts/postremove-deb.sh"
+grep -Fq '# Managed by openza-tasks package' "$script_dir/scripts/postinstall-rpm.sh"
+grep -Fq '# Managed by openza-tasks package' "$script_dir/scripts/postremove-rpm.sh"
 
 # Verify launcher ICU probe, fallback, and cache-dir resilience (normal + ICU hidden + unset HOME + user overrides).
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openza-launcher-test.XXXXXX")"

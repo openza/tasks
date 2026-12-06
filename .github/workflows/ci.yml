@@ -165,7 +165,35 @@ jobs:
             --gpg-public-key "$test_gpg/public.asc" \
             --gpg-private-key "$test_gpg/private.asc"
 
-          rm -rf "$test_gpg"
+          # Verify apt-get update fetches Acquire-By-Hash indexes over HTTP with zero 404s
+          apt_test="$(mktemp -d)"
+          chmod 755 "$apt_test"
+          gpg --batch --yes --dearmor -o "$apt_test/keyring.gpg" "$test_gpg/public.asc"
+          chmod 644 "$apt_test/keyring.gpg"
+          mkdir -p "$apt_test/apt-sources" "$apt_test/apt-lists/partial"
+          chmod -R 777 "$apt_test/apt-lists"
+          http_log="$apt_test/http.log"
+          python3 -m http.server 18080 --bind 127.0.0.1 --directory "$test_gpg/repo" >"$http_log" 2>&1 &
+          http_pid=$!
+          trap 'kill "$http_pid" 2>/dev/null || true; rm -rf "$test_gpg" "$apt_test"' EXIT
+          sleep 1
+          printf 'Types: deb\nURIs: http://127.0.0.1:18080/apt\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: %s\n' \
+            "$apt_test/keyring.gpg" > "$apt_test/apt-sources/openza-test.sources"
+          sudo apt-get update \
+            -o Dir::Etc::sourcelist=/dev/null \
+            -o Dir::Etc::sourceparts="$apt_test/apt-sources" \
+            -o Dir::State::lists="$apt_test/apt-lists" \
+            -o APT::Get::List-Cleanup=0
+          kill "$http_pid" 2>/dev/null || true
+          wait "$http_pid" 2>/dev/null || true
+          cat "$http_log"
+          grep -Eq 'by-hash/.* 200 ' "$http_log"
+          if grep -Eq 'by-hash/.* 404 ' "$http_log"; then
+            echo "APT Acquire-By-Hash returned 404!" >&2
+            exit 1
+          fi
+
+          rm -rf "$test_gpg" "$apt_test"
 
       - name: Smoke test .deb install and CLI on Ubuntu
         run: |

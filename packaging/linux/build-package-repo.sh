@@ -273,24 +273,153 @@ PY
     verified_existing_debs=()
     mapfile -t verified_existing_debs < "$verified_debs_list"
     if [[ ${#verified_existing_debs[@]} -gt 0 ]]; then
-      cp -f "${verified_existing_debs[@]}" "$apt_pool/"
+      cp -p "${verified_existing_debs[@]}" "$apt_pool/"
     fi
   fi
 
+  prev_rpm_repodata_list="$work_dir/prev-rpm-repodata.txt"
+  : > "$prev_rpm_repodata_list"
+
   if [[ ${#existing_rpms[@]} -gt 0 ]]; then
-    rpm_verify_db="$work_dir/rpm-verify-db"
-    mkdir -p "$rpm_verify_db"
-    rpm --dbpath "$rpm_verify_db" --import "$output_dir/openza-tasks.asc"
-    for existing_rpm in "${existing_rpms[@]}"; do
-      rpm_check_out="$(rpm --dbpath "$rpm_verify_db" -K "$existing_rpm")"
-      rpm_check_status="${rpm_check_out##*: }"
-      rpm_sig="$(rpm --dbpath "$rpm_verify_db" -qp --qf '%|RSAHEADER?{%{RSAHEADER:pgpsig}}:{}|%|DSAHEADER?{%{DSAHEADER:pgpsig}}:{}|%|SIGPGP?{%{SIGPGP:pgpsig}}:{}|%|SIGGPG?{%{SIGGPG:pgpsig}}:{}|' "$existing_rpm" 2>/dev/null)"
-      if [[ "$rpm_check_status" != "digests signatures OK" || -z "$rpm_sig" ]]; then
-        echo "Retained .rpm failed GPG signature verification: $existing_rpm" >&2
-        exit 1
-      fi
-      cp -f "$existing_rpm" "$rpm_packages_dir/"
-    done
+    existing_repomd="$existing_repo_dir/rpm/x86_64/repodata/repomd.xml"
+    existing_repomd_asc="$existing_repo_dir/rpm/x86_64/repodata/repomd.xml.asc"
+    if [[ ! -f "$existing_repomd" || ! -f "$existing_repomd_asc" ]]; then
+      echo "Existing RPM pool has .rpm files but is missing signed repodata/repomd.xml(.asc); refusing to index unverified packages." >&2
+      exit 1
+    fi
+
+    rpm_verify_status="$(GNUPGHOME="$verify_gnupg" gpg --batch --status-fd 1 --verify "$existing_repomd_asc" "$existing_repomd" 2>/dev/null || true)"
+    rpm_sig_fpr="$(printf '%s\n' "$rpm_verify_status" | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $3; exit }')"
+    rpm_sig_primary_fpr="$(printf '%s\n' "$rpm_verify_status" | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $12; exit }')"
+    if [[ -z "$rpm_sig_fpr" || ( "$rpm_sig_fpr" != "$gpg_key_id" && "$rpm_sig_primary_fpr" != "$gpg_key_id" ) ]]; then
+      echo "Retained repomd.xml is not validly signed by the release signing key." >&2
+      exit 1
+    fi
+
+    verified_rpms_list="$work_dir/verified-rpms.txt"
+    python3 - "$existing_repomd" "$existing_repo_dir/rpm/x86_64" "$prev_rpm_repodata_list" "${existing_rpms[@]}" > "$verified_rpms_list" <<'PY'
+import gzip
+import hashlib
+import lzma
+import os
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+repomd_path, rpm_dir, prev_repodata_out = sys.argv[1:4]
+rpm_paths = sys.argv[4:]
+
+def digest_file(path: str, alg: str) -> str:
+    alg_map = {"sha256": "sha256", "sha512": "sha512", "sha1": "sha1", "sha": "sha1", "md5": "md5"}
+    h = hashlib.new(alg_map[alg.lower()])
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+tree = ET.parse(repomd_path)
+root = tree.getroot()
+
+primary_href = None
+primary_alg = None
+primary_checksum = None
+prev_repodata_files = []
+
+for data in root.iter():
+    if not data.tag.endswith("}data") and data.tag != "data":
+        continue
+    loc = None
+    cs = None
+    for child in data:
+        if child.tag.endswith("}location") or child.tag == "location":
+            loc = child.attrib.get("href")
+        elif child.tag.endswith("}checksum") or child.tag == "checksum":
+            cs = (child.attrib.get("type", "sha256"), (child.text or "").strip())
+    if loc and loc.startswith("repodata/"):
+        full_loc = os.path.join(rpm_dir, loc)
+        if os.path.isfile(full_loc) and cs:
+            if digest_file(full_loc, cs[0]) == cs[1]:
+                prev_repodata_files.append(full_loc)
+    if data.attrib.get("type") == "primary" and loc and cs:
+        primary_href = loc
+        primary_alg, primary_checksum = cs
+
+if not primary_href or not primary_checksum:
+    raise SystemExit("Signed repomd.xml does not contain a primary metadata entry.")
+
+primary_path = os.path.join(rpm_dir, primary_href)
+if not os.path.isfile(primary_path):
+    raise SystemExit(f"Primary RPM metadata file missing: {primary_path}")
+
+actual_primary = digest_file(primary_path, primary_alg)
+if actual_primary != primary_checksum:
+    raise SystemExit(
+        f"Retained RPM primary metadata failed checksum verification "
+        f"(expected {primary_checksum}, got {actual_primary})."
+    )
+
+with open(prev_repodata_out, "w", encoding="utf-8") as f:
+    for p in prev_repodata_files:
+        f.write(p + "\n")
+
+if primary_path.endswith(".gz"):
+    with gzip.open(primary_path, "rb") as f:
+        primary_bytes = f.read()
+elif primary_path.endswith(".xz"):
+    with lzma.open(primary_path, "rb") as f:
+        primary_bytes = f.read()
+elif primary_path.endswith(".zst"):
+    primary_bytes = subprocess.check_output(["zstd", "-dc", primary_path])
+else:
+    with open(primary_path, "rb") as f:
+        primary_bytes = f.read()
+
+primary_root = ET.fromstring(primary_bytes)
+signed_rpms = {}
+for pkg in primary_root.iter():
+    if not pkg.tag.endswith("}package") and pkg.tag != "package":
+        continue
+    href = None
+    pkg_cs = None
+    for child in pkg:
+        if child.tag.endswith("}location") or child.tag == "location":
+            href = child.attrib.get("href")
+        elif child.tag.endswith("}checksum") or child.tag == "checksum":
+            pkg_cs = (child.attrib.get("type", "sha256"), (child.text or "").strip())
+    if href and pkg_cs:
+        signed_rpms[href] = pkg_cs
+
+for rpm_path in rpm_paths:
+    rel = os.path.relpath(rpm_path, rpm_dir).replace(os.sep, "/")
+    expected = signed_rpms.get(rel)
+    if not expected:
+        print(f"Skipping unindexed .rpm from existing repo: {rel}", file=sys.stderr)
+        continue
+    alg, exp_hash = expected
+    actual = digest_file(rpm_path, alg)
+    if actual != exp_hash:
+        raise SystemExit(f"Retained .rpm failed checksum check ({rel}): expected {exp_hash}, got {actual}")
+    print(rpm_path)
+PY
+
+    verified_existing_rpms=()
+    mapfile -t verified_existing_rpms < "$verified_rpms_list"
+
+    if [[ ${#verified_existing_rpms[@]} -gt 0 ]]; then
+      rpm_verify_db="$work_dir/rpm-verify-db"
+      mkdir -p "$rpm_verify_db"
+      rpm --dbpath "$rpm_verify_db" --import "$output_dir/openza-tasks.asc"
+      for existing_rpm in "${verified_existing_rpms[@]}"; do
+        rpm_check_out="$(rpm --dbpath "$rpm_verify_db" -K "$existing_rpm")"
+        rpm_check_status="${rpm_check_out##*: }"
+        rpm_sig="$(rpm --dbpath "$rpm_verify_db" -qp --qf '%|RSAHEADER?{%{RSAHEADER:pgpsig}}:{}|%|DSAHEADER?{%{DSAHEADER:pgpsig}}:{}|%|SIGPGP?{%{SIGPGP:pgpsig}}:{}|%|SIGGPG?{%{SIGGPG:pgpsig}}:{}|' "$existing_rpm" 2>/dev/null)"
+        if [[ "$rpm_check_status" != "digests signatures OK" || -z "$rpm_sig" ]]; then
+          echo "Retained .rpm failed GPG signature verification: $existing_rpm" >&2
+          exit 1
+        fi
+        cp -p "$existing_rpm" "$rpm_packages_dir/"
+      done
+    fi
   fi
 fi
 
@@ -354,18 +483,11 @@ prune_old_files() {
 prune_old_files "$apt_pool" 'openza-tasks_*.deb' "$keep_versions" "${deb_files[@]}"
 prune_old_files "$rpm_packages_dir" 'openza-tasks-*.rpm' "$keep_versions" "${rpm_files[@]}"
 
-# Generate APT repository metadata (with Acquire-By-Hash for atomic CDN updates)
+# Generate APT repository metadata (with Acquire-By-Hash for all listed Release hashes)
 (
   cd "$apt_root"
   dpkg-scanpackages --multiversion --arch amd64 pool/main > dists/stable/main/binary-amd64/Packages
   gzip -9c dists/stable/main/binary-amd64/Packages > dists/stable/main/binary-amd64/Packages.gz
-
-  by_hash_dir="dists/stable/main/binary-amd64/by-hash/SHA256"
-  mkdir -p "$by_hash_dir"
-  for idx in dists/stable/main/binary-amd64/Packages dists/stable/main/binary-amd64/Packages.gz; do
-    idx_sha="$(sha256sum "$idx" | awk '{ print $1 }')"
-    cp -f "$idx" "$by_hash_dir/$idx_sha"
-  done
 
   apt-ftparchive \
     -o APT::FTPArchive::Release::Origin="Openza" \
@@ -377,6 +499,43 @@ prune_old_files "$rpm_packages_dir" 'openza-tasks-*.rpm' "$keep_versions" "${rpm
     -o APT::FTPArchive::Release::Description="Openza Tasks Linux APT repository" \
     -o APT::FTPArchive::Release::Acquire-By-Hash="yes" \
     release dists/stable > dists/stable/Release
+
+  by_hash_base="dists/stable/main/binary-amd64/by-hash"
+  mkdir -p "$by_hash_base/MD5Sum" "$by_hash_base/SHA1" "$by_hash_base/SHA256" "$by_hash_base/SHA512"
+  for idx in dists/stable/main/binary-amd64/Packages dists/stable/main/binary-amd64/Packages.gz; do
+    cp -f "$idx" "$by_hash_base/MD5Sum/$(md5sum "$idx" | awk '{ print $1 }')"
+    cp -f "$idx" "$by_hash_base/SHA1/$(sha1sum "$idx" | awk '{ print $1 }')"
+    cp -f "$idx" "$by_hash_base/SHA256/$(sha256sum "$idx" | awk '{ print $1 }')"
+    cp -f "$idx" "$by_hash_base/SHA512/$(sha512sum "$idx" | awk '{ print $1 }')"
+  done
+
+  # Retain the previous generation's signed by-hash files for one publish cycle so in-flight clients never 404.
+  if [[ -n "${verified_release:-}" && -f "${verified_release:-}" && -d "$existing_repo_dir/apt/$by_hash_base" ]]; then
+    python3 - "$verified_release" "$existing_repo_dir/apt/$by_hash_base" "$by_hash_base" <<'PY'
+import os
+import shutil
+import sys
+
+rel_path, src_base, dst_base = sys.argv[1:4]
+valid_sections = {"MD5Sum", "SHA1", "SHA256", "SHA512"}
+section = None
+with open(rel_path, "r", encoding="utf-8") as f:
+    for line in f:
+        stripped = line.strip()
+        if not line.startswith(" ") and stripped.endswith(":"):
+            cand = stripped[:-1]
+            section = cand if cand in valid_sections else None
+            continue
+        if section and line.startswith(" "):
+            parts = stripped.split()
+            if len(parts) == 3 and parts[2] in ("main/binary-amd64/Packages", "main/binary-amd64/Packages.gz"):
+                src = os.path.join(src_base, section, parts[0])
+                dst = os.path.join(dst_base, section, parts[0])
+                if os.path.isfile(src) and not os.path.exists(dst):
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(src, dst)
+PY
+  fi
 
   gpg --batch --yes "${gpg_pass_args[@]}" --default-key "$gpg_key_id" \
     --digest-algo SHA256 --armor --detach-sign \
@@ -392,6 +551,17 @@ createrepo_c --update --workers 2 "$rpm_root" >/dev/null
 gpg --batch --yes "${gpg_pass_args[@]}" --default-key "$gpg_key_id" \
   --digest-algo SHA256 --armor --detach-sign \
   -o "$rpm_root/repodata/repomd.xml.asc" "$rpm_root/repodata/repomd.xml"
+
+# Retain the previous generation's verified hashed RPM repodata files for one publish cycle.
+if [[ -n "${prev_rpm_repodata_list:-}" && -s "${prev_rpm_repodata_list:-}" ]]; then
+  while IFS= read -r prev_file; do
+    [[ -n "$prev_file" && -f "$prev_file" ]] || continue
+    prev_base="$(basename "$prev_file")"
+    if [[ "$prev_base" != "repomd.xml" && "$prev_base" != "repomd.xml.asc" && ! -e "$rpm_root/repodata/$prev_base" ]]; then
+      cp -p "$prev_file" "$rpm_root/repodata/$prev_base"
+    fi
+  done < "$prev_rpm_repodata_list"
+fi
 
 # Verify generated signatures against exported public key
 GNUPGHOME="$verify_gnupg" gpg --batch --verify "$apt_root/dists/stable/Release.gpg" "$apt_root/dists/stable/Release" >/dev/null 2>&1

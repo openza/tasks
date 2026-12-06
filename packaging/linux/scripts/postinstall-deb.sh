@@ -29,6 +29,7 @@ if [ -f "$keyring" ] \
   && [ ! -f "$sources_file" ] \
   && ! has_existing_apt_source; then
   cat >"$sources_file" <<'EOF'
+# Managed by openza-tasks package
 Types: deb
 URIs: https://packages.openza.org/apt
 Suites: stable

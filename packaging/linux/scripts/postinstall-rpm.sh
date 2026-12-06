@@ -29,6 +29,7 @@ if [ -f "$keyfile" ] \
   && [ ! -f "$repo_file" ] \
   && ! has_existing_rpm_repo; then
   cat >"$repo_file" <<'EOF'
+# Managed by openza-tasks package
 [openza-tasks]
 name=Openza Tasks
 baseurl=https://packages.openza.org/rpm/x86_64

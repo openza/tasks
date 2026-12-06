@@ -62,6 +62,8 @@ sudo OPENZA_SKIP_REPO_SETUP=1 dnf install ./artifacts/linux/openza-tasks-<versio
 2. Open **Actions → Publish Linux Packages (.deb / .rpm)** and click **Run workflow**:
    - Optionally run once with **`dry_run: true`** (allowed from `main` or a `v<version>` tag) to verify GPG signing, key fingerprint matching, read-only Cloudflare R2 bucket access, retained-package verification, the overwrite guard, and repository generation without uploading or deleting anything.
    - For a real publish (**`dry_run: false`**), select the **`v<version>`** release tag (untagged branches are rejected and the tag must match `Directory.Build.props`) to sign and publish the updated APT and RPM repositories to `https://packages.openza.org`.
+   - **`allow_overwrite: true`** is intended only for recovering an interrupted publish before indexes go live. Because versioned pool packages are served with long `immutable` caching, prefer bumping the patch version rather than overwriting an already-live release; if you must overwrite a live package, purge the Cloudflare cache for `packages.openza.org`.
+   - **Version retention:** The repository retains up to 5 versions per format (`--keep-versions 5`) and never prunes the version being published; when all 5 slots are full, publishing an older-line hotfix keeps the hotfix and prunes the oldest other retained version.
 3. Download the verified `.deb`, `.rpm`, and `.sha256` files from the workflow artifact and attach them to the GitHub Release for `v<version>`.
 
 ## Repository layout on `packages.openza.org`
