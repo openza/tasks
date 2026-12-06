@@ -4,7 +4,14 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
-## [1.7.1] - Unreleased
+## [1.7.2] - Unreleased
+
+### Added
+- Native `.deb` and `.rpm` Linux packages for 64-bit Intel/AMD (`amd64` / `x86_64`), bundling both the desktop app and the `openza` CLI.
+- Signed APT and RPM update repositories at `https://packages.openza.org`. Installing the `.deb` or `.rpm` registers the repository automatically so Openza Tasks receives updates through standard OS package updates.
+- Native `.deb`/`.rpm` installs can coexist alongside the Snap package (they use separate local data directories, and Personal Cloud syncs tasks between them).
+
+## [1.7.1] - 2026-12-05
 
 ### Fixed
 - Provider sync clears outdated authorization warnings when the corresponding write is no longer queued. Pending writes remain queued after an authorization error without using a retry, and writes that have exhausted their retries still protect local edits.
