@@ -4,13 +4,21 @@ trap 'printf "Package repository build failed at line %s: %s\n" "$LINENO" "$BASH
 
 packages_dir=""
 output_dir=""
+existing_repo_dir=""
 gpg_private_key_file=""
 gpg_key_id=""
 keep_versions="5"
+allow_overwrite="0"
 
 usage() {
   cat <<'EOF' >&2
-Usage: build-package-repo.sh --packages-dir <dir> --output-dir <dir> --gpg-private-key <path> [--keep-versions 5]
+Usage: build-package-repo.sh --packages-dir <dir> --output-dir <dir> --gpg-private-key <path> [options]
+
+Options:
+  --existing-repo-dir <dir>  Previously published repo synced from R2; retained packages are
+                             cryptographically verified against the signing key before indexing
+  --keep-versions <n>        Number of newest versions to retain per format (default: 5)
+  --allow-overwrite          Allow replacing an already-published package version
 
 Builds signed APT and RPM repositories ready to sync to https://packages.openza.org/.
 Optional env var: OPENZA_GPG_PASSPHRASE (if the GPG private key has a passphrase).
@@ -28,6 +36,10 @@ while [[ $# -gt 0 ]]; do
       output_dir="$2"
       shift 2
       ;;
+    --existing-repo-dir)
+      existing_repo_dir="$2"
+      shift 2
+      ;;
     --gpg-private-key)
       gpg_private_key_file="$2"
       shift 2
@@ -35,6 +47,10 @@ while [[ $# -gt 0 ]]; do
     --keep-versions)
       keep_versions="$2"
       shift 2
+      ;;
+    --allow-overwrite)
+      allow_overwrite="1"
+      shift
       ;;
     -h|--help)
       usage
@@ -58,7 +74,7 @@ if [[ ! -f "$gpg_private_key_file" ]]; then
   exit 1
 fi
 
-for cmd in dpkg-scanpackages apt-ftparchive createrepo_c gpg gzip; do
+for cmd in dpkg-scanpackages apt-ftparchive createrepo_c gpg gzip python3 rpm; do
   command -v "$cmd" >/dev/null 2>&1 || {
     echo "Missing required tool: $cmd" >&2
     exit 2
@@ -110,7 +126,134 @@ rpm_packages_dir="$rpm_root/packages"
 
 mkdir -p "$apt_pool" "$apt_binary_dir" "$rpm_packages_dir"
 
-# Copy new packages into pool/packages (preserving any existing versions already synced into output_dir)
+# Export public key first so we can verify any retained packages against it
+gpg --batch --yes --armor --export "$gpg_key_id" > "$output_dir/openza-tasks.gpg"
+
+verify_gnupg="$work_dir/verify-gnupg"
+mkdir -p "$verify_gnupg"
+chmod 700 "$verify_gnupg"
+GNUPGHOME="$verify_gnupg" gpg --batch --import "$output_dir/openza-tasks.gpg" >/dev/null 2>&1
+
+if [[ -n "$existing_repo_dir" && -d "$existing_repo_dir" ]]; then
+  shopt -s nullglob
+  existing_debs=("$existing_repo_dir"/apt/pool/main/o/openza-tasks/*.deb)
+  existing_rpms=("$existing_repo_dir"/rpm/x86_64/packages/*.rpm)
+  shopt -u nullglob
+
+  if [[ ${#existing_debs[@]} -gt 0 ]]; then
+    existing_inrelease="$existing_repo_dir/apt/dists/stable/InRelease"
+    existing_packages="$existing_repo_dir/apt/dists/stable/main/binary-amd64/Packages"
+    if [[ ! -f "$existing_inrelease" || ! -f "$existing_packages" ]]; then
+      echo "Refusing to index unauthenticated retained .deb files: missing signed InRelease or Packages index." >&2
+      exit 1
+    fi
+
+    verified_release="$work_dir/verified-release"
+    GNUPGHOME="$verify_gnupg" gpg --batch --output "$verified_release" --decrypt "$existing_inrelease" >/dev/null 2>&1
+
+    python3 - "$verified_release" "$existing_packages" "$existing_repo_dir/apt" "${existing_debs[@]}" <<'PY'
+import hashlib
+import os
+import sys
+
+release_path, packages_path, apt_dir = sys.argv[1:4]
+deb_paths = sys.argv[4:]
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+expected_packages_sha = None
+in_sha256 = False
+with open(release_path, "r", encoding="utf-8") as f:
+    for line in f:
+        if line.startswith("SHA256:"):
+            in_sha256 = True
+            continue
+        if in_sha256:
+            if not line.startswith(" "):
+                break
+            parts = line.strip().split()
+            if len(parts) == 3 and parts[2] == "main/binary-amd64/Packages":
+                expected_packages_sha = parts[0]
+                break
+
+if not expected_packages_sha:
+    raise SystemExit("Signed InRelease does not contain a SHA256 entry for main/binary-amd64/Packages.")
+
+actual_packages_sha = sha256_file(packages_path)
+if actual_packages_sha != expected_packages_sha:
+    raise SystemExit(
+        f"Retained Packages index failed SHA256 verification against signed InRelease "
+        f"(expected {expected_packages_sha}, got {actual_packages_sha})."
+    )
+
+signed_debs = {}
+current_filename = None
+current_sha = None
+with open(packages_path, "r", encoding="utf-8") as f:
+    for raw in f:
+        line = raw.strip()
+        if not line:
+            if current_filename and current_sha:
+                signed_debs[current_filename] = current_sha
+            current_filename = None
+            current_sha = None
+        elif line.startswith("Filename:"):
+            current_filename = line.split(":", 1)[1].strip()
+        elif line.startswith("SHA256:"):
+            current_sha = line.split(":", 1)[1].strip()
+if current_filename and current_sha:
+    signed_debs[current_filename] = current_sha
+
+for deb_path in deb_paths:
+    rel = os.path.relpath(deb_path, apt_dir).replace(os.sep, "/")
+    expected = signed_debs.get(rel)
+    if not expected:
+        raise SystemExit(f"Retained .deb not present in signed Packages index: {rel}")
+    actual = sha256_file(deb_path)
+    if actual != expected:
+        raise SystemExit(f"Retained .deb failed SHA256 check ({rel}): expected {expected}, got {actual}")
+PY
+
+    cp -f "${existing_debs[@]}" "$apt_pool/"
+  fi
+
+  if [[ ${#existing_rpms[@]} -gt 0 ]]; then
+    rpm_verify_db="$work_dir/rpm-verify-db"
+    mkdir -p "$rpm_verify_db"
+    rpm --dbpath "$rpm_verify_db" --import "$output_dir/openza-tasks.gpg"
+    for existing_rpm in "${existing_rpms[@]}"; do
+      rpm --dbpath "$rpm_verify_db" -K "$existing_rpm" | grep -Fq 'digests signatures OK' || {
+        echo "Retained .rpm failed GPG signature verification: $existing_rpm" >&2
+        exit 1
+      }
+      cp -f "$existing_rpm" "$rpm_packages_dir/"
+    done
+  fi
+fi
+
+# Prevent accidental overwrite of already-published versions unless explicitly allowed
+if [[ "$allow_overwrite" != "1" ]]; then
+  for f in "${deb_files[@]}"; do
+    base="$(basename "$f")"
+    if [[ -f "$apt_pool/$base" ]]; then
+      echo "Version already published in APT pool ($base). Re-run with --allow-overwrite to replace it." >&2
+      exit 1
+    fi
+  done
+  for f in "${rpm_files[@]}"; do
+    base="$(basename "$f")"
+    if [[ -f "$rpm_packages_dir/$base" ]]; then
+      echo "Version already published in RPM pool ($base). Re-run with --allow-overwrite to replace it." >&2
+      exit 1
+    fi
+  done
+fi
+
 cp -f "${deb_files[@]}" "$apt_pool/"
 cp -f "${rpm_files[@]}" "$rpm_packages_dir/"
 
@@ -132,9 +275,6 @@ prune_old_files() {
 
 prune_old_files "$apt_pool" 'openza-tasks_*.deb' "$keep_versions"
 prune_old_files "$rpm_packages_dir" 'openza-tasks-*.rpm' "$keep_versions"
-
-# Export public key
-gpg --batch --yes --armor --export "$gpg_key_id" > "$output_dir/openza-tasks.gpg"
 
 # Generate APT repository metadata
 (
@@ -168,10 +308,6 @@ gpg --batch --yes "${gpg_pass_args[@]}" --default-key "$gpg_key_id" \
   -o "$rpm_root/repodata/repomd.xml.asc" "$rpm_root/repodata/repomd.xml"
 
 # Verify generated signatures against exported public key
-verify_gnupg="$work_dir/verify-gnupg"
-mkdir -p "$verify_gnupg"
-chmod 700 "$verify_gnupg"
-GNUPGHOME="$verify_gnupg" gpg --batch --import "$output_dir/openza-tasks.gpg" >/dev/null 2>&1
 GNUPGHOME="$verify_gnupg" gpg --batch --verify "$apt_root/dists/stable/Release.gpg" "$apt_root/dists/stable/Release" >/dev/null 2>&1
 GNUPGHOME="$verify_gnupg" gpg --batch --verify "$apt_root/dists/stable/InRelease" >/dev/null 2>&1
 GNUPGHOME="$verify_gnupg" gpg --batch --verify "$rpm_root/repodata/repomd.xml.asc" "$rpm_root/repodata/repomd.xml" >/dev/null 2>&1
