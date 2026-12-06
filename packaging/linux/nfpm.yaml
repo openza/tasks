@@ -60,11 +60,12 @@ overrides:
       - libfontconfig1
       - libfreetype6
       - libice6
-      - libicu76 | libicu74 | libicu72 | libicu70 | libicu67
       - libsecret-tools
       - libsm6
       - libssl3t64 | libssl3
       - libx11-6
+    recommends:
+      - libicu78 | libicu77 | libicu76 | libicu75 | libicu74 | libicu72 | libicu70 | libicu67
     scripts:
       postinstall: "${OPENZA_REPO_ROOT}/packaging/linux/scripts/postinstall-deb.sh"
       postremove: "${OPENZA_REPO_ROOT}/packaging/linux/scripts/postremove-deb.sh"

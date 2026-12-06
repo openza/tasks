@@ -29,11 +29,121 @@ grep -Fq '/usr/bin/openza' "$manifest"
 grep -Fq 'libsecret-tools' "$manifest"
 grep -Fq 'libsecret' "$manifest"
 
+# Verify .deb keeps versioned libicu packages in Recommends (not Depends) and .rpm keeps unversioned libicu.
+python3 - "$manifest" <<'PY'
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    lines = f.readlines()
+
+section = None
+subsection = None
+deb_depends = []
+deb_recommends = []
+rpm_depends = []
+
+for raw in lines:
+    stripped = raw.strip()
+    if not stripped or stripped.startswith("#"):
+        continue
+    if raw.startswith("  deb:"):
+        section = "deb"
+        subsection = None
+    elif raw.startswith("  rpm:"):
+        section = "rpm"
+        subsection = None
+    elif section in ("deb", "rpm") and raw.startswith("    depends:"):
+        subsection = "depends"
+    elif section in ("deb", "rpm") and raw.startswith("    recommends:"):
+        subsection = "recommends"
+    elif section in ("deb", "rpm") and raw.startswith("    ") and not raw.startswith("      "):
+        subsection = None
+    elif section == "deb" and subsection == "depends" and stripped.startswith("- "):
+        deb_depends.append(stripped[2:].strip())
+    elif section == "deb" and subsection == "recommends" and stripped.startswith("- "):
+        deb_recommends.append(stripped[2:].strip())
+    elif section == "rpm" and subsection == "depends" and stripped.startswith("- "):
+        rpm_depends.append(stripped[2:].strip())
+
+if any("libicu" in dep for dep in deb_depends):
+    raise SystemExit(f".deb depends must not hard-require libicu: {deb_depends}")
+if not any("libicu78" in rec and "libicu74" in rec for rec in deb_recommends):
+    raise SystemExit(f".deb recommends must include libicu alternatives: {deb_recommends}")
+if "libicu" not in rpm_depends:
+    raise SystemExit(f".rpm depends must include unversioned libicu: {rpm_depends}")
+PY
+
 grep -Fq 'https://packages.openza.org/apt' "$script_dir/scripts/postinstall-deb.sh"
 grep -Fq 'https://packages.openza.org/rpm/x86_64' "$script_dir/scripts/postinstall-rpm.sh"
 grep -Fq 'openza-tasks.sources' "$script_dir/scripts/postremove-deb.sh"
 grep -Fq 'openza-tasks.repo' "$script_dir/scripts/postremove-rpm.sh"
 grep -Fq 'Exec=/usr/bin/openza-tasks %U' "$script_dir/openza-tasks.desktop"
 grep -Fq 'Icon=openza-tasks' "$script_dir/openza-tasks.desktop"
+
+# Verify launcher ICU probe and fallback behavior (normal + ICU hidden + user override).
+work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openza-launcher-test.XXXXXX")"
+trap 'rm -rf -- "$work_dir"' EXIT
+
+cat >"$work_dir/stub-bin" <<'EOF'
+#!/bin/sh
+printf 'invariant=%s\n' "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT-<unset>}"
+EOF
+chmod +x "$work_dir/stub-bin"
+
+mkdir -p "$work_dir/empty-bin" "$work_dir/empty-lib"
+cat >"$work_dir/empty-bin/ldconfig" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$work_dir/empty-bin/ldconfig"
+ln -s "$(command -v grep)" "$work_dir/empty-bin/grep"
+ln -s "$(command -v mkdir)" "$work_dir/empty-bin/mkdir"
+ln -s "$(command -v chmod)" "$work_dir/empty-bin/chmod"
+
+for launcher_name in openza-tasks-launch openza-cli-launch; do
+  launcher_src="$script_dir/$launcher_name"
+  grep -Fq 'DOTNET_SYSTEM_GLOBALIZATION_INVARIANT' "$launcher_src"
+  grep -Fq 'libicuuc.so.' "$launcher_src"
+
+  # 1. Normal host (with ICU present if host has it): verify stub exec and clean stderr when ICU exists.
+  normal_copy="$work_dir/${launcher_name}.normal"
+  sed "s|exec /opt/openza-tasks/.*|exec \"$work_dir/stub-bin\" \"\$@\"|" "$launcher_src" >"$normal_copy"
+  chmod +x "$normal_copy"
+
+  if (command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -Fq 'libicuuc.so.'); then
+    out_normal="$(env -u DOTNET_SYSTEM_GLOBALIZATION_INVARIANT XDG_CACHE_HOME="$work_dir/cache" "$normal_copy" 2>"$work_dir/err.normal")"
+    test "$out_normal" = "invariant=<unset>"
+    test ! -s "$work_dir/err.normal"
+  fi
+
+  # 2. Hidden ICU: stub ldconfig returns empty and lib globs point to an empty directory.
+  hidden_copy="$work_dir/${launcher_name}.hidden"
+  python3 - "$launcher_src" "$hidden_copy" "$work_dir" <<'PY'
+import sys
+
+src, dst, wd = sys.argv[1:4]
+text = open(src, "r", encoding="utf-8").read()
+text = text.replace("/sbin/ldconfig", f"{wd}/empty-bin/no-ldconfig")
+text = text.replace("/usr/sbin/ldconfig", f"{wd}/empty-bin/no-ldconfig")
+text = text.replace("/usr/lib*/", f"{wd}/empty-lib/")
+text = text.replace("/usr/lib*/*/", f"{wd}/empty-lib/*/")
+text = text.replace("/lib*/", f"{wd}/empty-lib/")
+text = text.replace("/lib*/*/", f"{wd}/empty-lib/*/")
+lines = text.splitlines()
+lines[-1] = f'exec "{wd}/stub-bin" "$@"'
+open(dst, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+PY
+  chmod +x "$hidden_copy"
+
+  out_hidden="$(env -u DOTNET_SYSTEM_GLOBALIZATION_INVARIANT PATH="$work_dir/empty-bin" XDG_CACHE_HOME="$work_dir/cache" "$hidden_copy" 2>"$work_dir/err.hidden")"
+  test "$out_hidden" = "invariant=1"
+  test "$(wc -l < "$work_dir/err.hidden")" -eq 1
+  grep -Fq 'libicuuc' "$work_dir/err.hidden"
+
+  # 3. Hidden ICU with user-provided DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0: preserve value and stay quiet.
+  out_override="$(env DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0 PATH="$work_dir/empty-bin" XDG_CACHE_HOME="$work_dir/cache" "$hidden_copy" 2>"$work_dir/err.override")"
+  test "$out_override" = "invariant=0"
+  test ! -s "$work_dir/err.override"
+done
 
 echo "Openza Tasks Linux .deb/.rpm packaging contract is consistent."

@@ -101,7 +101,15 @@ dpkg-deb -x "$deb_path" "$deb_root"
 deb_control="$(dpkg-deb -f "$deb_path")"
 grep -Fqx 'Package: openza-tasks' <<<"$deb_control"
 grep -Fqx 'Architecture: amd64' <<<"$deb_control"
-grep -Fq 'libsecret-tools' <<<"$deb_control"
+deb_depends="$(awk '/^Depends:/ { print }' <<<"$deb_control")"
+deb_recommends="$(awk '/^Recommends:/ { print }' <<<"$deb_control")"
+grep -Fq 'libsecret-tools' <<<"$deb_depends"
+if grep -Fq 'libicu' <<<"$deb_depends"; then
+  echo "DEB Depends must not hard-require versioned libicu packages: $deb_depends" >&2
+  exit 1
+fi
+grep -Fq 'libicu78' <<<"$deb_recommends"
+grep -Fq 'libicu74' <<<"$deb_recommends"
 verify_common_tree "$deb_root" "DEB"
 
 if [[ "$require_keyring" == "1" ]]; then
@@ -133,6 +141,7 @@ if command -v rpm >/dev/null 2>&1; then
   test "$rpm_name" = "openza-tasks"
   test "$rpm_arch" = "x86_64"
   grep -Fq 'libsecret' <<<"$rpm_deps"
+  grep -Fq 'libicu' <<<"$rpm_deps"
 
   if [[ "$require_keyring" == "1" ]]; then
     rpm_db="$work_dir/rpmdb"

@@ -4,6 +4,12 @@ Openza Tasks ships native 64-bit (`amd64` / `x86_64`) `.deb` and `.rpm` packages
 
 Installing either package automatically registers the signed `https://packages.openza.org` repository so users receive future `stable` updates through their OS software updater (`apt` or `dnf`).
 
+### System ICU handling
+
+- **`.deb`:** Lists versioned `libicu*` packages under `Recommends` rather than `Depends` so newer Debian/Ubuntu releases (which bump the `libicu` SONAME) never block installation.
+- **`.rpm`:** Keeps the unversioned `libicu` dependency (`Fedora`/`RHEL` provide unversioned `libicu`).
+- **Runtime fallback:** `.NET` dynamically loads any installed system `libicuuc.so.*` at runtime. Both launchers (`/usr/bin/openza-tasks` and `/usr/bin/openza`) probe for `libicuuc.so.*` via `ldconfig -p` and library directory globs; if no system ICU is found and `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT` is unset, they export `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and emit a one-line notice to `stderr` while keeping `stdout` clean.
+
 ## One-time maintainer setup
 
 1. **Create the Cloudflare R2 bucket and custom domain**
