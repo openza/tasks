@@ -157,7 +157,7 @@ if command -v rpm >/dev/null 2>&1; then
   if [[ "$require_keyring" == "1" || "$require_rpm_signature" == "1" ]]; then
     rpm_db="$work_dir/rpmdb"
     mkdir -p "$rpm_db"
-    rpm_sig="$(rpm --dbpath "$rpm_db" -qp --qf '%|SIGPGP?{%{SIGPGP:pgpsig}}:{}|%|SIGGPG?{%{SIGGPG:pgpsig}}:{}|' "$rpm_path" 2>/dev/null)"
+    rpm_sig="$(rpm --dbpath "$rpm_db" -qp --qf '%|RSAHEADER?{%{RSAHEADER:pgpsig}}:{}|%|DSAHEADER?{%{DSAHEADER:pgpsig}}:{}|%|SIGPGP?{%{SIGPGP:pgpsig}}:{}|%|SIGGPG?{%{SIGGPG:pgpsig}}:{}|' "$rpm_path" 2>/dev/null)"
     if [[ "$require_rpm_signature" == "1" ]]; then
       test -n "$rpm_sig"
     fi

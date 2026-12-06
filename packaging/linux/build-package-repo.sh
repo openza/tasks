@@ -256,7 +256,7 @@ PY
     for existing_rpm in "${existing_rpms[@]}"; do
       rpm_check_out="$(rpm --dbpath "$rpm_verify_db" -K "$existing_rpm")"
       rpm_check_status="${rpm_check_out##*: }"
-      rpm_sig="$(rpm --dbpath "$rpm_verify_db" -qp --qf '%|SIGPGP?{%{SIGPGP:pgpsig}}:{}|%|SIGGPG?{%{SIGGPG:pgpsig}}:{}|' "$existing_rpm" 2>/dev/null)"
+      rpm_sig="$(rpm --dbpath "$rpm_verify_db" -qp --qf '%|RSAHEADER?{%{RSAHEADER:pgpsig}}:{}|%|DSAHEADER?{%{DSAHEADER:pgpsig}}:{}|%|SIGPGP?{%{SIGPGP:pgpsig}}:{}|%|SIGGPG?{%{SIGGPG:pgpsig}}:{}|' "$existing_rpm" 2>/dev/null)"
       if [[ "$rpm_check_status" != "digests signatures OK" || -z "$rpm_sig" ]]; then
         echo "Retained .rpm failed GPG signature verification: $existing_rpm" >&2
         exit 1
