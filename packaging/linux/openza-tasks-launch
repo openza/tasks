@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+
+has_system_icu() {
+  if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -Eq 'libicuuc\.so\.[^[:space:]]+.*x86-64'; then
+    return 0
+  fi
+  for ldconfig_bin in /sbin/ldconfig /usr/sbin/ldconfig; do
+    if [ -x "$ldconfig_bin" ] && "$ldconfig_bin" -p 2>/dev/null | grep -Eq 'libicuuc\.so\.[^[:space:]]+.*x86-64'; then
+      return 0
+    fi
+  done
+  for lib in /usr/lib/x86_64-linux-gnu/libicuuc.so.* /usr/lib64/libicuuc.so.* /lib/x86_64-linux-gnu/libicuuc.so.* /lib64/libicuuc.so.*; do
+    if [ -e "$lib" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [ -z "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT+x}" ] && ! has_system_icu; then
+  export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+  printf '%s\n' "openza-tasks: system ICU (libicuuc) not found; falling back to invariant globalization mode." >&2
+fi
+
+if [ -z "${DOTNET_BUNDLE_EXTRACT_BASE_DIR:-}" ]; then
+  cache_root="${XDG_CACHE_HOME:-${HOME:+${HOME}/.cache}}"
+  if [ -n "$cache_root" ]; then
+    extract_root="$cache_root/openza-tasks/dotnet/desktop"
+    if mkdir -p "$extract_root" 2>/dev/null && chmod 700 "$extract_root" 2>/dev/null; then
+      export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$extract_root"
+    fi
+  fi
+fi
+
+exec /opt/openza-tasks/desktop/Openza.Tasks.Desktop "$@"

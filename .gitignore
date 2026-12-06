@@ -54,6 +54,8 @@ app.*.map.json
 artifacts/
 design-qa.md
 *.snap
+*.deb
+*.rpm
 /.snapcraft/
 /parts/
 /prime/

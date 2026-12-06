@@ -1,0 +1,385 @@
+name: Publish Linux Packages (.deb / .rpm)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build, sign, and verify the repo (including read-only R2 checks) without uploading
+        type: boolean
+        default: false
+      version:
+        description: Optional version override (dry_run only; real publishes must match the v* tag)
+        type: string
+        default: ''
+      allow_overwrite:
+        description: Allow replacing an already-published version in the R2 repo
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-packages-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve-version.outputs.version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate ref and resolve package version
+        id: resolve-version
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF: ${{ github.ref }}
+        run: |
+          props_version="$(sed -n "s|.*<Version[^>]*>\([^<]*\)</Version>.*|\1|p" Directory.Build.props | head -n 1)"
+          if [ -z "$props_version" ]; then
+            echo "Could not determine version from Directory.Build.props." >&2
+            exit 1
+          fi
+
+          if [ "$DRY_RUN" != "true" ]; then
+            if [[ ! "$REF" =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              echo "Real publishes (dry_run=false) must be run from a release tag refs/tags/vX.Y.Z (got: $REF)." >&2
+              exit 1
+            fi
+            tag_version="${BASH_REMATCH[1]}"
+            if [ "$props_version" != "$tag_version" ]; then
+              echo "Tag version ($tag_version) does not match Directory.Build.props version ($props_version)." >&2
+              exit 1
+            fi
+            if [ -n "$INPUT_VERSION" ] && [ "$INPUT_VERSION" != "$tag_version" ]; then
+              echo "Version override ($INPUT_VERSION) does not match tag version ($tag_version)." >&2
+              exit 1
+            fi
+            resolved_version="$tag_version"
+          else
+            resolved_version="${INPUT_VERSION:-$props_version}"
+            if [[ ! "$resolved_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+              echo "Invalid package version format: $resolved_version" >&2
+              exit 1
+            fi
+          fi
+
+          echo "version=$resolved_version" >> "$GITHUB_OUTPUT"
+          echo "Resolved Linux package version: $resolved_version"
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish and stage Linux binaries (no signing secrets)
+        env:
+          PACKAGE_VERSION: ${{ steps.resolve-version.outputs.version }}
+        run: |
+          bash packaging/linux/build-linux-packages.sh \
+            --version "$PACKAGE_VERSION" \
+            --stage-only "$RUNNER_TEMP/openza-stage"
+
+      - name: Upload staged binaries for signing job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openza-linux-staged-binaries
+          path: ${{ runner.temp }}/openza-stage
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: linux-packages
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download staged binaries
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: openza-linux-staged-binaries
+          path: ${{ runner.temp }}/openza-stage
+
+      - name: Restore executable permissions on staged binaries
+        run: |
+          chmod 0755 "$RUNNER_TEMP/openza-stage/opt/openza-tasks/desktop/Openza.Tasks.Desktop"
+          chmod 0755 "$RUNNER_TEMP/openza-stage/opt/openza-tasks/cli/openza"
+
+      - name: Verify required secrets
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.OPENZA_LINUX_GPG_PRIVATE_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.CLOUDFLARE_R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
+        run: |
+          test -n "$GPG_PRIVATE_KEY" || { echo "Missing secret: OPENZA_LINUX_GPG_PRIVATE_KEY" >&2; exit 1; }
+          test -n "$R2_ACCOUNT_ID" || { echo "Missing secret: CLOUDFLARE_R2_ACCOUNT_ID" >&2; exit 1; }
+          test -n "$R2_BUCKET" || { echo "Missing secret: CLOUDFLARE_R2_BUCKET" >&2; exit 1; }
+          test -n "$R2_ACCESS_KEY_ID" || { echo "Missing secret: CLOUDFLARE_R2_ACCESS_KEY_ID" >&2; exit 1; }
+          test -n "$R2_SECRET_ACCESS_KEY" || { echo "Missing secret: CLOUDFLARE_R2_SECRET_ACCESS_KEY" >&2; exit 1; }
+
+      - name: Verify Cloudflare R2 read access
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.CLOUDFLARE_R2_BUCKET }}
+        run: |
+          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          if ! aws s3api head-bucket --bucket "$R2_BUCKET" --endpoint-url "$endpoint" >/dev/null 2>&1; then
+            echo "Cloudflare R2 head-bucket failed: verify CLOUDFLARE_R2_ACCOUNT_ID, CLOUDFLARE_R2_BUCKET, and R2 API credentials." >&2
+            exit 1
+          fi
+          if ! aws s3 ls "s3://${R2_BUCKET}/" --endpoint-url "$endpoint" >/dev/null 2>&1; then
+            echo "Cloudflare R2 bucket listing failed: verify R2 API token read permissions for the configured bucket." >&2
+            exit 1
+          fi
+          echo "Verified read-only access to Cloudflare R2 bucket."
+
+      - name: Install Linux packaging and repo tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes desktop-file-utils dpkg-dev apt-utils createrepo-c libarchive-tools rpm gnupg
+          nfpm_ver="2.49.0"
+          nfpm_sha="2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${nfpm_ver}/nfpm_${nfpm_ver}_Linux_x86_64.tar.gz" -o /tmp/nfpm.tar.gz
+          echo "${nfpm_sha}  /tmp/nfpm.tar.gz" | sha256sum --check -
+          sudo tar -xzf /tmp/nfpm.tar.gz -C /usr/local/bin nfpm
+          rm -f /tmp/nfpm.tar.gz
+
+      - name: Prepare GPG key and package signed .deb and .rpm
+        env:
+          OPENZA_LINUX_GPG_PRIVATE_KEY: ${{ secrets.OPENZA_LINUX_GPG_PRIVATE_KEY }}
+          OPENZA_GPG_PASSPHRASE: ${{ secrets.OPENZA_LINUX_GPG_PASSPHRASE }}
+          PACKAGE_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          work_gpg="$RUNNER_TEMP/openza-gpg"
+          mkdir -p "$work_gpg/gnupg"
+          chmod 700 "$work_gpg" "$work_gpg/gnupg"
+
+          printf '%s\n' "$OPENZA_LINUX_GPG_PRIVATE_KEY" > "$work_gpg/private.asc"
+          chmod 600 "$work_gpg/private.asc"
+
+          pass_args=()
+          if [ -n "${OPENZA_GPG_PASSPHRASE:-}" ]; then
+            printf '%s' "$OPENZA_GPG_PASSPHRASE" > "$work_gpg/passphrase"
+            chmod 600 "$work_gpg/passphrase"
+            pass_args=(--pinentry-mode loopback --passphrase-file "$work_gpg/passphrase")
+          fi
+
+          GNUPGHOME="$work_gpg/gnupg" gpg --batch "${pass_args[@]}" --import "$work_gpg/private.asc"
+
+          expected_fpr="$(gpg --batch --show-keys --with-colons packaging/linux/openza-tasks-archive-keyring.asc | awk -F: '$1 == "fpr" { print $10; exit }')"
+          actual_fpr="$(GNUPGHOME="$work_gpg/gnupg" gpg --batch --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
+          if [ -z "$expected_fpr" ] || [ -z "$actual_fpr" ] || [ "$actual_fpr" != "$expected_fpr" ]; then
+            echo "GPG private key fingerprint ($actual_fpr) does not match packaging/linux/openza-tasks-archive-keyring.asc ($expected_fpr)." >&2
+            exit 1
+          fi
+
+          bash packaging/linux/build-linux-packages.sh \
+            --output-dir artifacts/linux \
+            --version "$PACKAGE_VERSION" \
+            --prebuilt-stage-dir "$RUNNER_TEMP/openza-stage" \
+            --gpg-public-key packaging/linux/openza-tasks-archive-keyring.asc \
+            --gpg-private-key "$work_gpg/private.asc"
+
+          deb_file="$(ls artifacts/linux/openza-tasks_*_amd64.deb)"
+          rpm_file="$(ls artifacts/linux/openza-tasks-*.x86_64.rpm)"
+          bash packaging/linux/inspect-linux-packages.sh \
+            --deb "$deb_file" \
+            --rpm "$rpm_file" \
+            --require-keyring \
+            --require-rpm-signature
+
+      - name: Sync existing signed repository from Cloudflare R2 (read-only)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.CLOUDFLARE_R2_BUCKET }}
+        run: |
+          existing_dir="$RUNNER_TEMP/openza-existing-repo"
+          mkdir -p "$existing_dir/apt/pool/main/o/openza-tasks" "$existing_dir/apt/dists/stable" "$existing_dir/rpm/x86_64/packages" "$existing_dir/rpm/x86_64/repodata"
+          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          aws s3 sync "s3://${R2_BUCKET}/apt/pool/main/o/openza-tasks" "$existing_dir/apt/pool/main/o/openza-tasks" --endpoint-url "$endpoint"
+          aws s3 sync "s3://${R2_BUCKET}/apt/dists/stable" "$existing_dir/apt/dists/stable" --endpoint-url "$endpoint"
+          aws s3 sync "s3://${R2_BUCKET}/rpm/x86_64/packages" "$existing_dir/rpm/x86_64/packages" --endpoint-url "$endpoint"
+          aws s3 sync "s3://${R2_BUCKET}/rpm/x86_64/repodata" "$existing_dir/rpm/x86_64/repodata" --endpoint-url "$endpoint"
+
+      - name: Build and verify signed APT and RPM repositories
+        env:
+          OPENZA_GPG_PASSPHRASE: ${{ secrets.OPENZA_LINUX_GPG_PASSPHRASE }}
+          ALLOW_OVERWRITE: ${{ inputs.allow_overwrite }}
+        run: |
+          repo_dir="$RUNNER_TEMP/openza-repo"
+          mkdir -p "$repo_dir"
+          extra_args=(--existing-repo-dir "$RUNNER_TEMP/openza-existing-repo")
+          if [ "$ALLOW_OVERWRITE" = "true" ]; then
+            extra_args+=(--allow-overwrite)
+          fi
+          bash packaging/linux/build-package-repo.sh \
+            --packages-dir artifacts/linux \
+            --output-dir "$repo_dir" \
+            --gpg-public-key packaging/linux/openza-tasks-archive-keyring.asc \
+            --gpg-private-key "$RUNNER_TEMP/openza-gpg/private.asc" \
+            "${extra_args[@]}"
+
+      - name: Wipe GPG private key material before running package smoke tests
+        run: |
+          if [ -d "$RUNNER_TEMP/openza-gpg/gnupg" ]; then
+            GNUPGHOME="$RUNNER_TEMP/openza-gpg/gnupg" gpgconf --kill gpg-agent || true
+          fi
+          rm -rf "$RUNNER_TEMP/openza-gpg"
+
+      - name: Smoke test .deb and .rpm packages in isolated containers
+        run: |
+          deb_file="$(basename "$(ls artifacts/linux/openza-tasks_*_amd64.deb)")"
+          docker run --rm \
+            -v "$PWD/artifacts/linux:/pkg:ro" \
+            ubuntu:24.04 \
+            sh -eu -c "
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y '/pkg/$deb_file'
+              test -f /etc/apt/sources.list.d/openza-tasks.sources
+              openza --help
+              openza --version
+              apt-get remove -y openza-tasks
+              test ! -f /etc/apt/sources.list.d/openza-tasks.sources
+            "
+
+          rpm_file="$(basename "$(ls artifacts/linux/openza-tasks-*.x86_64.rpm)")"
+          docker run --rm \
+            -v "$PWD/artifacts/linux:/pkg:ro" \
+            fedora:latest \
+            sh -eu -c "
+              dnf install -y --nogpgcheck '/pkg/$rpm_file'
+              test -f /etc/yum.repos.d/openza-tasks.repo
+              openza --help
+              openza --version
+              dnf remove -y openza-tasks
+              test ! -f /etc/yum.repos.d/openza-tasks.repo
+            "
+
+      - name: Upload signed repositories to Cloudflare R2
+        if: inputs.dry_run != true
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.CLOUDFLARE_R2_BUCKET }}
+          ALLOW_OVERWRITE: ${{ inputs.allow_overwrite }}
+        run: |
+          repo_dir="$RUNNER_TEMP/openza-repo"
+          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          pool_cache="public, max-age=31536000, immutable"
+          if [ "$ALLOW_OVERWRITE" = "true" ]; then
+            pool_cache="public, max-age=300"
+          fi
+
+          # 1. Upload package files first (no --delete yet so existing indexes remain valid)
+          aws s3 sync "$repo_dir/apt/pool" "s3://${R2_BUCKET}/apt/pool" \
+            --endpoint-url "$endpoint" \
+            --cache-control "$pool_cache"
+
+          aws s3 sync "$repo_dir/rpm/x86_64/packages" "s3://${R2_BUCKET}/rpm/x86_64/packages" \
+            --endpoint-url "$endpoint" \
+            --cache-control "$pool_cache"
+
+          # 2. Upload armored public key
+          aws s3 cp "$repo_dir/openza-tasks.asc" "s3://${R2_BUCKET}/openza-tasks.asc" \
+            --endpoint-url "$endpoint" \
+            --cache-control "public, max-age=3600"
+
+          # 3. Upload content-addressed APT by-hash files and Packages indexes before Release/InRelease
+          aws s3 sync "$repo_dir/apt/dists/stable/main/binary-amd64/by-hash" \
+            "s3://${R2_BUCKET}/apt/dists/stable/main/binary-amd64/by-hash" \
+            --endpoint-url "$endpoint" \
+            --cache-control "public, max-age=31536000, immutable"
+
+          aws s3 cp "$repo_dir/apt/dists/stable/main/binary-amd64/Packages" \
+            "s3://${R2_BUCKET}/apt/dists/stable/main/binary-amd64/Packages" \
+            --endpoint-url "$endpoint" \
+            --cache-control "no-cache"
+
+          aws s3 cp "$repo_dir/apt/dists/stable/main/binary-amd64/Packages.gz" \
+            "s3://${R2_BUCKET}/apt/dists/stable/main/binary-amd64/Packages.gz" \
+            --endpoint-url "$endpoint" \
+            --cache-control "no-cache"
+
+          # 4. Upload hashed RPM repodata files before repomd.xml and repomd.xml.asc
+          aws s3 sync "$repo_dir/rpm/x86_64/repodata" "s3://${R2_BUCKET}/rpm/x86_64/repodata" \
+            --endpoint-url "$endpoint" \
+            --exclude "repomd.xml" \
+            --exclude "repomd.xml.asc" \
+            --cache-control "public, max-age=31536000, immutable"
+
+          # 5. Publish root index files last with no-cache so clients see a consistent snapshot
+          for f in Release Release.gpg InRelease; do
+            aws s3 cp "$repo_dir/apt/dists/stable/$f" \
+              "s3://${R2_BUCKET}/apt/dists/stable/$f" \
+              --endpoint-url "$endpoint" \
+              --cache-control "no-cache"
+          done
+
+          for f in repomd.xml repomd.xml.asc; do
+            aws s3 cp "$repo_dir/rpm/x86_64/repodata/$f" \
+              "s3://${R2_BUCKET}/rpm/x86_64/repodata/$f" \
+              --endpoint-url "$endpoint" \
+              --cache-control "no-cache"
+          done
+
+          # 6. Prune obsolete files only after the new signed root metadata is live
+          aws s3 sync "$repo_dir/apt/pool" "s3://${R2_BUCKET}/apt/pool" \
+            --endpoint-url "$endpoint" \
+            --delete --size-only
+
+          aws s3 sync "$repo_dir/apt/dists/stable/main/binary-amd64/by-hash" \
+            "s3://${R2_BUCKET}/apt/dists/stable/main/binary-amd64/by-hash" \
+            --endpoint-url "$endpoint" \
+            --delete --size-only
+
+          aws s3 sync "$repo_dir/rpm/x86_64/packages" "s3://${R2_BUCKET}/rpm/x86_64/packages" \
+            --endpoint-url "$endpoint" \
+            --delete --size-only
+
+          aws s3 sync "$repo_dir/rpm/x86_64/repodata" "s3://${R2_BUCKET}/rpm/x86_64/repodata" \
+            --endpoint-url "$endpoint" \
+            --exclude "repomd.xml" \
+            --exclude "repomd.xml.asc" \
+            --delete --size-only
+
+      - name: Clean up temporary files
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/openza-gpg/gnupg" ]; then
+            GNUPGHOME="$RUNNER_TEMP/openza-gpg/gnupg" gpgconf --kill gpg-agent || true
+          fi
+          rm -rf "$RUNNER_TEMP/openza-gpg" "$RUNNER_TEMP/openza-repo" "$RUNNER_TEMP/openza-existing-repo" "$RUNNER_TEMP/openza-stage"
+
+      - name: Preserve verified Linux packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openza-tasks-published-linux-packages
+          path: |
+            artifacts/linux/*.deb
+            artifacts/linux/*.rpm
+            artifacts/linux/*.sha256
+          if-no-files-found: error
