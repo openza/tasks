@@ -93,7 +93,8 @@ chmod +x "$work_dir/stub-bin"
 mkdir -p "$work_dir/empty-bin" "$work_dir/empty-lib"
 cat >"$work_dir/empty-bin/ldconfig" <<'EOF'
 #!/bin/sh
-exit 0
+# Emit only a 32-bit entry to verify x86_64 launchers ignore 32-bit ICU.
+printf '\tlibicuuc.so.74 (libc6) => /lib/i386-linux-gnu/libicuuc.so.74\n'
 EOF
 chmod +x "$work_dir/empty-bin/ldconfig"
 ln -s "$(command -v grep)" "$work_dir/empty-bin/grep"
@@ -103,20 +104,20 @@ ln -s "$(command -v chmod)" "$work_dir/empty-bin/chmod"
 for launcher_name in openza-tasks-launch openza-cli-launch; do
   launcher_src="$script_dir/$launcher_name"
   grep -Fq 'DOTNET_SYSTEM_GLOBALIZATION_INVARIANT' "$launcher_src"
-  grep -Fq 'libicuuc.so.' "$launcher_src"
+  grep -Fq 'libicuuc' "$launcher_src"
 
-  # 1. Normal host (with ICU present if host has it): verify stub exec and clean stderr when ICU exists.
+  # 1. Normal host (with 64-bit ICU present if host has it): verify stub exec and clean stderr when ICU exists.
   normal_copy="$work_dir/${launcher_name}.normal"
   sed "s|exec /opt/openza-tasks/.*|exec \"$work_dir/stub-bin\" \"\$@\"|" "$launcher_src" >"$normal_copy"
   chmod +x "$normal_copy"
 
-  if (command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -Fq 'libicuuc.so.'); then
+  if (command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -Eq 'libicuuc\.so\.[^[:space:]]+.*x86-64'); then
     out_normal="$(env -u DOTNET_SYSTEM_GLOBALIZATION_INVARIANT XDG_CACHE_HOME="$work_dir/cache" "$normal_copy" 2>"$work_dir/err.normal")"
     test "$out_normal" = "invariant=<unset>"
     test ! -s "$work_dir/err.normal"
   fi
 
-  # 2. Hidden ICU: stub ldconfig returns empty and lib globs point to an empty directory.
+  # 2. Hidden 64-bit ICU (only 32-bit entry in stub ldconfig, empty lib dirs): must fall back to invariant=1.
   hidden_copy="$work_dir/${launcher_name}.hidden"
   python3 - "$launcher_src" "$hidden_copy" "$work_dir" <<'PY'
 import sys
@@ -125,10 +126,11 @@ src, dst, wd = sys.argv[1:4]
 text = open(src, "r", encoding="utf-8").read()
 text = text.replace("/sbin/ldconfig", f"{wd}/empty-bin/no-ldconfig")
 text = text.replace("/usr/sbin/ldconfig", f"{wd}/empty-bin/no-ldconfig")
-text = text.replace("/usr/lib*/", f"{wd}/empty-lib/")
-text = text.replace("/usr/lib*/*/", f"{wd}/empty-lib/*/")
-text = text.replace("/lib*/", f"{wd}/empty-lib/")
-text = text.replace("/lib*/*/", f"{wd}/empty-lib/*/")
+text = text.replace("/usr/lib/x86_64-linux-gnu/", f"{wd}/empty-lib/")
+text = text.replace("/usr/lib64/", f"{wd}/empty-lib/")
+text = text.replace("/lib/x86_64-linux-gnu/", f"{wd}/empty-lib/")
+text = text.replace("/lib64/", f"{wd}/empty-lib/")
+text = text.replace("/usr/lib/", f"{wd}/empty-lib/")
 lines = text.splitlines()
 lines[-1] = f'exec "{wd}/stub-bin" "$@"'
 open(dst, "w", encoding="utf-8").write("\n".join(lines) + "\n")
