@@ -4,7 +4,15 @@ Thank you for helping with Openza Tasks. The active app is the cross-platform Av
 
 ## Development Setup
 
-Install the .NET 10 SDK.
+Install the .NET 10 SDK and Gitleaks.
+
+Enable the repository pre-commit hook once per checkout:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+The hook runs redacted Gitleaks scans of repository history and staged changes. It blocks the commit when Gitleaks is missing, either scan errors, or a secret is found.
 
 **Linux:**
 
