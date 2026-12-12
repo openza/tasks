@@ -3,8 +3,8 @@
 Also follow the shared Openza guidance in `../AGENTS.md`. Keep this file limited to Tasks-specific constraints and commands.
 
 ## Platforms
-- Active targets: Linux (Snap, .deb, .rpm) and Windows Avalonia MSIX through the Microsoft Store. Windows is validated in CI only; the optional Windows job is a nonblocking early warning, not package acceptance.
-- `src/Openza.Tasks/` (WinUI 3) is frozen: no changes, releases or removal. Use it only as historical reference; build all UI in Avalonia.
+- Active targets: Linux (Snap, .deb, .rpm) and Windows Avalonia MSIX; the Microsoft Store currently serves the Avalonia host. Windows is validated in CI only; the optional Windows job is a nonblocking early warning, not package acceptance.
+- WinUI stays frozen: `src/Openza.Tasks/` (WinUI 3) gets no changes, releases or removal. Use it only as historical reference; build all UI in Avalonia.
 - Keep Core, Application and Desktop cross-platform and Windows-compatible; put OS-specific behaviour behind platform services.
 - Package continuity supports Dev and Production only; Preview is rejected. No automatic import of legacy Flutter-era stores. Details: `docs/windows-transition.md`.
 - Store submission, package installs and package replacement always need the owner's explicit approval.
