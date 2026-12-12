@@ -4,6 +4,9 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Settings → About lists project links (website, documentation, source, issues, releases, security policy, license, and third-party notices) and shows Contact: hello@openza.org.
+
 ## [1.7.2] - Unreleased
 
 ### Added
