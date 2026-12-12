@@ -20,7 +20,7 @@ Openza Tasks is designed around three capabilities:
 - connected task apps such as Todoist and Microsoft To Do
 - future sync routes that can run inside Openza or headlessly
 
-The SQLite schema is internal to the app. It is not a public plugin contract yet, but it should stay clean enough to support the planner and sync-engine roadmap.
+The user-facing SQLite read subset is documented in [Data access for external tools](data-access.md). The rest of the schema is internal to the app. It is not a public plugin contract yet, but it should stay clean enough to support the planner and sync-engine roadmap.
 
 ## Application Hosts
 
