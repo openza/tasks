@@ -4,10 +4,12 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Settings → About lists project links (website, documentation, source, issues, releases, security policy, license, and third-party notices) and shows Contact: hello@openza.org.
+
 ## [1.7.2] - Unreleased
 
 ### Added
-- Settings → About lists project links (website, documentation, source, issues, releases, security policy, license, and third-party notices) and shows Contact: hello@openza.org.
 - Native `.deb` and `.rpm` Linux packages for 64-bit Intel/AMD (`amd64` / `x86_64`), bundling both the desktop app and the `openza` CLI.
 - Signed APT and RPM update repositories at `https://packages.openza.org`. Installing the `.deb` or `.rpm` registers the repository automatically so Openza Tasks receives updates through standard OS package updates.
 - Native `.deb`/`.rpm` installs can coexist alongside the Snap package (they use separate local data directories, and Personal Cloud syncs tasks between them).
