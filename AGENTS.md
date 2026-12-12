@@ -67,6 +67,7 @@ Also follow the shared Openza guidance in `../AGENTS.md`. Keep this file limited
 - Never commit secrets; use `.env.example` for templates and keep `.env.local` gitignored.
 - Use Secret Service through `secret-tool` on Linux and Windows Credential Locker on Windows; never store provider credentials as plaintext or log them.
 - Before committing, run `gitleaks detect --source . --verbose`.
+- Enable the repo pre-commit hook once per clone: `git config core.hooksPath .githooks`. Don't bypass it with `--no-verify`.
 - Schema changes go in code as a versioned migration (bump `user_version`) with tests. Never hand-edit a real user database. Personal Cloud D1 migrations run only through its deploy path, with the owner's OK.
 
 ## Agent-Specific Instructions
