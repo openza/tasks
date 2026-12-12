@@ -19,10 +19,12 @@ concurrency:
 
 jobs:
   # Docs-only pull requests (Markdown files and docs/) skip the .NET, Snap and
-  # Windows builds. The required checks still report: build-snap is skipped,
-  # which GitHub counts as passing, and build-test-linux runs only the
-  # packaging contract, which reads the docs. Pushes to main and merge groups
-  # always run the PR checks.
+  # Windows builds, except Markdown files that tests read as repository
+  # contracts (AGENTS.md and docs/windows-transition.md). Those files count as
+  # code so PR CI runs the test suite. The required checks still report:
+  # build-snap is skipped, which GitHub counts as passing, and build-test-linux
+  # runs only the packaging contract, which reads the docs. Pushes to main and
+  # merge groups always run the PR checks.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -38,7 +40,10 @@ jobs:
       - name: Detect code changes
         id: diff
         run: |
+          test_read_docs='^(AGENTS\.md|docs/windows-transition\.md)$'
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only HEAD^1 HEAD | grep -E "$test_read_docs" >/dev/null; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           elif git diff --name-only HEAD^1 HEAD | grep -qvE '(^docs/|\.md$)'; then
             echo "code=true" >> "$GITHUB_OUTPUT"
