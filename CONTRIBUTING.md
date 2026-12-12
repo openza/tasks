@@ -12,7 +12,7 @@ Enable the repository pre-commit hook once per checkout:
 git config core.hooksPath .githooks
 ```
 
-The hook runs a Gitleaks history scan and a redacted scan of staged changes. It blocks the commit when Gitleaks is missing, either scan errors, or a secret is found.
+The hook runs redacted Gitleaks scans of repository history and staged changes. It blocks the commit when Gitleaks is missing, either scan errors, or a secret is found.
 
 **Linux:**
 
