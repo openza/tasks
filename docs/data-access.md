@@ -25,11 +25,13 @@ Direct reads are allowed at any time. Open the database read-only, keep the conn
 
 ```python
 import sqlite3
+from pathlib import Path
 
-connection = sqlite3.connect("file:<database-path>?mode=ro", uri=True)
+database_path = Path(r"<database-path>").expanduser().resolve()
+connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
 ```
 
-Replace `<database-path>` with the appropriate path above. For example, a synthetic open-task query is:
+Replace `<database-path>` with the appropriate path above. Resolving the path before `Path.as_uri()` makes it absolute, and `as_uri()` percent-encodes reserved characters such as `#`; do not concatenate a raw database path into the URI. For example, a synthetic open-task query is:
 
 ```sql
 SELECT t.id,
@@ -71,7 +73,7 @@ Important value conventions:
 
 Columns added by later migrations, such as `tasks.reminder_at`, are absent in databases that have not yet been migrated to a schema containing them. Use `PRAGMA table_info(tasks)` when a tool needs to support older databases.
 
-These are raw storage rows, not a complete implementation of smart-list membership or user-visible deletion semantics. In particular, Personal Cloud tombstones, space selection, hierarchy, sorting, and smart-list rules are applied by app projections. Use the CLI (`task list`, `task show`, or `search`) when exact user-visible semantics matter.
+These are raw storage rows, not a complete implementation of smart-list membership or user-visible deletion semantics. In particular, Personal Cloud tombstones, space selection, hierarchy, sorting, and smart-list rules are applied by app projections. Use the CLI (`task list`, `task show`, or `search`) when application projection behavior matters. CLI scope differs from the selected Desktop space: `search` searches all active spaces, and `task list` covers all spaces unless `--space` is supplied, so those results can include tasks hidden by the current Desktop selection.
 
 ### Internal storage
 
@@ -101,7 +103,7 @@ Replace `<cli>` in the following examples with the command for your installation
 <cli> restore-point create --note "Before external edit"
 ```
 
-Use the real task, project, or space IDs returned by CLI list/show commands in place of `TASK_ID` and `SPACE_ID`. The CLI applies local edits immediately and records the correct synchronization intent in the same write path. When the desktop is not running, queued Todoist writes are sent only by an explicit command such as `<cli> sync run --provider todoist --direction push --scope pending --yes`; queued Personal Cloud changes are sent by `<cli> personal-cloud sync --yes`. Those sync commands can contact external services, so run them only when that is intended. The CLI's explicit provider sync command is Todoist-only; Microsoft To Do connected accounts need Desktop sync for provider reconciliation.
+Use the real task, project, or space IDs returned by CLI list/show commands in place of `TASK_ID` and `SPACE_ID`. The CLI applies local edits immediately and records the correct synchronization intent in the same write path. When the desktop is not running, queued Todoist writes are sent only by an explicit command such as `<cli> sync run --provider todoist --direction push --scope pending --yes`; queued Personal Cloud changes are sent by `<cli> personal-cloud sync --yes`. Those sync commands can contact external services, so run them only when that is intended. The CLI's explicit provider sync command is Todoist-only. Microsoft To Do connected accounts need Desktop sync for provider reconciliation. If Microsoft To Do is configured and active, `personal-cloud sync --yes` returns `bridge_upgrade_required` before sending Personal Cloud changes, so that cloud-sync case also requires Desktop sync.
 
 Direct SQL writes are **unsupported while the app or another Openza operation is running**. If the app is fully closed, direct SQL writes remain at the user's own risk rather than a supported interface. The reasons are not cosmetic:
 
