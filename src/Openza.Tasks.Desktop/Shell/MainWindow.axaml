@@ -434,7 +434,7 @@
                                                     <CheckBox Width="24" Height="32" VerticalAlignment="Center" AutomationProperties.Name="{Binding Task.Title, StringFormat='Complete {0}'}" IsChecked="{Binding Task.IsCompleted, Mode=OneWay}" Click="OnTaskCompletionClicked" />
                                                     <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
                                                         <SelectableTextBlock FontSize="14" FontWeight="Medium" MaxLines="3" Text="{Binding Task.Title}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
-                                                        <DockPanel>
+                                                        <DockPanel IsVisible="{Binding Task.ShowRowMetadataPanel}">
                                                             <Button Classes="task-project-link" DockPanel.Dock="Left" Margin="0,0,8,0"
                                                                     IsVisible="{Binding Task.ShowProjectLink}" AutomationProperties.Name="{Binding Task.GoToProjectAccessibleName}"
                                                                     ToolTip.Tip="{Binding Task.GoToProjectAccessibleName}" Click="OnRowGoToProjectClicked">

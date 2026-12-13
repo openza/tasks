@@ -51,6 +51,7 @@ public sealed class TaskListItemViewModel
         : string.Empty;
     public string MetadataText => FormatMetadata(IsProjectView ? string.Empty : ProjectName);
     public string RowMetadataText => ShowProjectLink ? FormatMetadata(string.Empty) : MetadataText;
+    public bool ShowRowMetadataPanel => ShowProjectLink || RowMetadataText.Length > 0;
 
     private string FormatMetadata(string projectName) => string.Join(" · ", new[]
     {
