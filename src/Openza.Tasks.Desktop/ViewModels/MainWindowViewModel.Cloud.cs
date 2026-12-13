@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Security.Cryptography;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.Services;
 using Openza.Tasks.Desktop.Services;
@@ -180,22 +181,52 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    public async Task RestoreCloudBackupAsync(CloudBackupInfo backup, string? passphrase)
+    public async Task<bool> RestoreCloudBackupAsync(CloudBackupInfo backup, string? passphrase,
+        CancellationToken downloadCancellation = default, IProgress<RestoreStage>? progress = null,
+        Func<Task<string?>>? retryPassphrase = null)
     {
-        if (!AllowSessionCloudAccess()) return;
-        if (IsSyncing) { ReportError("Wait for sync to finish before restoring."); return; }
-        if (!await _cloudGate.WaitAsync(0)) return;
+        if (!AllowSessionCloudAccess()) return false;
+        if (IsSyncing) { ReportError("Wait for sync to finish before restoring."); return false; }
+        if (!await _cloudGate.WaitAsync(0))
+        {
+            ReportError("Wait for OneDrive backup activity to finish before restoring.");
+            return false;
+        }
         var directory = Path.Combine(Path.GetTempPath(), "openza-cloud-restore", Guid.NewGuid().ToString("N"));
         var path = Path.Combine(directory, "restore.db");
         try
         {
             Directory.CreateDirectory(directory);
             CloudStatus = "Downloading backup…";
-            await Task.Run(() => CreateCloudService().DownloadBackupAsync(backup, path, passphrase));
-            await RestoreDatabaseAsync(path);
+            var downloaded = await Task.Run(() => CreateCloudService().DownloadBackupAsync(
+                backup, path, passphrase, downloadCancellation, progress, retryPassphrase));
+            downloadCancellation.ThrowIfCancellationRequested();
+            if (!downloaded)
+            {
+                CloudStatus = "Restore canceled. Your data was not changed.";
+                return false;
+            }
+            var restored = await RestoreDatabaseAsync(path, progress);
             CloudStatus = StatusMessage;
+            return restored;
         }
-        catch (Exception exception) { CloudStatus = $"Restore failed: {exception.Message}"; ReportError(CloudStatus); }
+        catch (OperationCanceledException) when (downloadCancellation.IsCancellationRequested)
+        {
+            CloudStatus = "Restore canceled. Your data was not changed.";
+            return false;
+        }
+        catch (AuthenticationTagMismatchException)
+        {
+            CloudStatus = "Restore failed: The passphrase didn’t unlock this backup.";
+            ReportError(CloudStatus);
+            return false;
+        }
+        catch (Exception exception)
+        {
+            CloudStatus = $"Restore failed: {exception.Message}";
+            ReportError(CloudStatus);
+            return false;
+        }
         finally
         {
             try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }

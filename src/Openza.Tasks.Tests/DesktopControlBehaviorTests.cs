@@ -746,6 +746,10 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         await Until(() => context.Vm.StatusMessage == "Database restored; a safety restore point was created" && !context.Vm.IsBusy);
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.Title == "Control test 0");
         await Until(() => !context.Vm.IsBusy);
+        var progress = Assert.Single(context.Window.OwnedWindows.OfType<RestoreProgressWindow>());
+        await Until(() => FindButton(progress, "Close").IsVisible);
+        Assert.Contains(progress.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "Done: Creating safety restore point");
+        Click(progress, "Close");
         list.SelectedItem = context.Vm.RestoreBackups.Single(row => row.Local?.Path == snapshot.Path);
         Click(settings, "Delete selected");
         await Until(() => context.Window.OwnedWindows.OfType<ConfirmWindow>().Any());

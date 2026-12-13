@@ -239,10 +239,12 @@ public sealed class BackupService(
         return Task.CompletedTask;
     }
 
-    public async Task RestoreBackupAsync(string sourcePath, CancellationToken cancellationToken = default)
+    public async Task RestoreBackupAsync(string sourcePath, CancellationToken cancellationToken = default,
+        IProgress<RestoreStage>? progress = null)
     {
         using var replacementLease = AcquireDatabaseReplacementLease();
         cancellationToken.ThrowIfCancellationRequested();
+        progress?.Report(RestoreStage.Verifying);
         ValidateSqliteFile(sourcePath);
         if (PersonalCloudConnected?.Invoke() == true)
             throw new PersonalCloudK0ContractException("cloud_connected",
@@ -258,9 +260,11 @@ public sealed class BackupService(
         string? safetyBackupPath = null;
         if (File.Exists(DatabasePath))
         {
+            progress?.Report(RestoreStage.CreatingSafetyPoint);
             safetyBackupPath = await CreateBackupAsync(BackupReasons.PreRestore, pruneAfterCreate: false, cancellationToken).ConfigureAwait(false);
         }
 
+        progress?.Report(RestoreStage.Replacing);
         var restoreTempPath = Path.Combine(
             Path.GetDirectoryName(DatabasePath) ?? ".",
             $".{Path.GetFileName(DatabasePath)}.restore.{Guid.NewGuid():N}.tmp");
