@@ -142,13 +142,16 @@ public sealed partial class MainWindow : Window
         if (recoveryError is not null)
         {
             ViewModel.ReportError(recoveryError);
+            await InitializeWhatsNewAsync();
             return;
         }
         var continuityNotices = _preferencesStore.Load().WindowsContinuityNotices;
         if (continuityNotices.Count > 0) ViewModel.ReportError(string.Join(" ", continuityNotices));
         if (ViewModel.SessionCloudNotice is { } sessionNotice) ViewModel.ReportError(sessionNotice);
+        await ViewModel.TryCompactPersonalCloudHistoryAsync();
         if (ViewModel.StartupView == "Settings") OnSettingsClicked(this, new RoutedEventArgs());
         else if (ViewModel.StartupView == "Sync") OnSyncNavigationClicked(this, new RoutedEventArgs());
+        await InitializeWhatsNewAsync();
         if (ViewModel.AutomaticSyncEnabled) OnAutomaticSyncTick(this, EventArgs.Empty);
         else await ViewModel.UploadCloudBackupsAsync(createNew: false);
     }
@@ -223,7 +226,7 @@ public sealed partial class MainWindow : Window
         }
 
         e.Cancel = true;
-        if (!await ViewModel.SaveSelectedAsync())
+        if (!await SaveProjectNotesEditorAsync() || !await ViewModel.SaveSelectedAsync())
         {
             return;
         }
@@ -261,6 +264,8 @@ public sealed partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainWindowViewModel.SelectedProject)) UpdateProjectNotesView();
+
         if (e.PropertyName is nameof(MainWindowViewModel.StatusMessage) or
             nameof(MainWindowViewModel.IsBusy) or
             nameof(MainWindowViewModel.IsStatusMessagePersistent))
@@ -272,6 +277,9 @@ public sealed partial class MainWindow : Window
                 _statusHideTimer.Start();
             }
         }
+
+        if (e.PropertyName == nameof(MainWindowViewModel.IsStatusMessagePersistent))
+            _ = UpdateWhatsNewBannerAsync();
 
         if (e.PropertyName is nameof(MainWindowViewModel.SelectedNavigation) or
             nameof(MainWindowViewModel.SelectedProject) or
@@ -895,11 +903,14 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new ProjectEditorWindow(item.Project);
+        if (!await SaveProjectNotesEditorAsync()) return;
+        var current = ViewModel.ProjectItems.FirstOrDefault(project => project.Project.Id == item.Project.Id);
+        if (current is null) return;
+        var dialog = new ProjectEditorWindow(current.Project);
         var draft = await dialog.ShowDialog<ProjectEditDraft?>(this);
         if (draft is not null)
         {
-            await ViewModel.UpdateProjectAsync(item.Project.Id, draft.Name, draft.Status, draft.IsFavorite, draft.Color);
+            await ViewModel.UpdateProjectAsync(item.Project.Id, draft.Name, draft.Status, draft.IsFavorite, draft.Color, draft.Description);
         }
     }
 
@@ -1739,6 +1750,7 @@ public sealed partial class MainWindow : Window
         SettingsWorkspace.IsVisible = false;
         UpdateWorkspaceNavigation();
         UpdateWorkbenchLayout();
+        _ = UpdateWhatsNewBannerAsync();
     }
 
     private void UpdateWorkspaceNavigation()

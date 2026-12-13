@@ -45,7 +45,7 @@ public sealed partial class PersonalCloudLifecycleIntegrationTests
         await f.Tasks.StageUnpublishedTasksForPersonalCloudAsync(original.InstanceId, original.DeviceId);
         var outbox = await f.Tasks.GetPendingPersonalCloudOutboxAsync(original.InstanceId, original.DeviceId);
         Assert.Single(outbox, entry => entry.EntityId == parents[1].Id && entry.Operation == "task.addLabel");
-        Assert.Equal(2L, await f.Tasks.GetPersonalCloudEntityVersionAsync(original.InstanceId, parents[1].Id));
+        Assert.Equal(published ? 2L : 3L, await f.Tasks.GetPersonalCloudEntityVersionAsync(original.InstanceId, parents[1].Id));
         Assert.Equal("Release", Assert.Single((await f.Tasks.GetTaskAsync(parents[1].Id))!.Labels).Name);
         await f.Tasks.UpsertProviderSourceItemAsync(sources[1]);
         Assert.Equal(outbox.Count, (await f.Tasks.GetPendingPersonalCloudOutboxAsync(original.InstanceId, original.DeviceId)).Count);

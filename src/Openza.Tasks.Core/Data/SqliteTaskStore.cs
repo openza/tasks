@@ -11,7 +11,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore(string databasePath, bool readOnly = false, TimeProvider? timeProvider = null) : ITaskStore
 {
-    public const int CurrentSchemaVersion = 19;
+    public const int CurrentSchemaVersion = 20;
     public const int MinimumReadOnlySchemaVersion = 5;
 
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
@@ -726,7 +726,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             SourceDescription = source.Description,
             ProjectId = parent?.ProjectId,
             ParentId = parent?.Id,
-            Priority = source.Priority,
+            Priority = (source.IntegrationId, source.Priority) switch
+            {
+                (IntegrationIds.Todoist, 4) => 3,
+                (IntegrationIds.MicrosoftToDo, 1) => 2,
+                (IntegrationIds.MicrosoftToDo, 2) => 3,
+                _ => source.Priority,
+            },
             CompletionState = source.CompletionState,
             WorkflowStatus = parent?.WorkflowStatus ?? InitialWorkflowStatusFor(source),
             PlannedOn = plannedOn,
@@ -5502,6 +5508,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
         }
         await AddColumnIfMissingAsync(connection, "failed_provider_writes", "title", "TEXT", cancellationToken).ConfigureAwait(false);
+        if (!(await GetColumnNamesAsync(connection, "personal_cloud_initial_sync", cancellationToken).ConfigureAwait(false)).Contains("retired_seed_count"))
+        {
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0020_personal_cloud_history_cleanup.sql")
+                ?? throw new InvalidOperationException("The Personal Cloud history cleanup migration script is missing.");
+            using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
         await ExecutePragmaAsync(connection, $"PRAGMA user_version = {CurrentSchemaVersion}", cancellationToken).ConfigureAwait(false);
     }
 
