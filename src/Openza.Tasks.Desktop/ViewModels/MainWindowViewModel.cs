@@ -2843,9 +2843,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
         };
         _activeTaskViewSettingsKey = key;
         var sharedTasksKey = IsTasksView() ? SharedTasksSettingsKey() : null;
+        (int Priority, int Repeat, string? LabelId)? jumpFilters = _projectJump is null ? null : _lastAppliedProjectJumpFilters;
+        if (jumpFilters is not null)
+            _lastAppliedProjectJumpFilters = (viewPreferences.PriorityFilterIndex, viewPreferences.RepeatFilterIndex, viewPreferences.LabelFilterId);
         await _preferencesStore.UpdateAsync(preferences =>
         {
-            preferences.TaskViewSettings[key] = viewPreferences;
+            if (jumpFilters is { } previous)
+            {
+                var stored = preferences.TaskViewSettings.GetValueOrDefault(key) ?? new DesktopTaskViewPreferences();
+                preferences.TaskViewSettings[key] = viewPreferences with
+                {
+                    PriorityFilterIndex = viewPreferences.PriorityFilterIndex == previous.Priority ? stored.PriorityFilterIndex : viewPreferences.PriorityFilterIndex,
+                    RepeatFilterIndex = viewPreferences.RepeatFilterIndex == previous.Repeat ? stored.RepeatFilterIndex : viewPreferences.RepeatFilterIndex,
+                    LabelFilterId = viewPreferences.LabelFilterId == previous.LabelId ? stored.LabelFilterId : viewPreferences.LabelFilterId,
+                };
+            }
+            else
+                preferences.TaskViewSettings[key] = viewPreferences;
             if (sharedTasksKey is not null && sharedTasksKey != key)
             {
                 var shared = preferences.TaskViewSettings.GetValueOrDefault(sharedTasksKey) ?? new DesktopTaskViewPreferences();

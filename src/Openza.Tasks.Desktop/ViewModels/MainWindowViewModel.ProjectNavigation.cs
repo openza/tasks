@@ -3,6 +3,7 @@ namespace Openza.Tasks.Desktop.ViewModels;
 public sealed partial class MainWindowViewModel
 {
     private ProjectJump? _projectJump;
+    private (int Priority, int Repeat, string? LabelId) _lastAppliedProjectJumpFilters;
 
     public bool CanReturnFromProject => _projectJump is not null;
     public bool CanGoToSelectedTaskProject => SelectedProject is null && SelectedTask?.HasOpenTaskProject == true;
@@ -41,6 +42,7 @@ public sealed partial class MainWindowViewModel
         RepeatFilterIndex = 0;
         SelectedLabelFilter = LabelFilterOptions.FirstOrDefault(option => option.LabelId is null);
         _restoredLabelFilterId = null;
+        _lastAppliedProjectJumpFilters = default;
         await RefreshAsyncCore(task.Id);
     });
 

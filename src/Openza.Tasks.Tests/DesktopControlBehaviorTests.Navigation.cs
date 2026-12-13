@@ -20,6 +20,46 @@ namespace Openza.Tasks.Tests;
 public sealed partial class DesktopControlBehaviorTests
 {
     [Fact]
+    public Task Project_jump_sort_and_group_keep_suspended_filters_saved() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var source = vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions);
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        navigation.SelectedItem = source;
+        await Until(() => vm.SelectedNavigation == source && !vm.IsBusy);
+        var label = vm.LabelFilterOptions.Single(option => option.LabelId is not null);
+        var key = new Openza.Tasks.Desktop.ViewModels.Navigation.TaskViewContext(
+            vm.SelectedSpace?.SpaceId, TaskListKind.Open, vm.ProjectItems.Single().Project.Id).PreferencesKey;
+        await context.Preferences.UpdateAsync(preferences =>
+        {
+            preferences.TaskViewSettings[key] = new() { PriorityFilterIndex = 1, RepeatFilterIndex = 2, LabelFilterId = label.LabelId };
+            return preferences;
+        });
+        context.Window.UpdateLayout();
+        var list = context.Window.FindControl<ListBox>("TaskList")!;
+        var link = list.GetVisualDescendants().OfType<Button>().First(button =>
+            button.IsEffectivelyVisible && AutomationProperties.GetName(button) == "Go to project Release");
+        var back = context.Window.FindControl<Button>("ProjectBackButton")!;
+        link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => back.IsFocused && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Assert.Equal(0, vm.PriorityFilterIndex);
+        Assert.Equal(0, vm.RepeatFilterIndex);
+        Assert.Null(vm.SelectedLabelFilter?.LabelId);
+
+        vm.SortIndex = 3;
+        vm.GroupIndex = 4;
+        await vm.ApplyListOptionsAsync();
+        var saved = context.Preferences.Load().TaskViewSettings[key];
+
+        Assert.Equal(3, saved.SortIndex);
+        Assert.Equal(4, saved.GroupIndex);
+        Assert.Equal(1, saved.PriorityFilterIndex);
+        Assert.Equal(2, saved.RepeatFilterIndex);
+        Assert.Equal(label.LabelId, saved.LabelFilterId);
+    });
+
+    [Fact]
     public Task Task_project_link_selects_its_row_and_back_restores_list_state() => Run(async context =>
     {
         var original = (await context.Store.GetTaskAsync("task-0"))!;
