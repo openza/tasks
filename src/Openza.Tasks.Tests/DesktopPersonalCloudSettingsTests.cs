@@ -130,6 +130,7 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 await credentials.SaveAsync("todoist-token", "synthetic-token");
                 var provider = new EmptyTodoistSyncProvider();
                 var preferences = new Openza.Tasks.Desktop.Services.DesktopPreferencesStore(Path.Combine(directory, "settings.json"));
+                await preferences.SaveAsync(new() { AutomaticSyncEnabled = true, AutomaticRestorePointsEnabled = false });
                 var runtime = Openza.Tasks.Application.Runtime.OpenzaRuntimeContext.Create(
                     Openza.Tasks.Application.Runtime.OpenzaChannel.Dev, directory);
                 var viewModel = new MainWindowViewModel(store, credentials,
@@ -824,6 +825,7 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
         var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), personalCloudSetup: service);
 
         await vm.RunTodoistSyncAsync();
+        vm.SetAutomaticSyncEnabled(true);
         await vm.RunAutomaticTodoistSyncAsync();
 
         Assert.Equal(2, service.SyncCalls);
