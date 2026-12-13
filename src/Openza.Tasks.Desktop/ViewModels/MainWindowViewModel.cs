@@ -1322,28 +1322,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
         LoadRestorePointsCore();
     }
 
-    public async Task RestoreSelectedPointAsync()
+    public Task DeleteSelectedRestorePointAsync() => SelectedRestorePoint is { } selected
+        ? DeleteRestorePointAsync(selected.Backup) : Task.CompletedTask;
+
+    public async Task DeleteRestorePointAsync(BackupInfo point)
     {
-        if (SelectedRestorePoint is null)
+        if (_backupService.Value is not { } backupService)
         {
             return;
         }
 
-        await RestoreDatabaseAsync(SelectedRestorePoint.Backup.Path);
-        LoadRestorePointsCore();
-    }
-
-    public async Task DeleteSelectedRestorePointAsync()
-    {
-        if (_backupService.Value is not { } backupService || SelectedRestorePoint is null)
-        {
-            return;
-        }
-
-        var path = SelectedRestorePoint.Backup.Path;
         await RunBusyAsync(async () =>
         {
-            await backupService.DeleteBackupAsync(path);
+            await backupService.DeleteBackupAsync(point.Path);
             StatusMessage = "Restore point deleted";
             LoadRestorePointsCore();
         });
@@ -1393,6 +1384,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             PageSubtitle = SubtitleFor(SelectedNavigation.Kind);
             StatusMessage = "Database restored; a safety restore point was created";
             await RefreshAsyncCore();
+            LoadRestorePointsCore();
         });
     }
 
@@ -3039,16 +3031,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void LoadRestorePointsCore()
     {
         RestorePoints.Clear();
-        if (_backupService.Value is not { } backupService)
+        if (_backupService.Value is { } backupService)
         {
-            return;
+            foreach (var backup in backupService.ListBackupInfo())
+            {
+                RestorePoints.Add(new RestorePointViewModel(backup));
+            }
         }
 
-        foreach (var backup in backupService.ListBackupInfo())
-        {
-            RestorePoints.Add(new RestorePointViewModel(backup));
-        }
         SelectedRestorePoint = RestorePoints.FirstOrDefault();
+        RebuildRestoreBackups();
     }
 
     private async Task EnsureDailyRestorePointAsync()

@@ -18,7 +18,7 @@ public sealed partial class MainWindow
 
     private async void OnExportSelectedPointClicked(object? sender, RoutedEventArgs e)
     {
-        if (ViewModel.SelectedRestorePoint is null) return;
+        if (ViewModel.SelectedRestoreBackup?.Local is not { } point) return;
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "Export selected restore point",
@@ -26,7 +26,7 @@ public sealed partial class MainWindow
             DefaultExtension = "db",
             FileTypeChoices = [new FilePickerFileType("SQLite database") { Patterns = ["*.db"] }],
         });
-        if (file?.TryGetLocalPath() is { } path) await ViewModel.ExportSelectedRestorePointAsync(path);
+        if (file?.TryGetLocalPath() is { } path) await ViewModel.ExportRestorePointAsync(point, path);
     }
 
     private async void OnCopyTaskFieldClicked(object? sender, RoutedEventArgs e)

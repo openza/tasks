@@ -2304,9 +2304,9 @@ public sealed partial class DesktopControlBehaviorTests
         await Until(() => automatic.IsChecked == false && context.Vm.StatusMessage.Contains("Connect a OneDrive account first"));
         Assert.False(context.Preferences.Load().OneDriveEnabled);
         Assert.False(FindButton(settings, "Back up now").IsEnabled);
-        Assert.False(FindButton(settings, "Restore selected cloud backup").IsEnabled);
-        Click(settings, "Refresh backups");
-        await Until(() => context.Vm.CloudStatus.StartsWith("Cloud backup failed:"));
+        Assert.False(FindButton(settings, "Refresh").IsEffectivelyVisible);
+        Assert.Contains(context.Vm.RestoreBackups, row => row.Heading == "Connect a OneDrive account to see backups.");
+        Assert.Empty(context.Vm.CloudBackups);
         Assert.True(context.Vm.IsStatusMessagePersistent);
         var encryption = settings.GetVisualDescendants().OfType<ToggleSwitch>().Single(toggle => Equals(toggle.Content, "Encrypt backups with a passphrase"));
         encryption.IsChecked = true;

@@ -969,7 +969,17 @@
                     <Border Padding="20" Classes="settings-card"><StackPanel Spacing="14"><Grid ColumnDefinitions="32,*" RowDefinitions="Auto,Auto" RowSpacing="12" ColumnSpacing="14"><ic:FluentIcon Icon="FolderAdd" FontSize="21"/><StackPanel Grid.Column="1"><TextBlock FontWeight="SemiBold" Text="Add space"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Create another place to keep tasks and projects separate."/></StackPanel><Grid Grid.Row="1" Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="8"><TextBox AutomationProperties.Name="New space name" x:Name="ShellNewSpaceBox" PlaceholderText="Space name"/><Button Grid.Column="1" Click="OnAddSpaceFromShellClicked" Content="Add"/></Grid></Grid><ItemsControl ItemsSource="{Binding EditableSpaceItems}"><ItemsControl.ItemTemplate><DataTemplate><Grid Margin="44,4,0,0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8"><TextBlock VerticalAlignment="Center" Text="{Binding Title}"/><Button Grid.Column="1" Click="OnRenameSpaceFromShellClicked" Content="Rename"/><Button Grid.Column="2" Click="OnArchiveSpaceFromShellClicked" Content="Archive"/></Grid></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></StackPanel></Border>
 
                     <TextBlock Classes="section-title" Margin="0,8,0,0" Text="Data and recovery"/><ToggleSwitch AutomationProperties.Name="Automatic local restore points" Content="Automatic local restore points" IsChecked="{Binding AutomaticRestorePointsEnabled, Mode=OneWay}" IsCheckedChanged="OnAutomaticRestorePointsChanged"/>
-                    <Border Padding="20" Classes="settings-card"><StackPanel Spacing="14"><Grid RowDefinitions="Auto,Auto" RowSpacing="12"><StackPanel><TextBlock FontWeight="SemiBold" Text="Local database"/><TextBlock FontFamily="monospace" FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding DatabasePath}" TextWrapping="Wrap"/></StackPanel><WrapPanel Grid.Row="1"><Button Margin="0,0,8,8" Click="OnBackupClicked" Content="Create restore point"/><Button Margin="0,0,8,8" Click="OnExportDatabaseFromShellClicked" Content="Export backup file"/><Button Margin="0,0,8,8" Click="OnRestoreDatabaseFromShellClicked" Content="Restore from file"/><Button Margin="0,0,0,8" Click="OnOpenDataFolderFromShellClicked" Content="Open data folder"/></WrapPanel></Grid><TextBlock FontWeight="SemiBold" Text="Restore points"/><ListBox AutomationProperties.Name="Local restore points" MaxHeight="220" ItemsSource="{Binding RestorePoints}" SelectedItem="{Binding SelectedRestorePoint}"><ListBox.ItemTemplate><DataTemplate><StackPanel Margin="4" Spacing="2"><TextBlock FontWeight="SemiBold" Text="{Binding Title}"/><TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding Details}"/></StackPanel></DataTemplate></ListBox.ItemTemplate></ListBox><StackPanel Orientation="Horizontal" Spacing="8"><Button IsEnabled="{Binding SelectedRestorePoint, Converter={x:Static ObjectConverters.IsNotNull}}" Click="OnRestoreSelectedPointFromShellClicked" Content="Restore selected"/><Button IsEnabled="{Binding SelectedRestorePoint, Converter={x:Static ObjectConverters.IsNotNull}}" Click="OnDeleteSelectedPointFromShellClicked" Content="Delete selected"/><Button IsEnabled="{Binding SelectedRestorePoint, Converter={x:Static ObjectConverters.IsNotNull}}" Click="OnExportSelectedPointClicked" Content="Export selected"/></StackPanel><TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Restore always creates a safety restore point first."/></StackPanel></Border>
+                    <Border Padding="20" Classes="settings-card">
+                        <StackPanel Spacing="12">
+                            <TextBlock FontWeight="SemiBold" Text="Local database"/>
+                            <TextBlock FontFamily="monospace" FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding DatabasePath}" TextWrapping="Wrap"/>
+                            <WrapPanel>
+                                <Button Margin="0,0,8,8" Click="OnBackupClicked" Content="Create restore point"/>
+                                <Button Margin="0,0,8,8" Click="OnExportDatabaseFromShellClicked" Content="Export backup file"/>
+                                <Button Margin="0,0,0,8" Click="OnOpenDataFolderFromShellClicked" Content="Open data folder"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
 
                     <Border Padding="20" Classes="settings-card"><StackPanel Spacing="12">
                         <TextBlock FontWeight="SemiBold" Text="OneDrive backup"/>
@@ -977,11 +987,52 @@
                         <Button Content="Connect / change account" Click="OnConnectOneDriveClicked"/>
                         <ToggleSwitch AutomationProperties.Name="Automatic OneDrive backup" Content="Automatic OneDrive backup" IsChecked="{Binding OneDriveEnabled, Mode=OneWay}" IsCheckedChanged="OnCloudEnabledChanged"/>
                         <ToggleSwitch AutomationProperties.Name="Encrypt backups with a passphrase" Content="Encrypt backups with a passphrase" IsChecked="{Binding OneDriveEncrypted, Mode=OneWay}" IsCheckedChanged="OnCloudEncryptionChanged"/>
-                        <WrapPanel><Button Margin="0,0,8,8" Content="Change passphrase" Click="OnChangeCloudPassphraseClicked"/><Button Margin="0,0,8,8" Content="Back up now" IsEnabled="{Binding OneDriveEnabled}" Click="OnUploadCloudClicked"/><Button Content="Refresh backups" Click="OnRefreshCloudClicked"/></WrapPanel>
-                        <SelectableTextBlock Text="{Binding CloudStatus}" TextWrapping="Wrap"/>
-                        <ListBox AutomationProperties.Name="OneDrive backups" MaxHeight="220" ItemsSource="{Binding CloudBackups}" SelectedItem="{Binding SelectedCloudBackup}"><ListBox.ItemTemplate><DataTemplate><StackPanel><TextBlock Text="{Binding DisplayName}"/><TextBlock Text="{Binding CreatedAt}"/><TextBlock Text="{Binding EncryptionMode}"/></StackPanel></DataTemplate></ListBox.ItemTemplate></ListBox>
-                        <Button IsEnabled="{Binding SelectedCloudBackup, Converter={x:Static ObjectConverters.IsNotNull}}" Content="Restore selected cloud backup" Click="OnRestoreCloudClicked"/>
+                        <WrapPanel><Button Margin="0,0,8,8" Content="Change passphrase" Click="OnChangeCloudPassphraseClicked"/><Button Margin="0,0,8,8" Content="Back up now" IsEnabled="{Binding OneDriveEnabled}" Click="OnUploadCloudClicked"/></WrapPanel>
                     </StackPanel></Border>
+                    <Border Padding="20" Classes="settings-card">
+                        <StackPanel Spacing="12">
+                            <TextBlock FontWeight="SemiBold" Text="Restore"/>
+                            <WrapPanel IsVisible="{Binding HasOneDriveAccount}">
+                                <TextBlock Margin="0,0,12,0" VerticalAlignment="Center" Text="{Binding OneDriveLastCheckedText}"/>
+                                <Button AutomationProperties.Name="Refresh OneDrive backups" Click="OnRefreshCloudClicked" Content="Refresh"/>
+                            </WrapPanel>
+                            <SelectableTextBlock IsVisible="{Binding HasOneDriveAccount}" Text="{Binding CloudStatus}" TextWrapping="Wrap"/>
+                            <ListBox x:Name="RestoreBackupList" AutomationProperties.Name="Restore backups" MaxHeight="300"
+                                     ItemsSource="{Binding RestoreBackups}" SelectedItem="{Binding SelectedRestoreBackup}">
+                                <ListBox.Styles>
+                                    <Style Selector="ListBoxItem">
+                                        <Setter Property="IsEnabled" Value="{Binding IsBackup}"/>
+                                        <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}"/>
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    </Style>
+                                </ListBox.Styles>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Panel>
+                                            <TextBlock IsVisible="{Binding !IsBackup}" Margin="4,2" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding Heading}" TextWrapping="Wrap"/>
+                                            <StackPanel IsVisible="{Binding IsBackup}" Margin="4" Spacing="3">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock FontWeight="SemiBold" Text="{Binding Date}"/>
+                                                    <TextBlock Text="{Binding Reason}"/>
+                                                    <TextBlock IsVisible="{Binding IsEncrypted}" Text="🔒" AutomationProperties.Name="Passphrase encrypted"/>
+                                                </StackPanel>
+                                                <TextBlock Classes="metadata" Text="{Binding Details}" TextWrapping="Wrap"/>
+                                                <TextBlock Classes="metadata" IsVisible="{Binding HasVersionNote}" Text="{Binding VersionNote}" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </Panel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <WrapPanel>
+                                <Button Margin="0,0,8,8" IsEnabled="{Binding SelectedRestoreBackup.IsBackup, FallbackValue=False, TargetNullValue=False}" Click="OnRestoreSelectedPointFromShellClicked" Content="Restore selected"/>
+                                <Button Margin="0,0,8,8" Click="OnRestoreDatabaseFromShellClicked" Content="Restore from file"/>
+                                <Button Margin="0,0,8,8" IsEnabled="{Binding CanManageSelectedRestorePoint}" Click="OnDeleteSelectedPointFromShellClicked" Content="Delete selected"/>
+                                <Button Margin="0,0,0,8" IsEnabled="{Binding CanManageSelectedRestorePoint}" Click="OnExportSelectedPointClicked" Content="Export selected"/>
+                            </WrapPanel>
+                            <TextBlock Classes="metadata" Text="Restore always creates a safety restore point first." TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
                     <TextBlock Classes="section-title" Margin="0,8,0,0" Text="About"/>
                     <Border Padding="20" Classes="settings-card">
                         <StackPanel Spacing="14">
