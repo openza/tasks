@@ -60,6 +60,31 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Project_back_keeps_the_editor_open_when_a_saved_edit_removes_its_row() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var list = context.Window.FindControl<ListBox>("TaskList")!;
+        vm.SearchText = "Control test 0";
+        await vm.ApplySearchAsync();
+        list.SelectedItem = vm.TaskEntries.Single(entry => entry.IsTask);
+        await Until(() => vm.SelectedTask?.Task.Id == "task-0");
+        vm.DetailTitle = "Renamed task";
+
+        var back = context.Window.FindControl<Button>("ProjectBackButton")!;
+        context.Window.FindControl<Button>("DetailGoToProjectButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => back.IsFocused && !vm.IsBusy);
+        back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !back.IsVisible && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        Assert.Equal("Control test 0", vm.SearchText);
+        Assert.Empty(vm.Tasks);
+        Assert.Equal("task-0", vm.SelectedTask?.Task.Id);
+        Assert.Equal("Renamed task", vm.DetailTitle);
+        Assert.True(context.Window.FindControl<Border>("DetailsPane")!.IsVisible);
+    });
+
+    [Fact]
     public Task Task_project_link_selects_its_row_and_back_restores_list_state() => Run(async context =>
     {
         var original = (await context.Store.GetTaskAsync("task-0"))!;

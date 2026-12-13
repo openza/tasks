@@ -65,7 +65,7 @@ public sealed partial class MainWindowViewModel
         SelectedLabelFilter = LabelFilterOptions.FirstOrDefault(option => option.LabelId == origin.LabelId);
         _restoredLabelFilterId = origin.LabelId;
         _collapsedTaskGroups.UnionWith(origin.CollapsedGroups);
-        await RefreshAsyncCore(origin.SelectedTaskId, selectFromSpace: IsCalendarDayView);
+        await RefreshAsyncCore(origin.SelectedTaskId, selectFromSpace: true);
     });
 
     private void ClearProjectJump()
