@@ -19,7 +19,10 @@ public sealed partial class MainWindowViewModel
 
     public async Task AdoptAllConnectedTasksAsync()
     {
-        var sources = _allConnectedTasks.Select(item => item.Source).Where(source => !source.IsSkipped).ToArray();
+        var sources = _allConnectedTasks.Select(item => item.Source)
+            .Where(source => !source.IsSkipped)
+            .OrderBy(source => !string.IsNullOrWhiteSpace(source.ParentExternalId))
+            .ToArray();
         if (!ConnectedAdoptionProgress.TryStart(sources.Length, out var cancellationToken))
         {
             return;
