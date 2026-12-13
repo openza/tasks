@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Openza.Tasks.Core.Credentials;
+using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Services;
@@ -73,6 +74,52 @@ public sealed partial class DesktopControlBehaviorTests
         var primary = context.Vm.FilteredConnectedTasks.Single().PrimaryActionText;
         Click(dialog, primary); await Until(() => context.Vm.WaitingConnectedTaskCount == 0 && !context.Vm.IsBusy);
         Click(dialog, "Close"); Assert.False(dialog.IsVisible);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Reopening_Connected_pane_during_bulk_add_restores_Stop_immediately(bool startWithSelection) => Run(async context =>
+    {
+        await context.Store.UpsertProviderSourceItemAsync(new ProviderSourceItem
+        {
+            Id = "source", IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
+            ExternalId = "external", ProviderTaskId = "external", Title = "Provider task", SnapshotJson = "{}",
+        });
+        var review = context.Window.FindControl<Button>("ConnectedTasksCommand")!;
+        review.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var pane = context.Window.FindControl<Border>("ConnectedPane")!;
+        await Until(() => pane.IsVisible && context.Vm.WaitingConnectedTaskCount == 1);
+        var selected = new TaskListItemViewModel((await context.Store.GetTaskAsync("task-0"))!, "", TaskListKind.Inbox);
+        var progress = context.Vm.ConnectedAdoptionProgress;
+        bool? visibleDuringRun = null;
+        bool? stopVisibleDuringRun = null;
+        void CloseAndReopen(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName != nameof(BatchProgressViewModel.Completed) || progress.Completed == 0)
+                return;
+
+            Click(pane, "Close connected app tasks");
+            if (startWithSelection)
+                context.Vm.SelectedTask = selected;
+            review.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            visibleDuringRun = pane.IsVisible;
+            stopVisibleDuringRun = FindButton(pane, "Stop").IsEffectivelyVisible;
+        }
+        progress.PropertyChanged += CloseAndReopen;
+        try
+        {
+            await context.Vm.AdoptAllConnectedTasksAsync();
+        }
+        finally
+        {
+            progress.PropertyChanged -= CloseAndReopen;
+        }
+
+        Assert.True(visibleDuringRun);
+        Assert.True(stopVisibleDuringRun);
+        if (startWithSelection)
+            Assert.Equal(selected.Task.Id, context.Vm.SelectedTask?.Task.Id);
     });
 
     [Theory]

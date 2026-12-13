@@ -863,6 +863,12 @@ public sealed partial class MainWindow : Window
 
         ShowTaskWorkspace();
         _connectedPaneOpen = true;
+        if (ViewModel.ConnectedAdoptionProgress.IsRunning)
+        {
+            UpdateWorkbenchLayout();
+            return;
+        }
+
         _changingTaskSelection = true;
         try { TaskList.SelectedItem = null; }
         finally { _changingTaskSelection = false; }
