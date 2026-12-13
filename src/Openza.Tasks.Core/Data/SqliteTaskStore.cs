@@ -578,6 +578,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 source,
                 parentContext,
                 ShouldSyncPlannedDateFromSource(source, existing),
+                ShouldSyncDeadlineFromSource(source, existing),
                 existing?.CompletionState == TaskCompletionState.Completed ? existing.LastSeenAt : null,
                 cancellationToken).ConfigureAwait(false);
         }
@@ -2079,7 +2080,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             throw new PersonalCloudK0ContractException("invalid_transition", "Only an open task can be planned.");
         var updatedTask = (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false))
             .First(task => task.Id == taskId);
-        var pendingDateUpdate = ProviderWriteBackPlanner.CreateTodoistDateUpdate(originalTask, updatedTask, createdAt);
+        var pendingDateUpdate = ProviderWriteBackPlanner.CreateDateUpdate(originalTask, updatedTask, createdAt);
         if (pendingDateUpdate is not null)
         {
             await QueueTaskDateUpdateCoreAsync(connection, pendingDateUpdate, cancellationToken).ConfigureAwait(false);
@@ -2186,8 +2187,16 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         update.Parameters.AddWithValue("@value", (object?)value ?? DBNull.Value);
         update.Parameters.AddWithValue("@now", createdAt.ToUnixTimeMilliseconds());
         update.Parameters.AddWithValue("@id", taskId);
+        var deadlineTask = updateNotes ? null : (await SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken, taskId).ConfigureAwait(false)).Single();
         if (await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
             throw new PersonalCloudK0ContractException("entity_not_found", "The task does not exist.");
+        if (deadlineTask is not null)
+        {
+            var updatedTask = deadlineTask with { DeadlineOn = TaskDateValues.FromStorageValue(value), DeadlineAt = null };
+            var pendingDate = ProviderWriteBackPlanner.CreateDateUpdate(deadlineTask, updatedTask, createdAt);
+            if (pendingDate is not null)
+                await QueueTaskDateUpdateCoreAsync(connection, pendingDate, cancellationToken).ConfigureAwait(false);
+        }
 
         var outbox = connection.CreateCommand();
         outbox.CommandText = """
@@ -3378,7 +3387,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     throw new PersonalCloudK0ContractException("entity_not_found", "The replica does not contain the open task to plan.");
                 var plannedTask = (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false))
                     .First(task => task.Id == updated.EntityId);
-                var pendingDateUpdate = ProviderWriteBackPlanner.CreateTodoistDateUpdate(
+                var pendingDateUpdate = ProviderWriteBackPlanner.CreateDateUpdate(
                     originalTask, plannedTask, ParseProtocolTimestamp(updated.ServerAcceptedAt));
                 if (pendingDateUpdate is not null)
                 {
@@ -3409,7 +3418,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     throw new PersonalCloudK0ContractException("entity_not_found", "The replica does not contain the open task to plan.");
                 var plannedTask = (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false))
                     .First(task => task.Id == updated.EntityId);
-                var pendingDateUpdate = ProviderWriteBackPlanner.CreateTodoistDateUpdate(
+                var pendingDateUpdate = ProviderWriteBackPlanner.CreateDateUpdate(
                     originalTask, plannedTask, ParseProtocolTimestamp(updated.ServerAcceptedAt));
                 if (pendingDateUpdate is not null)
                 {
@@ -4824,8 +4833,22 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     THEN provider_source_items.planned_at
                     ELSE excluded.planned_at
                 END,
-                deadline_on = excluded.deadline_on,
-                deadline_at = excluded.deadline_at,
+                deadline_on = CASE
+                    WHEN excluded.integration_id = @microsoft_todo AND (
+                        EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = excluded.adopted_task_id)
+                        OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = excluded.adopted_task_id
+                            AND type='date-update' AND retry_count>=@max_retry))
+                    THEN provider_source_items.deadline_on
+                    ELSE excluded.deadline_on
+                END,
+                deadline_at = CASE
+                    WHEN excluded.integration_id = @microsoft_todo AND (
+                        EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = excluded.adopted_task_id)
+                        OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = excluded.adopted_task_id
+                            AND type='date-update' AND retry_count>=@max_retry))
+                    THEN provider_source_items.deadline_at
+                    ELSE excluded.deadline_at
+                END,
                 source_url = excluded.source_url,
                 recurrence_rule = excluded.recurrence_rule,
                 snapshot_json = excluded.snapshot_json,
@@ -4836,6 +4859,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             """;
         command.Parameters.AddWithValue("@id", source.Id);
         command.Parameters.AddWithValue("@integration_id", source.IntegrationId);
+        command.Parameters.AddWithValue("@microsoft_todo", IntegrationIds.MicrosoftToDo);
         command.Parameters.AddWithValue("@provider_connection_id", source.ProviderConnectionId);
         command.Parameters.AddWithValue("@external_id", source.ExternalId);
         command.Parameters.AddWithValue("@provider_task_id", source.ProviderTaskId);
@@ -4868,6 +4892,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         ProviderSourceItem source,
         ParentTaskContext? parent,
         bool syncPlannedDate,
+        bool syncDeadline,
         DateTimeOffset? previousProviderCompletionAt,
         CancellationToken cancellationToken)
     {
@@ -4964,11 +4989,21 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     ELSE planned_at
                 END,
                 deadline_on = CASE
-                    WHEN @recurrence_rule IS NOT NULL AND TRIM(@recurrence_rule) != '' THEN @deadline_on
+                    WHEN @sync_deadline = 1 AND (
+                        @source_integration_id != @microsoft_todo OR (
+                            NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
+                            AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id
+                                AND type='date-update' AND retry_count>=@max_retry)))
+                    THEN @deadline_on
                     ELSE deadline_on
                 END,
                 deadline_at = CASE
-                    WHEN @recurrence_rule IS NOT NULL AND TRIM(@recurrence_rule) != '' THEN @deadline_at
+                    WHEN @sync_deadline = 1 AND (
+                        @source_integration_id != @microsoft_todo OR (
+                            NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
+                            AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id
+                                AND type='date-update' AND retry_count>=@max_retry)))
+                    THEN @deadline_at
                     ELSE deadline_at
                 END,
                 updated_at = @updated_at,
@@ -4985,6 +5020,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         command.Parameters.AddWithValue("@title", source.Title);
         command.Parameters.AddWithValue("@preserve_completion", preserveCompletion ? 1 : 0);
         command.Parameters.AddWithValue("@sync_planned_date", syncPlannedDate ? 1 : 0);
+        command.Parameters.AddWithValue("@sync_deadline", syncDeadline ? 1 : 0);
+        command.Parameters.AddWithValue("@microsoft_todo", IntegrationIds.MicrosoftToDo);
         command.Parameters.AddWithValue("@source_description", ToDbValue(source.Description));
         command.Parameters.AddWithValue("@parent_id", ToDbValue(parent?.Id));
         command.Parameters.AddWithValue("@parent_space_id", ToDbValue(parent?.SpaceId));
@@ -5001,7 +5038,6 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         command.Parameters.AddWithValue("@planned_at", ToDbValue(plannedAt));
         command.Parameters.AddWithValue("@deadline_on", ToDbValue(deadlineOn));
         command.Parameters.AddWithValue("@deadline_at", ToDbValue(deadlineAt));
-        command.Parameters.AddWithValue("@recurrence_rule", ToDbValue(source.RecurrenceRule));
         command.Parameters.AddWithValue("@updated_at", ToDbDate(DateTimeOffset.UtcNow));
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         if (providerOpenIsFresh && !completionInFlight)
@@ -5058,6 +5094,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             previousSource?.PlannedOn is not null ||
             previousSource?.PlannedAt is not null;
     }
+
+    private static bool ShouldSyncDeadlineFromSource(ProviderSourceItem source, ProviderSourceItem? previousSource) =>
+        !string.IsNullOrWhiteSpace(source.RecurrenceRule) ||
+        (source.IntegrationId == IntegrationIds.MicrosoftToDo &&
+            (source.DeadlineOn is not null || source.DeadlineAt is not null ||
+             previousSource?.DeadlineOn is not null || previousSource?.DeadlineAt is not null));
 
     private static ProviderSourceItem ReadProviderSourceItem(IDataRecord reader) => new()
     {

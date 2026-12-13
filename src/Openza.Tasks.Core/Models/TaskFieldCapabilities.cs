@@ -8,14 +8,10 @@ public static class TaskFieldCapabilities
     ["spaceId", "projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"];
     private static readonly string[] ProviderLinkedSubtaskFields =
     ["projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"];
-    private static readonly string[] TodoistFields =
+    private static readonly string[] ProviderLinkedFieldsWithTitle =
     ["title", "spaceId", "projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"];
-    private static readonly string[] TodoistSubtaskFields =
+    private static readonly string[] ProviderLinkedSubtaskFieldsWithTitle =
     ["title", "projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"];
-    private static readonly string[] TodoistFieldsWithoutTitle =
-    ["spaceId", "projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"];
-    private static readonly string[] TodoistSubtaskFieldsWithoutTitle =
-    ["projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"];
 
     public static bool IsProviderLinked(TaskItem task) => ProviderSourceName(task) is not null;
 
@@ -27,28 +23,38 @@ public static class TaskFieldCapabilities
         if (provider is null)
             return LocalFields;
 
-        if (provider == IntegrationIds.Todoist)
-        {
-            if (CanWriteTodoistTitle(task))
-                return task.ParentId is null ? TodoistFields : TodoistSubtaskFields;
-            return task.ParentId is null ? TodoistFieldsWithoutTitle : TodoistSubtaskFieldsWithoutTitle;
-        }
-
-        return task.ParentId is null ? ProviderLinkedFields : ProviderLinkedSubtaskFields;
+        var fields = CanWriteProviderTitle(task)
+            ? (task.ParentId is null ? ProviderLinkedFieldsWithTitle : ProviderLinkedSubtaskFieldsWithTitle)
+            : (task.ParentId is null ? ProviderLinkedFields : ProviderLinkedSubtaskFields);
+        return IsRecurringMicrosoftToDo(task)
+            ? fields.Where(field => field is not ("plannedOn" or "deadlineOn")).ToArray()
+            : fields;
     }
 
     public static bool CanEdit(TaskItem task, string fieldName) =>
         EditableFields(task).Contains(fieldName, StringComparer.Ordinal);
 
-    public static bool CanWriteTodoistTitle(TaskItem task)
+    public static bool CanWriteProviderTitle(TaskItem task)
     {
-        if (!string.Equals(ProviderSourceName(task), IntegrationIds.Todoist, StringComparison.Ordinal))
-            return false;
-
-        return task.IsProviderTask
-            ? !string.IsNullOrWhiteSpace(task.ExternalId)
-            : !string.IsNullOrWhiteSpace(task.SourceProviderTaskId) || !string.IsNullOrWhiteSpace(task.SourceExternalId);
+        return ProviderSourceName(task) switch
+        {
+            IntegrationIds.Todoist => task.IsProviderTask
+                ? !string.IsNullOrWhiteSpace(task.ExternalId)
+                : !string.IsNullOrWhiteSpace(task.SourceProviderTaskId) || !string.IsNullOrWhiteSpace(task.SourceExternalId),
+            IntegrationIds.MicrosoftToDo => task.IsProviderTask
+                ? task.ProjectId?.StartsWith("mstodo_", StringComparison.Ordinal) == true &&
+                  task.ProjectId.Length > "mstodo_".Length && !string.IsNullOrWhiteSpace(task.ExternalId)
+                : task.SourceProviderTaskId is { } id && id.IndexOf('|') > 0 && id[^1] != '|',
+            _ => false,
+        };
     }
+
+    public static bool CanWriteMicrosoftToDoDeadline(TaskItem task) =>
+        ProviderSourceName(task) == IntegrationIds.MicrosoftToDo &&
+        CanWriteProviderTitle(task) && !IsRecurringMicrosoftToDo(task);
+
+    private static bool IsRecurringMicrosoftToDo(TaskItem task) =>
+        ProviderSourceName(task) == IntegrationIds.MicrosoftToDo && !string.IsNullOrWhiteSpace(task.SourceRecurrenceRule);
 
     public static string? RecurrenceOwner(TaskItem task)
     {

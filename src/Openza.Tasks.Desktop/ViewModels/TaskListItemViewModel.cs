@@ -31,6 +31,7 @@ public sealed class TaskListItemViewModel
     public string MatchingSubtaskText { get; }
     public string Status => Task.IsCompleted ? "Completed" : FormatStatus(Task.WorkflowStatus);
     public string DateText => FormatDate(Task);
+    public bool CanEditDate => TaskFieldCapabilities.CanEdit(Task, "plannedOn");
     public string SourceText => IntegrationIds.DisplayName(Task.SourceIntegrationId ?? Task.IntegrationId);
     public string CalendarPanelMetadataText => string.Join(" · ", new[]
     {

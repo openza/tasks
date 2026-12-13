@@ -437,7 +437,7 @@
                                                             <TextBlock Classes="metadata" Foreground="{DynamicResource OpenzaChipForegroundBrush}" Text="{Binding Task.PriorityText}" />
                                                         </Border>
                                                         <StackPanel Width="260" Classes="quick-actions" Orientation="Horizontal" Spacing="4">
-                                                            <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change date for {0}'}" ToolTip.Tip="Change date">
+                                                            <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change date for {0}'}" ToolTip.Tip="Change date" IsEnabled="{Binding Task.CanEditDate}">
                                                                 <Button.Flyout>
                                                                     <Flyout Placement="Bottom" Opened="OnRowDateFlyoutOpened">
                                                                         <StackPanel Width="270" Spacing="8">
@@ -509,7 +509,7 @@
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                                     <CheckBox Width="26" Height="32" VerticalAlignment="Center" AutomationProperties.Name="Complete task" IsChecked="{Binding SelectedTask.IsCompleted, Mode=OneWay}" Click="OnToggleCompletionClicked" />
                                     <StackPanel Grid.Column="1" Spacing="4">
-                                        <TextBox Padding="0" Background="Transparent" BorderThickness="0" FontSize="22" FontWeight="SemiBold" AutomationProperties.Name="Task title" Text="{Binding DetailTitle, Mode=TwoWay}" TextWrapping="Wrap" LostFocus="OnDetailEditorLostFocus" />
+                                        <TextBox Padding="0" Background="Transparent" BorderThickness="0" FontSize="22" FontWeight="SemiBold" AutomationProperties.Name="Task title" IsReadOnly="{Binding IsDetailTitleReadOnly}" Text="{Binding DetailTitle, Mode=TwoWay}" TextWrapping="Wrap" LostFocus="OnDetailEditorLostFocus" />
                                         <TextBlock FontSize="13" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding SelectedTask.SourceText}" />
                                     </StackPanel>
                                     <Button Grid.Column="2" VerticalAlignment="Center" AutomationProperties.Name="Close task details" Classes="icon-command" Click="OnCloseDetailsClicked" ToolTip.Tip="Close details"><ic:FluentIcon Icon="Dismiss" FontSize="18" /></Button>
@@ -525,9 +525,9 @@
                                             <TextBlock Text="{Binding DetailProject.Title}" TextTrimming="CharacterEllipsis" />
                                         </Button>
                                         <TextBlock Grid.Row="2" Classes="field-label" VerticalAlignment="Center" Text="Date"/>
-                                        <CalendarDatePicker Grid.Row="2" Grid.Column="1" x:Name="DetailDatePicker" AutomationProperties.Name="Task date" HorizontalAlignment="Stretch" PlaceholderText="Choose a date" SelectedDate="{Binding DetailCalendarDate, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
+                                        <CalendarDatePicker Grid.Row="2" Grid.Column="1" x:Name="DetailDatePicker" AutomationProperties.Name="Task date" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDate}" PlaceholderText="Choose a date" SelectedDate="{Binding DetailCalendarDate, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
                                         <TextBlock Grid.Row="3" Classes="field-label" VerticalAlignment="Center" Text="Deadline"/>
-                                        <CalendarDatePicker Grid.Row="3" Grid.Column="1" x:Name="DetailDeadlinePicker" AutomationProperties.Name="Task deadline" HorizontalAlignment="Stretch" PlaceholderText="Choose a deadline" SelectedDate="{Binding DetailCalendarDeadline, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
+                                        <CalendarDatePicker Grid.Row="3" Grid.Column="1" x:Name="DetailDeadlinePicker" AutomationProperties.Name="Task deadline" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDeadline}" PlaceholderText="Choose a deadline" SelectedDate="{Binding DetailCalendarDeadline, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
                                         <TextBlock Grid.Row="4" Classes="field-label" VerticalAlignment="Center" Text="Priority"/>
                                         <ComboBox Grid.Row="4" Grid.Column="1" AutomationProperties.Name="Task priority" SelectedIndex="{Binding DetailPriorityIndex, Mode=TwoWay}" SelectionChanged="OnDetailEditorSelectionChanged"><ComboBoxItem Content="Urgent"/><ComboBoxItem Content="High"/><ComboBoxItem Content="Normal"/><ComboBoxItem Content="Low"/></ComboBox>
                                         <TextBlock Grid.Row="5" Classes="field-label" VerticalAlignment="Top" Margin="0,8,0,0" Text="Labels"/>
@@ -800,7 +800,7 @@
                     <StackPanel x:Name="AppConnectionsHeading" Spacing="6">
                         <TextBlock Classes="section-title" Text="App connections"/>
                         <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" TextWrapping="Wrap"
-                                   Text="For Todoist and Microsoft To Do, completing or reopening a linked task updates the original in that app on the next sync. Your Openza notes, labels, priority, project, and status stay in Openza."/>
+                                   Text="For Todoist and Microsoft To Do, title edits, completion, and reopening sync to the original task. On non-recurring tasks, Todoist uses Date and Microsoft To Do uses Deadline. Your Openza notes, labels, priority, project, and status stay in Openza."/>
                     </StackPanel>
 
                     <Border Classes="settings-card">

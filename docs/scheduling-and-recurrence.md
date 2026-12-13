@@ -40,7 +40,7 @@ the upper bound of the existing instant storage convention.
 - A local explicit same-day edit of an already paired day/instant can preserve matching time. An explicitly submitted cloud Date/Deadline mutation replaces its exact time; the desktop editor suppresses it when the displayed day is unchanged. Web date-only edits also replace time. Schedule/recurrence metadata has no editable workflow on Web.
 - Local completion retains dates, schedule and recurrence; it creates no next occurrence. Reopen clears completion time and retains planning. A provider may advance and reopen the same wrapper with its next source date. Pending local/cloud/provider intent protects against conflicting refresh.
 - Recurrence is opaque metadata. A non-null local value takes precedence over source recurrence; an empty/whitespace local value masks the source, while null falls back. Repeat filters test for non-whitespace and parse no rule grammar.
-- Todoist Date write-back is limited to non-recurring source tasks. Dated recurring provider intake can enter Someday rather than Inbox. Ordinary local capture still defaults to Inbox; this compatibility behavior chooses no user methodology.
+- Todoist Date and Microsoft To Do Deadline write-back are limited to non-recurring source tasks. Dates on recurring Microsoft To Do tasks stay read-only in Openza. Dated recurring provider intake can enter Someday rather than Inbox. Ordinary local capture still defaults to Inbox; this compatibility behavior chooses no user methodology.
 
 ## Implementation boundaries
 

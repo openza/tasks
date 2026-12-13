@@ -138,6 +138,18 @@ public sealed partial class TaskApplicationService(
         var original = await RequireTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false);
         if (request.ParentId.IsSpecified && TaskFieldCapabilities.IsProviderLinked(original))
             throw new OperationRestrictedException("Parent changes are not supported for provider-linked tasks; the provider may overwrite local parent changes on the next sync.");
+        if (request.DeadlineOn.IsSpecified && !TaskFieldCapabilities.CanEdit(original, "deadlineOn"))
+        {
+            if (request.DeadlineOn.Value != original.DeadlineOn)
+                throw new OperationRestrictedException("Dates on recurring Microsoft To Do tasks are read-only in Openza.");
+            request = request with { DeadlineOn = default };
+        }
+        if (request.PlannedOn.IsSpecified && !TaskFieldCapabilities.CanEdit(original, "plannedOn"))
+        {
+            if (request.PlannedOn.Value != original.PlannedOn)
+                throw new OperationRestrictedException("Dates on recurring Microsoft To Do tasks are read-only in Openza.");
+            request = request with { PlannedOn = default };
+        }
         if (request.Title.IsSpecified &&
             !string.Equals(request.Title.Value?.Trim(), original.Title.Trim(), StringComparison.Ordinal) &&
             !TaskFieldCapabilities.CanEdit(original, "title"))
@@ -332,14 +344,14 @@ public sealed partial class TaskApplicationService(
                 : !string.Equals(original.Title, title, StringComparison.Ordinal);
             if (request.Title.IsSpecified && titleChanged)
             {
-                if (TaskFieldCapabilities.CanWriteTodoistTitle(original))
+                if (TaskFieldCapabilities.CanWriteProviderTitle(original))
                 {
                     var current = await RequireTaskAsync(original.Id, cancellationToken).ConfigureAwait(false);
                     var titleUpdated = current with { Title = title!, UpdatedAt = now };
-                    var todoistTitleIntent = ProviderWriteBackPlanner.CreateTodoistTitleUpdate(original, titleUpdated, now)
-                        ?? throw new OperationRestrictedException("Todoist title changes require a writable provider task identity.");
+                    var providerTitleIntent = ProviderWriteBackPlanner.CreateTitleUpdate(original, titleUpdated, now)
+                        ?? throw new OperationRestrictedException("Provider title changes require a writable provider task identity.");
                     if (!await sqliteStore.TryUpsertTaskWithPendingUpdatesAsync(
-                        titleUpdated, current.Revision, null, null, todoistTitleIntent, cancellationToken).ConfigureAwait(false))
+                        titleUpdated, current.Revision, null, null, providerTitleIntent, cancellationToken).ConfigureAwait(false))
                         throw new TaskConflictException(original.Id);
                 }
                 else
@@ -382,7 +394,8 @@ public sealed partial class TaskApplicationService(
                 entityVersion = checked(entityVersion + 1);
                 changed = true;
             }
-            if (request.DeadlineOn.IsSpecified && (original.DeadlineOn != deadlineOn || original.DeadlineAt is not null))
+            if (request.DeadlineOn.IsSpecified && (original.DeadlineOn != deadlineOn ||
+                (original.DeadlineAt is not null && TaskFieldCapabilities.SourceName(original) != IntegrationIds.MicrosoftToDo)))
             {
                 await sqliteStore.UpdateTaskDeadlineOnWithPersonalCloudIntentAsync(
                     original.Id, deadlineOn, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
@@ -447,8 +460,8 @@ public sealed partial class TaskApplicationService(
         var pendingCompletion = original.IsCompleted == completed
             ? null
             : ProviderWriteBackPlanner.CreateCompletion(original, completed, now);
-        var pendingDate = ProviderWriteBackPlanner.CreateTodoistDateUpdate(original, updated, DateTimeOffset.UtcNow);
-        var pendingTitle = ProviderWriteBackPlanner.CreateTodoistTitleUpdate(original, updated, DateTimeOffset.UtcNow);
+        var pendingDate = ProviderWriteBackPlanner.CreateDateUpdate(original, updated, now);
+        var pendingTitle = ProviderWriteBackPlanner.CreateTitleUpdate(original, updated, now);
         bool updatedSuccessfully;
         if (targetSpaceId != original.SpaceId && Store is SqliteTaskStore moveStore)
         {

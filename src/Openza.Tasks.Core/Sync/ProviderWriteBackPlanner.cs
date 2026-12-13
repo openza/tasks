@@ -23,13 +23,28 @@ public static class ProviderWriteBackPlanner
         };
     }
 
-    public static PendingTaskDateUpdate? CreateTodoistDateUpdate(TaskItem original, TaskItem updated, DateTimeOffset now)
+    public static PendingTaskDateUpdate? CreateDateUpdate(TaskItem original, TaskItem updated, DateTimeOffset now)
     {
-        var provider = original.SourceIntegrationId ?? original.IntegrationId;
-        if (!string.Equals(provider, IntegrationIds.Todoist, StringComparison.Ordinal) ||
-            !HasWritableProviderIdentity(original) ||
-            !string.IsNullOrWhiteSpace(original.SourceRecurrenceRule) ||
-            (original.PlannedOn == updated.PlannedOn && NullableDateTimesEqual(original.PlannedAt, updated.PlannedAt)))
+        var provider = TaskFieldCapabilities.SourceName(original);
+        (DateOnly? Date, DateTimeOffset? Time) before;
+        (DateOnly? Date, DateTimeOffset? Time) after;
+        if (provider == IntegrationIds.Todoist && HasWritableProviderIdentity(original) &&
+            string.IsNullOrWhiteSpace(original.SourceRecurrenceRule))
+        {
+            before = (original.PlannedOn, original.PlannedAt);
+            after = (updated.PlannedOn, updated.PlannedAt);
+        }
+        else if (TaskFieldCapabilities.CanWriteMicrosoftToDoDeadline(original))
+        {
+            before = (original.DeadlineOn, original.DeadlineAt);
+            after = (updated.DeadlineOn, updated.DeadlineAt);
+        }
+        else
+        {
+            return null;
+        }
+
+        if (before.Date == after.Date && NullableDateTimesEqual(before.Time, after.Time))
         {
             return null;
         }
@@ -38,17 +53,17 @@ public static class ProviderWriteBackPlanner
         {
             Id = $"date_{updated.Id}_{now.ToUnixTimeMilliseconds()}",
             TaskId = updated.Id,
-            Provider = IntegrationIds.Todoist,
+            Provider = provider,
             ProviderTaskId = BuildProviderTaskId(original),
-            PlannedOn = updated.PlannedOn,
-            PlannedAt = updated.PlannedAt,
+            PlannedOn = after.Date,
+            PlannedAt = after.Time,
             CreatedAt = now,
         };
     }
 
-    public static PendingTaskTitleUpdate? CreateTodoistTitleUpdate(TaskItem original, TaskItem updated, DateTimeOffset now)
+    public static PendingTaskTitleUpdate? CreateTitleUpdate(TaskItem original, TaskItem updated, DateTimeOffset now)
     {
-        if (!TaskFieldCapabilities.CanWriteTodoistTitle(original) ||
+        if (!TaskFieldCapabilities.CanWriteProviderTitle(original) ||
             string.Equals(original.Title.Trim(), updated.Title.Trim(), StringComparison.Ordinal))
         {
             return null;
@@ -58,7 +73,7 @@ public static class ProviderWriteBackPlanner
         {
             Id = $"title_{updated.Id}_{now.ToUnixTimeMilliseconds()}",
             TaskId = updated.Id,
-            Provider = IntegrationIds.Todoist,
+            Provider = TaskFieldCapabilities.SourceName(original),
             ProviderTaskId = BuildProviderTaskId(original),
             Title = updated.Title,
             CreatedAt = now,

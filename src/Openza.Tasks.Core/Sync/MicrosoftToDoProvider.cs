@@ -7,7 +7,8 @@ using Openza.Tasks.Core.Models;
 
 namespace Openza.Tasks.Core.Sync;
 
-public sealed class MicrosoftToDoProvider(HttpClient httpClient, string accessToken, string providerConnectionId = "mstodo_default") : ISyncProvider
+public sealed class MicrosoftToDoProvider(HttpClient httpClient, string accessToken, string providerConnectionId = "mstodo_default")
+    : ITaskDateUpdateProvider, ITaskTitleUpdateProvider
 {
     private const string BaseUrl = "https://graph.microsoft.com/v1.0";
     public string IntegrationId => IntegrationIds.MicrosoftToDo;
@@ -33,12 +34,26 @@ public sealed class MicrosoftToDoProvider(HttpClient httpClient, string accessTo
         return new ProviderSnapshot(tasks, lists, categoryLabels);
     }
 
-    public async Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default)
+    public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default) =>
+        PatchTaskAsync(completion.ProviderTaskId, new { status = completion.Completed ? "completed" : "notStarted" }, cancellationToken);
+
+    public Task UpdateTaskTitleAsync(PendingTaskTitleUpdate update, CancellationToken cancellationToken = default) =>
+        PatchTaskAsync(update.ProviderTaskId, new { title = update.Title }, cancellationToken);
+
+    public Task UpdateTaskDateAsync(PendingTaskDateUpdate update, CancellationToken cancellationToken = default)
     {
-        var (listId, taskId) = ExtractProviderIds(completion);
-        var status = completion.Completed ? "completed" : "notStarted";
-        using var request = CreateRequest(HttpMethod.Patch, $"/me/todo/lists/{listId}/tasks/{taskId}");
-        request.Content = JsonContent.Create(new { status });
+        var due = update.PlannedAt?.UtcDateTime ?? update.PlannedOn?.ToDateTime(TimeOnly.MinValue);
+        var dueDateTime = due is { } value
+            ? new { dateTime = value.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff", CultureInfo.InvariantCulture), timeZone = "UTC" }
+            : null;
+        return PatchTaskAsync(update.ProviderTaskId, new { dueDateTime }, cancellationToken);
+    }
+
+    private async Task PatchTaskAsync<T>(string providerTaskId, T payload, CancellationToken cancellationToken)
+    {
+        var (listId, taskId) = ExtractProviderIds(providerTaskId);
+        using var request = CreateRequest(HttpMethod.Patch, $"/me/todo/lists/{Uri.EscapeDataString(listId)}/tasks/{Uri.EscapeDataString(taskId)}");
+        request.Content = JsonContent.Create(payload);
         using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
     }
@@ -228,7 +243,9 @@ public sealed class MicrosoftToDoProvider(HttpClient httpClient, string accessTo
                 "completed" => TaskItemStatus.Completed,
                 _ => TaskItemStatus.None,
             },
-            DeadlineOn = TaskDateValues.FromDateTimeOffset(due),
+            DeadlineOn = due is null ? null : HasSpecificTime(due)
+                ? TaskDateValues.FromDateTimeOffset(due)
+                : DateOnly.FromDateTime(due.Value.DateTime),
             DeadlineAt = HasSpecificTime(due) ? due : null,
             RecurrenceRule = ParseGraphRecurrence(task),
             CreatedAt = ParseDate(GetString(task, "createdDateTime")) ?? DateTimeOffset.UtcNow,
@@ -275,15 +292,15 @@ public sealed class MicrosoftToDoProvider(HttpClient httpClient, string accessTo
         return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
-    private static (string ListId, string TaskId) ExtractProviderIds(PendingCompletion completion)
+    private static (string ListId, string TaskId) ExtractProviderIds(string providerTaskId)
     {
-        if (completion.ProviderTaskId.Contains('|', StringComparison.Ordinal))
+        if (providerTaskId.Contains('|', StringComparison.Ordinal))
         {
-            var parts = completion.ProviderTaskId.Split('|', 2);
+            var parts = providerTaskId.Split('|', 2);
             return (parts[0], parts[1]);
         }
 
-        return ("tasks", completion.ProviderTaskId);
+        return ("tasks", providerTaskId);
     }
 
     private static string? GetString(JsonElement element, string property) =>
