@@ -335,6 +335,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     public bool HasSelectedTask => SelectedTask is not null;
+    public bool IsDetailTitleReadOnly => SelectedTask?.Task is { } task && !TaskFieldCapabilities.CanEdit(task, "title");
+    public bool CanEditDetailDate => SelectedTask?.CanEditDate == true;
+    public bool CanEditDetailDeadline => SelectedTask?.Task is { } task && TaskFieldCapabilities.CanEdit(task, "deadlineOn");
     public bool HasNoSelectedTask => !HasSelectedTask;
     public string CompletionActionText => SelectedTask?.Task.IsCompleted == true ? "Reopen" : "Complete";
     public bool HasNoTasks => Tasks.Count == 0;
@@ -3251,6 +3254,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void NotifyTaskMetadataChanged()
     {
+        OnPropertyChanged(nameof(IsDetailTitleReadOnly));
+        OnPropertyChanged(nameof(CanEditDetailDate));
+        OnPropertyChanged(nameof(CanEditDetailDeadline));
         OnPropertyChanged(nameof(HasSourceTask));
         OnPropertyChanged(nameof(HasSourceDescription));
         OnPropertyChanged(nameof(HasLocalTaskMetadata));

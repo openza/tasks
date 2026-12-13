@@ -185,6 +185,51 @@ public sealed partial class CliContractTests
     }
 
     [Fact]
+    public async Task Microsoft_To_Do_title_is_editable_but_only_non_recurring_deadlines_write_back()
+    {
+        var store = await CreateStoreAsync();
+        foreach (var recurring in new[] { false, true })
+        {
+            var task = new TaskItem
+            {
+                Id = $"task_cli_todo_{recurring}",
+                Title = "Original title",
+                DeadlineOn = new(2026, 5, 12),
+                SourceIntegrationId = IntegrationIds.MicrosoftToDo,
+                SourceExternalId = $"synthetic_cli_todo_{recurring}",
+                SourceProviderTaskId = $"list|synthetic_cli_todo_{recurring}",
+                SourceMetadataJson = recurring ? """{"recurrenceRule":"weekly"}""" : null,
+            };
+            await store.UpsertTaskAsync(task);
+
+            var rename = await RunAsync("task", "update", task.Id, "--title", "Edited title", "--format", "json");
+            AssertSuccess(rename);
+            using var json = JsonDocument.Parse(rename.Stdout);
+            var fields = json.RootElement.GetProperty("data").GetProperty("editableFields")
+                .EnumerateArray().Select(field => field.GetString()).ToArray();
+            Assert.Contains("title", fields);
+            var edit = await RunAsync("task", "update", task.Id, "--deadline", "2026-05-20");
+            if (recurring)
+            {
+                Assert.DoesNotContain("deadlineOn", fields);
+                Assert.DoesNotContain("plannedOn", fields);
+                Assert.Equal(6, edit.ExitCode);
+                Assert.Equal(6, (await RunAsync("task", "update", task.Id, "--date", "2026-05-20")).ExitCode);
+                Assert.Equal(task.DeadlineOn, (await store.GetTaskAsync(task.Id))!.DeadlineOn);
+            }
+            else
+            {
+                Assert.Contains("deadlineOn", fields);
+                Assert.Contains("plannedOn", fields);
+                AssertSuccess(edit);
+                Assert.Equal(new DateOnly(2026, 5, 20), (await store.GetTaskAsync(task.Id))!.DeadlineOn);
+            }
+        }
+        Assert.Equal(2, (await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.MicrosoftToDo)).Count);
+        Assert.Equal(new DateOnly(2026, 5, 20), Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.MicrosoftToDo)).PlannedOn);
+    }
+
+    [Fact]
     public async Task Failed_title_update_is_listed_and_discarded_by_cli()
     {
         var store = await CreateStoreAsync();
@@ -508,15 +553,16 @@ public sealed partial class CliContractTests
         AssertSuccess(showHelp);
         Assert.Contains("editableFields", showHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("CLI-mutable task JSON fields", showHelp.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Microsoft To Do titles and provider-linked parent relationships are source-owned", showHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Todoist and Microsoft To Do titles can be edited and queued for sync", showHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Provider-linked parent relationships are source-owned", showHelp.Stdout, StringComparison.Ordinal);
 
         var updateHelp = await RunAsync("task", "update", "--help");
         AssertSuccess(updateHelp);
         Assert.Contains("fields supported by task show editableFields", updateHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("Set task JSON status", updateHelp.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Todoist-linked title changes are queued for sync", updateHelp.Stdout, StringComparison.Ordinal);
-        Assert.Contains("Microsoft To Do titles remain provider-owned", updateHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Todoist and Microsoft To Do title changes are queued for sync", updateHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Dates on recurring Microsoft To Do tasks are read-only", updateHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("provider-linked subtasks cannot move alone", updateHelp.Stdout, StringComparison.Ordinal);
-        Assert.Contains("provider-linked parent relationships are source-owned", updateHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Provider-linked parent relationships are source-owned", updateHelp.Stdout, StringComparison.Ordinal);
     }
 }

@@ -287,7 +287,9 @@ public sealed class MicrosoftReminderTests : IDisposable
     {
         var store = await Store();
         if (workspace) await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
-        var task = await Adopt(store, Reminder());
+        var source = Source(Reminder()) with { ProviderTaskId = "no-list-identity" };
+        await store.UpsertProviderSourceItemAsync(source);
+        var task = Assert.IsType<TaskItem>(await store.AdoptProviderSourceItemAsync(source.Id));
         if (published) await store.EnqueueExistingTaskForPersonalCloudAsync(task.Id, Instance, Device);
         var before = JsonSerializer.Serialize(await store.GetTaskAsync(task.Id));
         var outboxBefore = JsonSerializer.Serialize(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
@@ -304,6 +306,29 @@ public sealed class MicrosoftReminderTests : IDisposable
         Assert.Equal(before, JsonSerializer.Serialize(await store.GetTaskAsync(task.Id)));
         Assert.Equal(outboxBefore, JsonSerializer.Serialize(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device)));
         Assert.Equal(versionBefore, await store.GetPersonalCloudEntityVersionAsync(Instance, task.Id));
+    }
+
+    [Fact]
+    public async Task Combined_cloud_save_queues_Microsoft_title_and_deadline_writes_alongside_the_local_reminder()
+    {
+        var store = await Store();
+        var task = await Adopt(store, Reminder());
+        var service = new TaskApplicationService(store, () => new() { InstanceId = Instance, DeviceId = Device,
+            ServiceOrigin = new Uri("https://synthetic.invalid"), ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow });
+        var due = new DateOnly(2027, 7, 3);
+
+        var updated = await service.UpdateTaskAsync(new()
+        {
+            TaskId = task.Id, Title = OptionalValue<string?>.Set("Edited title"),
+            DeadlineOn = OptionalValue<DateOnly?>.Set(due),
+            ReminderAt = OptionalValue<DateTimeOffset?>.Set(null),
+        });
+
+        Assert.Equal("Edited title", updated.Title);
+        Assert.Equal(due, updated.DeadlineOn);
+        Assert.Null(updated.ReminderAt);
+        Assert.Equal(updated.Title, Assert.Single(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.MicrosoftToDo)).Title);
+        Assert.Equal(due, Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.MicrosoftToDo)).PlannedOn);
     }
 
     [Theory]
