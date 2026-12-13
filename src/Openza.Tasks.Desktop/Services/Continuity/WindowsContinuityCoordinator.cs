@@ -230,7 +230,8 @@ public sealed class WindowsContinuityCoordinator
     }
     private static async Task<DesktopPreferences> ReadPreferencesAsync(string path, CancellationToken cancellationToken)
     {
-        var preferences = JsonSerializer.Deserialize<DesktopPreferences>(await ReadAsync(path, cancellationToken).ConfigureAwait(false))
+        using var document = JsonDocument.Parse(await ReadAsync(path, cancellationToken).ConfigureAwait(false));
+        var preferences = DesktopPreferencesStore.DeserializeExisting(document.RootElement)
             ?? throw Stop("The converted settings file is invalid. Restore its retained copy before continuing.");
         if (preferences.ProjectSortSettings is null || preferences.TaskViewSettings is null || preferences.WindowsContinuityNotices is null)
             throw Stop("The converted settings file is invalid. Restore its retained copy before continuing.");

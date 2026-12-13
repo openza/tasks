@@ -72,12 +72,21 @@ public sealed class DesktopPreferencesStore
 
         try
         {
-            return JsonSerializer.Deserialize<DesktopPreferences>(File.ReadAllText(_path)) ?? new DesktopPreferences();
+            using var document = JsonDocument.Parse(File.ReadAllText(_path));
+            return DeserializeExisting(document.RootElement) ?? new DesktopPreferences();
         }
         catch (JsonException)
         {
             return new DesktopPreferences();
         }
+    }
+
+    internal static DesktopPreferences? DeserializeExisting(JsonElement settings)
+    {
+        var preferences = settings.Deserialize<DesktopPreferences>();
+        return preferences is not null && !settings.TryGetProperty(nameof(DesktopPreferences.AutomaticSyncEnabled), out _)
+            ? preferences with { AutomaticSyncEnabled = true }
+            : preferences;
     }
 
     private void SaveCore(DesktopPreferences preferences)
@@ -114,7 +123,7 @@ public sealed record DesktopPreferences
     public string Theme { get; init; } = "System";
     public string? SelectedSpaceId { get; init; }
     public bool HasSelectedSpace { get; init; }
-    public bool AutomaticSyncEnabled { get; init; } = true;
+    public bool AutomaticSyncEnabled { get; init; }
     public bool AutomaticRestorePointsEnabled { get; init; } = true;
     public bool ShowGetStarted { get; init; } = true;
     public string LastView { get; init; } = "Inbox";
