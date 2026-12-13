@@ -146,7 +146,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     [InlineData(2)]
     public Task Project_editor_validates_name_and_color_and_saves_every_status(int status) => Run(async context =>
     {
-        var dialog = new ProjectEditorWindow(new ProjectItem { Name = "", Color = "#808080" });
+        var dialog = new ProjectEditorWindow(new ProjectItem { Name = "", Color = "#808080", Description = "Existing notes" });
         var result = dialog.ShowDialog<ProjectEditDraft?>(context.Window);
         Click(dialog, "Save");
         Assert.False(result.IsCompleted);
@@ -157,6 +157,10 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         dialog.FindControl<TextBox>("ColorBox")!.Text = "#123456";
         dialog.FindControl<ComboBox>("StatusSelector")!.SelectedIndex = status;
         dialog.FindControl<CheckBox>("FavoriteBox")!.IsChecked = true;
+        var notesBox = dialog.FindControl<TextBox>("NotesBox")!;
+        Assert.Equal("Existing notes", notesBox.Text);
+        Assert.Equal("Project notes", AutomationProperties.GetName(notesBox));
+        notesBox.Text = "Updated notes\nhttps://example.org/";
         Click(dialog, "Save");
         var draft = await result;
         Assert.NotNull(draft);
@@ -164,6 +168,41 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         Assert.Equal(new[] { "active", "completed", "archived" }[status], draft.Status);
         Assert.Equal("#123456", draft.Color);
         Assert.True(draft.IsFavorite);
+        Assert.True(draft.Description.IsSpecified);
+        await context.Vm.UpdateProjectAsync("project", draft.Name, draft.Status, draft.IsFavorite, draft.Color, draft.Description);
+        Assert.Equal("Updated notes\nhttps://example.org/", (await context.Store.GetProjectAsync("project"))!.Description);
+    });
+
+    [Fact]
+    public Task Project_notes_expand_and_autosave_when_the_editor_loses_focus() => Run(async context =>
+    {
+        await context.Vm.SelectProjectAsync(Assert.Single(context.Vm.ProjectItems));
+        var edit = context.Window.FindControl<Button>("ProjectNotesEditButton")!;
+        var editor = context.Window.FindControl<TextBox>("ProjectNotesBox")!;
+        var toggle = context.Window.FindControl<Button>("ProjectNotesToggleButton")!;
+        var preview = context.Window.FindControl<TextBlock>("ProjectNotesPreview")!;
+        const string notes = "Reference: https://example.org/\nSecond line\nThird line";
+        Assert.Equal("Add notes…", edit.Content);
+        Assert.Equal("Add project notes", AutomationProperties.GetName(edit));
+        edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.True(editor.IsFocused);
+        editor.Text = notes;
+        Assert.True(context.Window.FindControl<TextBox>("SearchBox")!.Focus());
+        await UntilAsync(async () => (await context.Store.GetProjectAsync("project"))?.Description == notes);
+        await Until(() => Equals(edit.Content, "Edit notes") && toggle.IsVisible);
+        Assert.Equal(2, preview.MaxLines);
+        var link = Assert.Single(preview.Inlines!.OfType<Avalonia.Controls.Documents.InlineUIContainer>());
+        Assert.Equal(new Uri("https://example.org/"), Assert.IsType<HyperlinkButton>(link.Child).NavigateUri);
+        toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("Show less", toggle.Content);
+        Assert.Equal(0, preview.MaxLines);
+        toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(2, preview.MaxLines);
+        edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        editor.Text = "";
+        Assert.True(context.Window.FindControl<TextBox>("SearchBox")!.Focus());
+        await UntilAsync(async () => (await context.Store.GetProjectAsync("project"))?.Description is null);
+        await Until(() => Equals(edit.Content, "Add notes…") && !toggle.IsVisible);
     });
 
     [Fact]

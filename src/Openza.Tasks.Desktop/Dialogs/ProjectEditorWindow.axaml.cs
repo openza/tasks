@@ -8,6 +8,8 @@ namespace Openza.Tasks.Desktop.Dialogs;
 
 public sealed partial class ProjectEditorWindow : Window
 {
+    private readonly string? _originalNotes;
+
     public ProjectEditorWindow()
         : this(new ProjectItem())
     {
@@ -17,6 +19,7 @@ public sealed partial class ProjectEditorWindow : Window
     {
         InitializeComponent();
         NameBox.Text = project.Name;
+        _originalNotes = NotesBox.Text = project.Description;
         ColorBox.Text = project.Color;
         StatusSelector.SelectedIndex = project.EffectiveStatus switch
         {
@@ -73,8 +76,10 @@ public sealed partial class ProjectEditorWindow : Window
             ColorBox.Focus();
             return;
         }
-        Close(new ProjectEditDraft(name, status, FavoriteBox.IsChecked == true, color));
+        var notes = NotesBox.Text;
+        Close(new ProjectEditDraft(name, status, FavoriteBox.IsChecked == true, color,
+            notes == _originalNotes ? default : OptionalValue<string?>.Set(notes)));
     }
 }
 
-public sealed record ProjectEditDraft(string Name, string Status, bool IsFavorite, string Color);
+public sealed record ProjectEditDraft(string Name, string Status, bool IsFavorite, string Color, OptionalValue<string?> Description);

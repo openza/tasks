@@ -161,6 +161,14 @@ public sealed partial class CliContractTests
         Assert.Equal("#abcdef", updated.GetProperty("color").GetString());
         Assert.Equal("completed", updated.GetProperty("status").GetString());
         Assert.True(updated.GetProperty("isFavorite").GetBoolean());
+        Assert.Equal("Updated", updated.GetProperty("description").GetString());
+        var projectList = await RunAsync("project", "list", "--format", "json");
+        AssertSuccess(projectList);
+        using var projectListJson = JsonDocument.Parse(projectList.Stdout);
+        var listedProject = Assert.Single(projectListJson.RootElement.GetProperty("data").EnumerateArray(),
+            project => project.GetProperty("id").GetString() == projectId);
+        Assert.Equal(homeSpace.Id, listedProject.GetProperty("detail").GetString());
+        Assert.Equal("Updated", listedProject.GetProperty("description").GetString());
         AssertCliError(await RunAsync("project", "update", projectId, "--format", "json"), 2, "invalid_arguments");
 
         var projectTask = await RunAsync("task", "add", "Project task", "--space", homeSpace.Id, "--project", projectId, "--format", "json");
@@ -904,6 +912,7 @@ public sealed partial class CliContractTests
         Assert.Contains("--clear-parent", updateHelp.Stdout);
         Assert.Contains("--clear-schedule", updateHelp.Stdout);
         Assert.Contains("--color", projectHelp.Stdout);
+        Assert.Contains("project's notes", projectHelp.Stdout);
         Assert.Contains("--yes", restoreHelp.Stdout);
     }
 

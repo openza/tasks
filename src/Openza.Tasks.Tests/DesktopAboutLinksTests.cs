@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
+using Openza.Tasks.Application.Runtime;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Desktop.Services;
@@ -32,15 +33,12 @@ public sealed class DesktopAboutLinksTests(EditorTestSession fixture)
                 ProjectLinks.Documentation,
                 ProjectLinks.Source,
                 ProjectLinks.NewIssue,
-                ProjectLinks.ReleaseNotesFor("1.7.2"),
                 ProjectLinks.SecurityPolicy,
                 ProjectLinks.License,
                 ProjectLinks.ThirdPartyNotices,
                 ProjectLinks.Contact,
             ],
             ProjectLinks.About.Select(link => link.Url));
-        Assert.Equal(ProjectLinks.Releases, ProjectLinks.ReleaseNotesFor("1.7.2"));
-        Assert.Equal(ProjectLinks.Releases, ProjectLinks.ReleaseNotesFor(null));
         Assert.Equal("mailto:" + ProjectLinks.ContactEmail, ProjectLinks.Contact);
         Assert.Contains("Contact: " + ProjectLinks.ContactEmail, ProjectLinks.About.Select(link => link.Title));
         Assert.All(ProjectLinks.About, link =>
@@ -60,6 +58,14 @@ public sealed class DesktopAboutLinksTests(EditorTestSession fixture)
         Assert.False(ProjectLinks.TryCreate("  https://openza.org/tasks/", out _));
         Assert.False(ProjectLinks.TryCreate("https://openza.org/tasks/ page", out _));
     }
+
+    [Theory]
+    [InlineData("1.7.2", OpenzaChannel.Production, "https://github.com/openza/tasks/releases/tag/v1.7.2")]
+    [InlineData("1.7.2", OpenzaChannel.Dev, ProjectLinks.Releases)]
+    [InlineData("1.7.2", OpenzaChannel.Preview, ProjectLinks.Releases)]
+    [InlineData(null, OpenzaChannel.Production, ProjectLinks.Releases)]
+    public void Release_notes_follow_the_installed_app_version_and_channel(string? version, OpenzaChannel channel, string expected) =>
+        Assert.Equal(expected, ProjectLinks.ReleaseNotesFor(version, channel));
 
     [Fact]
     public void Desktop_sources_mention_only_the_project_contact_email()
@@ -117,7 +123,12 @@ public sealed class DesktopAboutLinksTests(EditorTestSession fixture)
                 window.UpdateLayout();
                 var card = settings.GetVisualDescendants().OfType<Border>()
                     .Last(border => border.Classes.Contains("settings-card"));
-                var buttons = card.GetVisualDescendants().OfType<Button>().ToList();
+                var whatsNewLink = window.FindControl<HyperlinkButton>("AboutWhatsNewLink")!;
+                Assert.Equal("See what's new", AutomationProperties.GetName(whatsNewLink));
+                Assert.Equal(vm.ReleaseNotesUrl, whatsNewLink.Tag);
+                Assert.True(whatsNewLink.IsTabStop);
+                Assert.True(whatsNewLink.Focus());
+                var buttons = card.GetVisualDescendants().OfType<Button>().Where(button => button != whatsNewLink).ToList();
                 Assert.Equal(ProjectLinks.About.Select(link => link.AccessibleName), buttons.Select(AutomationProperties.GetName));
                 Assert.Equal(ProjectLinks.About.Select(link => link.Url), buttons.Select(button => button.Tag));
                 Assert.Equal(
