@@ -1809,6 +1809,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             LastSyncResult = "Syncing connected apps…";
             StatusMessage = LastSyncResult;
             var result = await Task.Run(() => _connectedSync.RunAsync(new SyncProgressReporter(this)));
+            if (result.Providers.FirstOrDefault(summary => summary.Provider == IntegrationIds.MicrosoftToDo) is { Success: true } microsoft)
+                _currentMicrosoftToDoLists = microsoft.MicrosoftToDoListIds.ToHashSet(StringComparer.Ordinal);
             await RefreshFailedProviderWritesAsync();
             var summaries = result.Providers;
             var personalCloud = result.PersonalCloud;
@@ -1930,10 +1932,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(async () =>
         {
             var targetSpaceId = _currentSpaceId ?? item.Source.SuggestedSpaceId ?? _defaultSpaceId;
-            var task = await _store.AdoptProviderSourceItemAsync(item.Source.Id, targetSpaceId);
+            var destination = await GetMicrosoftToDoDestinationAsync(item.Source);
+            var task = destination is null
+                ? await _store.AdoptProviderSourceItemAsync(item.Source.Id, targetSpaceId)
+                : (await _store.AdoptProviderSourceItemsAsync([new ProviderSourceAdoptionRequest(item.Source.Id, targetSpaceId, destination)]))[0];
             if (task is null)
             {
-                StatusMessage = "That connected task is no longer available.";
+                StatusMessage = destination is null ? "That connected task is no longer available."
+                    : "Could not add to the linked project. Check the task and destination in Microsoft To Do settings.";
             }
             else
             {

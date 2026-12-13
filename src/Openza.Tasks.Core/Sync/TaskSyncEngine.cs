@@ -142,7 +142,12 @@ public sealed class TaskSyncEngine(ITaskStore store)
                 NewSyncToken: snapshot.SyncToken,
                 DateUpdatesSynced: dateUpdateOutcome.Synced,
                 TitleUpdatesSynced: titleUpdateOutcome.Synced)
-            { ReopensSynced = completionOutcome.ReopensSynced };
+            {
+                ReopensSynced = completionOutcome.ReopensSynced,
+                MicrosoftToDoListIds = provider.IntegrationId == IntegrationIds.MicrosoftToDo
+                    ? snapshot.Projects.Select(project => project.Id).ToArray()
+                    : [],
+            };
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

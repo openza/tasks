@@ -668,14 +668,18 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     }
 
     public async Task<TaskItem?> AdoptProviderSourceItemAsync(string sourceItemId, string spaceId = SpaceIds.Default, CancellationToken cancellationToken = default)
-        => (await AdoptProviderSourceItemsCoreAsync([(sourceItemId, spaceId)], includeAlreadyAdopted: true, cancellationToken).ConfigureAwait(false))[0];
+        => (await AdoptProviderSourceItemsCoreAsync([new(sourceItemId, spaceId)], includeAlreadyAdopted: true, cancellationToken).ConfigureAwait(false))[0];
 
     public Task<IReadOnlyList<TaskItem?>> AdoptProviderSourceItemsAsync(
         IReadOnlyList<(string SourceItemId, string SpaceId)> items, CancellationToken cancellationToken = default)
+        => AdoptProviderSourceItemsAsync(items.Select(item => new ProviderSourceAdoptionRequest(item.SourceItemId, item.SpaceId)).ToArray(), cancellationToken);
+
+    public Task<IReadOnlyList<TaskItem?>> AdoptProviderSourceItemsAsync(
+        IReadOnlyList<ProviderSourceAdoptionRequest> items, CancellationToken cancellationToken = default)
         => AdoptProviderSourceItemsCoreAsync(items, includeAlreadyAdopted: false, cancellationToken);
 
     private async Task<IReadOnlyList<TaskItem?>> AdoptProviderSourceItemsCoreAsync(
-        IReadOnlyList<(string SourceItemId, string SpaceId)> items, bool includeAlreadyAdopted, CancellationToken cancellationToken)
+        IReadOnlyList<ProviderSourceAdoptionRequest> items, bool includeAlreadyAdopted, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -684,8 +688,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         for (var index = 0; index < items.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (sourceItemId, spaceId) = items[index];
-            adopted[index] = await AdoptProviderSourceItemCoreAsync(connection, sourceItemId, spaceId, includeAlreadyAdopted, cancellationToken).ConfigureAwait(false);
+            adopted[index] = await AdoptProviderSourceItemCoreAsync(connection, items[index], includeAlreadyAdopted, cancellationToken).ConfigureAwait(false);
         }
         cancellationToken.ThrowIfCancellationRequested();
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -693,9 +696,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     }
 
     private async Task<TaskItem?> AdoptProviderSourceItemCoreAsync(
-        SqliteConnection connection, string sourceItemId, string spaceId, bool includeAlreadyAdopted, CancellationToken cancellationToken)
+        SqliteConnection connection, ProviderSourceAdoptionRequest request, bool includeAlreadyAdopted, CancellationToken cancellationToken)
     {
-        var source = await ReadProviderSourceItemByIdAsync(connection, sourceItemId, cancellationToken).ConfigureAwait(false);
+        var source = await ReadProviderSourceItemByIdAsync(connection, request.SourceItemId, cancellationToken).ConfigureAwait(false);
         if (source is null || source.AdoptionState == ProviderSourceAdoptionStates.Ignored)
         {
             return null;
@@ -718,10 +721,26 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
 
         var now = DateTimeOffset.UtcNow;
         var parentContext = await ResolveAdoptedParentTaskContextAsync(connection, source, cancellationToken).ConfigureAwait(false);
-        var requestedSpaceId = string.IsNullOrWhiteSpace(spaceId) ? source.SuggestedSpaceId : spaceId;
+        var destination = request.MicrosoftToDoDestination;
+        if (destination is not null &&
+            (source.IntegrationId != IntegrationIds.MicrosoftToDo ||
+             source.SourceProjectId != destination.SourceListId ||
+             source.CompletionState != TaskCompletionState.Open ||
+             source.AdoptionState != ProviderSourceAdoptionStates.NotAdopted ||
+             parentContext is not null ||
+             !await IsMicrosoftToDoDestinationAvailableAsync(connection, destination, cancellationToken).ConfigureAwait(false)))
+        {
+            return null;
+        }
+
+        var requestedSpaceId = destination?.SpaceId ?? (string.IsNullOrWhiteSpace(request.SpaceId) ? source.SuggestedSpaceId : request.SpaceId);
         var targetSpaceId = parentContext?.SpaceId ??
             await ResolveTaskCreationSpaceIdAsync(connection, requestedSpaceId, cancellationToken).ConfigureAwait(false);
         var task = CreateTaskFromSource(source, targetSpaceId, now, parentContext);
+        if (destination is not null)
+        {
+            task = task with { ProjectId = destination.ProjectId };
+        }
 
         await UpsertTaskCoreAsync(connection, task, cancellationToken).ConfigureAwait(false);
         await SetTaskLabelsCoreAsync(connection, task.Id, task.Labels, cancellationToken).ConfigureAwait(false);
@@ -739,6 +758,21 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         await ApplyMicrosoftReminderAsync(connection, source, task.Id, cancellationToken).ConfigureAwait(false);
         task = (await SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken, task.Id).ConfigureAwait(false)).Single();
         return task;
+    }
+
+    private static async Task<bool> IsMicrosoftToDoDestinationAvailableAsync(
+        SqliteConnection connection, MicrosoftToDoListDestination destination, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT 1 FROM projects p JOIN spaces s ON s.id = p.space_id
+            WHERE p.id = @project_id AND p.space_id = @space_id AND p.integration_id = @integration_id
+              AND p.is_archived = 0 AND COALESCE(p.status, 'active') != 'archived' AND s.is_archived = 0
+            """;
+        command.Parameters.AddWithValue("@project_id", destination.ProjectId);
+        command.Parameters.AddWithValue("@space_id", destination.SpaceId);
+        command.Parameters.AddWithValue("@integration_id", IntegrationIds.Local);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
     }
 
     private static TaskItem CreateTaskFromSource(ProviderSourceItem source, string spaceId, DateTimeOffset now, ParentTaskContext? parent = null)
