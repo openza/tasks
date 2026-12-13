@@ -25,6 +25,9 @@ public sealed class TaskListItemViewModel
     public string Title => Task.Title;
     public bool IsCompleted => Task.IsCompleted;
     public string ProjectName { get; }
+    public bool HasOpenTaskProject => Task.IsOpen && !string.IsNullOrWhiteSpace(Task.ProjectId) && ProjectName.Length > 0;
+    public bool ShowProjectLink => HasOpenTaskProject && !IsProjectView;
+    public string GoToProjectAccessibleName => $"Go to project {ProjectName}";
     public TaskListKind ViewKind { get; }
     public bool IsProjectView { get; }
     public string SubtaskProgressText { get; }
@@ -38,14 +41,20 @@ public sealed class TaskListItemViewModel
         DateText,
         ProjectName,
     }.Where(value => !string.IsNullOrWhiteSpace(value)));
+    public string CalendarPanelRowMetadataText => ShowProjectLink
+        ? string.Join(" · ", new[] { ScheduledTimeText, DateText }.Where(value => !string.IsNullOrWhiteSpace(value)))
+        : CalendarPanelMetadataText;
     public string CalendarPanelAccessibleName => string.Join(", ", new[] { Title, CalendarPanelMetadataText }.Where(value => value.Length > 0));
     public string CalendarPanelCompletionName => IsCompleted ? $"Reopen {Title}" : $"Complete {Title}";
     public string ScheduledTimeText => Task.ScheduledStart is { } start
         ? $"{start.LocalDateTime:HH:mm} – {(Task.ScheduledEnd ?? start.AddHours(1)).LocalDateTime:HH:mm}"
         : string.Empty;
-    public string MetadataText => string.Join(" · ", new[]
+    public string MetadataText => FormatMetadata(IsProjectView ? string.Empty : ProjectName);
+    public string RowMetadataText => ShowProjectLink ? FormatMetadata(string.Empty) : MetadataText;
+
+    private string FormatMetadata(string projectName) => string.Join(" · ", new[]
     {
-        IsProjectView ? string.Empty : ProjectName,
+        projectName,
         Task.EffectiveRecurrenceRule is null ? DateText : $"Repeating {DateText}".Trim(),
         StatusText,
         (Task.SourceIntegrationId ?? Task.IntegrationId) == IntegrationIds.Local ? string.Empty : SourceText,

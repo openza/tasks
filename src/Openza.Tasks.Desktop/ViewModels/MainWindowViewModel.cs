@@ -257,6 +257,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var contextChanged = !string.Equals(_selectedSpace?.SpaceId, value?.SpaceId, StringComparison.Ordinal);
             if (SetProperty(ref _selectedSpace, value) && contextChanged)
             {
+                ClearProjectJump();
                 _collapsedTaskGroups.Clear();
             }
         }
@@ -272,6 +273,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 if (contextChanged)
                 {
+                    ClearProjectJump();
                     _collapsedTaskGroups.Clear();
                 }
                 OnPropertyChanged(nameof(EmptyStateTitle));
@@ -299,9 +301,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 if (contextChanged)
                 {
+                    ClearProjectJump();
                     _collapsedTaskGroups.Clear();
                 }
                 OnPropertyChanged(nameof(HasSelectedProject));
+                OnPropertyChanged(nameof(CanGoToSelectedTaskProject));
                 OnPropertyChanged(nameof(IsGetStartedVisible));
             }
         }
@@ -321,6 +325,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 LoadDetails(value?.Task);
                 OnPropertyChanged(nameof(HasSelectedTask));
                 OnPropertyChanged(nameof(HasNoSelectedTask));
+                OnPropertyChanged(nameof(CanGoToSelectedTaskProject));
                 OnPropertyChanged(nameof(CompletionActionText));
                 NotifyTaskMetadataChanged();
             }
@@ -2609,7 +2614,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(() => RefreshAsyncCore(SelectedTask?.Task.Id));
     }
 
-    private async Task RefreshAsyncCore(string? selectTaskId = null, bool preserveEditor = false)
+    private async Task RefreshAsyncCore(string? selectTaskId = null, bool preserveEditor = false, bool selectFromSpace = false)
     {
         _taskSelectionState.DisplayedContext = CurrentTaskViewContext;
         ApplyTaskViewPreferencesForCurrentContext();
@@ -2684,7 +2689,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var viewKind = SelectedProject is null
             ? SelectedNavigation?.Kind ?? TaskListKind.Inbox
             : TaskListKind.Open;
-        foreach (var task in snapshot.VisibleTasks.Where(task => string.IsNullOrWhiteSpace(task.ParentId)))
+        foreach (var task in snapshot.VisibleTasks.Where(task =>
+                     string.IsNullOrWhiteSpace(task.ParentId) || task.Id == _projectJump?.TaskId))
         {
             projectNames.TryGetValue(task.ProjectId ?? string.Empty, out var projectName);
             Tasks.Add(new TaskListItemViewModel(
@@ -2716,8 +2722,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var selectedTask = selectTaskId is null
             ? null
             : Tasks.FirstOrDefault(item => item.Task.Id == selectTaskId);
-        if (selectedTask is null && preserveEditor && editorTask is not null &&
-            string.Equals(editorTask.Task.Id, selectTaskId, StringComparison.Ordinal) &&
+        if (selectedTask is null &&
+            (selectFromSpace || (preserveEditor && editorTask is not null && editorTask.Task.Id == selectTaskId)) &&
             snapshot.AllSpaceTasks.FirstOrDefault(task => task.Id == selectTaskId) is { } refreshedTask)
         {
             selectedTask = new TaskListItemViewModel(
@@ -3110,6 +3116,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             projects = projects.Where(project => project.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase));
         }
+        if (_projectJump is { } jump && _projects.FirstOrDefault(project => project.Id == jump.ProjectId) is { } destination)
+        {
+            projects = projects.Where(project => project.Id != destination.Id).Append(destination);
+        }
 
         IsRebuildingProjects = true;
         try
@@ -3124,7 +3134,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             // Suppress collection-induced null selections, but honor filtering out a project.
             if (selection is null)
             {
-                if (selectedProjectId is not null) _collapsedTaskGroups.Clear();
+                if (selectedProjectId is not null)
+                {
+                    ClearProjectJump();
+                    _collapsedTaskGroups.Clear();
+                }
                 _selectedProject = null;
             }
             SelectedProject = selection;
