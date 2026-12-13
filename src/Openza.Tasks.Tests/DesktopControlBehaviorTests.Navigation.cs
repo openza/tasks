@@ -85,6 +85,31 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Project_back_does_not_select_a_group_header_when_no_task_was_selected() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var list = context.Window.FindControl<ListBox>("TaskList")!;
+        vm.GroupIndex = 2;
+        await vm.ApplyListOptionsAsync();
+        Assert.True(vm.TaskEntries[0].IsHeader);
+        Assert.Null(list.SelectedItem);
+        Assert.Null(vm.SelectedTask);
+        context.Window.UpdateLayout();
+        var link = list.GetVisualDescendants().OfType<Button>().First(button =>
+            button.IsEffectivelyVisible && AutomationProperties.GetName(button) == "Go to project Release");
+        var back = context.Window.FindControl<Button>("ProjectBackButton")!;
+        link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => back.IsFocused && !vm.IsBusy);
+        back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !back.IsVisible && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        Assert.True(vm.TaskEntries[0].IsHeader);
+        Assert.Null(list.SelectedItem);
+        Assert.Null(vm.SelectedTask);
+    });
+
+    [Fact]
     public Task Task_project_link_selects_its_row_and_back_restores_list_state() => Run(async context =>
     {
         var original = (await context.Store.GetTaskAsync("task-0"))!;

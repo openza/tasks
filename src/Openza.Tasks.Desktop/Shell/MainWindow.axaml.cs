@@ -1349,7 +1349,8 @@ public sealed partial class MainWindow : Window
     }
 
     private TaskListEntryViewModel? TaskEntriesItem(string? taskId) =>
-        ViewModel.TaskEntries.FirstOrDefault(entry => string.Equals(entry.Task?.Task.Id, taskId, StringComparison.Ordinal));
+        taskId is null ? null : ViewModel.TaskEntries.FirstOrDefault(entry =>
+            string.Equals(entry.Task?.Task.Id, taskId, StringComparison.Ordinal));
 
     private async void OnCloseDetailsClicked(object? sender, RoutedEventArgs e)
     {
