@@ -161,6 +161,12 @@
             <Setter Property="IsVisible" Value="False" />
             <Setter Property="IsEnabled" Value="False" />
         </Style>
+        <Style Selector="SelectableTextBlock.task-title">
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="ListBox.hide-row-actions SelectableTextBlock.task-title">
+            <Setter Property="TextWrapping" Value="NoWrap" />
+        </Style>
         <Style Selector="ListBox.hide-row-actions Border.task-row:pointerover Border.priority-chip">
             <Setter Property="Opacity" Value="1" />
         </Style>
