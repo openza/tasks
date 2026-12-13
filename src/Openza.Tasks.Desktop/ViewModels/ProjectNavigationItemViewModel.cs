@@ -2,22 +2,25 @@ using Openza.Tasks.Core.Models;
 
 namespace Openza.Tasks.Desktop.ViewModels;
 
-public sealed class ProjectNavigationItemViewModel : ObservableObject
+public class ProjectPaneRow(string title) : ObservableObject
 {
-    private int _count;
+    public virtual string Title { get; } = title;
+    public virtual bool CanEdit => false;
+    public virtual string Color => "Transparent";
+    public virtual string AccessibleName => Title;
+    public virtual string CountText => string.Empty;
+}
 
-    public ProjectNavigationItemViewModel(ProjectItem project, int count)
-    {
-        Project = project;
-        _count = count;
-    }
+public sealed class ProjectNavigationItemViewModel(ProjectItem project, int count) : ProjectPaneRow(project.Name)
+{
+    private int _count = count;
 
-    public ProjectItem Project { get; private set; }
-    public bool CanEdit => Project.IntegrationId == IntegrationIds.Local;
-    public string Title => Project.Name;
-    public string Color => Project.Color;
-    public string AccessibleName => $"{Title}, {Project.EffectiveStatus}, {_count} open tasks, {IntegrationIds.DisplayName(Project.IntegrationId)}";
-    public string CountText => _count == 0 ? string.Empty : _count.ToString();
+    public ProjectItem Project { get; private set; } = project;
+    public override bool CanEdit => Project.IntegrationId == IntegrationIds.Local;
+    public override string Title => Project.Name;
+    public override string Color => Project.Color;
+    public override string AccessibleName => $"{Title}, {Project.EffectiveStatus}, {_count} open tasks, {IntegrationIds.DisplayName(Project.IntegrationId)}";
+    public override string CountText => _count == 0 ? string.Empty : _count.ToString();
 
     internal ProjectNavigationItemViewModel UpdateFrom(ProjectNavigationItemViewModel updated)
     {

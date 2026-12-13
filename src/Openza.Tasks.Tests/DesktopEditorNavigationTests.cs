@@ -154,7 +154,7 @@ public sealed class DesktopEditorNavigationTests(EditorTestSession fixture)
                 File.Delete(preferencesPath); Directory.CreateDirectory(preferencesPath);
                 list.SelectedItem = vm.ProjectItems.Single(item => item.Project.Id == "a");
                 await WaitForAsync(() => vm.IsStatusMessagePersistent);
-                Assert.Equal("Tasks", vm.PageTitle);
+                Assert.Equal("All tasks", vm.PageTitle);
                 Assert.Equal(TaskListKind.Open, vm.SelectedNavigation?.Kind);
                 Directory.Delete(preferencesPath);
                 list.SelectedItem = vm.ProjectItems.Single(item => item.Project.Id == "b");

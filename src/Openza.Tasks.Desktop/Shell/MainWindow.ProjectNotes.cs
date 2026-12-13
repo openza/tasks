@@ -135,11 +135,16 @@ public sealed partial class MainWindow
         ProjectNotesBox.Focus();
     }
 
-    private void OnProjectNotesLostFocus(object? sender, RoutedEventArgs e) =>
+    private void OnProjectNotesLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (_projectNotesEdit is null) return;
+
         Dispatcher.UIThread.Post(async () =>
         {
-            if (!ProjectNotesBox.IsKeyboardFocusWithin) await SaveProjectNotesEditorAsync();
+            if (ProjectNotesBox.IsVisible && !ProjectNotesBox.IsKeyboardFocusWithin)
+                await SaveProjectNotesEditorAsync();
         }, DispatcherPriority.Background);
+    }
 
     private Task<bool> SaveProjectNotesEditorAsync()
     {

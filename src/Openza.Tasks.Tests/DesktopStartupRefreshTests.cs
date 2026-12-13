@@ -104,6 +104,8 @@ public sealed class DesktopStartupRefreshTests(EditorTestSession fixture)
                 await vm.InitializeAsync();
                 var selectedProject = Assert.Single(vm.ProjectItems);
                 await vm.SelectProjectAsync(selectedProject);
+                var paneRows = vm.ProjectPaneRows;
+                var allTasksRow = paneRows[0];
                 await vm.SelectTaskAsync(vm.Tasks[0]);
                 var selectedTask = vm.SelectedTask;
                 var taskEntry = vm.TaskEntries.First(entry => entry.Task == selectedTask);
@@ -113,6 +115,7 @@ public sealed class DesktopStartupRefreshTests(EditorTestSession fixture)
                 vm.Tasks.CollectionChanged += (_, e) => changes.Add(e.Action);
                 vm.TaskEntries.CollectionChanged += (_, e) => changes.Add(e.Action);
                 vm.ProjectItems.CollectionChanged += (_, e) => changes.Add(e.Action);
+                ((INotifyCollectionChanged)paneRows).CollectionChanged += (_, e) => changes.Add(e.Action);
                 vm.ProjectOptions.CollectionChanged += (_, e) => changes.Add(e.Action);
                 vm.LabelSuggestions.CollectionChanged += (_, e) => changes.Add(e.Action);
 
@@ -122,15 +125,20 @@ public sealed class DesktopStartupRefreshTests(EditorTestSession fixture)
                 Assert.Equal(2_000, vm.Tasks.Count);
                 Assert.Same(selectedTask, vm.SelectedTask);
                 Assert.Same(selectedProject, vm.SelectedProject);
+                Assert.Same(paneRows, vm.ProjectPaneRows);
+                Assert.Same(allTasksRow, Assert.Single(paneRows, row => row.Title == "All tasks"));
+                Assert.Same(selectedProject, vm.SelectedProjectPaneRow);
                 Assert.Contains(taskEntry, vm.TaskEntries);
                 Assert.Same(projectOption, vm.ProjectOptions[1]);
                 Assert.Same(suggestion, Assert.Single(vm.LabelSuggestions));
 
                 await sqlite.UpsertTaskAsync(selectedTask!.Task with { Title = "Edited elsewhere" });
+                await sqlite.UpsertProjectAsync(project with { Name = "Renamed project" });
                 await vm.ApplySearchAsync();
                 Assert.Equal("Edited elsewhere", vm.SelectedTask?.Title);
                 Assert.Same(vm.SelectedTask, taskEntry.Task);
                 Assert.Same(selectedProject, vm.SelectedProject);
+                Assert.Same(selectedProject, Assert.Single(paneRows, row => row.Title == "Renamed project"));
 
                 vm.SearchText = "no matching tasks";
                 await vm.ApplySearchAsync();

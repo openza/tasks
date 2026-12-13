@@ -993,7 +993,7 @@ public sealed class DesktopTaskCreationTests : IDisposable
 
         Assert.Null(viewModel.SelectedProject);
         Assert.Equal(TaskListKind.Open, viewModel.SelectedNavigation?.Kind);
-        Assert.Equal("Tasks", viewModel.PageTitle);
+        Assert.Equal("All tasks", viewModel.PageTitle);
         Assert.Equal(1, viewModel.SortIndex);
         Assert.Equal(5, viewModel.GroupIndex);
         Assert.Equal(3, viewModel.PriorityFilterIndex);

@@ -1853,6 +1853,8 @@ public sealed partial class DesktopControlBehaviorTests
         });
         await Until(() => !context.Vm.IsBusy && !context.Vm.IsUpdatingDetails &&
             context.Vm.CalendarDay.FilteredTodayTasks.Any(item => item.Task.Id == task.Id));
+        await context.Vm.ApplySearchAsync();
+        Assert.Equal(task.Id, context.Vm.SelectedTask?.Task.Id);
         context.Window.UpdateLayout();
 
         title = context.Window.GetVisualDescendants().OfType<TextBox>()
@@ -2157,6 +2159,37 @@ public sealed partial class DesktopControlBehaviorTests
         context.Window.FindControl<Button>("SyncNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => context.Window.FindControl<ScrollViewer>("SyncWorkspace")!.IsVisible);
         Assert.Equal("Sync", context.Preferences.Load().LastView);
+    });
+
+    [Fact]
+    public Task Projects_defaults_to_all_open_tasks_and_supports_mouse_and_keyboard_selection() => Run(async context =>
+    {
+        await context.Store.UpsertTaskAsync(new TaskItem { Id = "unfiled", Title = "Unfiled" });
+        await context.Store.UpsertTaskAsync(new TaskItem { Id = "finished", Title = "Finished", ProjectId = "project" });
+        await context.Store.CompleteTaskAsync("finished");
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        var projects = context.Window.FindControl<ListBox>("ProjectList")!;
+        navigation.SelectedItem = context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Inbox);
+        await Until(() => context.Vm.PageTitle == "Inbox" && !context.Vm.IsBusy);
+        navigation.SelectedItem = context.Vm.NavigationItems.Single(item => item.Title == "Projects");
+        await Until(() => context.Vm.PageTitle == "All tasks" && context.Vm.Tasks.Count == 5 && !context.Vm.IsBusy);
+        context.Window.UpdateLayout();
+        var allTasks = (ListBoxItem)projects.ContainerFromIndex(0)!;
+        var project = (ListBoxItem)projects.ContainerFromIndex(1)!;
+        Assert.Equal("All tasks", AutomationProperties.GetName(allTasks));
+        Assert.True(allTasks.IsSelected);
+
+        var point = project.TranslatePoint(new Point(20, 20), context.Window)!.Value;
+        context.Window.MouseDown(point, MouseButton.Left);
+        context.Window.MouseUp(point, MouseButton.Left);
+        await Until(() => context.Vm.PageTitle == "Release" && context.Vm.Tasks.Count == 4 && !context.Vm.IsBusy);
+        Assert.Equal("Projects", ((NavigationItemViewModel)navigation.SelectedItem!).Title);
+
+        context.Window.KeyPressQwerty(PhysicalKey.ArrowUp, Avalonia.Input.RawInputModifiers.None);
+        await Until(() => context.Vm.PageTitle == "All tasks" && context.Vm.Tasks.Count == 5 && !context.Vm.IsBusy);
+        Assert.True(allTasks.IsSelected);
+        Assert.Contains(context.Vm.Tasks, task => task.Task.Id == "unfiled");
+        Assert.DoesNotContain(context.Vm.Tasks, task => task.Task.Id == "finished");
     });
 
     [Fact]

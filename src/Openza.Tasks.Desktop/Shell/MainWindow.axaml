@@ -51,14 +51,14 @@
                     </StackPanel>
                 </Button>
 
-                <ListBox AutomationProperties.Name="Task views"
+                <ListBox AutomationProperties.Name="Workspace views"
                     x:Name="NavigationList"
                     Grid.Row="3"
                     Margin="0,6,0,0"
                     Background="Transparent"
                     BorderThickness="0"
                     ItemsSource="{Binding NavigationItems}"
-                    SelectedItem="{Binding SelectedNavigation}"
+                    SelectedItem="{Binding SelectedNavigation, Mode=OneWay}"
                     SelectionChanged="OnNavigationSelectionChanged">
                     <ListBox.ItemContainerTheme>
                         <ControlTheme TargetType="ListBoxItem">
@@ -245,11 +245,12 @@
                                 Margin="-8,4"
                                 Background="Transparent"
                                 BorderThickness="0"
-                                ItemsSource="{Binding ProjectItems}"
-                                SelectedItem="{Binding SelectedProject}"
+                                ItemsSource="{Binding ProjectPaneRows}"
+                                SelectedItem="{Binding SelectedProjectPaneRow, Mode=OneWay}"
                                 SelectionChanged="OnProjectSelectionChanged">
                                 <ListBox.Styles>
                                     <Style Selector="ListBoxItem">
+                                        <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
                                         <Setter Property="ContextMenu">
                                             <ContextMenu>
                                                 <MenuItem Header="Edit" IsEnabled="{Binding CanEdit}" Click="OnEditProjectClicked" />
@@ -260,7 +261,7 @@
                                 </ListBox.Styles>
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid Height="44" Margin="8,0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" AutomationProperties.Name="{Binding AccessibleName}">
+                                        <Grid Height="44" Margin="8,0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                                             <Border Width="8" Height="8" VerticalAlignment="Center" CornerRadius="4" Background="{Binding Color}" />
                                             <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
                                             <TextBlock Grid.Column="2" VerticalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding CountText}" />

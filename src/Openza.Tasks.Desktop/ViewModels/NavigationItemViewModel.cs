@@ -8,6 +8,7 @@ public sealed class NavigationItemViewModel(string title, TaskListKind kind, Ico
     private int _count;
 
     public string Title { get; } = title;
+    public string PageTitle => Kind == TaskListKind.Open ? "All tasks" : Title;
     public TaskListKind Kind { get; } = kind;
     public Icon Icon { get; } = icon;
     public int Count
