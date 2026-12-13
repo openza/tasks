@@ -84,6 +84,7 @@ public sealed partial class MainWindow : Window
         DetailLabelsBox.TextSelector = SelectLabelSuggestion;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         CalendarDayView.TaskSelected += OnCalendarTaskSelected;
+        CalendarDayView.GoToProjectRequested += OnCalendarGoToProjectRequested;
         CalendarDayView.BlockPickerRequested += OnCalendarBlockPickerRequested;
         CalendarDayView.BlockPickerRequestFailed += OnCalendarBlockPickerRequestFailed;
         CalendarDayView.BlockScheduleChangeRequested += OnCalendarBlockScheduleChangeRequested;
@@ -291,8 +292,11 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName is nameof(MainWindowViewModel.SelectedNavigation) or
             nameof(MainWindowViewModel.SelectedProject) or
             nameof(MainWindowViewModel.SelectedTask) or
-            nameof(MainWindowViewModel.IsCalendarDayView))
+            nameof(MainWindowViewModel.IsCalendarDayView) or
+            nameof(MainWindowViewModel.CanReturnFromProject))
         {
+            if (!ViewModel.CanReturnFromProject)
+                _showProjectJumpList = false;
             UpdateWorkbenchLayout();
         }
 
@@ -340,6 +344,8 @@ public sealed partial class MainWindow : Window
             (ViewModel.SelectedProject is not null || ViewModel.SelectedNavigation?.Kind == TaskListKind.Open);
         var showDetails = TaskWorkspace.IsVisible && ViewModel.HasSelectedTask && !_connectedPaneOpen;
         var narrow = width < 900;
+        if (narrow && _showProjectJumpList)
+            showDetails = false;
         var secondaryWidth = showDetails || _connectedPaneOpen ? Math.Clamp(width * 0.4, 420, 520) : 0;
         // Three panes must leave enough room for readable task titles and commands.
         var projectWidth = showProjects && (secondaryWidth == 0 || width >= 1240) ? 280 : 0;
@@ -1359,6 +1365,7 @@ public sealed partial class MainWindow : Window
         {
             if (string.Equals(ViewModel.SelectedTask?.Task.Id, task.Task.Id, StringComparison.Ordinal))
             {
+                ShowSelectedTaskDetails();
                 return true;
             }
 
@@ -1372,6 +1379,7 @@ public sealed partial class MainWindow : Window
             }
 
             await ViewModel.SelectTaskAsync(task);
+            ShowSelectedTaskDetails();
             return true;
         }
         finally
@@ -1380,8 +1388,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void ShowSelectedTaskDetails()
+    {
+        if (!_showProjectJumpList)
+            return;
+
+        _showProjectJumpList = false;
+        UpdateWorkbenchLayout();
+    }
+
     private TaskListEntryViewModel? TaskEntriesItem(string? taskId) =>
-        ViewModel.TaskEntries.FirstOrDefault(entry => string.Equals(entry.Task?.Task.Id, taskId, StringComparison.Ordinal));
+        taskId is null ? null : ViewModel.TaskEntries.FirstOrDefault(entry =>
+            string.Equals(entry.Task?.Task.Id, taskId, StringComparison.Ordinal));
 
     private async void OnCloseDetailsClicked(object? sender, RoutedEventArgs e)
     {

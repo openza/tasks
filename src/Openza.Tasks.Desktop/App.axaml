@@ -97,6 +97,13 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
+        <Style Selector="Button.task-project-link">
+            <Setter Property="Background" Value="{DynamicResource OpenzaChipBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaChipForegroundBrush}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="CornerRadius" Value="{DynamicResource OpenzaControlCornerRadius}" />
+        </Style>
         <Style Selector="TextBlock.section-title">
             <Setter Property="FontSize" Value="{DynamicResource OpenzaSectionTitleSize}" />
             <Setter Property="FontWeight" Value="SemiBold" />

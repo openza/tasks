@@ -20,6 +20,287 @@ namespace Openza.Tasks.Tests;
 public sealed partial class DesktopControlBehaviorTests
 {
     [Fact]
+    public Task Project_jump_sort_and_group_keep_suspended_filters_saved() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var source = vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions);
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        navigation.SelectedItem = source;
+        await Until(() => vm.SelectedNavigation == source && !vm.IsBusy);
+        var label = vm.LabelFilterOptions.Single(option => option.LabelId is not null);
+        var key = new Openza.Tasks.Desktop.ViewModels.Navigation.TaskViewContext(
+            vm.SelectedSpace?.SpaceId, TaskListKind.Open, vm.ProjectItems.Single().Project.Id).PreferencesKey;
+        await context.Preferences.UpdateAsync(preferences =>
+        {
+            preferences.TaskViewSettings[key] = new() { PriorityFilterIndex = 1, RepeatFilterIndex = 2, LabelFilterId = label.LabelId };
+            return preferences;
+        });
+        context.Window.UpdateLayout();
+        var list = context.Window.FindControl<ListBox>("TaskList")!;
+        var link = list.GetVisualDescendants().OfType<Button>().First(button =>
+            button.IsEffectivelyVisible && AutomationProperties.GetName(button) == "Go to project Release");
+        var back = context.Window.FindControl<Button>("ProjectBackButton")!;
+        link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => back.IsFocused && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        Assert.Equal(0, vm.PriorityFilterIndex);
+        Assert.Equal(0, vm.RepeatFilterIndex);
+        Assert.Null(vm.SelectedLabelFilter?.LabelId);
+
+        vm.SortIndex = 3;
+        vm.GroupIndex = 4;
+        await vm.ApplyListOptionsAsync();
+        var saved = context.Preferences.Load().TaskViewSettings[key];
+
+        Assert.Equal(3, saved.SortIndex);
+        Assert.Equal(4, saved.GroupIndex);
+        Assert.Equal(1, saved.PriorityFilterIndex);
+        Assert.Equal(2, saved.RepeatFilterIndex);
+        Assert.Equal(label.LabelId, saved.LabelFilterId);
+    });
+
+    [Fact]
+    public Task Project_back_keeps_the_editor_open_when_a_saved_edit_removes_its_row() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var list = context.Window.FindControl<ListBox>("TaskList")!;
+        vm.SearchText = "Control test 0";
+        await vm.ApplySearchAsync();
+        list.SelectedItem = vm.TaskEntries.Single(entry => entry.IsTask);
+        await Until(() => vm.SelectedTask?.Task.Id == "task-0");
+        vm.DetailTitle = "Renamed task";
+
+        var back = context.Window.FindControl<Button>("ProjectBackButton")!;
+        context.Window.FindControl<Button>("DetailGoToProjectButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => back.IsFocused && !vm.IsBusy);
+        back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !back.IsVisible && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        Assert.Equal("Control test 0", vm.SearchText);
+        Assert.Empty(vm.Tasks);
+        Assert.Equal("task-0", vm.SelectedTask?.Task.Id);
+        Assert.Equal("Renamed task", vm.DetailTitle);
+        Assert.True(context.Window.FindControl<Border>("DetailsPane")!.IsVisible);
+    });
+
+    [Fact]
+    public Task Project_back_does_not_select_a_group_header_when_no_task_was_selected() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var list = context.Window.FindControl<ListBox>("TaskList")!;
+        vm.GroupIndex = 2;
+        await vm.ApplyListOptionsAsync();
+        Assert.True(vm.TaskEntries[0].IsHeader);
+        Assert.Null(list.SelectedItem);
+        Assert.Null(vm.SelectedTask);
+        context.Window.UpdateLayout();
+        var link = list.GetVisualDescendants().OfType<Button>().First(button =>
+            button.IsEffectivelyVisible && AutomationProperties.GetName(button) == "Go to project Release");
+        var back = context.Window.FindControl<Button>("ProjectBackButton")!;
+        link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => back.IsFocused && !vm.IsBusy);
+        back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !back.IsVisible && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        Assert.True(vm.TaskEntries[0].IsHeader);
+        Assert.Null(list.SelectedItem);
+        Assert.Null(vm.SelectedTask);
+    });
+
+    [Theory]
+    [InlineData(TaskListKind.NextActions)]
+    [InlineData(TaskListKind.Open)]
+    public Task Task_project_link_selects_its_row_and_back_restores_list_state(TaskListKind sourceKind) => Run(async context =>
+    {
+        var original = (await context.Store.GetTaskAsync("task-0"))!;
+        for (var i = 0; i < 25; i++)
+        {
+            await context.Store.UpsertTaskAsync(original with
+            {
+                Id = $"project-jump-{i:D2}",
+                Title = $"Control test extra {i:D2}",
+            });
+        }
+
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        var projects = context.Window.FindControl<ListBox>("ProjectList")!;
+        var projectsNav = context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open);
+        var source = context.Vm.NavigationItems.Single(item => item.Kind == sourceKind);
+        await context.Vm.ApplySearchAsync();
+        navigation.SelectedItem = source;
+        await Until(() => context.Vm.SelectedNavigation == source && !context.Vm.IsBusy &&
+            context.Vm.Tasks.Any(item => item.Task.Id == "project-jump-24"));
+        context.Vm.ProjectSearchText = "unmatched project";
+        await context.Vm.ApplyProjectFilterAsync();
+        var originalProjectRow = sourceKind == TaskListKind.Open ? context.Vm.ProjectPaneRows[0] : null;
+        Assert.Same(originalProjectRow, projects.SelectedItem);
+        context.Vm.SearchText = "Control test";
+        context.Vm.PriorityFilterIndex = 1;
+        context.Vm.GroupIndex = 0;
+        await context.Vm.ApplyListOptionsAsync();
+
+        var list = context.Window.FindControl<ListBox>("TaskList")!;
+        list.SelectedItem = context.Vm.TaskEntries.Single(item => item.Task?.Task.Id == original.Id);
+        await Until(() => context.Vm.SelectedTask?.Task.Id == original.Id);
+        context.Window.UpdateLayout();
+        var scroll = Assert.IsType<ScrollViewer>(list.Scroll);
+        scroll.Offset = new Vector(0, 450);
+        context.Window.UpdateLayout();
+        var offset = scroll.Offset;
+        Assert.True(offset.Y > 0);
+        Button VisibleProjectLink() => list.GetVisualDescendants().OfType<Button>().First(button =>
+            button.IsEffectivelyVisible && AutomationProperties.GetName(button) == "Go to project Release" &&
+            button.TranslatePoint(default, list) is { Y: > 10 } origin && origin.Y < list.Bounds.Height - 25 &&
+            button.DataContext is TaskListEntryViewModel { Task.Task.Id: var id } && id != original.Id);
+        var link = VisibleProjectLink();
+        var target = Assert.IsType<TaskListEntryViewModel>(link.DataContext).Task!.Task.Id;
+        Assert.True(link.Focusable);
+        link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        var back = context.Window.FindControl<Button>("ProjectBackButton")!;
+        await UntilAsync(() => Task.FromResult(back.IsVisible && back.IsFocused && !context.Vm.IsBusy &&
+            (list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id == target),
+            () => $"Jump from {context.Vm.SelectedNavigation?.Title} to {context.Vm.SelectedProject?.Title}; " +
+                $"target {target}, detail {context.Vm.SelectedTask?.Task.Id}, row {(list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id}, " +
+                $"Back {back.IsVisible}, status {context.Vm.StatusMessage}");
+        Assert.Equal(target, context.Vm.SelectedTask?.Task.Id);
+        Assert.Equal("project", context.Vm.SelectedProject?.Project.Id);
+        Assert.Same(projectsNav, navigation.SelectedItem);
+        Assert.Same(context.Vm.SelectedProject, projects.SelectedItem);
+        Assert.Empty(context.Vm.SearchText);
+        Assert.Equal(0, context.Vm.PriorityFilterIndex);
+        Assert.Equal("unmatched project", context.Vm.ProjectSearchText);
+
+        back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await UntilAsync(() => Task.FromResult(!back.IsVisible && !context.Vm.IsBusy &&
+            (list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id == original.Id && scroll.Offset == offset),
+            () => $"Back to {context.Vm.SelectedNavigation?.Title}; detail {context.Vm.SelectedTask?.Task.Id}, " +
+                $"row {(list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id}, offset {scroll.Offset} vs. {offset}, status {context.Vm.StatusMessage}");
+        Assert.Same(source, context.Vm.SelectedNavigation);
+        Assert.Same(source, navigation.SelectedItem);
+        Assert.Same(originalProjectRow, projects.SelectedItem);
+        Assert.Equal(source.PageTitle, context.Vm.PageTitle);
+        Assert.Equal(original.Id, context.Vm.SelectedTask?.Task.Id);
+        Assert.Equal("Control test", context.Vm.SearchText);
+        Assert.Equal(1, context.Vm.PriorityFilterIndex);
+        Assert.Equal(0, context.Vm.GroupIndex);
+        Assert.Equal(offset, scroll.Offset);
+        Assert.Empty(context.Vm.ProjectItems);
+
+        context.Window.UpdateLayout();
+        var row = VisibleProjectLink().FindAncestorOfType<ListBoxItem>()!;
+        var position = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), context.Window)!.Value;
+        var openedMenu = false;
+        list.AddHandler(InputElement.ContextRequestedEvent, (_, args) => openedMenu = args.Handled, handledEventsToo: true);
+        context.Window.MouseDown(position, MouseButton.Right);
+        context.Window.MouseUp(position, MouseButton.Right);
+        await Until(() => openedMenu);
+        Assert.Equal(original.Id, context.Vm.SelectedTask?.Task.Id);
+    });
+
+    [Fact]
+    public Task Project_back_keeps_the_viewport_in_a_grouped_filtered_list() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var original = (await context.Store.GetTaskAsync("task-0"))!;
+        for (var i = 1; i <= 35; i++)
+        {
+            await context.Store.UpsertTaskAsync(original with
+            {
+                Id = $"trial-{i:D2}",
+                Title = $"Trial {i:D2}",
+                Labels = i % 5 == 0 ? [] : original.Labels,
+            });
+        }
+
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions));
+        vm.SortIndex = 3;
+        vm.GroupIndex = 4;
+        vm.PriorityFilterIndex = 1;
+        vm.SelectedLabelFilter = vm.LabelFilterOptions.Single(option => option.LabelId is not null);
+        await vm.ApplyListOptionsAsync();
+
+        var list = context.Window.FindControl<ListBox>("TaskList")!;
+        var target = vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "trial-22");
+        list.SelectedItem = target;
+        await Until(() => vm.SelectedTask?.Task.Id == "trial-22");
+        context.Window.UpdateLayout();
+        var scroll = Assert.IsType<ScrollViewer>(list.Scroll);
+        list.ScrollIntoView(target);
+        context.Window.UpdateLayout();
+        scroll.Offset -= new Vector(0, 10);
+        context.Window.UpdateLayout();
+
+        (string? Id, double Y) FirstFullyVisibleTask() => list.GetRealizedContainers()
+            .Select(row => (Row: row, Y: row.TranslatePoint(default, scroll)?.Y ?? -1))
+            .Where(row => row.Row.DataContext is TaskListEntryViewModel { IsTask: true } &&
+                row.Y >= 0 && row.Y + row.Row.Bounds.Height <= scroll.Viewport.Height)
+            .OrderBy(row => row.Y)
+            .Select(row => (((TaskListEntryViewModel)row.Row.DataContext!).Task!.Task.Id, row.Y))
+            .First();
+
+        var before = FirstFullyVisibleTask();
+        var link = list.ContainerFromItem(target)!.GetVisualDescendants().OfType<Button>()
+            .Single(button => AutomationProperties.GetName(button) == "Go to project Release");
+        link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var back = context.Window.FindControl<Button>("ProjectBackButton")!;
+        await Until(() => back.IsFocused && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        list.SelectedItem = vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "trial-16");
+        await UntilAsync(() => Task.FromResult(vm.SelectedTask?.Task.Id == "trial-16" && !vm.IsBusy),
+            () => $"Project row {(list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id}, " +
+                $"editor {vm.SelectedTask?.Task.Id}, busy {vm.IsBusy}, status {vm.StatusMessage}");
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !back.IsVisible && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        context.Window.UpdateLayout();
+
+        Assert.Equal("trial-22", vm.SelectedTask?.Task.Id);
+        var after = FirstFullyVisibleTask();
+        Assert.Equal(before.Id, after.Id);
+        Assert.Equal(before.Y, after.Y, precision: 2);
+    });
+
+    [Fact]
+    public Task Detail_project_link_is_available_only_for_open_tasks_with_projects() => Run(async context =>
+    {
+        var existing = (await context.Store.GetTaskAsync("task-0"))!;
+        await context.Store.UpsertTaskAsync(existing with { Id = "no-project", ProjectId = null });
+        await context.Store.UpsertTaskAsync(existing with { Id = "completed", CompletionState = TaskCompletionState.Completed });
+        await context.Vm.ApplySearchAsync();
+
+        var list = context.Window.FindControl<ListBox>("TaskList")!;
+        var link = context.Window.FindControl<Button>("DetailGoToProjectButton")!;
+        async Task Select(string id)
+        {
+            list.SelectedItem = context.Vm.TaskEntries.Single(item => item.Task?.Task.Id == id);
+            await Until(() => context.Vm.SelectedTask?.Task.Id == id);
+        }
+
+        await Select("no-project");
+        Assert.False(link.IsVisible);
+        Assert.False(context.Vm.SelectedTask!.ShowProjectLink);
+        await Select(existing.Id);
+        Assert.True(link.IsVisible);
+        Assert.True(link.Focusable);
+        Assert.Equal("Go to project Release", AutomationProperties.GetName(link));
+        link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var back = context.Window.FindControl<Button>("ProjectBackButton")!;
+        await Until(() => back.IsFocused && !context.Vm.IsBusy);
+        Assert.Equal(existing.Id, context.Vm.SelectedTask?.Task.Id);
+
+        await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Completed));
+        await Select("completed");
+        Assert.False(link.IsVisible);
+        Assert.False(context.Vm.SelectedTask!.ShowProjectLink);
+        Assert.False(context.Vm.CanReturnFromProject);
+    });
+
+    [Fact]
     public Task Calendar_day_switch_keeps_list_available_and_opens_the_today_panel_on_request() => Run(async context =>
     {
         await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Calendar));

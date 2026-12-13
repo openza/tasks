@@ -58,11 +58,24 @@ public sealed partial class CalendarDayView : UserControl
     }
 
     public event EventHandler<TaskListItemViewModel>? TaskSelected;
+    public event EventHandler<TaskListItemViewModel>? GoToProjectRequested;
     public event Func<DateTimeOffset, Task>? BlockPickerRequested;
     public event Action<Exception>? BlockPickerRequestFailed;
     public event Func<TaskListItemViewModel, DateTimeOffset?, DateTimeOffset?, Task>? BlockScheduleChangeRequested;
     public event Func<TaskListItemViewModel, DateTimeOffset, DateTimeOffset, Task>? BlockEditRequested;
     public event Func<TaskListItemViewModel, Task<bool>>? TodayTaskCompletionRequested;
+
+    public Vector TimelineOffset
+    {
+        get => TimelineScrollViewer.Offset;
+        set => TimelineScrollViewer.Offset = value;
+    }
+
+    public Vector TodayOffset
+    {
+        get => TodayScrollViewer.Offset;
+        set => TodayScrollViewer.Offset = value;
+    }
 
     public void ScrollToCurrentTime()
     {
@@ -632,6 +645,18 @@ public sealed partial class CalendarDayView : UserControl
         };
         content.Children.Add(openButton);
 
+        if (block.Item.ShowProjectLink)
+        {
+            var projectButton = new Button { Content = "Go to project →", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
+            AutomationProperties.SetName(projectButton, block.Item.GoToProjectAccessibleName);
+            projectButton.Click += (_, _) =>
+            {
+                flyout.Hide();
+                GoToProjectRequested?.Invoke(this, block.Item);
+            };
+            content.Children.Add(projectButton);
+        }
+
         var editButton = new Button { Content = "Edit time", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
         editButton.Click += async (_, _) =>
         {
@@ -690,6 +715,18 @@ public sealed partial class CalendarDayView : UserControl
     {
         if (sender is not Button { DataContext: TaskListItemViewModel task }) return;
         TaskSelected?.Invoke(this, task);
+    }
+
+    private void OnTodayGoToProjectClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: TaskListItemViewModel task })
+            GoToProjectRequested?.Invoke(this, task);
+    }
+
+    private void OnTodayTaskContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (sender is Control { DataContext: TaskListItemViewModel task } row)
+            TaskProjectMenu.Open(row, e, task, () => GoToProjectRequested?.Invoke(this, task));
     }
 
     private async void OnTodayTaskCompletionClicked(object? sender, RoutedEventArgs e)

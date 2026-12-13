@@ -268,6 +268,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var contextChanged = !string.Equals(_selectedSpace?.SpaceId, value?.SpaceId, StringComparison.Ordinal);
             if (SetProperty(ref _selectedSpace, value) && contextChanged)
             {
+                ClearProjectJump();
                 _collapsedTaskGroups.Clear();
             }
         }
@@ -283,6 +284,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 if (contextChanged)
                 {
+                    ClearProjectJump();
                     _collapsedTaskGroups.Clear();
                 }
                 OnPropertyChanged(nameof(EmptyStateTitle));
@@ -311,9 +313,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 if (contextChanged)
                 {
+                    ClearProjectJump();
                     _collapsedTaskGroups.Clear();
                 }
                 OnPropertyChanged(nameof(HasSelectedProject));
+                OnPropertyChanged(nameof(CanGoToSelectedTaskProject));
                 OnPropertyChanged(nameof(IsGetStartedVisible));
                 OnPropertyChanged(nameof(SelectedProjectPaneRow));
             }
@@ -341,6 +345,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 LoadDetails(value?.Task);
                 OnPropertyChanged(nameof(HasSelectedTask));
                 OnPropertyChanged(nameof(HasNoSelectedTask));
+                OnPropertyChanged(nameof(CanGoToSelectedTaskProject));
                 OnPropertyChanged(nameof(CompletionActionText));
                 NotifyTaskMetadataChanged();
             }
@@ -2668,12 +2673,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(() => RefreshAsyncCore(SelectedTask?.Task.Id));
     }
 
-    private async Task RefreshAsyncCore(string? selectTaskId = null, bool preserveEditor = false, TaskItem? editorBaseline = null)
+    private async Task RefreshAsyncCore(string? selectTaskId = null, bool preserveEditor = false, TaskItem? editorBaseline = null,
+        bool selectFromSpace = false)
     {
         var timer = Stopwatch.StartNew();
         try
         {
-            if (!await RefreshTaskListAsync(selectTaskId, preserveEditor, editorBaseline)) return;
+            if (!await RefreshTaskListAsync(selectTaskId, preserveEditor, editorBaseline, selectFromSpace)) return;
             await LoadSubtasksAsync();
             await LoadSelectedGitHubLinkAsync();
             OnPropertyChanged(nameof(HasNoSelectedTask));
@@ -2681,7 +2687,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         finally { Trace.TraceInformation("Desktop task list refresh: {0} ms", timer.ElapsedMilliseconds); }
     }
 
-    private async Task<bool> RefreshTaskListAsync(string? selectTaskId, bool preserveEditor, TaskItem? editorBaseline)
+    private async Task<bool> RefreshTaskListAsync(string? selectTaskId, bool preserveEditor, TaskItem? editorBaseline, bool selectFromSpace)
     {
         var context = CurrentTaskViewContext;
         var selectionBeforeReads = SelectedTask;
@@ -2712,6 +2718,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             },
             LabelId = _restoredLabelFilterId,
         };
+        var projectJumpTaskId = _projectJump?.TaskId;
         var (snapshot, projects, visibleRows, subtaskProgress, matchingSubtasks) = await Task.Run(async () =>
         {
             var snapshot = await _store.GetTaskListRefreshSnapshotAsync(query);
@@ -2719,7 +2726,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var projectNames = projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
             var subtaskProgress = BuildSubtaskProgress(snapshot.AllSpaceTasks);
             var matchingSubtasks = BuildMatchingSubtaskText(snapshot.VisibleTasks, query.SearchText);
-            var visibleRows = snapshot.VisibleTasks.Where(task => string.IsNullOrWhiteSpace(task.ParentId))
+            var visibleRows = snapshot.VisibleTasks.Where(task => string.IsNullOrWhiteSpace(task.ParentId) || task.Id == projectJumpTaskId)
                 .Select(task => new TaskListItemViewModel(
                     task,
                     projectNames.GetValueOrDefault(task.ProjectId ?? string.Empty),
@@ -2796,8 +2803,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             : Tasks.FirstOrDefault(item => item.Task.Id == selectTaskId);
         if (selectedTask is null && selectTaskId is not null && IsCalendarDayView && CalendarDay.IsTodayPanelOpen)
             selectedTask = CalendarDay.FilteredTodayTasks.FirstOrDefault(item => item.Task.Id == selectTaskId);
-        if (selectedTask is null && preserveEditor && editorTask is not null &&
-            string.Equals(editorTask.Task.Id, selectTaskId, StringComparison.Ordinal) &&
+        if (selectedTask is null &&
+            (selectFromSpace || (preserveEditor && editorTask is not null &&
+                string.Equals(editorTask.Task.Id, selectTaskId, StringComparison.Ordinal))) &&
             snapshot.AllSpaceTasks.FirstOrDefault(task => task.Id == selectTaskId) is { } refreshedTask)
         {
             selectedTask = new TaskListItemViewModel(
@@ -2915,9 +2923,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
         };
         _activeTaskViewSettingsKey = key;
         var sharedTasksKey = IsTasksView() ? SharedTasksSettingsKey() : null;
+        (int Priority, int Repeat, string? LabelId)? jumpFilters = _projectJump is null ? null : _lastAppliedProjectJumpFilters;
+        if (jumpFilters is not null)
+            _lastAppliedProjectJumpFilters = (viewPreferences.PriorityFilterIndex, viewPreferences.RepeatFilterIndex, viewPreferences.LabelFilterId);
         await _preferencesStore.UpdateAsync(preferences =>
         {
-            preferences.TaskViewSettings[key] = viewPreferences;
+            if (jumpFilters is { } previous)
+            {
+                var stored = preferences.TaskViewSettings.GetValueOrDefault(key) ?? new DesktopTaskViewPreferences();
+                preferences.TaskViewSettings[key] = viewPreferences with
+                {
+                    PriorityFilterIndex = viewPreferences.PriorityFilterIndex == previous.Priority ? stored.PriorityFilterIndex : viewPreferences.PriorityFilterIndex,
+                    RepeatFilterIndex = viewPreferences.RepeatFilterIndex == previous.Repeat ? stored.RepeatFilterIndex : viewPreferences.RepeatFilterIndex,
+                    LabelFilterId = viewPreferences.LabelFilterId == previous.LabelId ? stored.LabelFilterId : viewPreferences.LabelFilterId,
+                };
+            }
+            else
+                preferences.TaskViewSettings[key] = viewPreferences;
             if (sharedTasksKey is not null && sharedTasksKey != key)
             {
                 var shared = preferences.TaskViewSettings.GetValueOrDefault(sharedTasksKey) ?? new DesktopTaskViewPreferences();
@@ -3213,6 +3235,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             projects = projects.Where(project => project.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase));
         }
+        if (_projectJump is { } jump && _projects.FirstOrDefault(project => project.Id == jump.ProjectId) is { } destination)
+        {
+            projects = projects.Where(project => project.Id != destination.Id).Append(destination);
+        }
 
         var rows = ProjectSorting.Sort(projects, ProjectSort, _projectCounts)
             .Select(project => new ProjectNavigationItemViewModel(project, _projectCounts.GetValueOrDefault(project.Id)))
@@ -3233,6 +3259,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 if (selectedProjectId is not null)
                 {
+                    ClearProjectJump();
                     _collapsedTaskGroups.Clear();
                     if (SelectedNavigation?.Kind == TaskListKind.Open)
                         PageTitle = SelectedNavigation.PageTitle;

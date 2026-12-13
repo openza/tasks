@@ -274,7 +274,11 @@
 
                     <Grid x:Name="TaskListPane" Grid.Column="1" Background="{DynamicResource OpenzaAppCanvasBrush}" RowDefinitions="Auto,Auto,*">
                         <Grid Margin="28,28,28,0" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
-                            <TextBlock Classes="page-title" Text="{Binding PageTitle}" />
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Button x:Name="ProjectBackButton" Classes="list-command" Content="← Back" AutomationProperties.Name="Back"
+                                        VerticalAlignment="Center" IsVisible="{Binding CanReturnFromProject}" Click="OnProjectBackClicked" />
+                                <TextBlock Classes="page-title" Text="{Binding PageTitle}" />
+                            </StackPanel>
                             <TextBlock Grid.Row="1" Classes="metadata" Margin="2,4,0,0" Text="{Binding PageSubtitle}" />
                             <StackPanel Grid.Column="1" Grid.RowSpan="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
                                 <Border Padding="3" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="8" IsVisible="{Binding IsCalendarView}">
@@ -431,12 +435,12 @@
                         </Grid>
 
                         <Grid x:Name="TaskListContent" Grid.Row="2" IsVisible="{Binding !IsCalendarDayView}">
-                            <ListBox AutomationProperties.Name="Tasks"
+                            <views:TaskListBox AutomationProperties.Name="Tasks"
                                 x:Name="TaskList"
                                 Margin="28,0,22,0"
                                 Background="Transparent"
                                 BorderThickness="0"
-                                ItemsSource="{Binding TaskEntries}"
+                                ItemsSource="{Binding TaskEntries}" ContextRequested="OnTaskRowContextRequested"
                                 SelectionChanged="OnTaskEntrySelectionChanged">
                                 <ListBox.ItemContainerTheme>
                                     <ControlTheme TargetType="ListBoxItem">
@@ -464,7 +468,14 @@
                                                     <CheckBox Width="24" Height="32" VerticalAlignment="Center" AutomationProperties.Name="{Binding Task.Title, StringFormat='Complete {0}'}" IsChecked="{Binding Task.IsCompleted, Mode=OneWay}" Click="OnTaskCompletionClicked" />
                                                     <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
                                                         <SelectableTextBlock FontSize="14" FontWeight="Medium" MaxLines="3" Text="{Binding Task.Title}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
-                                                        <SelectableTextBlock Classes="metadata" MaxLines="1" IsVisible="{Binding Task.MetadataText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding Task.MetadataText}" TextTrimming="CharacterEllipsis" />
+                                                        <DockPanel IsVisible="{Binding Task.ShowRowMetadataPanel}">
+                                                            <Button Classes="task-project-link" DockPanel.Dock="Left" Margin="0,0,8,0"
+                                                                    IsVisible="{Binding Task.ShowProjectLink}" AutomationProperties.Name="{Binding Task.GoToProjectAccessibleName}"
+                                                                    ToolTip.Tip="{Binding Task.GoToProjectAccessibleName}" Click="OnRowGoToProjectClicked">
+                                                                <TextBlock MaxWidth="160" Text="{Binding Task.ProjectName}" TextTrimming="CharacterEllipsis" />
+                                                            </Button>
+                                                            <SelectableTextBlock Classes="metadata" VerticalAlignment="Center" MaxLines="1" IsVisible="{Binding Task.RowMetadataText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding Task.RowMetadataText}" TextTrimming="CharacterEllipsis" />
+                                                        </DockPanel>
                                                     </StackPanel>
                                                     <Grid Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center">
                                                         <Border Classes="priority-chip" HorizontalAlignment="Right" Padding="9,4" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="4" IsVisible="{Binding Task.HasPriority}">
@@ -524,7 +535,7 @@
                                         </Grid>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
-                            </ListBox>
+                            </views:TaskListBox>
 
                             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" IsVisible="{Binding HasNoTasks}">
                                 <ic:FluentIcon HorizontalAlignment="Center" Icon="CheckmarkCircle" FontSize="38" Foreground="{DynamicResource OpenzaTextTertiaryBrush}" />
@@ -555,9 +566,13 @@
                                         <TextBlock Classes="field-label" VerticalAlignment="Center" Text="Status" />
                                         <ComboBox Grid.Column="1" AutomationProperties.Name="Task status" SelectedIndex="{Binding DetailStatusIndex, Mode=TwoWay}" SelectionChanged="OnDetailEditorSelectionChanged"><ComboBoxItem Content="Inbox"/><ComboBoxItem Content="Next"/><ComboBoxItem Content="Waiting For"/><ComboBoxItem Content="Someday"/><ComboBoxItem Content="Completed"/><ComboBoxItem Content="None"/></ComboBox>
                                         <TextBlock Grid.Row="1" Classes="field-label" VerticalAlignment="Center" Text="Project"/>
-                                        <Button Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="Find or create project" Click="OnDetailProjectPickerClicked" ToolTip.Tip="{Binding DetailProject.Title}">
-                                            <TextBlock Text="{Binding DetailProject.Title}" TextTrimming="CharacterEllipsis" />
-                                        </Button>
+                                        <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3">
+                                            <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="Find or create project" Click="OnDetailProjectPickerClicked" ToolTip.Tip="{Binding DetailProject.Title}">
+                                                <TextBlock Text="{Binding DetailProject.Title}" TextTrimming="CharacterEllipsis" />
+                                            </Button>
+                                            <Button x:Name="DetailGoToProjectButton" Classes="task-project-link" Content="Go to project →" IsVisible="{Binding CanGoToSelectedTaskProject}"
+                                                    AutomationProperties.Name="{Binding SelectedTask.GoToProjectAccessibleName}" Click="OnDetailGoToProjectClicked" />
+                                        </StackPanel>
                                         <TextBlock Grid.Row="2" Classes="field-label" VerticalAlignment="Center" Text="Date"/>
                                         <CalendarDatePicker Grid.Row="2" Grid.Column="1" x:Name="DetailDatePicker" AutomationProperties.Name="Task date" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDate}" PlaceholderText="Choose a date" SelectedDate="{Binding DetailCalendarDate, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
                                         <TextBlock Grid.Row="3" Classes="field-label" VerticalAlignment="Center" Text="Deadline"/>

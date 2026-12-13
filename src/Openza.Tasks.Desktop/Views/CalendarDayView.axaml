@@ -103,19 +103,24 @@
                 </Border>
                 <TextBox Grid.Row="1" Margin="16,16,16,8" Height="38" AutomationProperties.Name="Search today's tasks" PlaceholderText="Search this list" Text="{Binding TodaySearchText, Mode=TwoWay}" />
                 <Grid Grid.Row="2" Margin="16,0,16,12">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="TodayScrollViewer" VerticalScrollBarVisibility="Auto">
                         <ItemsControl ItemsSource="{Binding FilteredTodayTasks}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Classes="calendar-today-row" MinHeight="78" Padding="8,12">
+                                    <Border Classes="calendar-today-row" MinHeight="78" Padding="8,12" ContextRequested="OnTodayTaskContextRequested">
                                         <Grid ColumnDefinitions="28,*" ColumnSpacing="8">
                                             <CheckBox VerticalAlignment="Center" AutomationProperties.Name="{Binding CalendarPanelCompletionName}" IsChecked="{Binding IsCompleted, Mode=OneWay}" Click="OnTodayTaskCompletionClicked" />
-                                            <Button Grid.Column="1" MinHeight="56" Padding="4,2" Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" AutomationProperties.Name="{Binding CalendarPanelAccessibleName}" Click="OnTodayTaskClicked">
-                                                <StackPanel Spacing="5">
-                                                    <TextBlock FontSize="14" FontWeight="SemiBold" MaxLines="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                                                    <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding CalendarPanelMetadataText}" TextWrapping="Wrap" />
-                                                </StackPanel>
-                                            </Button>
+                                            <StackPanel Grid.Column="1" Spacing="3">
+                                                <Button MinHeight="42" Padding="4,2" Background="Transparent" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" AutomationProperties.Name="{Binding CalendarPanelAccessibleName}" Click="OnTodayTaskClicked">
+                                                    <StackPanel Spacing="5">
+                                                        <TextBlock FontSize="14" FontWeight="SemiBold" MaxLines="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                        <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding CalendarPanelRowMetadataText}" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Classes="task-project-link" IsVisible="{Binding ShowProjectLink}" AutomationProperties.Name="{Binding GoToProjectAccessibleName}" Click="OnTodayGoToProjectClicked">
+                                                    <TextBlock MaxWidth="160" Text="{Binding ProjectName}" TextTrimming="CharacterEllipsis" />
+                                                </Button>
+                                            </StackPanel>
                                         </Grid>
                                     </Border>
                                 </DataTemplate>
