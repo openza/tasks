@@ -667,9 +667,33 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     }
 
     public async Task<TaskItem?> AdoptProviderSourceItemAsync(string sourceItemId, string spaceId = SpaceIds.Default, CancellationToken cancellationToken = default)
+        => (await AdoptProviderSourceItemsCoreAsync([(sourceItemId, spaceId)], includeAlreadyAdopted: true, cancellationToken).ConfigureAwait(false))[0];
+
+    public Task<IReadOnlyList<TaskItem?>> AdoptProviderSourceItemsAsync(
+        IReadOnlyList<(string SourceItemId, string SpaceId)> items, CancellationToken cancellationToken = default)
+        => AdoptProviderSourceItemsCoreAsync(items, includeAlreadyAdopted: false, cancellationToken);
+
+    private async Task<IReadOnlyList<TaskItem?>> AdoptProviderSourceItemsCoreAsync(
+        IReadOnlyList<(string SourceItemId, string SpaceId)> items, bool includeAlreadyAdopted, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var adopted = new TaskItem?[items.Count];
+        for (var index = 0; index < items.Count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (sourceItemId, spaceId) = items[index];
+            adopted[index] = await AdoptProviderSourceItemCoreAsync(connection, sourceItemId, spaceId, includeAlreadyAdopted, cancellationToken).ConfigureAwait(false);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return adopted;
+    }
+
+    private async Task<TaskItem?> AdoptProviderSourceItemCoreAsync(
+        SqliteConnection connection, string sourceItemId, string spaceId, bool includeAlreadyAdopted, CancellationToken cancellationToken)
+    {
         var source = await ReadProviderSourceItemByIdAsync(connection, sourceItemId, cancellationToken).ConfigureAwait(false);
         if (source is null || source.AdoptionState == ProviderSourceAdoptionStates.Ignored)
         {
@@ -678,11 +702,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
 
         if (source.AdoptionState == ProviderSourceAdoptionStates.Adopted && !string.IsNullOrWhiteSpace(source.AdoptedTaskId))
         {
+            if (!includeAlreadyAdopted)
+            {
+                return null;
+            }
+
             var existingTasks = await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false);
             var existing = existingTasks.FirstOrDefault(task => task.Id == source.AdoptedTaskId);
             if (existing is not null)
             {
-                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
                 return existing;
             }
         }
@@ -709,7 +737,6 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         if (steps.Metadata is not null) task = task with { SourceMetadataJson = steps.Metadata, Revision = task.Revision + 1 };
         await ApplyMicrosoftReminderAsync(connection, source, task.Id, cancellationToken).ConfigureAwait(false);
         task = (await SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken, task.Id).ConfigureAwait(false)).Single();
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return task;
     }
 

@@ -737,7 +737,43 @@
                             <TextBox AutomationProperties.Name="Search connected tasks" x:Name="ConnectedSearchBox" Grid.Row="1" Height="36" Margin="28,4,28,10" PlaceholderText="Search" TextChanged="OnConnectedSearchChanged"/>
                             <WrapPanel Grid.Row="2" Margin="28,0,28,2" Orientation="Horizontal"><ComboBox Margin="0,0,12,8" AutomationProperties.Name="Connected task source" Width="145" ItemsSource="{Binding ConnectedSourceOptions}" SelectedIndex="{Binding ConnectedSourceFilterIndex, Mode=TwoWay}" SelectionChanged="OnConnectedFilterChanged"/><ComboBox Margin="0,0,12,8" AutomationProperties.Name="Connected task list" Width="145" ItemsSource="{Binding ConnectedProjectOptions}" SelectedIndex="{Binding ConnectedProjectFilterIndex, Mode=TwoWay}" SelectionChanged="OnConnectedFilterChanged"/><ToggleSwitch Margin="0,0,0,8" AutomationProperties.Name="Show skipped connected tasks" VerticalAlignment="Center" OnContent="Skipped shown" OffContent="Skipped hidden" IsChecked="{Binding ShowSkippedConnectedTasks, Mode=TwoWay}" IsCheckedChanged="OnShowSkippedChanged"/></WrapPanel>
                             <ListBox AutomationProperties.Name="Connected tasks" Grid.Row="3" Margin="18,0" Background="Transparent" BorderThickness="0" ItemsSource="{Binding FilteredConnectedTasks}"><ListBox.ItemTemplate><DataTemplate><Border Padding="12,16" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,0,0,1"><Grid ColumnDefinitions="*,Auto" ColumnSpacing="12"><StackPanel Spacing="5"><TextBlock FontWeight="SemiBold" MaxLines="3" Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="Wrap"/><StackPanel Orientation="Horizontal" Spacing="6"><Border Padding="7,1" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="8"><TextBlock FontSize="12" Text="{Binding SourceName}"/></Border><TextBlock VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" MaxLines="1" Text="{Binding MetadataText}" TextTrimming="CharacterEllipsis"/></StackPanel><TextBlock FontSize="13" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" MaxLines="2" Text="{Binding Description}" TextTrimming="CharacterEllipsis" TextWrapping="Wrap"/></StackPanel><StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal" Spacing="8"><Button Click="OnConnectedPrimaryClicked" Content="{Binding PrimaryActionText}"/><Button IsEnabled="{Binding CanSkip}" Click="OnConnectedSkipClicked" Content="{Binding SecondaryActionText}" ToolTip.Tip="Hide from Inbox intake"/></StackPanel></Grid></Border></DataTemplate></ListBox.ItemTemplate></ListBox>
-                            <Border Grid.Row="4" Padding="18,14" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,1,0,0"><Button HorizontalAlignment="Right" Classes="primary-command" IsEnabled="{Binding CanAddAllConnectedTasks}" Click="OnAddAllConnectedClicked" Content="Add all to Inbox"/></Border>
+                            <Border Grid.Row="4" Padding="18,14" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,1,0,0">
+                                <StackPanel Spacing="10">
+                                    <StackPanel Spacing="6" IsVisible="{Binding ConnectedAdoptionProgress.IsRunning}">
+                                        <TextBlock AutomationProperties.LiveSetting="Polite">
+                                            <TextBlock.Text>
+                                                <MultiBinding StringFormat="Adding {0} of {1}…">
+                                                    <Binding Path="ConnectedAdoptionProgress.Completed"/>
+                                                    <Binding Path="ConnectedAdoptionProgress.Total"/>
+                                                </MultiBinding>
+                                            </TextBlock.Text>
+                                        </TextBlock>
+                                        <ProgressBar HorizontalAlignment="Stretch" AutomationProperties.Name="Adding connected tasks"
+                                                     Maximum="{Binding ConnectedAdoptionProgress.Total}" Value="{Binding ConnectedAdoptionProgress.Completed}"/>
+                                    </StackPanel>
+                                    <StackPanel Spacing="6" IsVisible="{Binding HasConnectedAdoptionSummary}">
+                                        <TextBlock AutomationProperties.LiveSetting="Polite" Text="{Binding ConnectedAdoptionSummary}" TextWrapping="Wrap"/>
+                                        <Expander Header="Show failures" IsVisible="{Binding HasConnectedAdoptionFailures}">
+                                            <ScrollViewer MaxHeight="144" HorizontalScrollBarVisibility="Disabled">
+                                                <ItemsControl ItemsSource="{Binding ConnectedAdoptionFailures}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Margin="0,0,0,6" Text="{Binding}" TextWrapping="Wrap"/>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+                                        </Expander>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                                        <Button Content="Stop" IsVisible="{Binding ConnectedAdoptionProgress.IsRunning}"
+                                                IsEnabled="{Binding ConnectedAdoptionProgress.CanStop}" Click="OnStopConnectedAdoptionClicked"/>
+                                        <Button Classes="primary-command" Content="{Binding AddAllConnectedTasksText}"
+                                                IsVisible="{Binding ShowAddAllConnectedTasks}" IsEnabled="{Binding CanAddAllConnectedTasks}"
+                                                Click="OnAddAllConnectedClicked"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
                         </Grid>
                     </Border>
                 </Grid>
