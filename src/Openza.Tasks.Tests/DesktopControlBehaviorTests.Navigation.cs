@@ -160,7 +160,7 @@ public sealed partial class DesktopControlBehaviorTests
         link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
         var back = context.Window.FindControl<Button>("ProjectBackButton")!;
-        await UntilAsync(() => Task.FromResult(back.IsVisible && !context.Vm.IsBusy &&
+        await UntilAsync(() => Task.FromResult(back.IsVisible && back.IsFocused && !context.Vm.IsBusy &&
             (list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id == target),
             () => $"Jump from {context.Vm.SelectedNavigation?.Title} to {context.Vm.SelectedProject?.Title}; " +
                 $"target {target}, detail {context.Vm.SelectedTask?.Task.Id}, row {(list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id}, " +
@@ -198,6 +198,68 @@ public sealed partial class DesktopControlBehaviorTests
         context.Window.MouseUp(position, MouseButton.Right);
         await Until(() => openedMenu);
         Assert.Equal(original.Id, context.Vm.SelectedTask?.Task.Id);
+    });
+
+    [Fact]
+    public Task Project_back_keeps_the_viewport_in_a_grouped_filtered_list() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var original = (await context.Store.GetTaskAsync("task-0"))!;
+        for (var i = 1; i <= 35; i++)
+        {
+            await context.Store.UpsertTaskAsync(original with
+            {
+                Id = $"trial-{i:D2}",
+                Title = $"Trial {i:D2}",
+                Labels = i % 5 == 0 ? [] : original.Labels,
+            });
+        }
+
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions));
+        vm.SortIndex = 3;
+        vm.GroupIndex = 4;
+        vm.PriorityFilterIndex = 1;
+        vm.SelectedLabelFilter = vm.LabelFilterOptions.Single(option => option.LabelId is not null);
+        await vm.ApplyListOptionsAsync();
+
+        var list = context.Window.FindControl<ListBox>("TaskList")!;
+        var target = vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "trial-22");
+        list.SelectedItem = target;
+        await Until(() => vm.SelectedTask?.Task.Id == "trial-22");
+        context.Window.UpdateLayout();
+        var scroll = Assert.IsType<ScrollViewer>(list.Scroll);
+        list.ScrollIntoView(target);
+        context.Window.UpdateLayout();
+        scroll.Offset -= new Vector(0, 10);
+        context.Window.UpdateLayout();
+
+        (string? Id, double Y) FirstFullyVisibleTask() => list.GetRealizedContainers()
+            .Select(row => (Row: row, Y: row.TranslatePoint(default, scroll)?.Y ?? -1))
+            .Where(row => row.Row.DataContext is TaskListEntryViewModel { IsTask: true } &&
+                row.Y >= 0 && row.Y + row.Row.Bounds.Height <= scroll.Viewport.Height)
+            .OrderBy(row => row.Y)
+            .Select(row => (((TaskListEntryViewModel)row.Row.DataContext!).Task!.Task.Id, row.Y))
+            .First();
+
+        var before = FirstFullyVisibleTask();
+        var link = list.ContainerFromItem(target)!.GetVisualDescendants().OfType<Button>()
+            .Single(button => AutomationProperties.GetName(button) == "Go to project Release");
+        link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var back = context.Window.FindControl<Button>("ProjectBackButton")!;
+        await Until(() => back.IsFocused && !vm.IsBusy);
+        list.SelectedItem = vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "trial-16");
+        await Until(() => vm.SelectedTask?.Task.Id == "trial-16" && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+
+        back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !back.IsVisible && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        context.Window.UpdateLayout();
+
+        Assert.Equal("trial-22", vm.SelectedTask?.Task.Id);
+        var after = FirstFullyVisibleTask();
+        Assert.Equal(before.Id, after.Id);
+        Assert.Equal(before.Y, after.Y, precision: 2);
     });
 
     [Fact]

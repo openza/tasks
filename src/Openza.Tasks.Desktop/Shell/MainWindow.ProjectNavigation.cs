@@ -11,7 +11,7 @@ namespace Openza.Tasks.Desktop.Shell;
 
 public sealed partial class MainWindow
 {
-    private (Vector List, Vector Timeline, Vector Today) _projectJumpOffsets;
+    private (Vector List, Vector Timeline, Vector Today, TaskListViewportAnchor? Anchor) _projectJumpOffsets;
     private bool _showProjectJumpList;
 
     private async void OnRowGoToProjectClicked(object? sender, RoutedEventArgs e)
@@ -47,7 +47,9 @@ public sealed partial class MainWindow
         if (_changingNavigation || ViewModel.CanReturnFromProject)
             return;
 
-        var offsets = ((TaskList.Scroll as ScrollViewer)?.Offset ?? default, CalendarDayView.TimelineOffset, CalendarDayView.TodayOffset);
+        var scroll = TaskList.Scroll as ScrollViewer;
+        var offsets = (scroll?.Offset ?? default, CalendarDayView.TimelineOffset, CalendarDayView.TodayOffset,
+            scroll is { Offset.Y: > 0 } && TaskList.IsEffectivelyVisible ? CaptureTaskListViewportAnchor(scroll) : null);
         await NavigateTaskProjectAsync(async () =>
         {
             if (!await ViewModel.GoToTaskProjectAsync(task) || !ViewModel.CanReturnFromProject)
@@ -75,6 +77,7 @@ public sealed partial class MainWindow
             return;
 
         var offsets = _projectJumpOffsets;
+        var restoreList = false;
         await NavigateTaskProjectAsync(async () =>
         {
             if (!await ViewModel.ReturnFromTaskProjectAsync())
@@ -95,14 +98,56 @@ public sealed partial class MainWindow
                 else
                 {
                     (TaskListPane.IsVisible ? TaskList : NavigationList).Focus();
-                    if (TaskList.Scroll is ScrollViewer scroll)
-                        scroll.Offset = offsets.List;
+                    restoreList = true;
                 }
             }, DispatcherPriority.Loaded);
+        }, () =>
+        {
+            if (restoreList && TaskList.Scroll is ScrollViewer scroll)
+                RestoreTaskListViewport(scroll, offsets.List, offsets.Anchor);
         });
     }
 
-    private async Task NavigateTaskProjectAsync(Func<Task> navigate)
+    private TaskListViewportAnchor? CaptureTaskListViewportAnchor(ScrollViewer scroll) =>
+        TaskList.GetRealizedContainers()
+            .Select(row => (Row: row, Y: row.TranslatePoint(default, scroll)?.Y))
+            .Where(item => item.Y is { } y && y < scroll.Viewport.Height && y + item.Row.Bounds.Height > 0 &&
+                item.Row.DataContext is TaskListEntryViewModel)
+            .OrderBy(item => item.Y)
+            .Select(item =>
+            {
+                var entry = (TaskListEntryViewModel)item.Row.DataContext!;
+                return new TaskListViewportAnchor(entry.Task?.Task.Id, entry.IsHeader ? entry.GroupKey : null, item.Y!.Value);
+            })
+            .FirstOrDefault();
+
+    private void RestoreTaskListViewport(ScrollViewer scroll, Vector offset, TaskListViewportAnchor? anchor)
+    {
+        UpdateLayout();
+        scroll.Offset = offset;
+        if (anchor is null)
+            return;
+
+        // The virtualized list estimates row positions when rebuilt, so an offset alone can land on a different row.
+        var entry = anchor.GroupKey is { } key
+            ? ViewModel.TaskEntries.FirstOrDefault(item => item.IsHeader && item.GroupKey == key)
+            : TaskEntriesItem(anchor.TaskId);
+        if (entry is null)
+            return;
+
+        UpdateLayout();
+        if (TaskList.ContainerFromItem(entry) is null)
+        {
+            TaskList.ScrollIntoView(entry);
+            UpdateLayout();
+        }
+        if (TaskList.ContainerFromItem(entry)?.TranslatePoint(default, scroll) is { } position)
+            scroll.Offset = new Vector(scroll.Offset.X, scroll.Offset.Y + position.Y - anchor.Y);
+    }
+
+    private sealed record TaskListViewportAnchor(string? TaskId, string? GroupKey, double Y);
+
+    private async Task NavigateTaskProjectAsync(Func<Task> navigate, Action? afterAutoScroll = null)
     {
         _changingNavigation = true;
         _changingTaskSelection = true;
@@ -116,6 +161,8 @@ public sealed partial class MainWindow
             {
                 _taskSearchTimer.Stop();
                 await navigate();
+                TaskList.AutoScrollToSelectedItem = autoScroll;
+                afterAutoScroll?.Invoke();
             }
         }
         finally
