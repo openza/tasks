@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.Sync;
@@ -9,6 +10,129 @@ namespace Openza.Tasks.Tests;
 
 public sealed class SyncProviderTests
 {
+    [Theory]
+    [InlineData(1)]
+    [InlineData(TaskSyncEngine.MaxProviderWriteAttempts)]
+    public async Task MicrosoftToDo_title_and_deadline_writes_survive_failed_pulls_and_acknowledgement(int failures)
+    {
+        var directory = Directory.CreateTempSubdirectory("openza-mstodo-writeback-");
+        try
+        {
+            var store = new SqliteTaskStore(Path.Combine(directory.FullName, "tasks.db"));
+            await store.InitializeAsync();
+            var engine = new TaskSyncEngine(store);
+            var rejectWrites = true;
+            var title = "Original title";
+            string? deadline = "2026-05-12T00:00:00.0000000";
+            var handler = new FakeHttpMessageHandler(request =>
+            {
+                if (request.Method == HttpMethod.Patch)
+                {
+                    if (rejectWrites) return Empty(HttpStatusCode.InternalServerError);
+                    return Empty(HttpStatusCode.NoContent);
+                }
+
+                return request.RequestUri?.AbsolutePath switch
+                {
+                    "/v1.0/me/todo/lists" => Json("""{"value":[{"id":"list+1","displayName":"Test list"}]}"""),
+                    "/v1.0/me/outlook/masterCategories" => Json("""{"value":[]}"""),
+                    "/v1.0/me/todo/lists/list+1/tasks" => Json(JsonSerializer.Serialize(new
+                    {
+                        value = new[] { new { id = "task/1", title, dueDateTime = deadline is null ? null :
+                            new { dateTime = deadline, timeZone = "UTC" } } },
+                    })),
+                    _ => Empty(HttpStatusCode.NotFound),
+                };
+            });
+            using var http = new HttpClient(handler);
+            var provider = new MicrosoftToDoProvider(http, "synthetic-token");
+            Assert.True((await engine.SyncAsync(provider)).Success);
+            var source = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.MicrosoftToDo));
+            var task = Assert.IsType<TaskItem>(await store.AdoptProviderSourceItemAsync(source.Id));
+            Assert.Equal(new DateOnly(2026, 5, 12), task.DeadlineOn);
+            var service = new TaskApplicationService(store);
+
+            async Task Edit(string newTitle, DateOnly? due) =>
+                await service.UpdateTaskAsync(new()
+                {
+                    TaskId = task.Id, Title = OptionalValue<string?>.Set(newTitle),
+                    DeadlineOn = OptionalValue<DateOnly?>.Set(due),
+                });
+
+            var newDeadline = new DateOnly(2026, 5, 20);
+            await Edit("Edited title", newDeadline);
+            for (var attempt = 0; attempt < failures; attempt++)
+            {
+                var failed = await engine.SyncAsync(provider);
+                Assert.False(failed.Success);
+                var preserved = Assert.IsType<TaskItem>(await store.GetTaskAsync(task.Id));
+                Assert.Equal("Edited title", preserved.Title);
+                Assert.Equal(newDeadline, preserved.DeadlineOn);
+            }
+
+            if (failures == TaskSyncEngine.MaxProviderWriteAttempts)
+            {
+                Assert.Equal(2, (await store.GetFailedProviderWritesAsync(IntegrationIds.MicrosoftToDo)).Count);
+                Assert.True((await engine.SyncAsync(provider)).Success);
+                var preserved = Assert.IsType<TaskItem>(await store.GetTaskAsync(task.Id));
+                Assert.Equal("Edited title", preserved.Title);
+                Assert.Equal(newDeadline, preserved.DeadlineOn);
+                await Edit("Replacement title", null);
+                title = "Replacement title";
+                deadline = null;
+            }
+            else
+            {
+                Assert.Equal(1, Assert.Single(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.MicrosoftToDo)).RetryCount);
+                Assert.Equal(1, Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.MicrosoftToDo)).RetryCount);
+                title = "Edited title";
+                deadline = "2026-05-20T00:00:00.0000000";
+            }
+
+            handler.Requests.Clear();
+            rejectWrites = false;
+            var acknowledged = await engine.SyncAsync(provider);
+            Assert.True(acknowledged.Success);
+            Assert.Equal(1, acknowledged.TitleUpdatesSynced);
+            Assert.Equal(1, acknowledged.DateUpdatesSynced);
+            Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(IntegrationIds.MicrosoftToDo));
+            Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.MicrosoftToDo));
+            Assert.Empty(await store.GetFailedProviderWritesAsync(IntegrationIds.MicrosoftToDo));
+            var patches = handler.Requests.Where(request => request.Method == HttpMethod.Patch).ToArray();
+            Assert.Equal(2, patches.Length);
+            Assert.All(patches, request =>
+            {
+                Assert.Equal("/v1.0/me/todo/lists/list%2B1/tasks/task%2F1", request.Uri.AbsolutePath);
+                Assert.Equal("Bearer", request.AuthorizationScheme);
+            });
+            using var datePayload = JsonDocument.Parse(patches[0].Content);
+            var dueProperty = Assert.Single(datePayload.RootElement.EnumerateObject());
+            Assert.Equal("dueDateTime", dueProperty.Name);
+            if (deadline is null) Assert.Equal(JsonValueKind.Null, dueProperty.Value.ValueKind);
+            else
+            {
+                Assert.Equal(deadline, dueProperty.Value.GetProperty("dateTime").GetString());
+                Assert.Equal("UTC", dueProperty.Value.GetProperty("timeZone").GetString());
+            }
+            using var titlePayload = JsonDocument.Parse(patches[1].Content);
+            var titleProperty = Assert.Single(titlePayload.RootElement.EnumerateObject());
+            Assert.Equal("title", titleProperty.Name);
+            Assert.Equal(title, titleProperty.Value.GetString());
+
+            title = "Changed in Microsoft To Do";
+            deadline = "2026-05-23T00:00:00.0000000";
+            Assert.True((await engine.SyncAsync(provider)).Success);
+            var refreshed = Assert.IsType<TaskItem>(await store.GetTaskAsync(task.Id));
+            Assert.Equal(title, refreshed.Title);
+            Assert.Equal(new DateOnly(2026, 5, 23), refreshed.DeadlineOn);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(4, 1, 1)]
     [InlineData(3, 2, 2)]

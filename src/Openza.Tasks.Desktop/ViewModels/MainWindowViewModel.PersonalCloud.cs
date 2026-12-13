@@ -26,7 +26,7 @@ public sealed partial class MainWindowViewModel
 
     public async Task RefreshPersonalCloudTaskConflictsAsync()
     {
-        var conflicts = await _taskService.ListPersonalCloudTaskConflictsAsync();
+        var conflicts = await Task.Run(() => _taskService.ListPersonalCloudTaskConflictsAsync());
         var hadConflicts = HasPersonalCloudTaskConflicts;
         PersonalCloudTaskConflicts.Clear();
         foreach (var conflict in conflicts) PersonalCloudTaskConflicts.Add(conflict);
@@ -103,6 +103,11 @@ public sealed partial class MainWindowViewModel
 
     private void ApplyInitialSyncProgress(PersonalCloudInitialSyncProgress progress)
     {
+        if (Avalonia.Application.Current is not null && !Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => ApplyInitialSyncProgress(progress));
+            return;
+        }
         if (_personalCloudSetup?.CurrentConnection is not { } current || current.InstanceId != progress.InstanceId || current.DeviceId != progress.DeviceId) return;
         if (_initialSyncProgress is { IsComplete: true } completed && completed.InstanceId == progress.InstanceId && completed.DeviceId == progress.DeviceId && !progress.IsComplete) return;
         var completedAgain = _initialSyncProgress is { IsComplete: true } previous && progress.IsComplete &&
@@ -137,14 +142,14 @@ public sealed partial class MainWindowViewModel
         }
         var wasPaused = IsPersonalCloudPaused;
         _cloudDispatchStatus = _personalCloudSetup is IPersonalCloudDispatchStatusService dispatch
-            ? await dispatch.GetDispatchStatusAsync() : null;
+            ? await Task.Run(() => dispatch.GetDispatchStatusAsync()) : null;
         OnPropertyChanged(nameof(IsPersonalCloudPaused));
         OnPropertyChanged(nameof(CanRetryInitialSync));
         OnPropertyChanged(nameof(InitialSyncSummary));
         if (_cloudDispatchStatus is { IsPaused: true } pause)
         {
             if (_personalCloudSetup is IPersonalCloudInitialSyncProgressService pausedProgressService &&
-                await pausedProgressService.GetInitialSyncProgressAsync() is { } pausedProgress)
+                await Task.Run(() => pausedProgressService.GetInitialSyncProgressAsync()) is { } pausedProgress)
                 ApplyInitialSyncProgress(pausedProgress);
             ShowDispatchPause(pause);
             return;
@@ -156,7 +161,7 @@ public sealed partial class MainWindowViewModel
         }
         if (_personalCloudSetup is IPersonalCloudInitialSyncProgressService service)
         {
-            if (await service.GetInitialSyncProgressAsync() is { } progress) ApplyInitialSyncProgress(progress);
+            if (await Task.Run(() => service.GetInitialSyncProgressAsync()) is { } progress) ApplyInitialSyncProgress(progress);
             else if (IsPersonalCloudConnected)
                 PersonalCloudSummaryText = "This desktop is paired. Initial sync progress is unavailable for this connection.";
         }
@@ -207,8 +212,9 @@ public sealed partial class MainWindowViewModel
 
     public async Task RefreshFailedProviderWritesAsync()
     {
+        var items = await Task.Run(() => new ProviderWriteFailureApplicationService(_store).ListAsync());
         FailedProviderWrites.Clear();
-        foreach (var item in await new ProviderWriteFailureApplicationService(_store).ListAsync())
+        foreach (var item in items)
             FailedProviderWrites.Add(item);
         OnPropertyChanged(nameof(HasFailedProviderWrites));
     }
@@ -245,9 +251,15 @@ public sealed partial class MainWindowViewModel
 
     private async Task RefreshProviderRequestStatusAsync()
     {
+        if (_store is not Openza.Tasks.Core.Data.SqliteTaskStore store || _personalCloudSetup?.CurrentConnection is not { } current)
+        {
+            ProviderRequests.Clear();
+            return;
+        }
+        var statuses = await Task.Run(() => store.GetPersonalCloudProviderRequestStatusAsync(current.InstanceId));
+        if (_personalCloudSetup.CurrentConnection?.InstanceId != current.InstanceId) return;
         ProviderRequests.Clear();
-        if (_store is not Openza.Tasks.Core.Data.SqliteTaskStore store || _personalCloudSetup?.CurrentConnection is not { } current) return;
-        foreach (var item in await store.GetPersonalCloudProviderRequestStatusAsync(current.InstanceId)) ProviderRequests.Add(item);
+        foreach (var item in statuses) ProviderRequests.Add(item);
     }
 
     public async Task RetryProviderRequestAsync(string taskId)

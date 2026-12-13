@@ -201,7 +201,7 @@ public sealed partial class DesktopControlBehaviorTests
         foreach (var expander in window.FindControl<ScrollViewer>("SettingsWorkspace")!.GetVisualDescendants().OfType<Expander>()) expander.IsExpanded = true;
         await Task.Delay(200);
         window.UpdateLayout();
-        foreach (var name in new[] { "Theme", "Todoist API token", "Default GitHub repository", "New space name", "Local restore points", "OneDrive backups" })
+        foreach (var name in new[] { "Theme", "Todoist API token", "Default GitHub repository", "New space name", "Restore backups" })
         {
             var control = window.GetVisualDescendants().OfType<Control>().Single(c => AutomationProperties.GetName(c) == name);
             control.BringIntoView(); window.UpdateLayout();

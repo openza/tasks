@@ -175,8 +175,8 @@ public sealed partial class SettingsWindow : Window
         }
 
         var dialog = new ConfirmWindow(
-            "Restore this database?",
-            "The current database will be replaced after Openza creates a safety restore point.", "Restore", showCancel: true);
+            "Restore backup?",
+            await _viewModel.DescribeRestoreAsync(file: path), "Restore", showCancel: true);
         if (await dialog.ShowDialog<bool>(this))
         {
             await _viewModel.RestoreDatabaseAsync(path);
@@ -185,17 +185,17 @@ public sealed partial class SettingsWindow : Window
 
     private async void OnRestoreSelectedPointClicked(object? sender, RoutedEventArgs e)
     {
-        if (_viewModel.SelectedRestorePoint is null)
+        if (_viewModel.SelectedRestorePoint is not { } selected)
         {
             return;
         }
 
         var dialog = new ConfirmWindow(
-            "Restore selected point?",
-            "The current database will be replaced after Openza creates a new safety restore point.", "Restore", showCancel: true);
+            "Restore backup?",
+            await _viewModel.DescribeRestoreAsync(local: selected.Backup), "Restore", showCancel: true);
         if (await dialog.ShowDialog<bool>(this))
         {
-            await _viewModel.RestoreSelectedPointAsync();
+            await _viewModel.RestoreDatabaseAsync(selected.Backup.Path);
         }
     }
 

@@ -117,7 +117,7 @@ public sealed partial class MainWindow
             .Select(item =>
             {
                 var entry = (TaskListEntryViewModel)item.Row.DataContext!;
-                return new TaskListViewportAnchor(entry.Task?.Task.Id, entry.IsHeader ? entry.GroupKey : null, item.Y!.Value);
+                return new TaskListViewportAnchor(entry.Task?.Task.Id, entry.GroupKey, item.Y!.Value);
             })
             .FirstOrDefault();
 
@@ -129,9 +129,8 @@ public sealed partial class MainWindow
             return;
 
         // The virtualized list estimates row positions when rebuilt, so an offset alone can land on a different row.
-        var entry = anchor.GroupKey is { } key
-            ? ViewModel.TaskEntries.FirstOrDefault(item => item.IsHeader && item.GroupKey == key)
-            : TaskEntriesItem(anchor.TaskId);
+        var entry = ViewModel.TaskEntries.FirstOrDefault(item =>
+            item.GroupKey == anchor.GroupKey && item.Task?.Task.Id == anchor.TaskId);
         if (entry is null)
             return;
 
@@ -145,7 +144,7 @@ public sealed partial class MainWindow
             scroll.Offset = new Vector(scroll.Offset.X, scroll.Offset.Y + position.Y - anchor.Y);
     }
 
-    private sealed record TaskListViewportAnchor(string? TaskId, string? GroupKey, double Y);
+    private sealed record TaskListViewportAnchor(string? TaskId, string GroupKey, double Y);
 
     private async Task NavigateTaskProjectAsync(Func<Task> navigate, Action? afterAutoScroll = null)
     {

@@ -55,19 +55,21 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(IsGetStartedVisible));
     }
 
-    public async Task<BackupInfo?> FindStartupRecoveryAsync()
+    public Task<BackupInfo?> FindStartupRecoveryAsync() => Task.Run(async () =>
     {
         if (_backupService.Value is not { } backup || !await backup.IsCurrentDatabaseFreshAsync()) return null;
         return await backup.FindLatestRestorableBackupAsync();
-    }
+    });
 
-    public Task ExportSelectedRestorePointAsync(string destination)
+    public Task ExportSelectedRestorePointAsync(string destination) => SelectedRestorePoint is { } selected
+        ? ExportRestorePointAsync(selected.Backup, destination) : Task.CompletedTask;
+
+    public Task ExportRestorePointAsync(BackupInfo point, string destination)
     {
-        var selected = SelectedRestorePoint;
-        if (selected is null || _backupService.Value is not { } backup) return Task.CompletedTask;
+        if (_backupService.Value is not { } backup) return Task.CompletedTask;
         return RunBusyAsync(async () =>
         {
-            await backup.ExportBackupAsync(selected.Backup.Path, destination);
+            await backup.ExportBackupAsync(point.Path, destination);
             StatusMessage = "Selected restore point exported";
         });
     }

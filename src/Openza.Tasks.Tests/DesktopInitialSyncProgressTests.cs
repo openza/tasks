@@ -81,6 +81,7 @@ public sealed class DesktopInitialSyncProgressTests(EditorTestSession fixture)
                 retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 while (service.SyncCalls == 0) await Task.Delay(10, deadline.Token);
                 Assert.True(vm.IsSyncing);
+                Assert.False(service.SyncStartedOnUiThread);
                 Assert.False(vm.CanRetryInitialSync);
                 service.Publish(new("instance-ui", "device-ui", PersonalCloudInitialSyncPhase.Uploading, 300, 500));
                 Assert.Contains("300 of 500 changes uploaded", vm.InitialSyncSummary);
@@ -175,6 +176,7 @@ public sealed class DesktopInitialSyncProgressTests(EditorTestSession fixture)
         public int ConnectCalls { get; private set; }
         public int PairCalls { get; private set; }
         public int SyncCalls { get; private set; }
+        public bool SyncStartedOnUiThread { get; private set; }
         public event Action<PersonalCloudInitialSyncProgress>? InitialSyncProgressChanged;
         public Task<PersonalCloudInitialSyncProgress?> GetInitialSyncProgressAsync(CancellationToken cancellationToken = default) => Task.FromResult<PersonalCloudInitialSyncProgress?>(_progress);
         public void Publish(PersonalCloudInitialSyncProgress progress) { _progress = progress; InitialSyncProgressChanged?.Invoke(progress); }
@@ -183,7 +185,12 @@ public sealed class DesktopInitialSyncProgressTests(EditorTestSession fixture)
             Publish(_progress with { Phase = PersonalCloudInitialSyncPhase.Complete, Acknowledged = 500 });
             _sync.SetResult(new(350, 0, 0) { InitialSyncProgress = _progress });
         }
-        public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default) { SyncCalls++; return _sync.Task; }
+        public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
+        {
+            SyncStartedOnUiThread = Avalonia.Threading.Dispatcher.UIThread.CheckAccess();
+            SyncCalls++;
+            return _sync.Task;
+        }
         public Task<PersonalCloudProvisioningResult> ConnectAsync(CancellationToken cancellationToken = default, IProgress<PersonalCloudSetupProgress>? progress = null)
         {
             ConnectCalls++;

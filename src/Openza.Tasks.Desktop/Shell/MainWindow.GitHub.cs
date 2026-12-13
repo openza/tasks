@@ -16,7 +16,9 @@ public sealed partial class MainWindow
     {
         try
         {
-            if (!await ViewModel.SaveSelectedAsync()) return;
+            if (ViewModel.SelectedTask?.Task.Id is not { } taskId ||
+                !await ViewModel.SaveSelectedAsync() || ViewModel.SelectedTask?.Task.Id != taskId ||
+                !await ViewModel.LoadSelectedGitHubLinkAsync()) return;
             if (ViewModel.SelectedGitHubLink is { } link)
             {
                 var dialog = new Window { Title = "GitHub issue", Width = 560, SizeToContent = SizeToContent.Height,
@@ -28,6 +30,7 @@ public sealed partial class MainWindow
                     if (status.Unavailable) statusText = "Openza cannot access this issue. It may be deleted, private, or no longer authorized.";
                 }
                 catch (Exception exception) { statusText = $"Issue status unavailable: {exception.Message}"; }
+                if (ViewModel.SelectedTask?.Task.Id != taskId) return;
                 var open = new Button { Content = "Open issue" }; var replace = new Button { Content = "Replace link" };
                 var remove = new Button { Content = "Remove link" }; var done = new Button { Content = "Done", IsCancel = true };
                 open.Classes.Add("accent");
@@ -44,7 +47,8 @@ public sealed partial class MainWindow
                 if (action == "remove") { await ViewModel.RemoveGitHubLinkAsync(link); return; }
                 if (action != "replace") return;
             }
-            if (await ViewModel.PrepareGitHubIssueAsync() is { } draft)
+            if (ViewModel.SelectedTask?.Task.Id == taskId &&
+                await ViewModel.PrepareGitHubIssueAsync() is { } draft && draft.TaskId == taskId)
             {
                 var url = await new GitHubIssueWindow(ViewModel, draft).ShowDialog<string?>(this);
                 if (url is not null) await OpenIssueUrlAsync(url);

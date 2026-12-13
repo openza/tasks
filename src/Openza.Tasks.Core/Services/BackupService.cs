@@ -863,11 +863,18 @@ public sealed class BackupService(
             return new DatabaseSnapshot(0, 0, 0, BackupIntegrityStatuses.Invalid);
         }
 
-        await using var connection = await OpenReadOnlyConnectionAsync(path, cancellationToken).ConfigureAwait(false);
-        var taskCount = await CountTableRowsAsync(connection, "tasks", cancellationToken).ConfigureAwait(false);
-        var projectCount = await CountTableRowsAsync(connection, "projects", cancellationToken).ConfigureAwait(false);
-        var spaceCount = await CountTableRowsAsync(connection, "spaces", cancellationToken).ConfigureAwait(false);
+        var (taskCount, projectCount, spaceCount) = await ReadDatabaseCountsAsync(path, cancellationToken).ConfigureAwait(false);
         return new DatabaseSnapshot(taskCount, projectCount, spaceCount, BackupIntegrityStatuses.Valid);
+    }
+
+    public static async Task<(int Tasks, int Projects, int Spaces)> ReadDatabaseCountsAsync(
+        string path, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenReadOnlyConnectionAsync(path, cancellationToken).ConfigureAwait(false);
+        return (
+            await CountTableRowsAsync(connection, "tasks", cancellationToken).ConfigureAwait(false),
+            await CountTableRowsAsync(connection, "projects", cancellationToken).ConfigureAwait(false),
+            await CountTableRowsAsync(connection, "spaces", cancellationToken).ConfigureAwait(false));
     }
 
     private static Task<SqliteConnection> OpenReadOnlyConnectionAsync(string path, CancellationToken cancellationToken) =>

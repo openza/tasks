@@ -104,7 +104,7 @@ public sealed class DesktopLayoutTests(EditorTestSession fixture)
             try
             {
                 window.Show();
-                await WaitForAsync(() => vm.NavigationItems.Count > 0 && !vm.IsBusy);
+                await WaitForAsync(() => vm.StatusMessage.StartsWith("Local data", StringComparison.Ordinal) && !vm.IsBusy);
                 await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
                 window.UpdateLayout();
                 var title = window.GetVisualDescendants().OfType<SelectableTextBlock>()
@@ -252,7 +252,7 @@ public sealed class DesktopLayoutTests(EditorTestSession fixture)
             try
             {
                 window.Show();
-                await WaitForAsync(() => vm.NavigationItems.Count > 0 && !vm.IsBusy);
+                await WaitForAsync(() => vm.StatusMessage.StartsWith("Local data", StringComparison.Ordinal) && !vm.IsBusy);
                 foreach (var item in vm.NavigationItems)
                 {
                     window.FindControl<ListBox>("NavigationList")!.SelectedItem = item;

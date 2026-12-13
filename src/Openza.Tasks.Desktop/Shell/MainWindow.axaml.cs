@@ -61,6 +61,8 @@ public sealed partial class MainWindow : Window
     {
         Interval = TimeSpan.FromMinutes(1),
     };
+    private readonly DispatcherTimer _oneDriveCheckTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private bool _confirmingRestore;
     public MainWindow()
         : this(new MainWindowViewModel(new SqliteTaskStore(DesktopDataPaths.DatabasePath)))
     {
@@ -94,6 +96,7 @@ public sealed partial class MainWindow : Window
         _statusHideTimer.Tick += OnStatusHideTick;
         _taskSearchTimer.Tick += OnTaskSearchTick;
         _calendarClockTimer.Tick += OnCalendarClockTick;
+        _oneDriveCheckTimer.Tick += OnOneDriveCheckTick;
     }
 
     public MainWindowViewModel ViewModel { get; }
@@ -133,12 +136,14 @@ public sealed partial class MainWindow : Window
         {
             recoveryError = $"Startup recovery failed: {exception.Message}";
         }
-        await ViewModel.InitializeAsync();
+        if (!await ViewModel.InitializeAsync()) return;
         AutomaticSyncToggle.IsChecked = ViewModel.AutomaticSyncEnabled;
         _initialized = true;
-        UpdateAutomaticSyncTimer();
         UpdateConnectedPaneForCurrentView(autoOpen: true);
         UpdateWorkbenchLayout();
+        await ViewModel.RunDeferredStartupAsync();
+        if (!_initialized) return;
+        UpdateAutomaticSyncTimer();
         if (recoveryError is not null)
         {
             ViewModel.ReportError(recoveryError);
@@ -148,7 +153,6 @@ public sealed partial class MainWindow : Window
         var continuityNotices = _preferencesStore.Load().WindowsContinuityNotices;
         if (continuityNotices.Count > 0) ViewModel.ReportError(string.Join(" ", continuityNotices));
         if (ViewModel.SessionCloudNotice is { } sessionNotice) ViewModel.ReportError(sessionNotice);
-        await ViewModel.TryCompactPersonalCloudHistoryAsync();
         if (ViewModel.StartupView == "Settings") OnSettingsClicked(this, new RoutedEventArgs());
         else if (ViewModel.StartupView == "Sync") OnSyncNavigationClicked(this, new RoutedEventArgs());
         await InitializeWhatsNewAsync();
@@ -158,7 +162,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnAutomaticSyncTick(object? sender, EventArgs e)
     {
-        if (_automaticSyncRunning)
+        if (!_initialized || ViewModel.IsFinishingStartup || _automaticSyncRunning)
         {
             return;
         }
@@ -212,6 +216,8 @@ public sealed partial class MainWindow : Window
         _taskSearchTimer.Tick -= OnTaskSearchTick;
         _calendarClockTimer.Stop();
         _calendarClockTimer.Tick -= OnCalendarClockTick;
+        _oneDriveCheckTimer.Stop();
+        _oneDriveCheckTimer.Tick -= OnOneDriveCheckTick;
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         RemoveHandler(InputElement.PointerPressedEvent, OnPointerPressed);
         RemoveHandler(InputElement.PointerReleasedEvent, OnPointerReleased);
@@ -792,6 +798,8 @@ public sealed partial class MainWindow : Window
         TaskWorkspace.IsVisible = false;
         SyncWorkspace.IsVisible = false;
         SettingsWorkspace.IsVisible = true;
+        ViewModel.RefreshOneDriveCheckTime();
+        _oneDriveCheckTimer.Start();
         if (showAppConnections)
         {
             // A previously expanded Todoist form can push the other choices out of view.
@@ -800,6 +808,7 @@ public sealed partial class MainWindow : Window
         UpdateWorkspaceNavigation();
         _connectedPaneOpen = false;
         ViewModel.LoadRestorePoints();
+        var refreshBackups = ViewModel.RefreshCloudBackupsAsync();
         var preferences = _preferencesStore.Load();
         ShellThemePicker.SelectedIndex = preferences.Theme switch
         {
@@ -820,6 +829,7 @@ public sealed partial class MainWindow : Window
         await ViewModel.RefreshTodoistRoutingRulesAsync();
         await ViewModel.RefreshGitHubConnectionAsync();
         await ViewModel.RefreshPersonalCloudTaskConflictsAsync();
+        await refreshBackups;
     }
 
     private async void OnKeepDesktopConflictClicked(object? sender, RoutedEventArgs e)
@@ -869,6 +879,7 @@ public sealed partial class MainWindow : Window
         await ViewModel.RefreshFailedProviderWritesAsync();
         TaskWorkspace.IsVisible = false;
         SettingsWorkspace.IsVisible = false;
+        _oneDriveCheckTimer.Stop();
         SyncWorkspace.IsVisible = true;
         UpdateWorkspaceNavigation();
         _connectedPaneOpen = false;
@@ -1762,6 +1773,7 @@ public sealed partial class MainWindow : Window
         TaskWorkspace.IsVisible = true;
         SyncWorkspace.IsVisible = false;
         SettingsWorkspace.IsVisible = false;
+        _oneDriveCheckTimer.Stop();
         UpdateWorkspaceNavigation();
         UpdateWorkbenchLayout();
         _ = UpdateWhatsNewBannerAsync();
@@ -1915,35 +1927,34 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new ConfirmWindow(
-            "Restore this database?",
-            "The current database will be replaced after Openza creates a safety restore point.",
-            "Restore", showCancel: true);
-        if (await dialog.ShowDialog<bool>(this))
-        {
+        if (await ConfirmRestoreAsync(() => ViewModel.DescribeRestoreAsync(file: path)))
             await ViewModel.RestoreDatabaseAsync(path);
-        }
     }
 
     private async void OnRestoreSelectedPointFromShellClicked(object? sender, RoutedEventArgs e)
     {
-        if (ViewModel.SelectedRestorePoint is null)
-        {
+        if (ViewModel.SelectedRestoreBackup is not { IsBackup: true } selected
+            || !await ConfirmRestoreAsync(() => ViewModel.DescribeRestoreAsync(selected.Local, selected.Cloud)))
             return;
-        }
-        var dialog = new ConfirmWindow(
-            "Restore selected point?",
-            "The current database will be replaced after Openza creates a new safety restore point.",
-            "Restore", showCancel: true);
-        if (await dialog.ShowDialog<bool>(this))
-        {
-            await ViewModel.RestoreSelectedPointAsync();
-        }
+        if (selected.Local is { } point)
+            await ViewModel.RestoreDatabaseAsync(point.Path);
+        else if (selected.Cloud is { } backup)
+            await RestoreOneDriveBackupAsync(backup);
+    }
+
+    private async Task<bool> ConfirmRestoreAsync(Func<Task<string>> describe)
+    {
+        if (_confirmingRestore) return false;
+        _confirmingRestore = true;
+        string description;
+        try { description = await describe(); }
+        finally { _confirmingRestore = false; }
+        return await new ConfirmWindow("Restore backup?", description, "Restore", showCancel: true).ShowDialog<bool>(this);
     }
 
     private async void OnDeleteSelectedPointFromShellClicked(object? sender, RoutedEventArgs e)
     {
-        if (ViewModel.SelectedRestorePoint is null)
+        if (ViewModel.SelectedRestoreBackup?.Local is not { } point)
         {
             return;
         }
@@ -1952,7 +1963,7 @@ public sealed partial class MainWindow : Window
             "This restore point and its metadata will be permanently removed.");
         if (await dialog.ShowDialog<bool>(this))
         {
-            await ViewModel.DeleteSelectedRestorePointAsync();
+            await ViewModel.DeleteRestorePointAsync(point);
         }
     }
 
@@ -1983,6 +1994,8 @@ public sealed partial class MainWindow : Window
 
     private async Task ShowTodoistRuleDialogAsync(TodoistRoutingRuleViewModel? existing)
     {
+        if (ViewModel.TodoistRoutingSpaceChoices.Count == 0)
+            await ViewModel.RefreshTodoistRoutingRulesAsync();
         var dialog = new TodoistRoutingRuleWindow(
             existing,
             ViewModel.TodoistRoutingLabelChoices,

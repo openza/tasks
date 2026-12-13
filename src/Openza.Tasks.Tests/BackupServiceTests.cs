@@ -240,6 +240,27 @@ public sealed class BackupServiceTests : IDisposable
 
     [Fact]
     [Trait("Category", "WindowsSmoke")]
+    public async Task File_restore_comparison_reads_backup_and_current_counts_without_modifying_either()
+    {
+        var current = await CreateDatabaseAsync("current.db", taskId: "task_current", projectId: "project_current");
+        var snapshot = await CreateDatabaseAsync("export.db");
+        var beforeCurrent = await File.ReadAllBytesAsync(current);
+        var beforeSnapshot = await File.ReadAllBytesAsync(snapshot);
+        var viewModel = new MainWindowViewModel(new SqliteTaskStore(current), new InMemoryCredentialStore(),
+            backupService: CreateService(current));
+
+        var comparison = await viewModel.DescribeRestoreAsync(file: snapshot);
+
+        Assert.Contains("Backup file export.db: 0 tasks, 0 projects, 1 space.", comparison);
+        Assert.Contains("File last modified:", comparison);
+        Assert.Contains("Your data now: 1 task, 1 project, 1 space.", comparison);
+        Assert.Contains("Changes made since the backup will be replaced", comparison);
+        Assert.Equal(beforeCurrent, await File.ReadAllBytesAsync(current));
+        Assert.Equal(beforeSnapshot, await File.ReadAllBytesAsync(snapshot));
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsSmoke")]
     public async Task Restore_creates_pre_restore_backup_and_replaces_database()
     {
         var currentPath = await CreateDatabaseAsync("current.db", taskId: "task_current");
