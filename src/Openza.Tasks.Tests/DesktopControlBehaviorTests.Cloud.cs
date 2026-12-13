@@ -13,6 +13,40 @@ namespace Openza.Tasks.Tests;
 public sealed partial class DesktopControlBehaviorTests
 {
     [Fact]
+    public Task Settings_startup_uploads_pending_backups_after_listing() => Run(async context =>
+    {
+        await context.Preferences.UpdateAsync(value => value with
+        {
+            LastView = "Settings",
+            AutomaticSyncEnabled = false,
+            OneDriveEnabled = true,
+            OneDriveAccount = new("synthetic-account", "synthetic-user"),
+        });
+        var releaseListing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new ControlBackupProvider(releaseListing.Task);
+        var backupService = new BackupService(context.Store.DatabasePath,
+            Path.Combine(Path.GetDirectoryName(context.Store.DatabasePath)!, "restore-points"));
+        var vm = new MainWindowViewModel(context.Store, new InMemoryCredentialStore(), preferencesStore: context.Preferences,
+            cloudService: new CloudBackupService(provider), backupService: backupService);
+        await vm.CreateRestorePointAsync();
+        var window = new MainWindow(vm);
+        window.Show(context.Window);
+        try
+        {
+            await Until(() => window.FindControl<ScrollViewer>("SettingsWorkspace")!.IsVisible && vm.CloudStatus == "Loading backups…");
+            Assert.Equal(0, provider.Uploads);
+            releaseListing.SetResult();
+            await Until(() => vm.CloudBackups.Count == 1 && vm.CloudStatus.StartsWith("Backup uploaded"));
+            Assert.True(provider.Uploads > 0);
+        }
+        finally
+        {
+            releaseListing.TrySetResult();
+            window.Close();
+        }
+    });
+
+    [Fact]
     public Task Cloud_backup_settings_upload_refresh_select_restore_and_encryption_use_simulated_storage() => Run(async context =>
     {
         await context.Preferences.UpdateAsync(value => value with { OneDriveAccount = new("synthetic-account", "synthetic-user") });
@@ -96,7 +130,7 @@ public sealed partial class DesktopControlBehaviorTests
         finally { window.Close(); }
     });
 
-    private sealed class ControlBackupProvider : ICloudBackupProvider
+    private sealed class ControlBackupProvider(Task? releaseListing = null) : ICloudBackupProvider
     {
         private readonly Dictionary<string, byte[]> _files = new(StringComparer.Ordinal);
         public void Seed(CloudBackupInfo backup) =>
@@ -106,9 +140,12 @@ public sealed partial class DesktopControlBehaviorTests
         { _files[remotePath] = File.ReadAllBytes(localPath); Uploads++; return Task.CompletedTask; }
         public Task DownloadFileAsync(string remotePath, string localPath, CancellationToken cancellationToken = default)
         { Directory.CreateDirectory(Path.GetDirectoryName(localPath)!); File.WriteAllBytes(localPath, _files[remotePath]); return Task.CompletedTask; }
-        public Task<IReadOnlyList<CloudBackupInfo>> ListBackupsAsync(string appFlavor, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<CloudBackupInfo>>(_files.Where(pair => pair.Key.StartsWith(CloudBackupPaths.BackupDirectory(appFlavor), StringComparison.Ordinal) && pair.Key.EndsWith(".json", StringComparison.Ordinal))
-                .Select(pair => JsonSerializer.Deserialize<CloudBackupInfo>(pair.Value)!).ToList());
+        public async Task<IReadOnlyList<CloudBackupInfo>> ListBackupsAsync(string appFlavor, CancellationToken cancellationToken = default)
+        {
+            if (releaseListing is not null) await releaseListing;
+            return _files.Where(pair => pair.Key.StartsWith(CloudBackupPaths.BackupDirectory(appFlavor), StringComparison.Ordinal) && pair.Key.EndsWith(".json", StringComparison.Ordinal))
+                .Select(pair => JsonSerializer.Deserialize<CloudBackupInfo>(pair.Value)!).ToList();
+        }
         public Task DeleteBackupAsync(CloudBackupInfo backup, CancellationToken cancellationToken = default)
         { _files.Remove(backup.CloudPath); _files.Remove(backup.MetadataPath); return Task.CompletedTask; }
         public Task UploadManifestAsync(string appFlavor, CloudBackupManifest manifest, CancellationToken cancellationToken = default) => Task.CompletedTask;

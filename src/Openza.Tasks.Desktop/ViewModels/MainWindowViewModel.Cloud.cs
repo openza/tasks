@@ -114,11 +114,18 @@ public sealed partial class MainWindowViewModel
     public async Task UploadCloudBackupsAsync(bool createNew)
     {
         if (!AllowSessionCloudAccess()) return;
-        if (!HasOneDriveAccount || !OneDriveEnabled || _backupService.Value is not { } backup || !await _cloudGate.WaitAsync(0)) return;
+        if (!HasOneDriveAccount || !OneDriveEnabled || _backupService.Value is not { } backup) return;
+        if (createNew)
+        {
+            if (!await _cloudGate.WaitAsync(0)) return;
+        }
+        else
+            await _cloudGate.WaitAsync();
         try
         {
-            CloudStatus = "Uploading backups…";
             var preferences = _preferencesStore.Load();
+            if (preferences.OneDriveAccount is null || !preferences.OneDriveEnabled) return;
+            CloudStatus = "Uploading backups…";
             var uploaded = await Task.Run(async () =>
             {
                 if (createNew) await backup.CreateBackupAsync();
