@@ -168,8 +168,20 @@
 
         <Grid Grid.Column="1" RowDefinitions="*,Auto">
             <!-- Tasks shell: Projects | list | details/intake -->
-            <Grid x:Name="TaskWorkspace" IsVisible="True">
-                <Grid x:Name="WorkbenchGrid">
+            <Grid x:Name="TaskWorkspace" RowDefinitions="Auto,*" IsVisible="True">
+                <Border x:Name="WhatsNewBanner" Margin="20,12,20,0" Padding="12,4" Classes="settings-card" IsVisible="False">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock x:Name="WhatsNewBannerVersion" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                            <HyperlinkButton x:Name="BannerWhatsNewLink" Content="See what's new" Tag="{Binding ReleaseNotesUrl}" Click="OnProjectLinkClicked"/>
+                        </StackPanel>
+                        <Button x:Name="DismissWhatsNewButton" Grid.Column="1" Width="36" Height="36" Padding="0" Classes="quiet"
+                                AutomationProperties.Name="Dismiss update notification" ToolTip.Tip="Dismiss" Click="OnDismissWhatsNewClicked">
+                            <ic:FluentIcon Icon="Dismiss" FontSize="15"/>
+                        </Button>
+                    </Grid>
+                </Border>
+                <Grid x:Name="WorkbenchGrid" Grid.Row="1">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="0" />
                         <ColumnDefinition Width="*" />
@@ -921,7 +933,11 @@
                                 <StackPanel Grid.Column="1" Spacing="4">
                                     <TextBlock FontWeight="SemiBold" Text="Openza Tasks"/>
                                     <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="A local-first task app under the Openza umbrella."/>
-                                    <TextBlock Margin="0,6,0,0" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding AppVersion, StringFormat='App version: {0}'}"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding AppVersion, StringFormat='App version: {0}'}"/>
+                                        <HyperlinkButton x:Name="AboutWhatsNewLink" AutomationProperties.Name="See what's new"
+                                                         Content="What's new" Tag="{Binding ReleaseNotesUrl}" Click="OnProjectLinkClicked"/>
+                                    </StackPanel>
                                     <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding PackageVersionText}"/>
                                     <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Local data format: V1"/>
                                 </StackPanel>
@@ -929,7 +945,7 @@
                             <ItemsControl ItemsSource="{x:Static services:ProjectLinks.About}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Button Classes="about-link" AutomationProperties.Name="{Binding AccessibleName}" Click="OnAboutLinkClicked" Tag="{Binding Url}">
+                                        <Button Classes="about-link" AutomationProperties.Name="{Binding AccessibleName}" Click="OnProjectLinkClicked" Tag="{Binding Url}">
                                             <Grid ColumnDefinitions="32,*" ColumnSpacing="14">
                                                 <ic:FluentIcon VerticalAlignment="Center" FontSize="21" Icon="{Binding Icon}"/>
                                                 <StackPanel Grid.Column="1" Spacing="2">
