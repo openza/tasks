@@ -247,8 +247,11 @@ public sealed partial class DesktopControlBehaviorTests
         link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var back = context.Window.FindControl<Button>("ProjectBackButton")!;
         await Until(() => back.IsFocused && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         list.SelectedItem = vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "trial-16");
-        await Until(() => vm.SelectedTask?.Task.Id == "trial-16" && !vm.IsBusy);
+        await UntilAsync(() => Task.FromResult(vm.SelectedTask?.Task.Id == "trial-16" && !vm.IsBusy),
+            () => $"Project row {(list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id}, " +
+                $"editor {vm.SelectedTask?.Task.Id}, busy {vm.IsBusy}, status {vm.StatusMessage}");
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
 
         back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

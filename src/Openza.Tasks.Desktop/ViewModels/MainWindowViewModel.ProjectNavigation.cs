@@ -30,7 +30,7 @@ public sealed partial class MainWindowViewModel
         {
             destination = new ProjectNavigationItemViewModel(project, _projectCounts.GetValueOrDefault(project.Id));
             ProjectItems.Add(destination);
-            OnPropertyChanged(nameof(ProjectPaneRows));
+            _projectPaneRows.Add(destination);
         }
         SelectedProject = destination;
         SelectedNavigation = NavigationItems.First(navigation => navigation.Kind == TaskListKind.Open);
