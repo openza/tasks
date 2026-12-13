@@ -542,7 +542,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (TaskWorkspace.IsVisible && ReferenceEquals(ViewModel.SelectedNavigation, item))
+        if (IsCurrentNavigationDestination(item))
         {
             return;
         }
@@ -626,12 +626,15 @@ public sealed partial class MainWindow : Window
     {
         var pendingItem = _pendingNavigationItem;
         _pendingNavigationItem = null;
-        if (pendingItem is not null &&
-            (!TaskWorkspace.IsVisible || !ReferenceEquals(ViewModel.SelectedNavigation, pendingItem)))
+        if (pendingItem is not null && !IsCurrentNavigationDestination(pendingItem))
         {
             await NavigateToAsync(pendingItem);
         }
     }
+
+    private bool IsCurrentNavigationDestination(NavigationItemViewModel item) =>
+        TaskWorkspace.IsVisible && ReferenceEquals(ViewModel.SelectedNavigation, item) &&
+        (item.Kind != TaskListKind.Open || ViewModel.SelectedProject is null);
 
     private void OnCompactSpaceSelected(object? sender, RoutedEventArgs e)
     {
@@ -1764,6 +1767,7 @@ public sealed partial class MainWindow : Window
 
         ShowTaskWorkspace();
         await ViewModel.OpenGlobalSearchResultAsync(result);
+        UpdateConnectedPaneForCurrentView(autoOpen: false);
         UpdateWorkbenchLayout();
     }
 
