@@ -840,9 +840,12 @@ public sealed partial class CalendarDayView : UserControl
 
         if (_viewModel.IsWeekView && WeekTimelineCanvas.Bounds.Width > 0)
         {
-            var viewportPos = e.GetPosition(WeekTimelineScrollViewer);
-            if (viewportPos.X < 0 || viewportPos.X > WeekTimelineScrollViewer.Bounds.Width ||
-                viewportPos.Y < 0 || viewportPos.Y > WeekTimelineScrollViewer.Bounds.Height)
+            var horizontalViewportPos = e.GetPosition(WeekHorizontalScrollViewer);
+            if (horizontalViewportPos.X < 0 || horizontalViewportPos.X > WeekHorizontalScrollViewer.Bounds.Width ||
+                horizontalViewportPos.Y < 0 || horizontalViewportPos.Y > WeekHorizontalScrollViewer.Bounds.Height)
+                return null;
+            var verticalViewportPos = e.GetPosition(WeekTimelineScrollViewer);
+            if (verticalViewportPos.Y < 0 || verticalViewportPos.Y > WeekTimelineScrollViewer.Bounds.Height)
                 return null;
             var pos = e.GetPosition(WeekTimelineCanvas);
             if (pos.X < 0 || pos.X > WeekTimelineCanvas.Bounds.Width || pos.Y < 0 || pos.Y > WeekTimelineCanvas.Bounds.Height)
