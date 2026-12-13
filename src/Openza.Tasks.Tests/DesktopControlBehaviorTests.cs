@@ -119,6 +119,39 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public Task Selected_calendar_day_and_week_have_readable_label_contrast(bool dark) => Run(async context =>
+    {
+        context.Window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Calendar));
+        foreach (var mode in new[] { "Day", "Week" })
+        {
+            var toggle = context.Window.FindControl<ToggleButton>($"Calendar{mode}ViewButton")!;
+            toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => toggle.IsChecked == true);
+            SaveFrame(context.Window, $"calendar-{mode}-{dark}");
+
+            var presenter = Assert.Single(toggle.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>());
+            var foreground = Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(presenter.Foreground).Color;
+            var background = Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(presenter.Background).Color;
+            var first = Luminance(foreground);
+            var second = Luminance(background);
+            Assert.True((Math.Max(first, second) + 0.05) / (Math.Min(first, second) + 0.05) >= 4.5,
+                $"{mode} in {(dark ? "dark" : "light")} uses {foreground} on {background}");
+        }
+
+        static double Luminance(Avalonia.Media.Color color) =>
+            0.2126 * Linearize(color.R) + 0.7152 * Linearize(color.G) + 0.0722 * Linearize(color.B);
+
+        static double Linearize(byte value)
+        {
+            var channel = value / 255.0;
+            return channel <= 0.04045 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
+        }
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public Task Persistent_toast_wraps_and_keeps_dismiss_inside_its_surface(bool dark) => Run(async context =>
     {
         context.Window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
