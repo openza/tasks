@@ -345,6 +345,42 @@ public sealed class DesktopTodoistRoutingRuleTests : IDisposable
     }
 
     [Fact]
+    public async Task Stopping_bulk_add_finishes_filing_only_the_committed_Todoist_batch()
+    {
+        var filingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFiling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var filed = new ConcurrentBag<string>();
+        using var client = new HttpClient(new MoveHandler(async (request, token) =>
+        {
+            filingStarted.TrySetResult();
+            await releaseFiling.Task.WaitAsync(token);
+            filed.Add(request.RequestUri!.Segments[^2].TrimEnd('/'));
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+        var (store, viewModel) = await CreateBulkTodoistIntakeAsync(client, total: 25);
+
+        var adoption = viewModel.AdoptAllConnectedTasksAsync();
+        try
+        {
+            await filingStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            viewModel.ConnectedAdoptionProgress.Stop();
+        }
+        finally
+        {
+            releaseFiling.TrySetResult();
+            await adoption;
+        }
+
+        var committed = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All });
+        Assert.NotEmpty(committed);
+        Assert.True(committed.Count < 25);
+        Assert.Equal(committed.Select(task => task.SourceProviderTaskId).Order(), filed.Order());
+        Assert.Equal(25 - committed.Count, viewModel.WaitingConnectedTaskCount);
+        Assert.Equal($"Stopped · Added {committed.Count} tasks", viewModel.ConnectedAdoptionSummary);
+        Assert.Empty(viewModel.ConnectedAdoptionFailures);
+    }
+
+    [Fact]
     public async Task Bulk_Todoist_filing_retries_HTTP_429_after_the_provider_delay()
     {
         var attempts = new ConcurrentQueue<long>();

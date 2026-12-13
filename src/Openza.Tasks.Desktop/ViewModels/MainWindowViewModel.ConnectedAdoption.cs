@@ -39,7 +39,7 @@ public sealed partial class MainWindowViewModel
                 string? adoptionError = null;
                 var filingFailures = new ConcurrentQueue<string>();
                 var throttle = new TodoistFilingThrottle();
-                var credential = new Lazy<Task<string?>>(() => _credentials.GetAsync(TodoistTokenKey, cancellationToken));
+                var credential = new Lazy<Task<string?>>(() => _credentials.GetAsync(TodoistTokenKey));
                 try
                 {
                     var routes = sources.Any(source => source.IntegrationId == IntegrationIds.Todoist)
@@ -48,6 +48,7 @@ public sealed partial class MainWindowViewModel
 
                     foreach (var batch in sources.Chunk(ConnectedAdoptionBatchSize))
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         var requests = batch.Select(source =>
                             (source.Id, currentSpaceId ?? source.SuggestedSpaceId ?? defaultSpaceId)).ToArray();
                         var results = await Task.Run(
@@ -63,7 +64,6 @@ public sealed partial class MainWindowViewModel
                             new ParallelOptions
                             {
                                 MaxDegreeOfParallelism = TodoistFilingThrottle.Concurrency,
-                                CancellationToken = cancellationToken,
                             },
                             async (source, token) =>
                             {
