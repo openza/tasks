@@ -342,6 +342,7 @@
                                     <WrapPanel>
                                         <Button Margin="0,0,8,4" Content="Add task" Click="OnAddTaskClicked"/>
                                         <Button Margin="0,0,8,4" Content="Connect apps" Click="OnAppConnectionsClicked"/>
+                                        <Button Margin="0,0,8,4" Content="Restore from a backup" Click="OnGetStartedRestoreClicked"/>
                                         <Button Margin="0,0,8,4" Content="Sync" Click="OnSyncClicked" IsVisible="{Binding HasConnectedTaskApp}" IsEnabled="{Binding !IsSyncing}"/>
                                         <Button Content="Dismiss" Click="OnDismissGetStartedClicked"/>
                                     </WrapPanel>
@@ -989,9 +990,10 @@
                         <ToggleSwitch AutomationProperties.Name="Encrypt backups with a passphrase" Content="Encrypt backups with a passphrase" IsChecked="{Binding OneDriveEncrypted, Mode=OneWay}" IsCheckedChanged="OnCloudEncryptionChanged"/>
                         <WrapPanel><Button Margin="0,0,8,8" Content="Change passphrase" Click="OnChangeCloudPassphraseClicked"/><Button Margin="0,0,8,8" Content="Back up now" IsEnabled="{Binding OneDriveEnabled}" Click="OnUploadCloudClicked"/></WrapPanel>
                     </StackPanel></Border>
-                    <Border Padding="20" Classes="settings-card">
+                    <Border x:Name="RestoreCard" Padding="20" Classes="settings-card">
                         <StackPanel Spacing="12">
                             <TextBlock FontWeight="SemiBold" Text="Restore"/>
+                            <Button IsVisible="{Binding !HasOneDriveAccount}" Content="Connect OneDrive" Click="OnConnectOneDriveClicked"/>
                             <WrapPanel IsVisible="{Binding HasOneDriveAccount}">
                                 <TextBlock Margin="0,0,12,0" VerticalAlignment="Center" Text="{Binding OneDriveLastCheckedText}"/>
                                 <Button AutomationProperties.Name="Refresh OneDrive backups" Click="OnRefreshCloudClicked" Content="Refresh"/>
@@ -1026,7 +1028,7 @@
                             </ListBox>
                             <WrapPanel>
                                 <Button Margin="0,0,8,8" IsEnabled="{Binding SelectedRestoreBackup.IsBackup, FallbackValue=False, TargetNullValue=False}" Click="OnRestoreSelectedPointFromShellClicked" Content="Restore selected"/>
-                                <Button Margin="0,0,8,8" Click="OnRestoreDatabaseFromShellClicked" Content="Restore from file"/>
+                                <Button x:Name="RestoreFromFileButton" Margin="0,0,8,8" Click="OnRestoreDatabaseFromShellClicked" Content="Restore from file"/>
                                 <Button Margin="0,0,8,8" IsEnabled="{Binding CanManageSelectedRestorePoint}" Click="OnDeleteSelectedPointFromShellClicked" Content="Delete selected"/>
                                 <Button Margin="0,0,0,8" IsEnabled="{Binding CanManageSelectedRestorePoint}" Click="OnExportSelectedPointClicked" Content="Export selected"/>
                             </WrapPanel>

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Openza.Tasks.Core.Services;
 using Openza.Tasks.Desktop.Dialogs;
 
@@ -62,10 +63,12 @@ public sealed partial class MainWindow
         var encrypted = string.Equals(backup.EncryptionMode, CloudBackupEncryptionModes.Passphrase, StringComparison.OrdinalIgnoreCase);
         var passphrase = encrypted ? await PromptPassphraseAsync(confirm: false) : null;
         if (encrypted && passphrase is null) return;
-        await ViewModel.RestoreCloudBackupAsync(backup, passphrase);
+        await ShowRestoreProgressAsync(fromOneDrive: true, (window, progress, cancellation) =>
+            ViewModel.RestoreCloudBackupAsync(backup, passphrase, cancellation, progress,
+                encrypted ? () => Dispatcher.UIThread.InvokeAsync(() => PromptPassphraseAsync(confirm: false, retry: true, owner: window)) : null));
     }
 
-    private Task<string?> PromptPassphraseAsync(bool confirm)
+    private Task<string?> PromptPassphraseAsync(bool confirm, bool retry = false, Window? owner = null)
     {
         var window = new Window { Title = "Backup passphrase", Width = 480, SizeToContent = SizeToContent.Height,
             CanResize = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
@@ -77,7 +80,9 @@ public sealed partial class MainWindow
         Avalonia.Automation.AutomationProperties.SetName(repeated, "Confirm passphrase");
         window.Content = new StackPanel { Margin = new Thickness(24), Spacing = 12, Children =
         { new TextBlock { Text = "Backup passphrase", Classes = { "dialog-title" } },
-          new TextBlock { Text = confirm ? "Keep this passphrase safe. It is required to restore encrypted backups. Changing it affects future backups only." : "Enter the passphrase used when this backup was created.", TextWrapping = TextWrapping.Wrap }, password, repeated, error,
+          new TextBlock { Text = confirm ? "Keep this passphrase safe. It is required to restore encrypted backups. Changing it affects future backups only."
+              : retry ? "That passphrase didn’t unlock this backup. Try the passphrase used when this backup was created, or cancel to leave your data unchanged."
+              : "Enter the passphrase used when this backup was created.", TextWrapping = TextWrapping.Wrap }, password, repeated, error,
           new StackPanel { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Orientation = Avalonia.Layout.Orientation.Horizontal,
               Spacing = 8, Children = { cancel, save } } } };
         save.Click += (_, _) =>
@@ -86,6 +91,7 @@ public sealed partial class MainWindow
             window.Close(password.Text);
         };
         cancel.Click += (_, _) => window.Close(null);
-        return window.ShowDialog<string?>(this);
+        password.Focus();
+        return window.ShowDialog<string?>(owner ?? this);
     }
 }

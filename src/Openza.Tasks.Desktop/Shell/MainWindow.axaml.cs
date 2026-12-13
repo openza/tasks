@@ -10,6 +10,7 @@ using Avalonia.VisualTree;
 using System.ComponentModel;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.Services;
 using Openza.Tasks.Desktop.Dialogs;
 using Openza.Tasks.Desktop.Connected;
 using Openza.Tasks.Desktop.Services;
@@ -784,7 +785,10 @@ public sealed partial class MainWindow : Window
     private async void OnAppConnectionsClicked(object? sender, RoutedEventArgs e) =>
         await OpenSettingsAsync(showAppConnections: true);
 
-    private async Task OpenSettingsAsync(bool showAppConnections = false)
+    private async void OnGetStartedRestoreClicked(object? sender, RoutedEventArgs e) =>
+        await OpenSettingsAsync(showRestore: true);
+
+    private async Task OpenSettingsAsync(bool showAppConnections = false, bool showRestore = false)
     {
         if (!await ViewModel.SaveSelectedAsync()) return;
         ViewModel.ClearManualSyncBusyStatusMessage();
@@ -817,6 +821,15 @@ public sealed partial class MainWindow : Window
             {
                 if (SettingsWorkspace.IsVisible)
                     SettingsWorkspace.Offset = new Vector(0, AppConnectionsHeading.Bounds.Y);
+            }, DispatcherPriority.Background);
+        }
+        else if (showRestore)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (!SettingsWorkspace.IsVisible) return;
+                RestoreCard.BringIntoView();
+                RestoreFromFileButton.Focus();
             }, DispatcherPriority.Background);
         }
         await ViewModel.RefreshTodoistConnectionAsync();
@@ -1910,7 +1923,7 @@ public sealed partial class MainWindow : Window
         }
 
         if (await ConfirmRestoreAsync(() => ViewModel.DescribeRestoreAsync(file: path)))
-            await ViewModel.RestoreDatabaseAsync(path);
+            await RestoreLocalBackupAsync(path);
     }
 
     private async void OnRestoreSelectedPointFromShellClicked(object? sender, RoutedEventArgs e)
@@ -1919,9 +1932,25 @@ public sealed partial class MainWindow : Window
             || !await ConfirmRestoreAsync(() => ViewModel.DescribeRestoreAsync(selected.Local, selected.Cloud)))
             return;
         if (selected.Local is { } point)
-            await ViewModel.RestoreDatabaseAsync(point.Path);
+            await RestoreLocalBackupAsync(point.Path);
         else if (selected.Cloud is { } backup)
             await RestoreOneDriveBackupAsync(backup);
+    }
+
+    private Task RestoreLocalBackupAsync(string path) => ShowRestoreProgressAsync(fromOneDrive: false,
+        (_, progress, _) => ViewModel.RestoreDatabaseAsync(path, progress));
+
+    private async Task ShowRestoreProgressAsync(bool fromOneDrive,
+        Func<RestoreProgressWindow, IProgress<RestoreStage>, CancellationToken, Task<bool>> restore)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var window = new RestoreProgressWindow(fromOneDrive, cancellation);
+        var progress = new Progress<RestoreStage>(window.ReportStage);
+        var closed = window.ShowDialog(this);
+        var restored = false;
+        try { restored = await restore(window, progress, cancellation.Token); }
+        finally { window.Finish(restored); }
+        await closed;
     }
 
     private async Task<bool> ConfirmRestoreAsync(Func<Task<string>> describe)

@@ -1355,7 +1355,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         });
     }
 
-    public async Task<bool> RestoreDatabaseAsync(string path)
+    public async Task<bool> RestoreDatabaseAsync(string path, IProgress<RestoreStage>? progress = null)
     {
         if (IsSyncing) { ReportError("Wait for sync to finish before restoring a database."); return false; }
         if (_backupService.Value is not { } backupService)
@@ -1366,7 +1366,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         return await RunBusyAsync(async () =>
         {
-            await backupService.RestoreBackupAsync(path);
+            await Task.Run(() => backupService.RestoreBackupAsync(path, progress: progress));
             await _store.InitializeAsync();
             var spaces = await _store.GetSpacesAsync();
             _defaultSpaceId = spaces.FirstOrDefault()?.Id ?? SpaceIds.Default;

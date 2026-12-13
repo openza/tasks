@@ -133,11 +133,13 @@ public sealed class CloudBackupService(
     public Task<IReadOnlyList<CloudBackupInfo>> ListBackupsAsync(string appFlavor, CancellationToken cancellationToken = default) =>
         provider.ListBackupsAsync(appFlavor, cancellationToken);
 
-    public async Task DownloadBackupAsync(
+    public async Task<bool> DownloadBackupAsync(
         CloudBackupInfo backup,
         string destinationPath,
         string? passphrase,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<RestoreStage>? progress = null,
+        Func<Task<string?>>? retryPassphrase = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Directory.CreateDirectory(Path.GetDirectoryName(destinationPath) ?? ".");
@@ -145,7 +147,10 @@ public sealed class CloudBackupService(
         try
         {
             var payloadPath = Path.Combine(tempDirectory, Path.GetFileName(backup.CloudPath));
+            progress?.Report(RestoreStage.Downloading);
             await provider.DownloadFileAsync(backup.CloudPath, payloadPath, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            progress?.Report(RestoreStage.Verifying);
 
             var compressedPath = payloadPath;
             if (string.Equals(backup.EncryptionMode, CloudBackupEncryptionModes.Passphrase, StringComparison.OrdinalIgnoreCase))
@@ -156,11 +161,25 @@ public sealed class CloudBackupService(
                 }
 
                 compressedPath = Path.Combine(tempDirectory, $"{backup.BackupId}.db.gz");
-                await DecryptFileAsync(payloadPath, compressedPath, backup, passphrase, cancellationToken).ConfigureAwait(false);
+                while (true)
+                {
+                    try
+                    {
+                        await DecryptFileAsync(payloadPath, compressedPath, backup, passphrase, cancellationToken).ConfigureAwait(false);
+                        break;
+                    }
+                    catch (AuthenticationTagMismatchException) when (retryPassphrase is not null)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        passphrase = await retryPassphrase().ConfigureAwait(false);
+                        if (string.IsNullOrWhiteSpace(passphrase)) return false;
+                    }
+                }
             }
 
             await DecompressAsync(compressedPath, destinationPath, cancellationToken).ConfigureAwait(false);
             VerifyRestoredContentHash(destinationPath, backup);
+            return true;
         }
         finally
         {
@@ -342,10 +361,16 @@ public sealed class CloudBackupService(
         var iterations = backup.KdfIterations <= 0 ? KdfIterations : backup.KdfIterations;
         var key = Rfc2898DeriveBytes.Pbkdf2(passphrase, salt, iterations, HashAlgorithmName.SHA256, EncryptionKeyBytes);
         using var aes = new AesGcm(key, EncryptionTagBytes);
-        aes.Decrypt(nonce, ciphertext, tag, plaintext);
-        await File.WriteAllBytesAsync(destinationPath, plaintext, cancellationToken).ConfigureAwait(false);
-        CryptographicOperations.ZeroMemory(key);
-        CryptographicOperations.ZeroMemory(plaintext);
+        try
+        {
+            aes.Decrypt(nonce, ciphertext, tag, plaintext);
+            await File.WriteAllBytesAsync(destinationPath, plaintext, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
     }
 
     private static async Task WriteJsonAsync<T>(string path, T value, CancellationToken cancellationToken)
