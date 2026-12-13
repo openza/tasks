@@ -26,7 +26,10 @@ public sealed partial class MainWindow
         {
             _displayedProjectId = item?.Project.Id;
             SetProjectNotesExpanded(false);
-            _ = SaveProjectNotesEditorAsync();
+            if (_projectNotesEdit is { } original && original.Id == _displayedProjectId)
+                BeginProjectNotesEdit(original, ProjectNotesBox.Text);
+            else
+                _ = SaveProjectNotesEditorAsync();
         }
 
         ProjectNotesEditButton.IsVisible = item?.CanEdit == true;
@@ -96,7 +99,7 @@ public sealed partial class MainWindow
     {
         var item = ViewModel.SelectedProject;
         if (item?.CanEdit != true) return;
-        await _projectNotesSave;
+        if (!await SaveProjectNotesEditorAsync()) return;
         if (ViewModel.SelectedProject is { } current && current.Project.Id == item.Project.Id)
             BeginProjectNotesEdit(current.Project, current.Project.Description);
     }
@@ -131,8 +134,9 @@ public sealed partial class MainWindow
     private async Task<bool> PersistProjectNotesAsync(ProjectItem original, string? notes)
     {
         if (await ViewModel.SaveProjectNotesAsync(original, notes)) return true;
-        if (ViewModel.SelectedProject?.Project.Id != original.Id) return true;
-        BeginProjectNotesEdit(original, notes);
+        _projectNotesEdit = original;
+        if (ViewModel.SelectedProject?.Project.Id == original.Id)
+            BeginProjectNotesEdit(original, notes);
         return false;
     }
 }
