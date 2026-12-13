@@ -6,6 +6,7 @@
     xmlns:cloudData="using:Openza.Tasks.Core.Data"
     xmlns:coreModels="using:Openza.Tasks.Core.Models"
     xmlns:views="using:Openza.Tasks.Desktop.Views"
+    xmlns:services="using:Openza.Tasks.Desktop.Services"
     Width="1440"
     Height="800"
     MinWidth="920"
@@ -914,17 +915,33 @@
                     </StackPanel></Border>
                     <TextBlock Classes="section-title" Margin="0,8,0,0" Text="About"/>
                     <Border Padding="20" Classes="settings-card">
-                        <Grid ColumnDefinitions="32,*" ColumnSpacing="14">
-                            <ic:FluentIcon Icon="TaskListSquare" FontSize="21"/>
-                            <StackPanel Grid.Column="1" Spacing="4">
-                                <TextBlock FontWeight="SemiBold" Text="Openza Tasks"/>
-                                <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="A local-first task app under the Openza umbrella."/>
-                                <TextBlock Margin="0,6,0,0" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding AppVersion, StringFormat='App version: {0}'}"/>
-                                <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding PackageVersionText}"/>
-                                <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Local data format: V1"/>
-                                <TextBlock Foreground="{DynamicResource OpenzaTextTertiaryBrush}" Text="Maintainer contact: deependra@solanky.dev" TextWrapping="Wrap"/>
-                            </StackPanel>
-                        </Grid>
+                        <StackPanel Spacing="14">
+                            <Grid ColumnDefinitions="32,*" ColumnSpacing="14">
+                                <ic:FluentIcon Icon="TaskListSquare" FontSize="21"/>
+                                <StackPanel Grid.Column="1" Spacing="4">
+                                    <TextBlock FontWeight="SemiBold" Text="Openza Tasks"/>
+                                    <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="A local-first task app under the Openza umbrella."/>
+                                    <TextBlock Margin="0,6,0,0" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding AppVersion, StringFormat='App version: {0}'}"/>
+                                    <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding PackageVersionText}"/>
+                                    <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Local data format: V1"/>
+                                </StackPanel>
+                            </Grid>
+                            <ItemsControl ItemsSource="{x:Static services:ProjectLinks.About}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Classes="about-link" AutomationProperties.Name="{Binding AccessibleName}" Click="OnAboutLinkClicked" Tag="{Binding Url}">
+                                            <Grid ColumnDefinitions="32,*" ColumnSpacing="14">
+                                                <ic:FluentIcon VerticalAlignment="Center" FontSize="21" Icon="{Binding Icon}"/>
+                                                <StackPanel Grid.Column="1" Spacing="2">
+                                                    <TextBlock FontWeight="SemiBold" Text="{Binding Title}"/>
+                                                    <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding Description}"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
                     </Border>
                 </StackPanel>
             </ScrollViewer>

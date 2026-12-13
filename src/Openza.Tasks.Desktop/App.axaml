@@ -68,6 +68,25 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
         </Style>
+        <Style Selector="Button.about-link">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="CornerRadius" Value="{DynamicResource OpenzaControlCornerRadius}" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.about-link:pointerover">
+            <Setter Property="Background" Value="{DynamicResource OpenzaRowHoverBrush}" />
+        </Style>
+        <Style Selector="Button.about-link:pressed">
+            <Setter Property="Background" Value="{DynamicResource OpenzaRowSelectedBrush}" />
+        </Style>
+        <Style Selector="Button.about-link:focus, Button.about-link:focus-visible">
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
         <Style Selector="Button.command">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
