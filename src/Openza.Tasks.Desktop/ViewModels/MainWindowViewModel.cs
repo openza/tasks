@@ -193,6 +193,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ?? "unknown";
 
     public string AppVersion => CurrentAppVersion;
+    public string ReleaseNotesUrl => ProjectLinks.ReleaseNotesFor(AppVersion, DesktopDataPaths.Runtime.Channel);
     public string PackageVersionText => InstalledPackageVersion.GetMsixVersion() is { } version
         ? $"MSIX package version: {version}"
         : "MSIX package: Not packaged";

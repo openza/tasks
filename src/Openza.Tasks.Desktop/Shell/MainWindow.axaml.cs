@@ -141,6 +141,7 @@ public sealed partial class MainWindow : Window
         if (recoveryError is not null)
         {
             ViewModel.ReportError(recoveryError);
+            await InitializeWhatsNewAsync();
             return;
         }
         var continuityNotices = _preferencesStore.Load().WindowsContinuityNotices;
@@ -149,6 +150,7 @@ public sealed partial class MainWindow : Window
         await ViewModel.TryCompactPersonalCloudHistoryAsync();
         if (ViewModel.StartupView == "Settings") OnSettingsClicked(this, new RoutedEventArgs());
         else if (ViewModel.StartupView == "Sync") OnSyncNavigationClicked(this, new RoutedEventArgs());
+        await InitializeWhatsNewAsync();
         if (ViewModel.AutomaticSyncEnabled) OnAutomaticSyncTick(this, EventArgs.Empty);
         else await ViewModel.UploadCloudBackupsAsync(createNew: false);
     }
@@ -274,6 +276,9 @@ public sealed partial class MainWindow : Window
                 _statusHideTimer.Start();
             }
         }
+
+        if (e.PropertyName == nameof(MainWindowViewModel.IsStatusMessagePersistent))
+            _ = UpdateWhatsNewBannerAsync();
 
         if (e.PropertyName is nameof(MainWindowViewModel.SelectedNavigation) or
             nameof(MainWindowViewModel.SelectedProject) or
@@ -1727,6 +1732,7 @@ public sealed partial class MainWindow : Window
         SettingsWorkspace.IsVisible = false;
         UpdateWorkspaceNavigation();
         UpdateWorkbenchLayout();
+        _ = UpdateWhatsNewBannerAsync();
     }
 
     private void UpdateWorkspaceNavigation()
