@@ -64,15 +64,17 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         var localToday = DateOnly.FromDateTime(_timeProvider.GetUtcNow().LocalDateTime);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var tasks = await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false);
+        var spaceTasks = TaskListProjection.Build(tasks, new TaskQuery
+        {
+            SpaceId = query.SpaceId,
+            Kind = TaskListKind.All,
+            IncludeSubtasks = true,
+        }, localToday);
         return new TaskListRefreshSnapshot(
             TaskListProjection.Build(tasks, query, localToday),
-            TaskListProjection.Build(tasks, new TaskQuery
-            {
-                SpaceId = query.SpaceId,
-                Kind = TaskListKind.All,
-                IncludeSubtasks = true,
-            }, localToday),
-            TaskListProjection.Counts(tasks, query.SpaceId, localToday));
+            spaceTasks,
+            TaskListProjection.Counts(tasks, query.SpaceId, localToday),
+            TaskListProjection.CountProjectTasks(spaceTasks));
     }
 
     public async Task<IReadOnlyList<GlobalSearchResult>> SearchAsync(GlobalSearchQuery query, CancellationToken cancellationToken = default)

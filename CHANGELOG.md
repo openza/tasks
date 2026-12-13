@@ -5,6 +5,7 @@ All notable changes to Openza Tasks will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- Projects shows a No project list grouped by status, plus Inbox and Next counts on each project. The CLI adds `task list --view no-project` and workflow counts in project-list JSON.
 - Project notes can be read and edited on the desktop; the CLI includes them in the JSON project list.
 - Settings → About lists project links (website, documentation, source, issues, releases, security policy, license, and third-party notices) and shows Contact: hello@openza.org.
 - A dismissible What's new banner links to release notes after major and minor updates. Settings → About also links to the installed version's notes.

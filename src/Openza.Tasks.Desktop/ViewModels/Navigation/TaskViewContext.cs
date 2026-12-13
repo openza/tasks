@@ -23,6 +23,7 @@ public sealed record TaskViewContext(string? SpaceId, TaskListKind Kind, string?
         TaskListKind.Overdue or TaskListKind.Calendar => 1,
         TaskListKind.Completed => 9,
         TaskListKind.Open => 2,
+        TaskListKind.NoProject => 3,
         _ => 0,
     };
 
@@ -36,6 +37,7 @@ public sealed record TaskViewContext(string? SpaceId, TaskListKind Kind, string?
         TaskListKind.Waiting => "waiting",
         TaskListKind.Someday => "someday",
         TaskListKind.Open => "tasks",
+        TaskListKind.NoProject => "no-project",
         TaskListKind.Completed => "completed",
         _ => "inbox",
     };

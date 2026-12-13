@@ -341,7 +341,7 @@ public sealed partial class MainWindow : Window
         }
 
         var showProjects = TaskWorkspace.IsVisible &&
-            (ViewModel.SelectedProject is not null || ViewModel.SelectedNavigation?.Kind == TaskListKind.Open);
+            (ViewModel.SelectedProject is not null || ViewModel.SelectedSidebarNavigation?.Kind == TaskListKind.Open);
         var showDetails = TaskWorkspace.IsVisible && ViewModel.HasSelectedTask && !_connectedPaneOpen;
         var narrow = width < 900;
         if (narrow && _showProjectJumpList)
@@ -523,14 +523,14 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (TaskWorkspace.IsVisible && ReferenceEquals(ViewModel.SelectedNavigation, item))
+        if (TaskWorkspace.IsVisible && ReferenceEquals(ViewModel.SelectedSidebarNavigation, item))
         {
             return;
         }
 
         if (_changingNavigation)
         {
-            if (ReferenceEquals(ViewModel.SelectedNavigation, item))
+            if (ReferenceEquals(ViewModel.SelectedSidebarNavigation, item))
             {
                 return;
             }
@@ -577,7 +577,7 @@ public sealed partial class MainWindow : Window
         {
             if (!await ViewModel.SaveSelectedAsync())
             {
-                NavigationList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedNavigation);
+                NavigationList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedSidebarNavigation);
                 return;
             }
 
@@ -680,14 +680,14 @@ public sealed partial class MainWindow : Window
                 ProjectList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedProjectPaneRow);
                 return;
             }
-            await ViewModel.SelectProjectAsync(item as ProjectNavigationItemViewModel);
+            await ViewModel.SelectProjectPaneRowAsync(item);
         }
         catch (Exception exception)
         {
             ViewModel.SelectedProject = previousProject;
             ViewModel.SelectedNavigation = previousNavigation;
             ProjectList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedProjectPaneRow);
-            NavigationList.SetCurrentValue(ListBox.SelectedItemProperty, previousNavigation);
+            NavigationList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedSidebarNavigation);
             ViewModel.ReportError($"Could not open project: {exception.Message}");
         }
         finally { _changingNavigation = false; }

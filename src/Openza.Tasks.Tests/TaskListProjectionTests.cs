@@ -14,6 +14,31 @@ public sealed class TaskListProjectionTests
             .Select(task => task.Id).Order(StringComparer.Ordinal).ToArray();
 
     [Fact]
+    public void No_project_matches_open_unfiled_tasks_and_groups_by_workflow_in_the_selected_space()
+    {
+        TaskItem[] rows =
+        [
+            Row("no-status") with { SpaceId = "home", WorkflowStatus = TaskWorkflowStatus.None, ParentId = "filed" },
+            Row("inbox") with { SpaceId = "home" },
+            Row("adopted") with { SpaceId = "home", WorkflowStatus = TaskWorkflowStatus.Waiting, SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "source" },
+            Row("filed") with { SpaceId = "home", ProjectId = "garden" },
+            Row("done") with { SpaceId = "home", CompletionState = TaskCompletionState.Completed },
+            Row("cancelled") with { SpaceId = "home", CompletionState = TaskCompletionState.Cancelled },
+            Row("other-space") with { SpaceId = "work" },
+            Row("provider-cache") with { SpaceId = "home", IntegrationId = IntegrationIds.Todoist },
+        ];
+        var query = new TaskQuery { Kind = TaskListKind.NoProject, SpaceId = "home" };
+        var visible = TaskListProjection.Build(rows, query, Today);
+        Assert.Equal(new[] { "adopted", "inbox", "no-status" }, visible.Select(task => task.Id).Order());
+        Assert.Equal(new[] { "status:inbox", "status:none", "status:waiting" },
+            visible.Select(task => Assert.Single(TaskGroupBuilder.GetAssignments(task, null, TaskGroupMode.Status)).Key).Order());
+        var counts = TaskListProjection.CountProjectTasks(rows.Where(task => task.SpaceId == query.SpaceId).ToArray());
+        Assert.Equal(visible.Count, counts.NoProject);
+        Assert.Equal(new OpenWorkflowCounts(None: 0, Inbox: 1, Next: 0, Waiting: 0, Someday: 0), counts.ByProject["garden"]);
+        Assert.Equal(new[] { "inbox" }, Ids(rows.Where(task => task.SpaceId == "home").ToArray(), TaskListKind.Inbox));
+    }
+
+    [Fact]
     public void Dated_views_use_each_local_day_and_scheduled_start_not_end_or_duration()
     {
         TaskItem[] rows =

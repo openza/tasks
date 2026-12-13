@@ -9,6 +9,39 @@ namespace Openza.Tasks.Tests;
 public sealed class DesktopTaskCreationTests : IDisposable
 {
     [Fact]
+    public async Task No_project_groups_open_tasks_and_updates_project_counts_after_row_edits()
+    {
+        var store = await CreateStoreAsync();
+        var project = new ProjectItem { Id = "garden", Name = "Garden" };
+        await store.UpsertProjectAsync(project);
+        await store.UpsertTaskAsync(CreateTask("unfiled", "Plant seeds") with { WorkflowStatus = TaskWorkflowStatus.None });
+        var preferences = new DesktopPreferencesStore(Path.Combine(_directory, "no-project.json"));
+        var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), preferencesStore: preferences);
+        await vm.InitializeAsync();
+
+        Assert.Equal("All tasks", vm.ProjectPaneRows[0].Title);
+        var noProject = Assert.IsType<NoProjectPaneRow>(vm.ProjectPaneRows[1]);
+        var garden = Assert.Single(vm.ProjectItems);
+        await vm.SelectProjectPaneRowAsync(noProject);
+        Assert.Same(noProject, vm.SelectedProjectPaneRow);
+        Assert.Equal("Projects", vm.SelectedSidebarNavigation?.Title);
+        Assert.Equal("None", Assert.Single(vm.TaskEntries, entry => entry.IsHeader).GroupTitle);
+        Assert.Equal("1", noProject.CountText);
+
+        await vm.SetTaskProjectFromRowAsync(Assert.Single(vm.Tasks), project.Id);
+        Assert.Empty(vm.Tasks);
+        Assert.Equal("0", noProject.CountText);
+        Assert.Contains("1 None", garden.AccessibleName);
+        await vm.SelectProjectPaneRowAsync(garden);
+        await vm.SetTaskStatusFromRowAsync(Assert.Single(vm.Tasks), TaskItemStatus.Inbox);
+        Assert.Equal("1 Inbox · 0 Next", garden.StatusCountsText);
+        Assert.Contains("1 Inbox", garden.AccessibleName);
+        await vm.SetTaskStatusFromRowAsync(Assert.Single(vm.Tasks), TaskItemStatus.Next);
+        Assert.Equal("0 Inbox · 1 Next", garden.StatusCountsText);
+        Assert.Equal(project.Id, (await store.GetTaskAsync("unfiled"))?.ProjectId);
+    }
+
+    [Fact]
     public void Row_preserves_both_exact_planned_date_and_deadline()
     {
         // Stay away from relative Today/Tomorrow captions, regardless of the run date.

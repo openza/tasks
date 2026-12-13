@@ -28,6 +28,12 @@ public sealed partial class TaskApplicationService(
         await sqlite.ResolvePersonalCloudTaskConflictAsync(target.InstanceId, taskId, keepDesktop, cancellationToken, revisionToken).ConfigureAwait(false);
     }
     public Task<IReadOnlyList<TaskItem>> ListTasksAsync(TaskQuery query, CancellationToken cancellationToken = default) => Store.GetTasksAsync(query, cancellationToken);
+
+    public async Task<IReadOnlyDictionary<string, OpenWorkflowCounts>> ListProjectWorkflowCountsAsync(CancellationToken cancellationToken = default)
+    {
+        var tasks = await ListTasksAsync(new() { Kind = TaskListKind.Open, IncludeSubtasks = true }, cancellationToken);
+        return TaskListProjection.CountProjectTasks(tasks).ByProject;
+    }
     public Task<TaskItem?> GetTaskAsync(string id, CancellationToken cancellationToken = default) => Store.GetTaskAsync(id, cancellationToken);
     public Task<IReadOnlyList<SpaceItem>> ListSpacesAsync(CancellationToken cancellationToken = default) => Store.GetSpacesAsync(cancellationToken: cancellationToken);
     public Task<IReadOnlyList<ProjectItem>> ListProjectsAsync(string? spaceId = null, CancellationToken cancellationToken = default) => Store.GetProjectsAsync(spaceId, cancellationToken: cancellationToken);

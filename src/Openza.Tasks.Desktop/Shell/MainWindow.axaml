@@ -58,7 +58,7 @@
                     Background="Transparent"
                     BorderThickness="0"
                     ItemsSource="{Binding NavigationItems}"
-                    SelectedItem="{Binding SelectedNavigation, Mode=OneWay}"
+                    SelectedItem="{Binding SelectedSidebarNavigation, Mode=OneWay}"
                     SelectionChanged="OnNavigationSelectionChanged">
                     <ListBox.ItemContainerTheme>
                         <ControlTheme TargetType="ListBoxItem">
@@ -263,7 +263,11 @@
                                     <DataTemplate>
                                         <Grid Height="44" Margin="8,0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                                             <Border Width="8" Height="8" VerticalAlignment="Center" CornerRadius="4" Background="{Binding Color}" />
-                                            <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock IsVisible="{Binding HasStatusCounts}" Classes="metadata"
+                                                           Text="{Binding StatusCountsText}" />
+                                            </StackPanel>
                                             <TextBlock Grid.Column="2" VerticalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding CountText}" />
                                         </Grid>
                                     </DataTemplate>
@@ -391,7 +395,7 @@
                                         </MenuFlyout>
                                     </Button.Flyout>
                                 </Button>
-                                <Button MinWidth="120" Height="36" Padding="14,0" Margin="0,0,8,6" Classes="list-command" AutomationProperties.Name="{Binding GroupSummary}">
+                                <Button MinWidth="120" Height="36" Padding="14,0" Margin="0,0,8,6" Classes="list-command" AutomationProperties.Name="{Binding GroupSummary}" IsVisible="{Binding !IsNoProjectView}">
                                     <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="8" VerticalAlignment="Center">
                                         <ic:FluentIcon VerticalAlignment="Center" Icon="GroupList" FontSize="17" />
                                         <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding GroupSummary}" />

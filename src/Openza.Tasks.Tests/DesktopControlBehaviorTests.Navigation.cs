@@ -2445,7 +2445,7 @@ public sealed partial class DesktopControlBehaviorTests
     [Fact]
     public Task Projects_defaults_to_all_open_tasks_and_supports_mouse_and_keyboard_selection() => Run(async context =>
     {
-        await context.Store.UpsertTaskAsync(new TaskItem { Id = "unfiled", Title = "Unfiled" });
+        await context.Store.UpsertTaskAsync(new TaskItem { Id = "unfiled", Title = "Unfiled", WorkflowStatus = TaskWorkflowStatus.None });
         await context.Store.UpsertTaskAsync(new TaskItem { Id = "finished", Title = "Finished", ProjectId = "project" });
         await context.Store.CompleteTaskAsync("finished");
         var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
@@ -2456,8 +2456,11 @@ public sealed partial class DesktopControlBehaviorTests
         await Until(() => context.Vm.PageTitle == "All tasks" && context.Vm.Tasks.Count == 5 && !context.Vm.IsBusy);
         context.Window.UpdateLayout();
         var allTasks = (ListBoxItem)projects.ContainerFromIndex(0)!;
-        var project = (ListBoxItem)projects.ContainerFromIndex(1)!;
+        var noProject = (ListBoxItem)projects.ContainerFromIndex(1)!;
+        var project = (ListBoxItem)projects.ContainerFromIndex(2)!;
         Assert.Equal("All tasks", AutomationProperties.GetName(allTasks));
+        Assert.Equal("No project, 1 open task", AutomationProperties.GetName(noProject));
+        Assert.Contains("0 Inbox, 4 Next", AutomationProperties.GetName(project));
         Assert.True(allTasks.IsSelected);
 
         var point = project.TranslatePoint(new Point(20, 20), context.Window)!.Value;
@@ -2465,6 +2468,12 @@ public sealed partial class DesktopControlBehaviorTests
         context.Window.MouseUp(point, MouseButton.Left);
         await Until(() => context.Vm.PageTitle == "Release" && context.Vm.Tasks.Count == 4 && !context.Vm.IsBusy);
         Assert.Equal("Projects", ((NavigationItemViewModel)navigation.SelectedItem!).Title);
+
+        context.Window.KeyPressQwerty(PhysicalKey.ArrowUp, Avalonia.Input.RawInputModifiers.None);
+        await Until(() => context.Vm.PageTitle == "No project" && context.Vm.Tasks.Count == 1 && !context.Vm.IsBusy);
+        Assert.True(noProject.IsSelected);
+        Assert.Equal("unfiled", Assert.Single(context.Vm.Tasks).Task.Id);
+        Assert.Equal("None", Assert.Single(context.Vm.TaskEntries, entry => entry.IsHeader).GroupTitle);
 
         context.Window.KeyPressQwerty(PhysicalKey.ArrowUp, Avalonia.Input.RawInputModifiers.None);
         await Until(() => context.Vm.PageTitle == "All tasks" && context.Vm.Tasks.Count == 5 && !context.Vm.IsBusy);

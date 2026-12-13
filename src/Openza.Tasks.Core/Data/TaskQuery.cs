@@ -42,6 +42,7 @@ public enum TaskListKind
     Open,
     All,
     Completed,
+    NoProject,
 }
 
 public enum TaskDateScope

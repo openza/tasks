@@ -19,6 +19,8 @@ These contracts state the intended product meanings. Current behavior, exception
 | Area | Current behavior or limit |
 | --- | --- |
 | Inbox view | Includes only open tasks whose workflow status is inbox and which have no Openza project. Project absence and workflow status remain separate fields. |
+| No project view | Projects → No project counts and lists all open tasks without an Openza project in the selected Space, including subtasks. Desktop groups them by workflow status, including None. |
+| Project status counts | Count open tasks and subtasks assigned to the project by workflow status. Counts are independent of task list search and filters. Desktop shows Inbox and Next on each project row, including zero; CLI JSON reports every workflow status. |
 | Inbox badge | Follows workflow status. A project-assigned Inbox-status task is intentionally unprocessed within that project, and its Inbox badge is correct even outside the Inbox view. Project assignment and status selection do not change each other. |
 | Capture | A title is required and trimmed; ordinary local capture defaults to inbox and can omit a project. Hosts still have direct store call sites. |
 | Provider adoption | Creates a linked local wrapper. Provider identity, snapshots, description and source context remain provider-owned. Todoist and Microsoft To Do titles refresh from the provider unless a write is pending or failed; then the Openza title is kept until acknowledgement or discard. |

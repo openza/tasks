@@ -169,12 +169,27 @@ public sealed partial class CliContractTests
             project => project.GetProperty("id").GetString() == projectId);
         Assert.Equal(homeSpace.Id, listedProject.GetProperty("detail").GetString());
         Assert.Equal("Updated", listedProject.GetProperty("description").GetString());
+        Assert.Equal(0, listedProject.GetProperty("openStatusCounts").GetProperty("next").GetInt32());
         AssertCliError(await RunAsync("project", "update", projectId, "--format", "json"), 2, "invalid_arguments");
 
         var projectTask = await RunAsync("task", "add", "Project task", "--space", homeSpace.Id, "--project", projectId, "--format", "json");
         AssertSuccess(projectTask);
         using var projectTaskJson = JsonDocument.Parse(projectTask.Stdout);
         var projectTaskId = projectTaskJson.RootElement.GetProperty("data").GetProperty("id").GetString()!;
+        AssertSuccess(await RunAsync("task", "add", "Unfiled", "--space", homeSpace.Id, "--status", "none"));
+        var unfiled = await RunAsync("task", "list", "--view", "no-project", "--space", homeSpace.Id, "--format", "json");
+        AssertSuccess(unfiled);
+        using var unfiledJson = JsonDocument.Parse(unfiled.Stdout);
+        var unfiledTasks = unfiledJson.RootElement.GetProperty("data").EnumerateArray().ToArray();
+        Assert.Contains(unfiledTasks, task => task.GetProperty("title").GetString() == "Unfiled");
+        Assert.DoesNotContain(unfiledTasks, task => task.GetProperty("id").GetString() == projectTaskId);
+        var withTasks = await RunAsync("project", "list", "--format", "json");
+        AssertSuccess(withTasks);
+        using var withTasksJson = JsonDocument.Parse(withTasks.Stdout);
+        var statusCounts = Assert.Single(withTasksJson.RootElement.GetProperty("data").EnumerateArray(),
+            project => project.GetProperty("id").GetString() == projectId).GetProperty("openStatusCounts");
+        Assert.Equal(1, statusCounts.GetProperty("inbox").GetInt32());
+        Assert.Equal(0, statusCounts.GetProperty("next").GetInt32());
         AssertCliError(await RunAsync("project", "delete", projectId, "--format", "json"), 5, "confirmation_required");
         var deletedProject = await RunAsync("project", "delete", projectId, "--yes", "--format", "json");
         AssertSuccess(deletedProject);
