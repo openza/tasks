@@ -38,6 +38,67 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Sidebar_projects_tap_returns_to_all_tasks_from_narrow_project_details() => Run(async context =>
+    {
+        var window = context.Window;
+        window.Width = 920;
+        window.UpdateLayout();
+        await Until(() => window.ClientSize.Width == 920);
+        await context.Store.UpsertTaskAsync(new TaskItem { Id = "unfiled", Title = "Unfiled" });
+        await context.Vm.SelectProjectAsync(context.Vm.ProjectItems.Single(item => item.Project.Id == "project"));
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
+        Assert.True(window.FindControl<Border>("DetailsPane")!.IsVisible);
+        Assert.False(window.FindControl<Border>("ProjectsPane")!.IsVisible);
+        var taskList = window.FindControl<Grid>("TaskListPane")!;
+        Assert.False(taskList.IsVisible);
+
+        var navigation = window.FindControl<ListBox>("NavigationList")!;
+        var projects = context.Vm.NavigationItems.Single(item => item.Title == "Projects");
+        await PointerClick(window, () => (ListBoxItem)navigation.ContainerFromItem(projects)!, rightInset: 24);
+
+        await Until(() => context.Vm.PageTitle == "All tasks" && context.Vm.Tasks.Count == 5 && !context.Vm.IsBusy);
+        Assert.Null(context.Vm.SelectedProject);
+        Assert.Null(context.Vm.SelectedTask);
+        Assert.True(taskList.IsVisible);
+        Assert.Contains(context.Vm.Tasks, task => task.Task.Id == "unfiled");
+    });
+
+    [Fact]
+    public Task Global_search_result_replaces_inbox_review_with_task_details() => Run(async context =>
+    {
+        var window = context.Window;
+        window.Width = 920;
+        window.UpdateLayout();
+        await Until(() => window.ClientSize.Width == 920);
+        await context.Store.UpsertProviderSourceItemAsync(new ProviderSourceItem
+        {
+            Id = "search-source", IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
+            ExternalId = "search-external", ProviderTaskId = "search-external", Title = "Synthetic connected task",
+            SuggestedSpaceId = SpaceIds.Default, SnapshotJson = "{}",
+        });
+        var navigation = window.FindControl<ListBox>("NavigationList")!;
+        navigation.SelectedItem = context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Inbox);
+        await Until(() => context.Vm.PageTitle == "Inbox" && !context.Vm.IsBusy);
+        var review = window.FindControl<Button>("ConnectedTasksCommand")!;
+        review.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var pane = window.FindControl<Border>("ConnectedPane")!;
+        await Until(() => pane.IsVisible && review.IsVisible && context.Vm.WaitingConnectedTaskCount == 1);
+        Assert.False(window.FindControl<Grid>("TaskListPane")!.IsVisible);
+
+        Click(window, "Search tasks and projects");
+        await Until(() => window.OwnedWindows.OfType<GlobalSearchWindow>().Any());
+        var dialog = window.OwnedWindows.OfType<GlobalSearchWindow>().Single();
+        dialog.FindControl<TextBox>("SearchBox")!.Text = "Control test 0";
+        await Until(() => dialog.FindControl<Button>("OpenResultButton")!.IsEnabled);
+        Click(dialog, "Open selected");
+
+        var details = window.FindControl<Border>("DetailsPane")!;
+        await Until(() => context.Vm.SelectedTask?.Task.Id == "task-0" && details.IsVisible && !pane.IsVisible);
+        Assert.Equal(TaskListKind.Open, context.Vm.SelectedNavigation!.Kind);
+        Assert.False(review.IsVisible);
+    });
+
+    [Fact]
     public Task Group_header_blank_right_side_collapses_and_expands_tasks() => Run(async context =>
     {
         // Submit the initial search binding so its debounce cannot recycle a pressed header.

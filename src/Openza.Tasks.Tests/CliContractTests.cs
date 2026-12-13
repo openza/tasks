@@ -811,6 +811,7 @@ public sealed partial class CliContractTests : IDisposable
         AssertSuccess(listHelp);
         AssertSuccess(addHelp);
         Assert.Contains("open, inbox, next", listHelp.Stdout);
+        Assert.Contains("Projects > All tasks", listHelp.Stdout);
         Assert.Contains("next-actions", listHelp.Stdout);
         Assert.Contains("highest (1), high (2), normal (3), or low (4)", addHelp.Stdout);
         Assert.Contains("YYYY-MM-DD", addHelp.Stdout);
