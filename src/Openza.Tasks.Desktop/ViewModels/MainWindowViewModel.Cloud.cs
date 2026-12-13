@@ -10,14 +10,28 @@ public sealed partial class MainWindowViewModel
     private const string CloudPassphraseKey = "onedrive-backup-passphrase";
     private readonly SemaphoreSlim _cloudGate = new(1, 1);
     private string _cloudStatus = "Not connected.";
-    private CloudBackupInfo? _selectedCloudBackup;
+    private DateTimeOffset? _oneDriveLastChecked;
     public ObservableCollection<CloudBackupInfo> CloudBackups { get; } = [];
-    public CloudBackupInfo? SelectedCloudBackup { get => _selectedCloudBackup; set => SetProperty(ref _selectedCloudBackup, value); }
     public string CloudStatus { get => _cloudStatus; private set => SetProperty(ref _cloudStatus, value); }
     public string MicrosoftConnectionText => _preferencesStore.Load().MicrosoftToDoAccount?.Username ?? "Not connected.";
     public string OneDriveConnectionText => _preferencesStore.Load().OneDriveAccount?.Username ?? "Not connected.";
     public bool OneDriveEnabled => _preferencesStore.Load().OneDriveEnabled;
     public bool OneDriveEncrypted => _preferencesStore.Load().OneDriveEncrypted;
+    public bool HasOneDriveAccount => _preferencesStore.Load().OneDriveAccount is not null;
+    public string OneDriveLastCheckedText => _oneDriveLastChecked is { } checkedAt
+        ? FormatOneDriveLastChecked(DateTimeOffset.Now - checkedAt)
+        : "Not checked yet";
+
+    private static string FormatOneDriveLastChecked(TimeSpan age) => age.TotalMinutes switch
+    {
+        < 1 => "Checked just now",
+        < 60 => $"Checked {(int)age.TotalMinutes} min ago",
+        < 1440 => $"Checked {(int)age.TotalHours} hr ago",
+        < 2880 => "Checked 1 day ago",
+        _ => $"Checked {(int)age.TotalDays} days ago",
+    };
+
+    public void RefreshOneDriveCheckTime() => OnPropertyChanged(nameof(OneDriveLastCheckedText));
 
     public async Task ConnectMicrosoftAsync(string feature, Func<SignInCode, Task> showCode, CancellationToken cancellationToken)
     {
@@ -34,6 +48,15 @@ public sealed partial class MainWindowViewModel
             {
                 await _store.SetIntegrationConfiguredAsync(IntegrationIds.MicrosoftToDo, true);
                 OnPropertyChanged(nameof(HasConnectedTaskApp));
+            }
+            else
+            {
+                CloudBackups.Clear();
+                _oneDriveLastChecked = null;
+                CloudStatus = "Not checked yet.";
+                OnPropertyChanged(nameof(HasOneDriveAccount));
+                RefreshOneDriveCheckTime();
+                RebuildRestoreBackups();
             }
             OnPropertyChanged(nameof(MicrosoftConnectionText));
             OnPropertyChanged(nameof(OneDriveConnectionText));
@@ -91,20 +114,22 @@ public sealed partial class MainWindowViewModel
     public async Task UploadCloudBackupsAsync(bool createNew)
     {
         if (!AllowSessionCloudAccess()) return;
-        if (!OneDriveEnabled || _backupService.Value is not { } backup || !await _cloudGate.WaitAsync(0)) return;
+        if (!HasOneDriveAccount || !OneDriveEnabled || _backupService.Value is not { } backup || !await _cloudGate.WaitAsync(0)) return;
         try
         {
             CloudStatus = "Uploading backups…";
             var preferences = _preferencesStore.Load();
-            await Task.Run(async () =>
+            var uploaded = await Task.Run(async () =>
             {
                 if (createNew) await backup.CreateBackupAsync();
                 var passphrase = preferences.OneDriveEncrypted ? await _credentials.GetAsync(CloudPassphraseKey) : null;
-                await CreateCloudService().UploadPendingBackupsAsync(backup.ListBackupInfo(),
+                return await CreateCloudService().UploadPendingBackupsAsync(backup.ListBackupInfo(),
                     new CloudBackupOptions(true, preferences.OneDriveEncrypted, passphrase, BackupFlavor));
             });
-            CloudStatus = $"Backup uploaded · {DateTimeOffset.Now:g}";
             LoadRestorePointsCore();
+            var uploadedStatus = $"Backup uploaded · {DateTimeOffset.Now:g}";
+            if (uploaded.Count == 0 || await RefreshCloudBackupsCoreAsync())
+                CloudStatus = uploadedStatus;
         }
         catch (Exception exception) { CloudStatus = $"Cloud backup failed: {exception.Message}"; ReportError(CloudStatus); }
         finally { _cloudGate.Release(); }
@@ -112,19 +137,40 @@ public sealed partial class MainWindowViewModel
 
     public async Task RefreshCloudBackupsAsync()
     {
-        if (!AllowSessionCloudAccess()) return;
-        if (!await _cloudGate.WaitAsync(0)) return;
+        if (!HasOneDriveAccount || !AllowSessionCloudAccess()) return;
+        await _cloudGate.WaitAsync();
         try
         {
             CloudStatus = "Loading backups…";
+            if (await RefreshCloudBackupsCoreAsync())
+                CloudStatus = CloudBackups.Count switch
+                {
+                    0 => "No OneDrive backups.",
+                    1 => "1 OneDrive backup",
+                    _ => $"{CloudBackups.Count} OneDrive backups",
+                };
+        }
+        finally { _cloudGate.Release(); }
+    }
+
+    private async Task<bool> RefreshCloudBackupsCoreAsync()
+    {
+        try
+        {
             var backups = await Task.Run(() => CreateCloudService().ListBackupsAsync(BackupFlavor));
             CloudBackups.Clear();
             foreach (var backup in backups) CloudBackups.Add(backup);
-            SelectedCloudBackup = CloudBackups.FirstOrDefault();
-            CloudStatus = $"{CloudBackups.Count} cloud backups";
+            _oneDriveLastChecked = DateTimeOffset.Now;
+            RefreshOneDriveCheckTime();
+            RebuildRestoreBackups();
+            return true;
         }
-        catch (Exception exception) { CloudStatus = $"Cloud backup failed: {exception.Message}"; ReportError(CloudStatus); }
-        finally { _cloudGate.Release(); }
+        catch (Exception exception)
+        {
+            CloudStatus = $"Couldn't load OneDrive backups: {exception.Message}";
+            ReportError(CloudStatus);
+            return false;
+        }
     }
 
     public async Task RestoreCloudBackupAsync(CloudBackupInfo backup, string? passphrase)
