@@ -118,6 +118,9 @@ public sealed record DesktopPreferences
     public bool AutomaticRestorePointsEnabled { get; init; } = true;
     public bool ShowGetStarted { get; init; } = true;
     public string LastView { get; init; } = "Inbox";
+    public string? LastAppVersion { get; init; }
+    public string? PendingWhatsNewVersion { get; init; }
+    public string? LastWhatsNewVersion { get; init; }
     public double WindowWidth { get; init; } = 1440;
     public double WindowHeight { get; init; } = 800;
     public bool WindowMaximized { get; init; } = true;

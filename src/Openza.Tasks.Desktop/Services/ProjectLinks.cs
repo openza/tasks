@@ -1,11 +1,11 @@
 using Avalonia.Platform.Storage;
 using FluentIcons.Common;
+using Openza.Tasks.Application.Runtime;
 
 namespace Openza.Tasks.Desktop.Services;
 
 /// <summary>
-/// Public pages for the About card. The What's new banner (#190) should use
-/// <see cref="ReleaseNotesFor"/> instead of adding another copy of these addresses.
+/// Public pages for the About card and update banner.
 /// </summary>
 public static class ProjectLinks
 {
@@ -21,15 +21,10 @@ public static class ProjectLinks
     public const string Contact = "mailto:" + ContactEmail;
     public const string OpenFailedMessage = "Could not open that link.";
 
-    /// <summary>
-    /// Release notes for an installed version. Shared with the What's new banner (#190).
-    /// Until that lands, every version opens the releases page.
-    /// </summary>
-    public static string ReleaseNotesFor(string? appVersion)
-    {
-        _ = appVersion;
-        return Releases;
-    }
+    public static string ReleaseNotesFor(string? appVersion, OpenzaChannel channel) =>
+        channel == OpenzaChannel.Production && WhatsNew.TryParseRelease(appVersion, out var version)
+            ? $"{Releases}/tag/v{version}"
+            : Releases;
 
     public static IReadOnlyList<ProjectLink> About { get; } =
     [
@@ -37,7 +32,6 @@ public static class ProjectLinks
         new("Documentation", "Install, lists, backup, and connected apps", Documentation, "Open documentation", Icon.BookOpen),
         new("Source code", "The project on GitHub", Source, "Open source code on GitHub", Icon.Branch),
         new("Report an issue", "Bug and feature templates", NewIssue, "Report an issue on GitHub", Icon.Bug),
-        new("What's new", "Release notes", ReleaseNotesFor(null), "See what's new", Icon.News),
         new("Security policy", "How to report a vulnerability", SecurityPolicy, "Open the security policy", Icon.ShieldLock),
         new("License", "MIT license", License, "Open the license", Icon.DocumentText),
         new("Third-party notices", "Licenses for bundled dependencies", ThirdPartyNotices, "Open third-party notices", Icon.DocumentBulletList),
@@ -60,7 +54,7 @@ public static class ProjectLinks
     }
 
     /// <summary>
-    /// Opens an About link with the window launcher. Returns a message to show when it does not open.
+    /// Opens a project link with the window launcher. Returns a message to show when it does not open.
     /// </summary>
     public static async Task<string?> TryOpenAsync(ILauncher launcher, string? value)
     {

@@ -21,7 +21,7 @@ public sealed partial class PersonalCloudSyncClient(
     PersonalCloudConnectionProfile connection,
     Func<PersonalCloudInitialSyncPhase, CancellationToken, Task>? progress = null)
 {
-    private const int ChangePageLimit = 50;
+    private const int ChangePageLimit = PersonalCloudK3Codec.ChangePageLimit;
     private const int PushBatchLimit = 100;
     private const int MaximumChangePages = 100;
     private const int MaximumResponseBytes = 2 * 1024 * 1024;
@@ -152,6 +152,15 @@ public sealed partial class PersonalCloudSyncClient(
         if (blockedCode == "fanout_bound_exceeded" && PersonalCloudDispatchHttp.PolicyFor(http) is { } retryPolicy)
             await retryPolicy.RecordFailureAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false);
         await ReportCatchupStatusAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Task.Run(() => store.PrunePersonalCloudHistoryAsync(connection.InstanceId, connection.DeviceId, checkpoint,
+                cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException exception) when (exception.SqliteErrorCode is 5 or 6)
+        {
+            System.Diagnostics.Trace.TraceWarning("Personal Cloud history cleanup deferred because the database is busy.");
+        }
         return new PersonalCloudSyncResult(pushed, pulled, checkpoint)
         { BlockedCode = blockedCode, TaskConflictCount = conflicts.Count, CanContinueOtherWork = canContinueOtherWork };
     }

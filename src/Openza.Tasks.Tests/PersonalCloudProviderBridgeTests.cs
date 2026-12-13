@@ -156,6 +156,53 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task Bridge_restart_and_reconnect_do_not_requeue_unchanged_provider_facts_after_prune()
+    {
+        var store = await StoreAsync("bridge-history.db");
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, CommandPage(43, "confirmed", null, 42));
+        var provider = new FakeProvider();
+        var handler = new DeliveryHandler();
+        var bridge = await BridgeAsync(store, handler);
+        await bridge.RunAsync([new(provider, "account-a")]);
+        var first = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal("source.refreshSnapshot", first.Operation);
+        using var body = JsonDocument.Parse(first.CanonicalJson);
+        var facts = PersonalCloudK0Codec.Deserialize<K0SafeSourceDescriptor>(
+            body.RootElement.GetProperty("payload").GetProperty("source").GetRawText());
+        await store.AcknowledgePersonalCloudMutationAsync(Instance, Device, Receipt(first.MutationId, 44));
+        await store.PrunePersonalCloudHistoryAsync(Instance, Device, 43, default);
+        await bridge.RunAsync([new(provider, "account-a")]);
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+
+        var refresh = new PersonalCloudSourceRefreshedChange
+        {
+            ProtocolVersion = 1, Product = "tasks", ChangeSeq = 44, MutationId = first.MutationId,
+            Operation = "task.updatedOpenzaFields", EntityKind = "task", EntityId = TaskId, EntityVersion = 2,
+            ServerAcceptedAt = facts.RefreshedAt, Payload = new() { Task = new() { Id = TaskId, Source = facts } },
+        };
+        var page = PersonalCloudK0Codec.Serialize(new
+        { protocolVersion = 1, product = "tasks", nextCheckpoint = 44, changes = new[] { refresh } });
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, page);
+        await store.PrunePersonalCloudHistoryAsync(Instance, Device, 44, default);
+        await using (var db = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await db.OpenAsync();
+            await using var read = db.CreateCommand();
+            read.CommandText = "SELECT COUNT(*) FROM personal_cloud_outbox WHERE mutation_id=@id";
+            read.Parameters.AddWithValue("@id", first.MutationId);
+            Assert.Equal(0L, await read.ExecuteScalarAsync());
+        }
+
+        var reopened = new SqliteTaskStore(store.DatabasePath);
+        await reopened.InitializeAsync();
+        var reconnected = await BridgeAsync(reopened, handler);
+        provider.Tasks = [ProviderTask with { Id = "new-local-id", UpdatedAt = DateTimeOffset.UtcNow }];
+        await reconnected.RunAsync([new(provider, "account-a")]);
+        Assert.Empty(await reopened.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal(facts, Assert.Single(await reopened.GetPersonalCloudProviderSourcesAsync(Instance)).Source);
+    }
+
+    [Fact]
     public async Task Wrong_source_identity_and_deletion_cannot_enqueue_refresh_or_consume_a_sequence()
     {
         var store = await StoreAsync("dedup-identity-delete.db");
@@ -410,8 +457,11 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
             Operation = "task.updatedOpenzaFields", EntityKind = "task", EntityId = TaskId, EntityVersion = 99,
             ServerAcceptedAt = "2026-10-11T06:00:03.000Z", Payload = new() { Task = new() { Id = TaskId, Source = fresh } },
         };
-        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, PersonalCloudK0Codec.Serialize(new
-        { protocolVersion = 1, product = "tasks", changes = new[] { refresh }, nextCheckpoint = 43 }));
+        var page = PersonalCloudK0Codec.Serialize(new
+        { protocolVersion = 1, product = "tasks", changes = new[] { refresh }, nextCheckpoint = 43 });
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, page);
+        await store.PrunePersonalCloudHistoryAsync(Instance, Device, 43, default);
+        Assert.Equal(43, await store.ApplyPersonalCloudChangePageAsync(Instance, Device, page));
         var task = (await store.GetTaskAsync(TaskId))!;
         Assert.Equal("Keep local notes", task.Notes); Assert.Equal("Fresh source description", task.SourceDescription);
         Assert.Equal("every day", task.SourceRecurrenceRule);
@@ -426,10 +476,12 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
         Assert.Equal(0, await store.GetDeferredPersonalCloudChangeCountAsync(Instance));
         Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
         await store.EnsureNoPendingPersonalCloudIntentsAsync();
-        await store.EnqueuePersonalCloudSourceSnapshotAsync(Instance, Device, TaskId,
+        var restarted = new SqliteTaskStore(store.DatabasePath);
+        await restarted.InitializeAsync();
+        await restarted.EnqueuePersonalCloudSourceSnapshotAsync(Instance, Device, TaskId,
             fresh with { RefreshedAt = "2030-01-01T00:05:00.000Z" });
-        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
-        Assert.Equal(fresh.RefreshedAt, Assert.Single(await store.GetPersonalCloudProviderSourcesAsync(Instance)).Source.RefreshedAt);
+        Assert.Empty(await restarted.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal(fresh.RefreshedAt, Assert.Single(await restarted.GetPersonalCloudProviderSourcesAsync(Instance)).Source.RefreshedAt);
     }
 
     [Fact]
@@ -540,8 +592,8 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
     }
 
     private static string Golden(string name) => PersonalCloudK0Codec.Canonicalize(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "PersonalCloudK0", name)));
-    private static string Receipt(string id) => PersonalCloudK0Codec.Serialize(new { protocolVersion = 1, product = "tasks", mutationId = id,
-        outcome = "accepted", entityId = TaskId, entityVersion = 2, changeSeq = 43, serverAcceptedAt = "2026-10-11T06:00:01.000Z" });
+    private static string Receipt(string id, long sequence = 43) => PersonalCloudK0Codec.Serialize(new { protocolVersion = 1, product = "tasks", mutationId = id,
+        outcome = "accepted", entityId = TaskId, entityVersion = 2, changeSeq = sequence, serverAcceptedAt = "2026-10-11T06:00:01.000Z" });
     private static string CommandPage(long sequence, string state, string? error, long requested) => PersonalCloudK0Codec.Serialize(new
     {
         protocolVersion = 1, product = "tasks", nextCheckpoint = sequence,

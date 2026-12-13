@@ -29,6 +29,7 @@ public sealed class BackupService(
     public BackupRetentionPolicy RetentionPolicy { get; } = retentionPolicy ?? BackupRetentionPolicy.Default;
     public BackupContext Context { get; } = context ?? BackupContext.Unknown;
     private Func<IDisposable>? DatabaseReplacementLeaseFactory { get; } = databaseReplacementLeaseFactory;
+    internal IDisposable? AcquireDatabaseReplacementLease() => DatabaseReplacementLeaseFactory?.Invoke();
     private Func<bool>? PersonalCloudConnected { get; } = personalCloudConnected;
     private Action<string> RetentionDeleteFile { get; } = retentionDeleteFile ?? File.Delete;
     private Action<string> RetentionCleanupDiagnostic { get; } = retentionCleanupDiagnostic ??
@@ -240,7 +241,7 @@ public sealed class BackupService(
 
     public async Task RestoreBackupAsync(string sourcePath, CancellationToken cancellationToken = default)
     {
-        using var replacementLease = DatabaseReplacementLeaseFactory?.Invoke();
+        using var replacementLease = AcquireDatabaseReplacementLease();
         cancellationToken.ThrowIfCancellationRequested();
         ValidateSqliteFile(sourcePath);
         if (PersonalCloudConnected?.Invoke() == true)
@@ -719,7 +720,8 @@ public sealed class BackupService(
     private static bool IsSafetyBackup(BackupInfo backup) =>
         string.Equals(backup.Reason, BackupReasons.PreRestore, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(backup.Reason, BackupReasons.PreImport, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(backup.Reason, BackupReasons.PreMigration, StringComparison.OrdinalIgnoreCase);
+        string.Equals(backup.Reason, BackupReasons.PreMigration, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(backup.Reason, BackupReasons.PreCompaction, StringComparison.OrdinalIgnoreCase);
 
     private static string CreateUniqueBackupPath(string backupDirectory, string? preferredFileName = null)
     {
@@ -964,6 +966,7 @@ public static class BackupReasons
     public const string PreRestore = "pre-restore";
     public const string PreImport = "pre-import";
     public const string PreMigration = "pre-migration";
+    public const string PreCompaction = "pre-compaction";
     public const string Legacy = "legacy";
 }
 
@@ -1040,6 +1043,7 @@ public sealed class BackupInfo
         BackupReasons.PreRestore => "Before restore",
         BackupReasons.PreImport => "Before import",
         BackupReasons.PreMigration => "Before migration",
+        BackupReasons.PreCompaction => "Before database compaction",
         BackupReasons.Legacy => "Legacy",
         _ => "Backup",
     };
