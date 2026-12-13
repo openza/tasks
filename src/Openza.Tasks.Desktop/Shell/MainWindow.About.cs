@@ -9,26 +9,31 @@ public sealed partial class MainWindow
     private Version? _whatsNewUpdate;
     private bool _whatsNewRecorded;
 
-    private async Task InitializeWhatsNewAsync()
+    private async Task InitializeWhatsNewAsync(bool showBanner = true)
     {
         var appVersion = ViewModel.AppVersion;
         try
         {
             var preferences = _preferencesStore.Load();
+            _whatsNewUpdate = WhatsNew.GetUpdate(appVersion, preferences);
             if (preferences.LastAppVersion != appVersion && WhatsNew.TryParseRelease(appVersion, out _))
             {
-                await _preferencesStore.UpdateAsync(value => value with { LastAppVersion = appVersion });
-                _whatsNewUpdate = WhatsNew.GetUpdate(appVersion, preferences);
+                await _preferencesStore.UpdateAsync(value => value with
+                {
+                    LastAppVersion = appVersion,
+                    PendingWhatsNewVersion = _whatsNewUpdate is null ? null : appVersion,
+                });
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            _whatsNewUpdate = null;
             if (!ViewModel.IsStatusMessagePersistent)
                 ViewModel.ReportError($"Could not save update notification preferences: {exception.Message}");
             return;
         }
 
-        await UpdateWhatsNewBannerAsync();
+        if (showBanner) await UpdateWhatsNewBannerAsync();
     }
 
     private async Task UpdateWhatsNewBannerAsync()
@@ -43,7 +48,11 @@ public sealed partial class MainWindow
         {
             try
             {
-                await _preferencesStore.UpdateAsync(value => value with { LastWhatsNewVersion = update.ToString() });
+                await _preferencesStore.UpdateAsync(value => value with
+                {
+                    LastWhatsNewVersion = update.ToString(),
+                    PendingWhatsNewVersion = null,
+                });
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {

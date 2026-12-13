@@ -17,12 +17,13 @@ public static class WhatsNew
     public static Version? GetUpdate(string currentVersion, DesktopPreferences preferences)
     {
         if (!TryParseRelease(currentVersion, out var current) ||
-            !TryParseRelease(preferences.LastAppVersion, out var previous) ||
-            CompareReleaseLines(current, previous) <= 0 ||
             (TryParseRelease(preferences.LastWhatsNewVersion, out var shown) && CompareReleaseLines(current, shown) <= 0))
             return null;
 
-        return current;
+        return preferences.PendingWhatsNewVersion == currentVersion ||
+            (TryParseRelease(preferences.LastAppVersion, out var previous) && CompareReleaseLines(current, previous) > 0)
+            ? current
+            : null;
     }
 
     private static int CompareReleaseLines(Version left, Version right) =>

@@ -32,6 +32,81 @@ public sealed class DesktopWhatsNewTests(EditorTestSession fixture)
     }
 
     [Fact]
+    public void An_unseen_banner_does_not_carry_over_to_a_patch_release()
+    {
+        var preferences = new DesktopPreferences { LastAppVersion = "1.8.0", PendingWhatsNewVersion = "1.8.0" };
+        Assert.Equal(Version.Parse("1.8.0"), WhatsNew.GetUpdate("1.8.0", preferences));
+        Assert.Null(WhatsNew.GetUpdate("1.8.1", preferences));
+    }
+
+    [Fact]
+    public Task Closing_from_startup_settings_does_not_consume_the_update() =>
+        fixture.Session.Dispatch(async () =>
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "openza-whats-new-settings", Guid.NewGuid().ToString("N"));
+            var preferences = new DesktopPreferencesStore(Path.Combine(directory, "settings.json"));
+            await preferences.SaveAsync(new()
+            {
+                LastAppVersion = "0.0.0",
+                LastView = "Settings",
+                AutomaticSyncEnabled = false,
+                AutomaticRestorePointsEnabled = false,
+                ShowGetStarted = false,
+            });
+            MainWindow CreateWindow() => new(new MainWindowViewModel(
+                new SqliteTaskStore(Path.Combine(directory, "tasks.db")),
+                new InMemoryCredentialStore(),
+                preferencesStore: preferences));
+            var first = CreateWindow();
+            MainWindow? reopened = null;
+            try
+            {
+                first.Show();
+                var deadline = DateTime.UtcNow.AddSeconds(5);
+                while (preferences.Load().LastAppVersion != first.ViewModel.AppVersion && DateTime.UtcNow < deadline)
+                    await Task.Delay(10);
+
+                Assert.Equal(first.ViewModel.AppVersion, preferences.Load().LastAppVersion);
+                Assert.True(first.FindControl<ScrollViewer>("SettingsWorkspace")!.IsVisible);
+                Assert.False(first.FindControl<Border>("WhatsNewBanner")!.IsVisible);
+                Assert.Null(preferences.Load().LastWhatsNewVersion);
+                Assert.Equal(first.ViewModel.AppVersion, preferences.Load().PendingWhatsNewVersion);
+                first.Close();
+                Assert.False(first.IsVisible);
+
+                reopened = CreateWindow();
+                reopened.Show();
+                var settings = reopened.FindControl<ScrollViewer>("SettingsWorkspace")!;
+                deadline = DateTime.UtcNow.AddSeconds(5);
+                while (!settings.IsVisible && DateTime.UtcNow < deadline)
+                    await Task.Delay(10);
+                Assert.True(settings.IsVisible);
+                Assert.Null(preferences.Load().LastWhatsNewVersion);
+
+                var navigation = reopened.FindControl<ListBox>("NavigationList")!;
+                navigation.SelectedIndex = 1;
+                var workspace = reopened.FindControl<Grid>("TaskWorkspace")!;
+                deadline = DateTime.UtcNow.AddSeconds(5);
+                while (!workspace.IsVisible && DateTime.UtcNow < deadline)
+                    await Task.Delay(10);
+
+                Assert.True(workspace.IsVisible);
+                Assert.True(reopened.FindControl<Border>("WhatsNewBanner")!.IsVisible);
+                Assert.Equal(reopened.ViewModel.AppVersion, preferences.Load().LastWhatsNewVersion);
+                Assert.Null(preferences.Load().PendingWhatsNewVersion);
+            }
+            finally
+            {
+                if (first.IsVisible) first.Close();
+                reopened?.Close();
+                await Task.Delay(100);
+                TestDirectory.Delete(directory);
+            }
+
+            return true;
+        }, CancellationToken.None);
+
+    [Fact]
     public Task Startup_notice_takes_priority_and_banner_is_keyboard_dismissible_and_recorded() =>
         fixture.Session.Dispatch(async () =>
         {
