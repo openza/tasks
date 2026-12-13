@@ -145,10 +145,83 @@ public sealed class DesktopStartupRefreshTests(EditorTestSession fixture)
         }, CancellationToken.None);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Switching_tasks_hides_previous_details_and_rejects_stale_reads(bool blockSubtasks)
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var directory = Directory.CreateTempSubdirectory("openza-desktop-task-details-");
+            try
+            {
+                var sqlite = new SqliteTaskStore(Path.Combine(directory.FullName, "tasks.db"));
+                await sqlite.InitializeAsync();
+                foreach (var id in new[] { "first", "second", "third" })
+                {
+                    await sqlite.UpsertTaskAsync(new TaskItem { Id = id, Title = id });
+                    await sqlite.UpsertTaskAsync(new TaskItem { Id = $"{id}-child", Title = id, ParentId = id });
+                    await sqlite.UpsertTaskExternalLinkAsync(new TaskExternalLinkInfo
+                    {
+                        Id = $"{id}-link", TaskId = id, IntegrationId = IntegrationIds.GitHub,
+                        Kind = TaskExternalLinkKinds.Issue, ExternalId = $"example/repo#{id}",
+                    });
+                }
+
+                var store = DispatchProxy.Create<ITaskStore, ThreadCheckingStore>();
+                var proxy = (ThreadCheckingStore)store;
+                proxy.Inner = sqlite;
+                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                proxy.Intercept = (method, args) => blockSubtasks
+                    ? method.Name == nameof(ITaskStore.GetTasksAsync) && args?[0] is TaskQuery { ParentId: "second" }
+                        ? Pause(() => sqlite.GetTasksAsync((TaskQuery)args[0]!)) : null
+                    : method.Name == nameof(ITaskStore.GetTaskExternalLinksAsync) && Equals(args?[0], "second")
+                        ? Pause(() => sqlite.GetTaskExternalLinksAsync("second")) : null;
+
+                async Task<T> Pause<T>(Func<Task<T>> read)
+                {
+                    entered.SetResult();
+                    await release.Task;
+                    return await read();
+                }
+
+                var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(),
+                    preferencesStore: new DesktopPreferencesStore(Path.Combine(directory.FullName, "settings.json")));
+                await vm.InitializeAsync();
+                await vm.SelectTaskAsync(vm.Tasks.Single(row => row.Task.Id == "first"));
+                Assert.Equal("first-child", Assert.Single(vm.VisibleSubtasks).Task.Id);
+                Assert.Equal("first-link", vm.SelectedGitHubLink?.Id);
+                var pending = vm.SelectTaskAsync(vm.Tasks.Single(row => row.Task.Id == "second"));
+                try
+                {
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    if (blockSubtasks)
+                    {
+                        Assert.Empty(vm.Subtasks);
+                        Assert.Empty(vm.VisibleSubtasks);
+                    }
+                    else
+                        Assert.Equal("second-child", Assert.Single(vm.VisibleSubtasks).Task.Id);
+                    Assert.Null(vm.SelectedGitHubLink);
+                    Assert.Equal("Create GitHub issue", vm.GitHubActionText);
+                    await vm.SelectTaskAsync(vm.Tasks.Single(row => row.Task.Id == "third"));
+                }
+                finally { release.TrySetResult(); await pending; }
+                Assert.Equal("third-child", Assert.Single(vm.VisibleSubtasks).Task.Id);
+                Assert.Equal("third-link", vm.SelectedGitHubLink?.Id);
+                Assert.Equal("Open GitHub issue", vm.GitHubActionText);
+            }
+            finally { TestDirectory.Delete(directory.FullName); }
+            return true;
+        }, CancellationToken.None);
+    }
+
     public class ThreadCheckingStore : DispatchProxy
     {
         public ITaskStore Inner { get; set; } = null!;
         public List<string> UiThreadReads { get; } = [];
+        public Func<MethodInfo, object?[]?, object?>? Intercept { get; set; }
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
@@ -156,7 +229,7 @@ public sealed class DesktopStartupRefreshTests(EditorTestSession fixture)
                 or nameof(ITaskStore.GetProjectsAsync) or nameof(ITaskStore.GetTaskExternalLinksAsync)
                 or nameof(ITaskStore.GetTasksAsync) && Dispatcher.UIThread.CheckAccess())
                 UiThreadReads.Add(targetMethod.Name);
-            return targetMethod.Invoke(Inner, args);
+            return Intercept?.Invoke(targetMethod, args) ?? targetMethod.Invoke(Inner, args);
         }
     }
 

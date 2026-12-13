@@ -320,9 +320,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
         set
         {
             _taskSelectionState.RememberDisplayed(value?.Task.Id);
+            var taskChanged = _selectedTask?.Task.Id != value?.Task.Id;
             if (SetProperty(ref _selectedTask, value))
             {
                 using var detailUpdate = BeginDetailUpdate();
+                if (taskChanged)
+                {
+                    Subtasks.Clear();
+                    RefreshVisibleSubtasks();
+                    SetSelectedGitHubLink(null);
+                }
                 LoadDetails(value?.Task);
                 OnPropertyChanged(nameof(HasSelectedTask));
                 OnPropertyChanged(nameof(HasNoSelectedTask));
@@ -2939,12 +2946,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private async Task LoadSubtasksAsync()
     {
         var selected = SelectedTask;
-        if (selected is null)
-        {
-            Subtasks.Clear();
-            RefreshVisibleSubtasks();
-            return;
-        }
+        if (selected is null) return;
 
         var query = new TaskQuery
         {
@@ -3076,10 +3078,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private async Task LoadSelectedGitHubLinkAsync()
     {
         var selected = SelectedTask;
-        var links = selected is null ? null : await Task.Run(() => _store.GetTaskExternalLinksAsync(selected.Task.Id));
+        if (selected is null) return;
+        var links = await Task.Run(() => _store.GetTaskExternalLinksAsync(selected.Task.Id));
         if (!ReferenceEquals(selected, SelectedTask)) return;
-        _selectedGitHubLink = links?.FirstOrDefault(link => link.IntegrationId == IntegrationIds.GitHub && link.Kind == TaskExternalLinkKinds.Issue);
-        GitHubActionText = _selectedGitHubLink is null ? "Create GitHub issue" : "Open GitHub issue";
+        SetSelectedGitHubLink(links.FirstOrDefault(link => link.IntegrationId == IntegrationIds.GitHub && link.Kind == TaskExternalLinkKinds.Issue));
+    }
+
+    private void SetSelectedGitHubLink(TaskExternalLinkInfo? link)
+    {
+        if (!SetProperty(ref _selectedGitHubLink, link, nameof(SelectedGitHubLink))) return;
+        GitHubActionText = link is null ? "Create GitHub issue" : "Open GitHub issue";
     }
 
     private static bool TryParseRepository(string? value, out string owner, out string repository)
