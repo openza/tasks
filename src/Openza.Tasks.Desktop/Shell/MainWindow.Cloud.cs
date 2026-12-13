@@ -13,9 +13,46 @@ public sealed partial class MainWindow
     {
         if (await new SignInWindow("Connect Microsoft To Do", (show, cancellation) =>
                 ViewModel.ConnectMicrosoftAsync("todo", show, cancellation)).ShowDialog<bool>(this))
+        {
             await ViewModel.RunTodoistSyncAsync();
+            await ShowMicrosoftToDoMoveAsync();
+        }
     }
+    private async void OnMicrosoftToDoMoveClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsSyncing)
+            return;
+        try
+        {
+            if (!await ShowMicrosoftToDoMoveAsync())
+            {
+                await ViewModel.RunTodoistSyncAsync();
+                if (!await ShowMicrosoftToDoMoveAsync())
+                    ViewModel.ReportError("Sync Microsoft To Do successfully with at least one list before bringing in lists.");
+            }
+        }
+        catch (Exception exception)
+        {
+            ViewModel.ReportError(exception.Message);
+        }
+    }
+
+    private async Task<bool> ShowMicrosoftToDoMoveAsync()
+    {
+        var options = await ViewModel.GetMicrosoftToDoMoveOptionsAsync();
+        if (options is null || options.Lists.Count == 0)
+            return false;
+
+        var dialog = new MicrosoftToDoMoveWindow(options, ViewModel.MoveMicrosoftToDoListsAsync);
+        if (await dialog.ShowDialog<bool>(this))
+            await OnMicrosoftToDoDisconnectConfirmedAsync();
+        return true;
+    }
+
     private async void OnDisconnectMicrosoftClicked(object? sender, RoutedEventArgs e)
+        => await OnMicrosoftToDoDisconnectConfirmedAsync();
+
+    private async Task OnMicrosoftToDoDisconnectConfirmedAsync()
     {
         if (await new ConfirmWindow("Disconnect Microsoft To Do?", "Existing tasks remain in Openza.", "Disconnect", true).ShowDialog<bool>(this))
             await ViewModel.DisconnectMicrosoftAsync();

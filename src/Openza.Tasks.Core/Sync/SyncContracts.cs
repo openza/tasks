@@ -56,6 +56,7 @@ public sealed record SyncSummary(
 {
     public string? ErrorCode { get; init; }
     public int ReopensSynced { get; init; }
+    public IReadOnlyList<string> MicrosoftToDoListIds { get; init; } = [];
     public static SyncSummary Failed(string provider, Exception exception) =>
         new(provider, false, 0, 0, 0, 0, 0, 0, exception.Message);
 }

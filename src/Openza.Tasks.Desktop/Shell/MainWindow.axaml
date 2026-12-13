@@ -934,6 +934,7 @@
                     <Border Padding="20" Classes="settings-card"><StackPanel Spacing="10">
                         <TextBlock FontWeight="SemiBold" Text="Microsoft To Do"/><TextBlock Text="{Binding MicrosoftConnectionText}"/>
                         <StackPanel Orientation="Horizontal" Spacing="8"><Button Content="Connect / change account" Click="OnConnectMicrosoftClicked"/><Button Content="Disconnect" Click="OnDisconnectMicrosoftClicked"/></StackPanel>
+                        <Button Content="Bring in my To Do lists as projects" Click="OnMicrosoftToDoMoveClicked" IsVisible="{Binding IsMicrosoftToDoConnected}"/>
                     </StackPanel></Border>
 
                     <Border Classes="settings-card">

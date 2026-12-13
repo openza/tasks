@@ -46,9 +46,8 @@ public sealed partial class MainWindowViewModel
                         ? await Task.Run(() => _store.GetSyncRoutesAsync(cancellationToken), cancellationToken)
                         : [];
 
-                    foreach (var batch in sources.Chunk(ConnectedAdoptionBatchSize))
+                    await AdoptConnectedBatchesAsync(sources, cancellationToken, async batch =>
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
                         var requests = batch.Select(source =>
                             (source.Id, currentSpaceId ?? source.SuggestedSpaceId ?? defaultSpaceId)).ToArray();
                         var results = await Task.Run(
@@ -73,7 +72,7 @@ public sealed partial class MainWindowViewModel
                                     filingFailures.Enqueue($"{source.Title}: {filing.Error}");
                                 }
                             });
-                    }
+                    });
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -112,6 +111,17 @@ public sealed partial class MainWindowViewModel
             OnPropertyChanged(nameof(CanAddAllConnectedTasks));
             OnPropertyChanged(nameof(ShowAddAllConnectedTasks));
             OnPropertyChanged(nameof(AddAllConnectedTasksText));
+        }
+    }
+
+    private static async Task AdoptConnectedBatchesAsync<T>(
+        IReadOnlyList<T> sources, CancellationToken cancellationToken,
+        Func<T[], Task> adoptBatch)
+    {
+        foreach (var batch in sources.Chunk(ConnectedAdoptionBatchSize))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await adoptBatch(batch);
         }
     }
 

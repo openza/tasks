@@ -32,8 +32,10 @@ public sealed partial class MainWindowViewModel
                 : preferences with { OneDriveAccount = access.Account });
             if (feature == "todo")
             {
+                _currentMicrosoftToDoLists = null;
                 await _store.SetIntegrationConfiguredAsync(IntegrationIds.MicrosoftToDo, true);
                 OnPropertyChanged(nameof(HasConnectedTaskApp));
+                OnPropertyChanged(nameof(IsMicrosoftToDoConnected));
             }
             OnPropertyChanged(nameof(MicrosoftConnectionText));
             OnPropertyChanged(nameof(OneDriveConnectionText));
@@ -50,10 +52,12 @@ public sealed partial class MainWindowViewModel
         {
             await _microsoftAuth.DisconnectAsync("todo");
             await _preferencesStore.UpdateAsync(preferences => preferences with { MicrosoftToDoAccount = null });
+            _currentMicrosoftToDoLists = null;
             await _store.SetIntegrationConfiguredAsync(IntegrationIds.MicrosoftToDo, false);
             await _store.SetIntegrationActiveAsync(IntegrationIds.MicrosoftToDo, false);
             OnPropertyChanged(nameof(MicrosoftConnectionText));
             OnPropertyChanged(nameof(HasConnectedTaskApp));
+            OnPropertyChanged(nameof(IsMicrosoftToDoConnected));
             StatusMessage = "Microsoft To Do disconnected; existing tasks remain";
         });
     }
