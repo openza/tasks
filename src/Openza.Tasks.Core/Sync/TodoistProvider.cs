@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -77,6 +78,12 @@ public sealed class TodoistProvider(HttpClient httpClient, string accessToken, s
             Encoding.UTF8,
             "application/json");
         using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            var retryAfter = response.Headers.RetryAfter;
+            throw new TodoistRateLimitException(retryAfter?.Delta ??
+                (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null));
+        }
         response.EnsureSuccessStatusCode();
     }
 

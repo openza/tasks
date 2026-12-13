@@ -30,6 +30,8 @@ public interface ITaskStore
     Task DetachProviderSourceItemAsync(string sourceItemId, CancellationToken cancellationToken = default);
     Task<bool> DeleteProviderSourceItemAsync(string sourceItemId, CancellationToken cancellationToken = default);
     Task<TaskItem?> AdoptProviderSourceItemAsync(string sourceItemId, string spaceId = SpaceIds.Default, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<TaskItem?>> AdoptProviderSourceItemsAsync(
+        IReadOnlyList<(string SourceItemId, string SpaceId)> items, CancellationToken cancellationToken = default);
     Task<bool> SkipProviderSourceItemAsync(string sourceItemId, CancellationToken cancellationToken = default);
     Task<bool> UnskipProviderSourceItemAsync(string sourceItemId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<SyncRouteInfo>> GetSyncRoutesAsync(CancellationToken cancellationToken = default);
