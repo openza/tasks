@@ -1,3 +1,7 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Models;
@@ -200,12 +204,163 @@ public sealed class DesktopTodoistRoutingRuleTests : IDisposable
         viewModel.ConnectedProjectFilterIndex = viewModel.ConnectedProjectOptions.IndexOf("Work");
         viewModel.ApplyConnectedFilters();
         Assert.Single(viewModel.FilteredConnectedTasks);
+        Assert.Equal("Add all 2 to Inbox", viewModel.AddAllConnectedTasksText);
 
         await viewModel.AdoptAllConnectedTasksAsync();
 
         Assert.Equal(2, (await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All })).Count);
         Assert.Equal(0, viewModel.WaitingConnectedTaskCount);
         Assert.Empty(viewModel.FilteredConnectedTasks);
+    }
+
+    [Fact]
+    public async Task Stopping_bulk_Microsoft_intake_keeps_committed_tasks_and_can_resume()
+    {
+        var store = await CreateStoreAsync();
+        for (var index = 0; index < 45; index++)
+        {
+            await store.UpsertProviderSourceItemAsync(CreateTodoistSource() with
+            {
+                Id = $"ms-source-{index}",
+                IntegrationId = IntegrationIds.MicrosoftToDo,
+                ProviderConnectionId = "mstodo_default",
+                ExternalId = $"ms-task-{index}",
+                ProviderTaskId = $"ms-task-{index}",
+                Title = $"Microsoft task {index}",
+            });
+        }
+
+        var viewModel = new MainWindowViewModel(store, new InMemoryCredentialStore(), (_, _) =>
+            throw new InvalidOperationException("Microsoft tasks must not be filed in Todoist."));
+        await viewModel.LoadConnectedTasksAsync();
+        var progress = viewModel.ConnectedAdoptionProgress;
+        var values = new List<int>();
+        void RecordProgress(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(BatchProgressViewModel.Completed))
+            {
+                values.Add(progress.Completed);
+                Assert.False(viewModel.CanAddAllConnectedTasks);
+                if (progress.Completed > 0)
+                {
+                    progress.Stop();
+                }
+            }
+        }
+        progress.PropertyChanged += RecordProgress;
+
+        await viewModel.AdoptAllConnectedTasksAsync();
+
+        Assert.Equal(45, progress.Total);
+        Assert.Equal(new[] { 0, progress.Completed }, values);
+        Assert.InRange(progress.Completed, 1, 44);
+        Assert.Equal(progress.Completed, (await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All })).Count);
+        Assert.Equal(45 - progress.Completed, viewModel.WaitingConnectedTaskCount);
+        Assert.Equal($"Stopped · Added {progress.Completed} tasks", viewModel.ConnectedAdoptionSummary);
+        Assert.True(viewModel.CanAddAllConnectedTasks);
+        Assert.False(progress.IsRunning);
+
+        progress.PropertyChanged -= RecordProgress;
+        await viewModel.AdoptAllConnectedTasksAsync();
+
+        Assert.Equal(progress.Total, progress.Completed);
+        Assert.Equal(45, (await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All })).Count);
+        Assert.Equal(0, viewModel.WaitingConnectedTaskCount);
+        Assert.Empty(viewModel.ConnectedAdoptionFailures);
+    }
+
+    [Fact]
+    public async Task Bulk_Todoist_filing_is_bounded_and_lists_the_failed_move_without_losing_the_task()
+    {
+        var threeRequestsStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRequests = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        using var client = new HttpClient(new MoveHandler(async (request, token) =>
+        {
+            if (Interlocked.Increment(ref calls) == 3)
+            {
+                threeRequestsStarted.SetResult();
+            }
+
+            await releaseRequests.Task.WaitAsync(token);
+            return new HttpResponseMessage(request.RequestUri!.AbsolutePath.EndsWith("/todoist-0/move", StringComparison.Ordinal)
+                ? HttpStatusCode.BadRequest : HttpStatusCode.OK);
+        }));
+        var (store, viewModel) = await CreateBulkTodoistIntakeAsync(client, total: 8);
+
+        var adoption = viewModel.AdoptAllConnectedTasksAsync();
+        try
+        {
+            await threeRequestsStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(3, Volatile.Read(ref calls));
+            Assert.False(viewModel.CanAddAllConnectedTasks);
+            await viewModel.AdoptAllConnectedTasksAsync();
+        }
+        finally
+        {
+            releaseRequests.TrySetResult();
+            await adoption;
+        }
+
+        Assert.Equal(8, calls);
+        Assert.Equal(8, (await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All })).Count);
+        Assert.Equal("Added 8 tasks · 1 Todoist filing action failed", viewModel.ConnectedAdoptionSummary);
+        Assert.Contains("Todoist task 0:", Assert.Single(viewModel.ConnectedAdoptionFailures));
+    }
+
+    [Fact]
+    public async Task Bulk_Todoist_filing_retries_HTTP_429_after_the_provider_delay()
+    {
+        var attempts = new ConcurrentQueue<long>();
+        using var client = new HttpClient(new MoveHandler((_, _) =>
+        {
+            attempts.Enqueue(Stopwatch.GetTimestamp());
+            if (attempts.Count == 1)
+            {
+                var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(2));
+                return Task.FromResult(response);
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }));
+        var (_, viewModel) = await CreateBulkTodoistIntakeAsync(client, total: 1);
+
+        await viewModel.AdoptAllConnectedTasksAsync();
+
+        var ticks = attempts.ToArray();
+        Assert.Equal(2, ticks.Length);
+        Assert.True(Stopwatch.GetElapsedTime(ticks[0], ticks[1]) >= TimeSpan.FromMilliseconds(1950));
+        Assert.Equal("Added 1 task", viewModel.ConnectedAdoptionSummary);
+        Assert.Empty(viewModel.ConnectedAdoptionFailures);
+    }
+
+    private async Task<(SqliteTaskStore Store, MainWindowViewModel ViewModel)> CreateBulkTodoistIntakeAsync(HttpClient client, int total)
+    {
+        var store = await CreateStoreAsync();
+        var credentials = new InMemoryCredentialStore();
+        await credentials.SaveAsync("todoist-token", "test-token");
+        var viewModel = new MainWindowViewModel(store, credentials, (token, connectionId) => new TodoistProvider(client, token, connectionId));
+        await viewModel.SaveTodoistRoutingRuleAsync(new TodoistRoutingRuleDraft(
+            null, string.Empty, SpaceIds.Default, "processed", MatchNoLabels: true));
+        for (var index = 0; index < total; index++)
+        {
+            await store.UpsertProviderSourceItemAsync(CreateTodoistSource() with
+            {
+                Id = $"source-{index}",
+                ExternalId = $"todoist-{index}",
+                ProviderTaskId = $"todoist-{index}",
+                Title = $"Todoist task {index}",
+            });
+        }
+        await viewModel.LoadConnectedTasksAsync();
+        return (store, viewModel);
+    }
+
+    private sealed class MoveHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            send(request, cancellationToken);
     }
 
     private static ProviderSourceItem CreateTodoistSource() => new()

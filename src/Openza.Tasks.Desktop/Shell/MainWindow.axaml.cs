@@ -222,6 +222,7 @@ public sealed partial class MainWindow : Window
         }
 
         e.Cancel = true;
+        ViewModel.ConnectedAdoptionProgress.Stop();
         if (!await ViewModel.SaveSelectedAsync())
         {
             return;
@@ -476,8 +477,8 @@ public sealed partial class MainWindow : Window
     {
         var isInbox = TaskWorkspace.IsVisible &&
             ViewModel.SelectedNavigation?.Kind == TaskListKind.Inbox;
-        ConnectedTasksCommand.IsVisible = isInbox && ViewModel.HasConnectedTasks;
-        if (!isInbox || !ViewModel.HasConnectedTasks)
+        ConnectedTasksCommand.IsVisible = isInbox && ViewModel.HasConnectedPaneContent;
+        if (!isInbox || !ViewModel.HasConnectedPaneContent)
         {
             _connectedPaneOpen = false;
             return;
@@ -1811,6 +1812,9 @@ public sealed partial class MainWindow : Window
     {
         await ViewModel.AdoptAllConnectedTasksAsync();
     }
+
+    private void OnStopConnectedAdoptionClicked(object? sender, RoutedEventArgs e) =>
+        ViewModel.ConnectedAdoptionProgress.Stop();
 
     private async void OnSyncNowClicked(object? sender, RoutedEventArgs e) => await ViewModel.RunTodoistSyncAsync();
 

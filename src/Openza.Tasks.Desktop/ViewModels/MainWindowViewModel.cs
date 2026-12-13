@@ -364,7 +364,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public int WaitingConnectedTaskCount => _allConnectedTasks.Count(item => !item.Source.IsSkipped);
     public int SkippedConnectedTaskCount => _allConnectedTasks.Count(item => item.Source.IsSkipped);
     public bool HasConnectedTasks => ConnectedTaskCount > 0;
-    public bool CanAddAllConnectedTasks => WaitingConnectedTaskCount > 0;
+    public bool CanAddAllConnectedTasks => WaitingConnectedTaskCount > 0 && !ConnectedAdoptionProgress.IsRunning;
+    public bool ShowAddAllConnectedTasks => WaitingConnectedTaskCount > 0 || ConnectedAdoptionProgress.IsRunning;
+    public string AddAllConnectedTasksText => $"Add all {(ConnectedAdoptionProgress.IsRunning ? ConnectedAdoptionProgress.Total : WaitingConnectedTaskCount)} to Inbox";
     public string ConnectedTasksSummary => SkippedConnectedTaskCount == 0
         ? WaitingConnectedTaskCount == 1
             ? "1 task is waiting. Add it to Inbox first, then clarify it like any other task."
@@ -1884,52 +1886,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         });
     }
 
-    public async Task AdoptAllConnectedTasksAsync()
-    {
-        var items = _allConnectedTasks
-            .Where(item => !item.Source.IsSkipped)
-            .ToArray();
-        if (items.Length == 0)
-        {
-            return;
-        }
-
-        await RunBusyAsync(async () =>
-        {
-            string? lastTaskId = null;
-            var adoptedCount = 0;
-            var filingFailureCount = 0;
-            foreach (var item in items)
-            {
-                var targetSpaceId = _currentSpaceId ?? item.Source.SuggestedSpaceId ?? _defaultSpaceId;
-                var task = await _store.AdoptProviderSourceItemAsync(item.Source.Id, targetSpaceId);
-                if (task is null)
-                {
-                    continue;
-                }
-
-                adoptedCount++;
-                lastTaskId = task.Id;
-                var filing = await TryApplyTodoistPostImportFilingAsync(item.Source);
-                if (filing.Error.Length > 0)
-                {
-                    filingFailureCount++;
-                }
-            }
-
-            await LoadConnectedTasksCoreAsync();
-            await RefreshAsyncCore(lastTaskId);
-            if (filingFailureCount > 0)
-            {
-                SetPersistentStatusMessage($"Added {adoptedCount} tasks to Openza; {filingFailureCount} Todoist filing actions failed.");
-            }
-            else
-            {
-                StatusMessage = $"Added {adoptedCount} tasks to Openza";
-            }
-        });
-    }
-
     public void DismissStatusMessage()
     {
         IsStatusMessagePersistent = false;
@@ -1942,14 +1898,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
             StatusMessage = string.Empty;
     }
 
-    private async Task<TodoistFilingResult> TryApplyTodoistPostImportFilingAsync(ProviderSourceItem source)
+    private async Task<TodoistFilingResult> TryApplyTodoistPostImportFilingAsync(
+        ProviderSourceItem source,
+        IReadOnlyList<SyncRouteInfo>? routes = null,
+        Lazy<Task<string?>>? credential = null,
+        TodoistFilingThrottle? throttle = null,
+        CancellationToken cancellationToken = default)
     {
         if (!string.Equals(source.IntegrationId, IntegrationIds.Todoist, StringComparison.Ordinal))
         {
             return TodoistFilingResult.NotApplicable;
         }
 
-        var routes = await _store.GetSyncRoutesAsync();
+        routes ??= await _store.GetSyncRoutesAsync(cancellationToken);
         var routingPolicy = ProviderSourceRoutingPolicy.FromRoutes(
             routes,
             source.ProviderConnectionId,
@@ -1962,17 +1923,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         try
         {
-            var token = await _credentials.GetAsync(TodoistTokenKey);
+            var token = await (credential?.Value ?? _credentials.GetAsync(TodoistTokenKey, cancellationToken));
             if (string.IsNullOrWhiteSpace(token))
             {
                 return new TodoistFilingResult(false, "Reconnect Todoist in Settings and try again.");
             }
 
             var provider = _todoistMoveProviderFactory(token, source.ProviderConnectionId);
-            await provider.MoveTaskAsync(source.ProviderTaskId, action.MoveToProjectId);
+            if (throttle is null)
+            {
+                await provider.MoveTaskAsync(source.ProviderTaskId, action.MoveToProjectId, cancellationToken);
+            }
+            else
+            {
+                await throttle.MoveAsync(provider, source.ProviderTaskId, action.MoveToProjectId, cancellationToken);
+            }
             return new TodoistFilingResult(true, string.Empty);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             return new TodoistFilingResult(false, exception.Message);
         }
@@ -3021,6 +2989,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(SkippedConnectedTaskCount));
         OnPropertyChanged(nameof(HasConnectedTasks));
         OnPropertyChanged(nameof(CanAddAllConnectedTasks));
+        OnPropertyChanged(nameof(ShowAddAllConnectedTasks));
+        OnPropertyChanged(nameof(AddAllConnectedTasksText));
         OnPropertyChanged(nameof(ConnectedTasksSummary));
         OnPropertyChanged(nameof(EmptyStateMessage));
     }
@@ -3462,10 +3432,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return new DateTimeOffset(value, TimeZoneInfo.Local.GetUtcOffset(value));
     }
 
-    private async Task<bool> RunBusyAsync(Func<Task> action, bool rethrow = false, bool reportError = true)
+    private async Task<bool> RunBusyAsync(Func<Task> action, bool rethrow = false, bool reportError = true, bool showBusy = true)
     {
         await _operationGate.WaitAsync();
-        IsBusy = true;
+        if (showBusy)
+        {
+            IsBusy = true;
+        }
         try
         {
             await action();
@@ -3485,7 +3458,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         finally
         {
-            IsBusy = false;
+            if (showBusy)
+            {
+                IsBusy = false;
+            }
             _operationGate.Release();
         }
     }

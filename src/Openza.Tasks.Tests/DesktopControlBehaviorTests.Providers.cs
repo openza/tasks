@@ -49,7 +49,10 @@ public sealed partial class DesktopControlBehaviorTests
         pane.GetVisualDescendants().OfType<ToggleSwitch>().Single().IsChecked = true;
         await Until(() => context.Vm.FilteredConnectedTasks.Count == 3); context.Window.UpdateLayout();
         Click(pane, "Unskip"); await Until(() => context.Vm.SkippedConnectedTaskCount == 0 && !context.Vm.IsBusy);
-        Click(pane, "Add all to Inbox"); await Until(() => context.Vm.WaitingConnectedTaskCount == 0 && !context.Vm.IsBusy);
+        Click(pane, "Add all 3 to Inbox");
+        await Until(() => context.Vm.WaitingConnectedTaskCount == 0 && !context.Vm.ConnectedAdoptionProgress.IsRunning);
+        Assert.True(pane.IsVisible);
+        Assert.Contains(pane.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "Added 3 tasks");
         pane.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Close connected app tasks")
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.False(pane.IsVisible);
