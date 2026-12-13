@@ -357,9 +357,9 @@ public sealed class CalendarDayViewModel : ObservableObject
     public (DateTimeOffset Start, DateTimeOffset End) MoveBlockBy(CalendarDayBlockViewModel block, double verticalDelta, int dayDelta = 0)
     {
         var localStart = TimeZoneInfo.ConvertTime(block.Start, _timeZone).DateTime;
-        if (dayDelta == 0 && DateOnly.FromDateTime(localStart) >= block.ColumnDate)
+        if (DateOnly.FromDateTime(localStart) >= block.ColumnDate)
         {
-            return MoveBlockTo(block, block.ColumnDate, block.Top + verticalDelta);
+            return MoveBlockTo(block, block.ColumnDate.AddDays(dayDelta), block.Top + verticalDelta);
         }
 
         var adjustedLocalStart = localStart.AddDays(dayDelta).AddMinutes(verticalDelta * 60 / HourHeight);
