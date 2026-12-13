@@ -24,6 +24,8 @@ public sealed record PersonalCloudK3ParsedChangePage
 
 public static class PersonalCloudK3Codec
 {
+    internal const int ChangePageLimit = 50;
+
     public static PersonalCloudK3ParsedChangePage ParseChangePage(string json)
     {
         _ = PersonalCloudK0Codec.Canonicalize(json);
@@ -36,7 +38,7 @@ public static class PersonalCloudK3Codec
         {
             throw new PersonalCloudK0ContractException("unsupported_product", "This change page belongs to another Openza product.");
         }
-        if (page.Changes is null || page.Changes.Count > 50 || page.NextCheckpoint < 0)
+        if (page.Changes is null || page.Changes.Count > ChangePageLimit || page.NextCheckpoint < 0)
         {
             throw new PersonalCloudK0ContractException("invalid_request", "The response is not a bounded K3 change page.");
         }

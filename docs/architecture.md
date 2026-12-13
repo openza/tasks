@@ -14,6 +14,12 @@ Lightweight [behavior contracts](behavior-contracts.md) are the product source o
 
 Keep .NET 10 Core and Application UI-independent. Preserve semantic operations, durable outbox, idempotency, field ownership, tombstones and checkpoints. Keep Cloudflare provisioning/infrastructure separate from task logic where practical, without a generic multi-cloud framework. Future reminders, automation and server visibility need separate designs; task data is currently access-controlled, not end-to-end encrypted, and provider tokens stay on desktop.
 
+After a successful Personal Cloud pull and server checkpoint acknowledgement, Tasks retires local outbox rows with a stored mutation acknowledgement and a known server sequence covered by that checkpoint. The sequence comes from the receipt or a matching applied echo for older receipts. Pending writes, unresolved conflicts and deferred changes are not retired. A create still needs a durable replica or tombstone, and indirect workspace versions must be covered by confirmed records. Completion/reopen evidence stays until superseded or the task is deleted; an initial-seed completion and a provider result remain available for the command they still describe. Sealed initial syncs keep counts of retired seed mutations so progress totals do not drop.
+
+The applied-change journal keeps one full change page (50 changes) behind the acknowledged replica checkpoint, plus sequence evidence still referenced by retained outbox rows. Older replay requests fail closed; routine pulls and same-instance re-pairing already use the durable instance checkpoint, and expired server history still uses the existing bootstrap path. An unchanged linked provider source still sends a freshness heartbeat at most once every six hours; acknowledgement without a pulled echo does not discard the snapshot used to deduplicate observations.
+
+After an upgraded database first retires history, the desktop can reclaim the free pages on its next startup, after the workspace loads and outside cloud sync. It creates a local restore point before running SQLite `VACUUM`, respects the automatic restore-point setting, and retries at a later startup if backup or compaction cannot finish. The database records completion so this does not recur.
+
 Openza Tasks is designed around three capabilities:
 
 - local-first task management

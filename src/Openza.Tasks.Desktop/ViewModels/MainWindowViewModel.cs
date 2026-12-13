@@ -2983,6 +2983,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    internal async Task TryCompactPersonalCloudHistoryAsync()
+    {
+        if (_store is not SqliteTaskStore store || !_preferencesStore.Load().AutomaticRestorePointsEnabled ||
+            !_operationGate.Wait(0)) return;
+        try
+        {
+            if (_backupService.Value is { } backup)
+                await Task.Run(() => store.CompactPersonalCloudHistoryAsync(backup));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException
+            or Microsoft.Data.Sqlite.SqliteException or PersonalCloudK0ContractException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Personal Cloud database compaction deferred: {0}", exception.GetType().Name);
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
+
     private async Task LoadSelectedGitHubLinkAsync()
     {
         _selectedGitHubLink = null;
