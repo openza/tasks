@@ -82,6 +82,21 @@ public sealed class MicrosoftStepAdoptionTests : IDisposable
     }
 
     [Fact]
+    public async Task Recurring_parent_waits_for_add_and_checklist_still_backfills_under_it()
+    {
+        var store = await StoreAsync();
+        var source = Source("{}") with { DeadlineOn = new DateOnly(2026, 10, 13), RecurrenceRule = "FREQ=WEEKLY" };
+        await store.UpsertProviderSourceItemAsync(source);
+        Assert.Empty(await store.GetTasksAsync(new() { Kind = TaskListKind.All, IncludeSubtasks = true }));
+
+        var parent = Assert.IsType<TaskItem>(await store.AdoptProviderSourceItemAsync(source.Id));
+        await store.UpsertProviderSourceItemAsync(source with { SnapshotJson = Checklist });
+
+        Assert.Equal(new[] { "Zulu first", "Alpha second", "Review complete" },
+            (await Children(store, parent.Id)).Select(child => child.Title));
+    }
+
+    [Fact]
     public async Task Explicit_empty_checklist_is_marked_and_malformed_checklist_rolls_back()
     {
         var store = await StoreAsync();

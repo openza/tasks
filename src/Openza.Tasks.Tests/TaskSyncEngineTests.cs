@@ -1070,7 +1070,7 @@ public sealed class TaskSyncEngineTests : IDisposable
     }
 
     [Fact]
-    public async Task Sync_applies_todoist_post_import_filing_for_recurring_tasks()
+    public async Task Sync_leaves_dated_recurring_todoist_task_waiting_without_filing_it()
     {
         var store = CreateStore();
         await store.InitializeAsync();
@@ -1100,11 +1100,12 @@ public sealed class TaskSyncEngineTests : IDisposable
 
         var result = await engine.SyncAsync(provider);
 
-        var task = Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
-        var move = Assert.Single(provider.ProjectMoves);
         Assert.True(result.Success);
-        Assert.Equal(TaskItemStatus.Someday, task.Status);
-        Assert.Equal(("remote_1", "personal_project"), move);
+        var source = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, spaceId: "space_personal"));
+        Assert.Equal("space_personal", source.SuggestedSpaceId);
+        Assert.Equal(ProviderSourceAdoptionStates.NotAdopted, source.AdoptionState);
+        Assert.Empty(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
+        Assert.Empty(provider.ProjectMoves);
     }
 
     [Fact]
@@ -1135,118 +1136,6 @@ public sealed class TaskSyncEngineTests : IDisposable
         Assert.True(result.Success);
         Assert.Empty(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
         Assert.Empty(provider.ProjectMoves);
-    }
-
-    [Fact]
-    public async Task Sync_skips_todoist_post_import_filing_when_recurring_task_is_already_in_target_project()
-    {
-        var store = CreateStore();
-        await store.InitializeAsync();
-        await store.UpsertSyncRouteAsync(new SyncRouteInfo
-        {
-            Id = "route_todoist_label_routing",
-            Name = "Todoist label rules",
-            SourceConnectionId = "todoist_default",
-            IsEnabled = true,
-            SettingsJson = """
-                {
-                  "unlabeledRoute": {
-                    "id": "todoist_rule_no_labels",
-                    "postImport": { "moveToProjectId": "personal_project" }
-                  }
-                }
-                """,
-        });
-        var provider = new FakeProvider
-        {
-            PlannedOn = new DateOnly(2026, 7, 9),
-            ProjectId = "todoist_personal_project",
-            RecurrenceRule = "every day",
-        };
-        var engine = new TaskSyncEngine(store);
-
-        var result = await engine.SyncAsync(provider);
-
-        Assert.True(result.Success);
-        Assert.Empty(provider.ProjectMoves);
-    }
-
-    [Fact]
-    public async Task Sync_does_not_repeat_todoist_post_import_filing_for_existing_recurring_tasks()
-    {
-        var store = CreateStore();
-        await store.InitializeAsync();
-        await store.UpsertSyncRouteAsync(new SyncRouteInfo
-        {
-            Id = "route_todoist_label_routing",
-            Name = "Todoist label rules",
-            SourceConnectionId = "todoist_default",
-            IsEnabled = true,
-            SettingsJson = """
-                {
-                  "unlabeledRoute": {
-                    "id": "todoist_rule_no_labels",
-                    "postImport": { "moveToProjectId": "personal_project" }
-                  }
-                }
-                """,
-        });
-        var provider = new FakeProvider
-        {
-            PlannedOn = new DateOnly(2026, 7, 9),
-            RecurrenceRule = "every day",
-        };
-        var engine = new TaskSyncEngine(store);
-
-        var firstSync = await engine.SyncAsync(provider);
-        provider.ProjectId = "todoist_other_project";
-        var secondSync = await engine.SyncAsync(provider);
-
-        var move = Assert.Single(provider.ProjectMoves);
-        Assert.True(firstSync.Success);
-        Assert.True(secondSync.Success);
-        Assert.Equal(("remote_1", "personal_project"), move);
-        Assert.Equal("todoist_other_project", provider.ProjectId);
-    }
-
-    [Fact]
-    public async Task Sync_retries_todoist_post_import_filing_after_transient_move_failure()
-    {
-        var store = CreateStore();
-        await store.InitializeAsync();
-        await store.UpsertSyncRouteAsync(new SyncRouteInfo
-        {
-            Id = "route_todoist_label_routing",
-            Name = "Todoist label rules",
-            SourceConnectionId = "todoist_default",
-            IsEnabled = true,
-            SettingsJson = """
-                {
-                  "unlabeledRoute": {
-                    "id": "todoist_rule_no_labels",
-                    "postImport": { "moveToProjectId": "personal_project" }
-                  }
-                }
-                """,
-        });
-        var provider = new FakeProvider
-        {
-            PlannedOn = new DateOnly(2026, 7, 9),
-            RecurrenceRule = "every day",
-            ThrowOnMove = true,
-        };
-        var engine = new TaskSyncEngine(store);
-
-        var failedSync = await engine.SyncAsync(provider);
-        provider.ThrowOnMove = false;
-        var retrySync = await engine.SyncAsync(provider);
-
-        var task = Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
-        var move = Assert.Single(provider.ProjectMoves);
-        Assert.False(failedSync.Success);
-        Assert.True(retrySync.Success);
-        Assert.NotNull(task);
-        Assert.Equal(("remote_1", "personal_project"), move);
     }
 
     [Fact]
@@ -1658,6 +1547,8 @@ public sealed class TaskSyncEngineTests : IDisposable
         var engine = new TaskSyncEngine(store);
 
         var firstSync = await engine.SyncAsync(provider);
+        var source = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist));
+        await store.AdoptProviderSourceItemAsync(source.Id);
         var task = Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
         await store.QueueCompletionAsync(new PendingCompletion
         {
@@ -2455,6 +2346,8 @@ public sealed class TaskSyncEngineTests : IDisposable
         var engine = new TaskSyncEngine(store);
 
         var firstSync = await engine.SyncAsync(provider);
+        var source = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist));
+        await store.AdoptProviderSourceItemAsync(source.Id);
         var task = Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
 
         provider.PlannedOn = new DateOnly(2026, 7, 6);
@@ -2597,7 +2490,6 @@ public sealed class TaskSyncEngineTests : IDisposable
         public Func<PendingTaskDateUpdate, Exception?>? DateUpdateFailure { get; set; }
         public Func<PendingCompletion, CancellationToken, Task<Exception?>>? AsyncCompletionFailure { get; set; }
         public Func<PendingTaskDateUpdate, CancellationToken, Task<Exception?>>? AsyncDateUpdateFailure { get; set; }
-        public bool ThrowOnMove { get; set; }
         public List<string> OutboundOperationOrder { get; } = [];
         public List<PendingTaskDateUpdate> DateUpdates { get; } = [];
         public List<(string TaskId, string ProjectId)> ProjectMoves { get; } = [];
@@ -2679,11 +2571,6 @@ public sealed class TaskSyncEngineTests : IDisposable
         public Task MoveTaskAsync(string taskId, string projectId, CancellationToken cancellationToken = default)
         {
             OutboundOperationOrder.Add("move");
-            if (ThrowOnMove)
-            {
-                throw new InvalidOperationException("Move failed.");
-            }
-
             ProjectMoves.Add((taskId, projectId));
             ProjectId = $"todoist_{projectId}";
             return Task.CompletedTask;

@@ -95,8 +95,10 @@ public sealed class DesktopTodoistRoutingRuleTests : IDisposable
         Assert.True(viewModel.HasNoTodoistRoutingRules);
     }
 
-    [Fact]
-    public async Task Adopting_matching_Todoist_task_applies_post_import_filing_immediately()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Adopting_matching_Todoist_task_applies_post_import_filing_immediately(bool repeating)
     {
         var store = await CreateStoreAsync();
         var credentials = new InMemoryCredentialStore();
@@ -109,9 +111,13 @@ public sealed class DesktopTodoistRoutingRuleTests : IDisposable
             SpaceIds.Default,
             "processed",
             MatchNoLabels: true));
-        await store.UpsertProviderSourceItemAsync(CreateTodoistSource());
+        var source = CreateTodoistSource();
+        await store.UpsertProviderSourceItemAsync(repeating
+            ? source with { PlannedOn = new DateOnly(2026, 7, 9), RecurrenceRule = "every day" }
+            : source);
         await viewModel.LoadConnectedTasksAsync();
 
+        Assert.Empty(provider.Moves);
         await viewModel.AdoptConnectedTaskAsync(Assert.Single(viewModel.FilteredConnectedTasks));
 
         Assert.Equal(("todoist-task", "processed"), Assert.Single(provider.Moves));
@@ -211,6 +217,58 @@ public sealed class DesktopTodoistRoutingRuleTests : IDisposable
         Assert.Equal(2, (await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All })).Count);
         Assert.Equal(0, viewModel.WaitingConnectedTaskCount);
         Assert.Empty(viewModel.FilteredConnectedTasks);
+    }
+
+    [Fact]
+    public async Task Add_all_adopts_a_repeating_parent_before_its_earlier_listed_child_across_batches()
+    {
+        var store = await CreateStoreAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_work", Name = "Work" });
+        var parent = CreateTodoistSource() with
+        {
+            Title = "Repeating parent",
+            PlannedOn = new DateOnly(2026, 7, 9),
+            RecurrenceRule = "every day",
+            SuggestedSpaceId = "space_work",
+            LastSeenAt = DateTimeOffset.UnixEpoch,
+        };
+        var child = CreateTodoistSource() with
+        {
+            Id = "source-child",
+            ExternalId = "todoist-child",
+            ProviderTaskId = "todoist-child",
+            Title = "Child",
+            ParentExternalId = parent.ExternalId,
+            LastSeenAt = parent.LastSeenAt.AddSeconds(1),
+        };
+        await store.UpsertProviderSourceItemAsync(parent);
+        await store.UpsertProviderSourceItemAsync(child);
+        for (var index = 0; index < 19; index++)
+        {
+            await store.UpsertProviderSourceItemAsync(CreateTodoistSource() with
+            {
+                Id = $"source-filler-{index}",
+                ExternalId = $"todoist-filler-{index}",
+                ProviderTaskId = $"todoist-filler-{index}",
+                LastSeenAt = child.LastSeenAt,
+            });
+        }
+
+        var viewModel = new MainWindowViewModel(store, new InMemoryCredentialStore());
+        await viewModel.SelectSpaceAsync(new SpaceNavigationItemViewModel(null));
+        Assert.Equal(21, viewModel.WaitingConnectedTaskCount);
+        Assert.Equal(parent.Id, viewModel.FilteredConnectedTasks.Last().Source.Id);
+
+        await viewModel.AdoptAllConnectedTasksAsync();
+        await store.UpsertProviderSourceItemAsync(parent);
+        await store.UpsertProviderSourceItemAsync(child);
+
+        var tasks = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All, IncludeSubtasks = true });
+        var addedParent = Assert.Single(tasks, task => task.SourceExternalId == parent.ExternalId);
+        var addedChild = Assert.Single(tasks, task => task.SourceExternalId == child.ExternalId);
+        Assert.Equal(addedParent.Id, addedChild.ParentId);
+        Assert.Equal("space_work", addedChild.SpaceId);
+        Assert.Equal(0, viewModel.WaitingConnectedTaskCount);
     }
 
     [Fact]
