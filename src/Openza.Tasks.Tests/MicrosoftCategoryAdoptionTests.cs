@@ -54,7 +54,7 @@ public sealed partial class MicrosoftCategoryAdoptionTests : IDisposable
         Assert.True((await service.SetCompletedAsync(task.Id, true, task.Revision)).IsCompleted);
         var entries = (await store.GetPendingPersonalCloudOutboxAsync(Instance, Device))
             .Where(entry => entry.EntityId == task.Id).ToArray();
-        Assert.Equal(workspace ? 2 : 4, entries.Length);
+        Assert.Equal(workspace ? 2 : 5, entries.Length);
         Assert.Equal("task.complete", entries[^1].Operation);
         foreach (var pair in entries.Skip(1).Select((entry, index) => (entry, index)))
             Assert.Equal(pair.index + 1L, BaseVersion(pair.entry));
@@ -78,6 +78,7 @@ public sealed partial class MicrosoftCategoryAdoptionTests : IDisposable
         {
             using var json = JsonDocument.Parse(Assert.Single(outbox, item => item.EntityId == task.Id && item.Operation == "task.createRich").CanonicalJson);
             Assert.Equal(2, json.RootElement.GetProperty("payload").GetProperty("task").GetProperty("labels").GetArrayLength());
+            Assert.Equal(3, json.RootElement.GetProperty("payload").GetProperty("task").GetProperty("priority").GetInt32());
         }
         else
         {
@@ -86,9 +87,11 @@ public sealed partial class MicrosoftCategoryAdoptionTests : IDisposable
             var adds = outbox.Where(item => item.EntityId == task.Id && item.Operation == "task.addLabel").ToList();
             Assert.Equal(2, adds.Count);
             Assert.Equal(new long[] { 1, 2 }, adds.Select(item => JsonDocument.Parse(item.CanonicalJson).RootElement.GetProperty("baseEntityVersion").GetInt64()));
+            var priorityUpdate = Assert.Single(outbox, item => item.EntityId == task.Id && item.Operation == "task.updateOpenzaFields");
+            Assert.Equal(3, PersonalCloudPriorityUpdateCodec.ParseMutation(priorityUpdate.CanonicalJson, Instance).Payload.Priority);
         }
         var version = (await store.GetPersonalCloudEntityVersionAsync(Instance, task.Id))!.Value;
-        Assert.Equal(workspace ? 1L : 3L, version);
+        Assert.Equal(workspace ? 1L : 4L, version);
         var service = new TaskApplicationService(store, store.PersonalCloudConnection);
         var edited = await service.UpdateTaskAsync(new UpdateTaskRequest
         {

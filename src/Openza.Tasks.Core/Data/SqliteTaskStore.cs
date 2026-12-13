@@ -726,7 +726,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             SourceDescription = source.Description,
             ProjectId = parent?.ProjectId,
             ParentId = parent?.Id,
-            Priority = source.Priority,
+            Priority = (source.IntegrationId, source.Priority) switch
+            {
+                (IntegrationIds.Todoist, 4) => 3,
+                (IntegrationIds.MicrosoftToDo, 1) => 2,
+                (IntegrationIds.MicrosoftToDo, 2) => 3,
+                _ => source.Priority,
+            },
             CompletionState = source.CompletionState,
             WorkflowStatus = parent?.WorkflowStatus ?? InitialWorkflowStatusFor(source),
             PlannedOn = plannedOn,
