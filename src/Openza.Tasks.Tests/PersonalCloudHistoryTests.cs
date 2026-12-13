@@ -67,6 +67,7 @@ public sealed class PersonalCloudHistoryTests
                 await ExecuteAsync(db, """
                     ALTER TABLE personal_cloud_initial_sync DROP COLUMN retired_seed_count;
                     DROP TABLE personal_cloud_history_maintenance;
+                    DROP INDEX idx_personal_cloud_indirect_versions_mutation;
                     PRAGMA user_version=19;
                     INSERT INTO personal_cloud_checkpoints VALUES ('instance','device','tasks',1,0);
                     INSERT INTO personal_cloud_outbox(mutation_id,product,instance_id,device_id,device_sequence,operation,entity_id,
@@ -77,6 +78,11 @@ public sealed class PersonalCloudHistoryTests
             }
             var bloatedSize = new FileInfo(path).Length;
             await store.InitializeAsync();
+            await using (var db = new SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                await db.OpenAsync();
+                Assert.Equal(1, await ScalarAsync(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_personal_cloud_indirect_versions_mutation'"));
+            }
             var backup = new BackupService(path, Path.Combine(directory.FullName, "restore-points"));
             Assert.False(await store.CompactPersonalCloudHistoryAsync(backup));
             await store.PrunePersonalCloudHistoryAsync("instance", "device", 1, default);
