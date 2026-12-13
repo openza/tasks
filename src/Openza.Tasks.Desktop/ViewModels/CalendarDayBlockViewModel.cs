@@ -8,6 +8,7 @@ public sealed class CalendarDayBlockViewModel : ObservableObject
     private readonly DateTime _visibleEnd;
     private readonly TimeSpan _visibleDuration;
     private readonly bool _endIsVisible;
+    private readonly bool _includeDateInAccessibleName;
     private DateTimeOffset _now;
     private int _overlapColumn;
     private int _overlapColumnCount = 1;
@@ -20,13 +21,15 @@ public sealed class CalendarDayBlockViewModel : ObservableObject
         DateTimeOffset visibleEnd,
         DateTime localStart,
         DateTime localEnd,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool includeDateInAccessibleName = false)
     {
         Item = task;
         Start = start;
         End = end;
         _visibleDuration = visibleEnd - visibleStart;
         _endIsVisible = end <= visibleEnd;
+        _includeDateInAccessibleName = includeDateInAccessibleName;
         LocalStart = localStart;
         _visibleEnd = localEnd;
         _now = now;
@@ -39,6 +42,7 @@ public sealed class CalendarDayBlockViewModel : ObservableObject
     public DateTimeOffset End { get; }
     public DateTime LocalStart { get; }
     public DateTime LocalEnd => _visibleEnd;
+    public DateOnly ColumnDate => DateOnly.FromDateTime(LocalStart);
     public bool CanResizeEnd => _endIsVisible;
     public double Top => LocalStart.TimeOfDay.TotalMinutes * CalendarDayViewModel.HourHeight / 60;
     public double Height
@@ -54,7 +58,13 @@ public sealed class CalendarDayBlockViewModel : ObservableObject
     public double Opacity => IsNotDone ? 0.55 : IsCompleted ? 0.72 : 1;
     public double LeftFraction => (double)_overlapColumn / _overlapColumnCount;
     public double WidthFraction => 1d / _overlapColumnCount;
-    public string AccessibleName => string.Join(", ", new[] { Title, TimeText, StateText }.Where(value => value.Length > 0));
+    public string AccessibleName => string.Join(", ", new[]
+    {
+        Title,
+        _includeDateInAccessibleName ? LocalStart.ToString("dddd, d MMMM") : string.Empty,
+        TimeText,
+        StateText,
+    }.Where(value => value.Length > 0));
 
     internal static double HeightFor(DateTime localStart, DateTime localEnd, TimeSpan visibleDuration)
     {

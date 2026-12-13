@@ -33,8 +33,9 @@
             <Grid Grid.Row="2" ColumnDefinitions="Auto,*" ColumnSpacing="10">
                 <TextBlock VerticalAlignment="Center" Text="Start" />
                 <StackPanel Grid.Column="1" Spacing="4">
+                    <CalendarDatePicker AutomationProperties.Name="Start date" HorizontalAlignment="Stretch" IsVisible="{Binding IsEditing}" SelectedDate="{Binding StartDate, Mode=TwoWay}" />
                     <TextBox AutomationProperties.Name="Start time" PlaceholderText="HH:mm" Text="{Binding StartTimeText, Mode=TwoWay}" />
-                    <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding StartDateText}" />
+                    <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" IsVisible="{Binding IsTaskSelectionVisible}" Text="{Binding StartDateText}" />
                     <TextBlock IsVisible="{Binding HasInvalidStartTime}" FontSize="12" Foreground="{DynamicResource OpenzaDangerBrush}" Text="Enter a valid local time in 24-hour HH:mm format." />
                 </StackPanel>
             </Grid>

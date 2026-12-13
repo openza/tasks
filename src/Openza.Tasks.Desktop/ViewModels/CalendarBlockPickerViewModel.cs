@@ -8,7 +8,7 @@ public sealed class CalendarBlockPickerViewModel : ObservableObject
 {
     private readonly IReadOnlyList<TaskListItemViewModel> _tasks;
     private readonly CalendarDayViewModel _calendarDay;
-    private readonly DateOnly _startDate;
+    private DateOnly _startDate;
     private readonly DateTimeOffset _initialStart;
     private readonly bool _isEditing;
     private string _searchText = string.Empty;
@@ -66,6 +66,25 @@ public sealed class CalendarBlockPickerViewModel : ObservableObject
             {
                 RebuildFilteredTasks();
             }
+        }
+    }
+
+    public DateTime? StartDate
+    {
+        get => _startDate.ToDateTime(TimeOnly.MinValue);
+        set
+        {
+            if (value is null) return;
+            var next = DateOnly.FromDateTime(value.Value);
+            if (_startDate == next) return;
+            _startDate = next;
+            OnPropertyChanged(nameof(StartDate));
+            OnPropertyChanged(nameof(StartDateText));
+            OnPropertyChanged(nameof(Start));
+            OnPropertyChanged(nameof(End));
+            OnPropertyChanged(nameof(EndText));
+            OnPropertyChanged(nameof(HasInvalidStartTime));
+            OnPropertyChanged(nameof(CanSchedule));
         }
     }
 

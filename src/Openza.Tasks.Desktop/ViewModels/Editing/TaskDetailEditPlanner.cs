@@ -6,7 +6,11 @@ namespace Openza.Tasks.Desktop.ViewModels.Editing;
 public sealed record TaskDetailDraft(
     string TaskId, string Title, string Notes, TaskItemStatus Status, int Priority,
     string? ProjectId, DateOnly? PlannedOn, DateOnly? DeadlineOn,
-    IReadOnlyList<LabelItem> Labels, string? SourceDateMismatchAcknowledgementKey, long Version, DateTimeOffset? ReminderAt = null);
+    IReadOnlyList<LabelItem> Labels, string? SourceDateMismatchAcknowledgementKey, long Version,
+    DateTimeOffset? ReminderAt = null,
+    bool HasScheduleEdit = false,
+    DateTimeOffset? ScheduledStart = null,
+    DateTimeOffset? ScheduledEnd = null);
 
 /// <summary>Plans the editor's explicit changes without persisting or owning async UI state.</summary>
 public static class TaskDetailEditPlanner
@@ -32,6 +36,12 @@ public static class TaskDetailEditPlanner
             PlannedOn = draft.PlannedOn == DisplayPlannedOn(baseline) ? default : OptionalValue<DateOnly?>.Set(draft.PlannedOn),
             DeadlineOn = draft.DeadlineOn == DisplayDeadlineOn(baseline) ? default : OptionalValue<DateOnly?>.Set(draft.DeadlineOn),
             ReminderAt = draft.ReminderAt == baseline.ReminderAt ? default : OptionalValue<DateTimeOffset?>.Set(draft.ReminderAt),
+            ScheduledStart = !draft.HasScheduleEdit || (draft.ScheduledStart == baseline.ScheduledStart && draft.ScheduledEnd == baseline.ScheduledEnd)
+                ? default
+                : OptionalValue<DateTimeOffset?>.Set(draft.ScheduledStart),
+            ScheduledEnd = !draft.HasScheduleEdit || (draft.ScheduledStart == baseline.ScheduledStart && draft.ScheduledEnd == baseline.ScheduledEnd)
+                ? default
+                : OptionalValue<DateTimeOffset?>.Set(draft.ScheduledEnd),
             Labels = SameLabels(baseline.Labels, draft.Labels) ? default : OptionalValue<IReadOnlyList<string>>.Set(draft.Labels.Select(label => label.Name).ToArray()),
             LocalMetadataJson = draft.SourceDateMismatchAcknowledgementKey == TaskSourceDateChoice.ReadAcknowledgement(baseline.LocalMetadataJson) ? default : OptionalValue<string?>.Set(localMetadataJson),
         };
@@ -50,6 +60,7 @@ public static class TaskDetailEditPlanner
             || DisplayPlannedOn(original) != draft.PlannedOn
             || DisplayDeadlineOn(original) != draft.DeadlineOn
             || original.ReminderAt != draft.ReminderAt
+            || (draft.HasScheduleEdit && (original.ScheduledStart != draft.ScheduledStart || original.ScheduledEnd != draft.ScheduledEnd))
             || !string.Equals(original.LocalMetadataJson, localMetadataJson, StringComparison.Ordinal)
             || !SameLabels(original.Labels, draft.Labels);
     }
@@ -72,6 +83,13 @@ public static class TaskDetailEditPlanner
         DeadlineOn = draft.DeadlineOn == DisplayDeadlineOn(baseline) ? baseline.DeadlineOn : draft.DeadlineOn,
         DeadlineAt = draft.DeadlineOn == DisplayDeadlineOn(baseline) ? baseline.DeadlineAt : null,
         ReminderAt = draft.ReminderAt,
+        ScheduledStart = draft.HasScheduleEdit ? draft.ScheduledStart : baseline.ScheduledStart,
+        ScheduledEnd = draft.HasScheduleEdit ? draft.ScheduledEnd : baseline.ScheduledEnd,
+        DurationMinutes = draft.HasScheduleEdit
+            ? (draft.ScheduledStart is { } s && draft.ScheduledEnd is { } e && e > s
+                ? (int)Math.Clamp(Math.Round((e - s).TotalMinutes), 1, int.MaxValue)
+                : null)
+            : baseline.DurationMinutes,
         Labels = draft.Labels,
         LocalMetadataJson = TaskSourceDateChoice.WithAcknowledgement(baseline.LocalMetadataJson, draft.SourceDateMismatchAcknowledgementKey),
     };
