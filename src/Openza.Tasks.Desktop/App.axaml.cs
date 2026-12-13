@@ -49,9 +49,8 @@ public sealed partial class App : Avalonia.Application
                 desktop.Exit += (_, _) => { _runtimeLease?.Dispose(); WindowsContinuityHost.Close(); };
             }
         }
-        catch (Exception exception) when (WindowsContinuityHost.IsEnabled && ApplicationLifetime is IClassicDesktopStyleApplicationLifetime)
+        catch (Exception exception) when (WindowsContinuityHost.IsEnabled && ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var desktop = (IClassicDesktopStyleApplicationLifetime)ApplicationLifetime;
             desktop.MainWindow = WindowsContinuityHost.CreateFailureWindow(exception);
             desktop.Exit += (_, _) => { _runtimeLease?.Dispose(); WindowsContinuityHost.Close(); };
         }
