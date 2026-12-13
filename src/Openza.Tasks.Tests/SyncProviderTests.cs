@@ -133,6 +133,52 @@ public sealed class SyncProviderTests
         }
     }
 
+    [Theory]
+    [InlineData(4, 1, 1)]
+    [InlineData(3, 2, 2)]
+    [InlineData(2, 3, 3)]
+    [InlineData(1, 4, 3)]
+    [InlineData(null, 4, 3)]
+    public async Task Todoist_priority_is_normalized_on_adoption(int? apiPriority, int sourcePriority, int localPriority)
+    {
+        object task = apiPriority is { } priority
+            ? new { id = "task1", content = "Todoist task", priority }
+            : new { id = "task1", content = "Todoist task" };
+        var handler = new FakeHttpMessageHandler(request =>
+        {
+            if (IsTodoistCompletedTasksRequest(request))
+                return Json("""{ "items": [], "next_cursor": null }""");
+
+            return request.RequestUri?.PathAndQuery switch
+            {
+                "/api/v1/tasks?limit=200" => Json(JsonSerializer.Serialize(new { results = new[] { task }, next_cursor = (string?)null })),
+                "/api/v1/projects?limit=200" or "/api/v1/labels?limit=200" => Json("""{ "results": [], "next_cursor": null }"""),
+                _ => Empty(HttpStatusCode.NotFound),
+            };
+        });
+        using var client = new HttpClient(handler);
+        await AssertAdoptedPriorityAsync(new TodoistProvider(client, "token"), sourcePriority, localPriority);
+    }
+
+    [Theory]
+    [InlineData("high", 1, 2)]
+    [InlineData("normal", 2, 3)]
+    [InlineData("low", 4, 4)]
+    public async Task Microsoft_To_Do_importance_is_normalized_on_adoption(string importance, int sourcePriority, int localPriority)
+    {
+        var handler = new FakeHttpMessageHandler(request => request.RequestUri?.PathAndQuery switch
+        {
+            "/v1.0/me/todo/lists" => Json("""{ "value": [{ "id": "list1", "displayName": "Tasks" }] }"""),
+            "/v1.0/me/outlook/masterCategories" => Json("""{ "value": [] }"""),
+            "/v1.0/me/todo/lists/list1/tasks?$top=100&$expand=checklistItems" => Json($$"""
+                { "value": [{ "id": "task1", "title": "To Do task", "importance": "{{importance}}" }] }
+                """),
+            _ => Empty(HttpStatusCode.NotFound),
+        });
+        using var client = new HttpClient(handler);
+        await AssertAdoptedPriorityAsync(new MicrosoftToDoProvider(client, "token"), sourcePriority, localPriority);
+    }
+
     [Fact]
     public async Task TodoistProvider_validates_access_with_bearer_token()
     {
@@ -551,6 +597,37 @@ public sealed class SyncProviderTests
 
         Assert.Equal("Microsoft Graph returned a repeated collection page.", error.Message);
         Assert.InRange(repeatedRequests, 1, 2);
+    }
+
+    private static async Task AssertAdoptedPriorityAsync(ISyncProvider provider, int sourcePriority, int localPriority)
+    {
+        var directory = Directory.CreateTempSubdirectory("openza-import-priority-");
+        try
+        {
+            var store = new SqliteTaskStore(Path.Combine(directory.FullName, "tasks.db"));
+            await store.InitializeAsync();
+            var engine = new TaskSyncEngine(store);
+            Assert.True((await engine.SyncAsync(provider)).Success);
+            var source = Assert.Single(await store.GetProviderSourceItemsAsync());
+            Assert.Equal(sourcePriority, source.Priority);
+
+            var adopted = await store.AdoptProviderSourceItemAsync(source.Id);
+            Assert.NotNull(adopted);
+            Assert.Equal(localPriority, adopted.Priority);
+            Assert.Equal(sourcePriority, adopted.SourcePriority);
+
+            var savedPriority = localPriority == 4 ? 1 : 4;
+            await store.UpsertTaskAsync(adopted with { Priority = savedPriority });
+            Assert.True((await engine.SyncAsync(provider)).Success);
+            var refreshed = await store.GetTaskAsync(adopted.Id);
+            Assert.NotNull(refreshed);
+            Assert.Equal(savedPriority, refreshed.Priority);
+            Assert.Equal(sourcePriority, refreshed.SourcePriority);
+        }
+        finally
+        {
+            TestDirectory.Delete(directory.FullName);
+        }
     }
 
     private static HttpResponseMessage Json(string value) =>
