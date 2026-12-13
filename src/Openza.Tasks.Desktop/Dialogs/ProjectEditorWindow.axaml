@@ -5,7 +5,7 @@
     Width="460"
     Height="610"
     MinWidth="420"
-    MinHeight="480"
+    MinHeight="580"
     CanResize="True"
     ShowInTaskbar="False"
     Title="Edit project"
@@ -19,32 +19,32 @@
                        TextWrapping="Wrap" />
         </StackPanel>
         <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Spacing="14">
-            <StackPanel Spacing="6">
-                <TextBlock FontWeight="SemiBold" Text="Name" />
-                <TextBox x:Name="NameBox" AutomationProperties.Name="Project name" KeyDown="OnNameKeyDown" />
+            <StackPanel Spacing="14">
+                <StackPanel Spacing="6">
+                    <TextBlock FontWeight="SemiBold" Text="Name" />
+                    <TextBox x:Name="NameBox" AutomationProperties.Name="Project name" KeyDown="OnNameKeyDown" />
+                </StackPanel>
+                <StackPanel Spacing="6">
+                    <TextBlock FontWeight="SemiBold" Text="Notes" />
+                    <TextBox x:Name="NotesBox" AutomationProperties.Name="Project notes" PlaceholderText="Add notes…"
+                             AcceptsReturn="True" TextWrapping="Wrap" MinHeight="76" MaxHeight="150"
+                             VerticalContentAlignment="Top" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                </StackPanel>
+                <StackPanel Spacing="6">
+                    <TextBlock FontWeight="SemiBold" Text="Status" />
+                    <ComboBox x:Name="StatusSelector" AutomationProperties.Name="Project status">
+                        <ComboBoxItem Content="Active" />
+                        <ComboBoxItem Content="Completed" />
+                        <ComboBoxItem Content="Archived" />
+                    </ComboBox>
+                </StackPanel>
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Color" />
+                    <TextBox x:Name="ColorBox" PlaceholderText="#808080" AutomationProperties.Name="Project color" />
+                    <TextBlock x:Name="ColorError" Foreground="{DynamicResource OpenzaDangerBrush}" IsVisible="False" Text="Enter a color such as #808080." />
+                </StackPanel>
+                <CheckBox x:Name="FavoriteBox" Content="Favorite project" />
             </StackPanel>
-            <StackPanel Spacing="6">
-                <TextBlock FontWeight="SemiBold" Text="Notes" />
-                <TextBox x:Name="NotesBox" AutomationProperties.Name="Project notes" PlaceholderText="Add notes…"
-                         AcceptsReturn="True" TextWrapping="Wrap" MinHeight="76" MaxHeight="150"
-                         VerticalContentAlignment="Top" ScrollViewer.VerticalScrollBarVisibility="Auto" />
-            </StackPanel>
-            <StackPanel Spacing="6">
-                <TextBlock FontWeight="SemiBold" Text="Status" />
-                <ComboBox x:Name="StatusSelector" AutomationProperties.Name="Project status">
-                    <ComboBoxItem Content="Active" />
-                    <ComboBoxItem Content="Completed" />
-                    <ComboBoxItem Content="Archived" />
-                </ComboBox>
-            </StackPanel>
-            <StackPanel Spacing="6">
-                <TextBlock Text="Color" />
-                <TextBox x:Name="ColorBox" PlaceholderText="#808080" AutomationProperties.Name="Project color" />
-                <TextBlock x:Name="ColorError" Foreground="{DynamicResource OpenzaDangerBrush}" IsVisible="False" Text="Enter a color such as #808080." />
-            </StackPanel>
-            <CheckBox x:Name="FavoriteBox" Content="Favorite project" />
-        </StackPanel>
         </ScrollViewer>
         <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
             <Button Grid.Column="1" Click="OnCancelClicked" Content="Cancel" IsCancel="True" />
