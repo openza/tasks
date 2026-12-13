@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
+using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Openza.Tasks.Core.Credentials;
@@ -117,26 +118,51 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     });
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task Selected_calendar_day_and_week_have_readable_label_contrast(bool dark) => Run(async context =>
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task Selected_calendar_day_and_week_have_readable_label_contrast(bool dark, bool highContrast) => Run(async context =>
     {
-        context.Window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        var colors = new HighContrastColors(Colors.Black, Colors.White, Colors.Navy, Colors.White, Colors.Black, Colors.White, Colors.Gray);
+        var theme = highContrast ? DesktopThemeController.HighContrastDark : dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        if (highContrast)
+            context.Window.Resources.ThemeDictionaries[theme] = DesktopThemeController.CreateResources(colors);
+        context.Window.RequestedThemeVariant = theme;
         await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Calendar));
         foreach (var mode in new[] { "Day", "Week" })
         {
+            context.Window.MouseMove(new Point(1, 1));
             var toggle = context.Window.FindControl<ToggleButton>($"Calendar{mode}ViewButton")!;
             toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Until(() => toggle.IsChecked == true);
-            SaveFrame(context.Window, $"calendar-{mode}-{dark}");
+            context.Window.UpdateLayout();
+            if (!highContrast) SaveFrame(context.Window, $"calendar-{mode}-{dark}");
 
             var presenter = Assert.Single(toggle.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>());
-            var foreground = Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(presenter.Foreground).Color;
-            var background = Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(presenter.Background).Color;
-            var first = Luminance(foreground);
-            var second = Luminance(background);
-            Assert.True((Math.Max(first, second) + 0.05) / (Math.Min(first, second) + 0.05) >= 4.5,
-                $"{mode} in {(dark ? "dark" : "light")} uses {foreground} on {background}");
+            CheckContrast("resting");
+            var point = toggle.TranslatePoint(toggle.Bounds.Center - toggle.Bounds.Position, context.Window)!.Value;
+            context.Window.MouseMove(point);
+            Assert.True(toggle.IsPointerOver);
+            CheckContrast("hovered");
+            context.Window.MouseDown(point, MouseButton.Left);
+            Assert.True(toggle.IsPressed);
+            CheckContrast("pressed");
+            context.Window.MouseUp(point, MouseButton.Left);
+
+            void CheckContrast(string state)
+            {
+                var foreground = Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Foreground).Color;
+                var background = Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Background).Color;
+                var first = Luminance(foreground);
+                var second = Luminance(background);
+                Assert.True((Math.Max(first, second) + 0.05) / (Math.Min(first, second) + 0.05) >= 4.5,
+                    $"{mode} in {theme} ({state}) uses {foreground} on {background}");
+                if (highContrast)
+                {
+                    Assert.Equal(colors.HighlightText, foreground);
+                    Assert.Equal(colors.Highlight, background);
+                }
+            }
         }
 
         static double Luminance(Avalonia.Media.Color color) =>
