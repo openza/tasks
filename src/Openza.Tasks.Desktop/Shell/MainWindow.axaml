@@ -260,7 +260,7 @@
                     </Border>
 
                     <Grid x:Name="TaskListPane" Grid.Column="1" Background="{DynamicResource OpenzaAppCanvasBrush}" RowDefinitions="Auto,Auto,*">
-                        <Grid Margin="28,28,28,0" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto">
+                        <Grid Margin="28,28,28,0" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
                             <TextBlock Classes="page-title" Text="{Binding PageTitle}" />
                             <TextBlock Grid.Row="1" Classes="metadata" Margin="2,4,0,0" Text="{Binding PageSubtitle}" />
                             <StackPanel Grid.Column="1" Grid.RowSpan="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
@@ -303,7 +303,27 @@
                                     </Button.Flyout>
                                 </Button>
                             </StackPanel>
-                            <Border x:Name="GetStartedPanel" Grid.Row="2" Grid.ColumnSpan="2" Margin="0,12,0,0" Padding="12" Classes="settings-card" IsVisible="{Binding IsGetStartedVisible}">
+                            <StackPanel x:Name="ProjectNotesPanel" Grid.Row="2" Grid.ColumnSpan="2" Margin="2,8,0,0"
+                                        IsVisible="False">
+                                <StackPanel x:Name="ProjectNotesReadView" Spacing="2">
+                                    <ScrollViewer MaxHeight="150" HorizontalScrollBarVisibility="Disabled">
+                                        <TextBlock x:Name="ProjectNotesPreview" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                                   MaxLines="2" LayoutUpdated="OnProjectNotesLayoutUpdated" />
+                                    </ScrollViewer>
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <Button x:Name="ProjectNotesToggleButton" Classes="quiet" Padding="6,3"
+                                                IsVisible="False" Content="Show more" Click="OnToggleProjectNotesClicked" />
+                                        <Button x:Name="ProjectNotesEditButton" Classes="quiet" Padding="6,3"
+                                                Foreground="{DynamicResource OpenzaTextSecondaryBrush}"
+                                                Content="Add notes…" Click="OnEditProjectNotesClicked" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <TextBox x:Name="ProjectNotesBox" IsVisible="False" AutomationProperties.Name="Project notes"
+                                         MinHeight="76" MaxHeight="150" AcceptsReturn="True" TextWrapping="Wrap"
+                                         PlaceholderText="Add notes…" VerticalContentAlignment="Top"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto" LostFocus="OnProjectNotesLostFocus" />
+                            </StackPanel>
+                            <Border x:Name="GetStartedPanel" Grid.Row="3" Grid.ColumnSpan="2" Margin="0,12,0,0" Padding="12" Classes="settings-card" IsVisible="{Binding IsGetStartedVisible}">
                                 <StackPanel Spacing="8"><TextBlock FontWeight="SemiBold" Text="Get started with Openza Tasks"/>
                                     <TextBlock Text="Add a task here or connect an app to bring in tasks." TextWrapping="Wrap"/>
                                     <WrapPanel>
@@ -314,7 +334,7 @@
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
-                            <Border x:Name="InitialSyncBanner" Grid.Row="3" Grid.ColumnSpan="2" Margin="0,12,0,0" Padding="12" Classes="settings-card" IsVisible="{Binding HasActiveInitialSyncProgress}">
+                            <Border x:Name="InitialSyncBanner" Grid.Row="4" Grid.ColumnSpan="2" Margin="0,12,0,0" Padding="12" Classes="settings-card" IsVisible="{Binding HasActiveInitialSyncProgress}">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                     <TextBlock Text="{Binding InitialSyncSummary}" TextWrapping="Wrap" VerticalAlignment="Center"/>
                                     <Button Grid.Column="1" Content="Retry Sync" Click="OnSyncClicked" IsVisible="{Binding CanRetryInitialSync}"/>

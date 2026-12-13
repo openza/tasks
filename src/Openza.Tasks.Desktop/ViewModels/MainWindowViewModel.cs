@@ -2123,7 +2123,32 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ? UpdateProjectAsync(item.Project.Id, name, projectStatus, isFavorite)
             : Task.CompletedTask;
 
-    public async Task UpdateProjectAsync(string projectId, string name, string projectStatus, bool isFavorite, string? color = null)
+    public Task<bool> SaveProjectNotesAsync(ProjectItem original, string? notes)
+    {
+        if (original.IntegrationId != IntegrationIds.Local || NullIfEmpty(notes) == NullIfEmpty(original.Description))
+            return Task.FromResult(true);
+
+        return RunBusyAsync(async () =>
+        {
+            try
+            {
+                await _taskService.UpdateProjectAsync(new UpdateProjectRequest
+                {
+                    ProjectId = original.Id,
+                    Description = OptionalValue<string?>.Set(notes),
+                });
+            }
+            catch (KeyNotFoundException)
+            {
+                return;
+            }
+            StatusMessage = "Project notes saved";
+            await RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: true);
+        });
+    }
+
+    public async Task UpdateProjectAsync(string projectId, string name, string projectStatus, bool isFavorite, string? color = null,
+        OptionalValue<string?> description = default)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -2143,6 +2168,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 Name = OptionalValue<string?>.Set(name.Trim()),
                 Status = OptionalValue<string?>.Set(status),
                 Color = color is null ? default : OptionalValue<string?>.Set(color),
+                Description = description,
                 IsFavorite = OptionalValue<bool>.Set(isFavorite),
             });
             if (isSelected) PageTitle = name.Trim();

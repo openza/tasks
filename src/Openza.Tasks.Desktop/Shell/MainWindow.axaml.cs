@@ -223,7 +223,7 @@ public sealed partial class MainWindow : Window
         }
 
         e.Cancel = true;
-        if (!await ViewModel.SaveSelectedAsync())
+        if (!await SaveProjectNotesEditorAsync() || !await ViewModel.SaveSelectedAsync())
         {
             return;
         }
@@ -261,6 +261,8 @@ public sealed partial class MainWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainWindowViewModel.SelectedProject)) UpdateProjectNotesView();
+
         if (e.PropertyName is nameof(MainWindowViewModel.StatusMessage) or
             nameof(MainWindowViewModel.IsBusy) or
             nameof(MainWindowViewModel.IsStatusMessagePersistent))
@@ -890,11 +892,14 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new ProjectEditorWindow(item.Project);
+        if (!await SaveProjectNotesEditorAsync()) return;
+        var current = ViewModel.ProjectItems.FirstOrDefault(project => project.Project.Id == item.Project.Id);
+        if (current is null) return;
+        var dialog = new ProjectEditorWindow(current.Project);
         var draft = await dialog.ShowDialog<ProjectEditDraft?>(this);
         if (draft is not null)
         {
-            await ViewModel.UpdateProjectAsync(item.Project.Id, draft.Name, draft.Status, draft.IsFavorite, draft.Color);
+            await ViewModel.UpdateProjectAsync(item.Project.Id, draft.Name, draft.Status, draft.IsFavorite, draft.Color, draft.Description);
         }
     }
 
