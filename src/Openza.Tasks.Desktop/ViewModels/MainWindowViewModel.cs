@@ -3076,13 +3076,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private async Task LoadSelectedGitHubLinkAsync()
+    internal async Task<bool> LoadSelectedGitHubLinkAsync()
     {
         var selected = SelectedTask;
-        if (selected is null) return;
+        if (selected is null) return false;
         var links = await Task.Run(() => _store.GetTaskExternalLinksAsync(selected.Task.Id));
-        if (!ReferenceEquals(selected, SelectedTask)) return;
+        if (!ReferenceEquals(selected, SelectedTask)) return false;
         SetSelectedGitHubLink(links.FirstOrDefault(link => link.IntegrationId == IntegrationIds.GitHub && link.Kind == TaskExternalLinkKinds.Issue));
+        return true;
     }
 
     private void SetSelectedGitHubLink(TaskExternalLinkInfo? link)

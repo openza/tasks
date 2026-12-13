@@ -2312,6 +2312,30 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task GitHub_action_opens_existing_link_before_selection_loads_it() => Run(async context =>
+    {
+        foreach (var taskId in new[] { "task-0", "task-1" })
+            await context.Store.UpsertTaskExternalLinkAsync(new TaskExternalLinkInfo
+            {
+                Id = $"link-{taskId}", TaskId = taskId, IntegrationId = IntegrationIds.GitHub,
+                ExternalId = "invalid-link", DisplayName = taskId,
+            });
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
+        Assert.Equal("link-task-0", context.Vm.SelectedGitHubLink?.Id);
+
+        context.Vm.SelectedTask = context.Vm.Tasks.Single(item => item.Task.Id == "task-1");
+        Assert.Null(context.Vm.SelectedGitHubLink);
+        var button = context.Window.FindControl<Button>("DetailGitHubButton")!;
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        await Until(() => context.Window.OwnedWindows.Any(window => window.Title == "GitHub issue"));
+        var dialog = context.Window.OwnedWindows.Single(window => window.Title == "GitHub issue");
+        Assert.Equal("link-task-1", context.Vm.SelectedGitHubLink?.Id);
+        Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "task-1");
+        Click(dialog, "Done");
+    });
+
+    [Fact]
     public Task Legacy_settings_space_and_provider_buttons_validate_and_preserve_local_tasks() => Run(async context =>
     {
         var settings = new Desktop.Settings.SettingsWindow(context.Vm); settings.Show(context.Window);
