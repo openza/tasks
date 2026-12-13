@@ -436,7 +436,7 @@ internal static partial class OpenzaCli
 
     private static Command BuildTaskListCommand(Option<string> format)
     {
-        var view = new Option<string>("--view") { Description = "View: open, inbox, next (alias next-actions), waiting, someday, today, calendar, overdue, completed, or all. Inbox is intake; next is actionable, waiting is blocked, someday is deferred.", DefaultValueFactory = _ => "open" };
+        var view = new Option<string>("--view") { Description = "View: open, inbox, next (alias next-actions), waiting, someday, today, calendar, overdue, completed, or all. Open matches Projects > All tasks on desktop. Inbox is intake; next is actionable, waiting is blocked, someday is deferred.", DefaultValueFactory = _ => "open" };
         var space = new Option<string?>("--space") { Description = "Space exact ID or unique name." };
         var project = new Option<string?>("--project") { Description = "Project exact ID or unique name." };
         var label = new Option<string?>("--label") { Description = "Label exact ID or unique name." };

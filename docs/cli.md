@@ -124,10 +124,11 @@ Task JSON renders `priority` as `highest`, `high`, `normal`, or `low`, and also
 includes `priorityValue` as `1`, `2`, `3`, or `4` respectively. Workflow status
 accepts `none`, `inbox`, `next`, `waiting`, or `someday`. `none` means no workflow
 status is assigned; it does not change the task's project. Defaults remain unchanged.
-None tasks appear in All/Open, their project, and applicable date views, but not Inbox.
+None tasks appear in Projects > All tasks, their project, and applicable date views, but not Inbox.
 Task-list views accept `open`,
 `inbox`, `next` (`next-actions` is an alias), `waiting`, `someday`, `today`,
-`calendar`, `overdue`, `completed`, or `all`. Dates use `YYYY-MM-DD`.
+`calendar`, `overdue`, `completed`, or `all`. The default `open` view matches
+**Projects > All tasks** on desktop. Dates use `YYYY-MM-DD`.
 
 Workflow status is independent of completion and project assignment. `none`
 means no workflow status; `inbox` is the default and is not the same as `none`.

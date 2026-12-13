@@ -116,11 +116,11 @@ public sealed class ProjectSortingTests : IDisposable
         await vm.ApplySearchAsync();
         Assert.Equal(new[] { "a", "b" }, vm.ProjectItems.Select(item => item.Project.Id));
         vm.ProjectSearchText = "Beta";
-        vm.ApplyProjectFilter();
+        await vm.ApplyProjectFilterAsync();
         Assert.Equal("b", Assert.Single(vm.ProjectItems).Project.Id);
         vm.ProjectSearchText = "";
         vm.ProjectFilterIndex = 2;
-        vm.ApplyProjectFilter();
+        await vm.ApplyProjectFilterAsync();
         Assert.Equal("done", Assert.Single(vm.ProjectItems).Project.Id);
     }
 

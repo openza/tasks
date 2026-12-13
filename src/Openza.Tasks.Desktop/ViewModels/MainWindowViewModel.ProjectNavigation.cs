@@ -1,3 +1,5 @@
+using Openza.Tasks.Core.Data;
+
 namespace Openza.Tasks.Desktop.ViewModels;
 
 public sealed partial class MainWindowViewModel
@@ -28,9 +30,10 @@ public sealed partial class MainWindowViewModel
         {
             destination = new ProjectNavigationItemViewModel(project, _projectCounts.GetValueOrDefault(project.Id));
             ProjectItems.Add(destination);
+            OnPropertyChanged(nameof(ProjectPaneRows));
         }
         SelectedProject = destination;
-        SelectedNavigation = null;
+        SelectedNavigation = NavigationItems.First(navigation => navigation.Kind == TaskListKind.Open);
         PageTitle = project.Name;
         PageSubtitle = "Project tasks";
         _projectJump = origin;
@@ -54,7 +57,7 @@ public sealed partial class MainWindowViewModel
         RememberTaskSelection();
         SelectedProject = null;
         SelectedNavigation = origin.Navigation;
-        PageTitle = origin.Navigation.Title;
+        PageTitle = origin.Navigation.PageTitle;
         ApplyTaskViewPreferencesForCurrentContext();
         SearchText = origin.Search;
         SortIndex = origin.Sort;

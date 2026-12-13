@@ -109,8 +109,10 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Null(vm.SelectedTask);
     });
 
-    [Fact]
-    public Task Task_project_link_selects_its_row_and_back_restores_list_state() => Run(async context =>
+    [Theory]
+    [InlineData(TaskListKind.NextActions)]
+    [InlineData(TaskListKind.Open)]
+    public Task Task_project_link_selects_its_row_and_back_restores_list_state(TaskListKind sourceKind) => Run(async context =>
     {
         var original = (await context.Store.GetTaskAsync("task-0"))!;
         for (var i = 0; i < 25; i++)
@@ -122,12 +124,18 @@ public sealed partial class DesktopControlBehaviorTests
             });
         }
 
-        var source = context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions);
-        context.Window.FindControl<ListBox>("NavigationList")!.SelectedItem = source;
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        var projects = context.Window.FindControl<ListBox>("ProjectList")!;
+        var projectsNav = context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open);
+        var source = context.Vm.NavigationItems.Single(item => item.Kind == sourceKind);
+        await context.Vm.ApplySearchAsync();
+        navigation.SelectedItem = source;
         await Until(() => context.Vm.SelectedNavigation == source && !context.Vm.IsBusy &&
             context.Vm.Tasks.Any(item => item.Task.Id == "project-jump-24"));
         context.Vm.ProjectSearchText = "unmatched project";
-        context.Vm.ApplyProjectFilter();
+        await context.Vm.ApplyProjectFilterAsync();
+        var originalProjectRow = sourceKind == TaskListKind.Open ? context.Vm.ProjectPaneRows[0] : null;
+        Assert.Same(originalProjectRow, projects.SelectedItem);
         context.Vm.SearchText = "Control test";
         context.Vm.PriorityFilterIndex = 1;
         context.Vm.GroupIndex = 0;
@@ -159,7 +167,8 @@ public sealed partial class DesktopControlBehaviorTests
                 $"Back {back.IsVisible}, status {context.Vm.StatusMessage}");
         Assert.Equal(target, context.Vm.SelectedTask?.Task.Id);
         Assert.Equal("project", context.Vm.SelectedProject?.Project.Id);
-        Assert.Same(context.Vm.SelectedProject, context.Window.FindControl<ListBox>("ProjectList")!.SelectedItem);
+        Assert.Same(projectsNav, navigation.SelectedItem);
+        Assert.Same(context.Vm.SelectedProject, projects.SelectedItem);
         Assert.Empty(context.Vm.SearchText);
         Assert.Equal(0, context.Vm.PriorityFilterIndex);
         Assert.Equal("unmatched project", context.Vm.ProjectSearchText);
@@ -170,6 +179,9 @@ public sealed partial class DesktopControlBehaviorTests
             () => $"Back to {context.Vm.SelectedNavigation?.Title}; detail {context.Vm.SelectedTask?.Task.Id}, " +
                 $"row {(list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id}, offset {scroll.Offset} vs. {offset}, status {context.Vm.StatusMessage}");
         Assert.Same(source, context.Vm.SelectedNavigation);
+        Assert.Same(source, navigation.SelectedItem);
+        Assert.Same(originalProjectRow, projects.SelectedItem);
+        Assert.Equal(source.PageTitle, context.Vm.PageTitle);
         Assert.Equal(original.Id, context.Vm.SelectedTask?.Task.Id);
         Assert.Equal("Control test", context.Vm.SearchText);
         Assert.Equal(1, context.Vm.PriorityFilterIndex);
@@ -2360,6 +2372,37 @@ public sealed partial class DesktopControlBehaviorTests
         context.Window.FindControl<Button>("SyncNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => context.Window.FindControl<ScrollViewer>("SyncWorkspace")!.IsVisible);
         Assert.Equal("Sync", context.Preferences.Load().LastView);
+    });
+
+    [Fact]
+    public Task Projects_defaults_to_all_open_tasks_and_supports_mouse_and_keyboard_selection() => Run(async context =>
+    {
+        await context.Store.UpsertTaskAsync(new TaskItem { Id = "unfiled", Title = "Unfiled" });
+        await context.Store.UpsertTaskAsync(new TaskItem { Id = "finished", Title = "Finished", ProjectId = "project" });
+        await context.Store.CompleteTaskAsync("finished");
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        var projects = context.Window.FindControl<ListBox>("ProjectList")!;
+        navigation.SelectedItem = context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Inbox);
+        await Until(() => context.Vm.PageTitle == "Inbox" && !context.Vm.IsBusy);
+        navigation.SelectedItem = context.Vm.NavigationItems.Single(item => item.Title == "Projects");
+        await Until(() => context.Vm.PageTitle == "All tasks" && context.Vm.Tasks.Count == 5 && !context.Vm.IsBusy);
+        context.Window.UpdateLayout();
+        var allTasks = (ListBoxItem)projects.ContainerFromIndex(0)!;
+        var project = (ListBoxItem)projects.ContainerFromIndex(1)!;
+        Assert.Equal("All tasks", AutomationProperties.GetName(allTasks));
+        Assert.True(allTasks.IsSelected);
+
+        var point = project.TranslatePoint(new Point(20, 20), context.Window)!.Value;
+        context.Window.MouseDown(point, MouseButton.Left);
+        context.Window.MouseUp(point, MouseButton.Left);
+        await Until(() => context.Vm.PageTitle == "Release" && context.Vm.Tasks.Count == 4 && !context.Vm.IsBusy);
+        Assert.Equal("Projects", ((NavigationItemViewModel)navigation.SelectedItem!).Title);
+
+        context.Window.KeyPressQwerty(PhysicalKey.ArrowUp, Avalonia.Input.RawInputModifiers.None);
+        await Until(() => context.Vm.PageTitle == "All tasks" && context.Vm.Tasks.Count == 5 && !context.Vm.IsBusy);
+        Assert.True(allTasks.IsSelected);
+        Assert.Contains(context.Vm.Tasks, task => task.Task.Id == "unfiled");
+        Assert.DoesNotContain(context.Vm.Tasks, task => task.Task.Id == "finished");
     });
 
     [Fact]

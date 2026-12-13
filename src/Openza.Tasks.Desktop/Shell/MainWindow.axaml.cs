@@ -515,6 +515,11 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (TaskWorkspace.IsVisible && ReferenceEquals(ViewModel.SelectedNavigation, item))
+        {
+            return;
+        }
+
         if (_changingNavigation)
         {
             if (ReferenceEquals(ViewModel.SelectedNavigation, item))
@@ -543,7 +548,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (TaskWorkspace.IsVisible && ReferenceEquals(ViewModel.SelectedNavigation, item))
+        if (IsCurrentNavigationDestination(item))
         {
             return;
         }
@@ -564,13 +569,11 @@ public sealed partial class MainWindow : Window
         {
             if (!await ViewModel.SaveSelectedAsync())
             {
-                NavigationList.SelectedItem = ViewModel.SelectedNavigation;
+                NavigationList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedNavigation);
                 return;
             }
 
             ShowTaskWorkspace();
-            ProjectList.SelectedItem = null;
-            NavigationList.SelectedItem = item;
             await ViewModel.SelectNavigationAsync(item);
             UpdateConnectedPaneForCurrentView(autoOpen: true);
             UpdateWorkbenchLayout();
@@ -629,12 +632,15 @@ public sealed partial class MainWindow : Window
     {
         var pendingItem = _pendingNavigationItem;
         _pendingNavigationItem = null;
-        if (pendingItem is not null &&
-            (!TaskWorkspace.IsVisible || !ReferenceEquals(ViewModel.SelectedNavigation, pendingItem)))
+        if (pendingItem is not null && !IsCurrentNavigationDestination(pendingItem))
         {
             await NavigateToAsync(pendingItem);
         }
     }
+
+    private bool IsCurrentNavigationDestination(NavigationItemViewModel item) =>
+        TaskWorkspace.IsVisible && ReferenceEquals(ViewModel.SelectedNavigation, item) &&
+        (item.Kind != TaskListKind.Open || ViewModel.SelectedProject is null);
 
     private void OnCompactSpaceSelected(object? sender, RoutedEventArgs e)
     {
@@ -649,34 +655,35 @@ public sealed partial class MainWindow : Window
 
     private async void OnProjectSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (_changingNavigation || ViewModel.IsRebuildingProjects || ProjectList.SelectedItem is not ProjectNavigationItemViewModel item)
+        if (!_initialized || _changingNavigation || ViewModel.IsRebuildingProjects ||
+            ProjectList.SelectedItem is not ProjectPaneRow item ||
+            ReferenceEquals(ViewModel.SelectedProjectPaneRow, item))
         {
             return;
         }
 
         _changingNavigation = true;
-        var previousProject = e.RemovedItems.OfType<ProjectNavigationItemViewModel>().FirstOrDefault();
+        var previousProject = ViewModel.SelectedProject;
         var previousNavigation = ViewModel.SelectedNavigation;
         try
         {
             if (!await ViewModel.SaveSelectedAsync())
             {
-                ViewModel.SelectedProject = previousProject;
-                ProjectList.SelectedItem = previousProject;
+                ProjectList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedProjectPaneRow);
                 return;
             }
-            NavigationList.SelectedItem = null;
-            await ViewModel.SelectProjectAsync(item);
+            await ViewModel.SelectProjectAsync(item as ProjectNavigationItemViewModel);
         }
         catch (Exception exception)
         {
             ViewModel.SelectedProject = previousProject;
             ViewModel.SelectedNavigation = previousNavigation;
-            ProjectList.SelectedItem = previousProject;
-            NavigationList.SelectedItem = previousNavigation;
+            ProjectList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedProjectPaneRow);
+            NavigationList.SetCurrentValue(ListBox.SelectedItemProperty, previousNavigation);
             ViewModel.ReportError($"Could not open project: {exception.Message}");
         }
         finally { _changingNavigation = false; }
+        await DrainPendingNavigationAsync();
     }
 
     private async void OnProjectSortClicked(object? sender, RoutedEventArgs e)
@@ -694,19 +701,19 @@ public sealed partial class MainWindow : Window
         await ViewModel.SetProjectSortAsync(settings);
     }
 
-    private void OnProjectSearchChanged(object? sender, TextChangedEventArgs e)
+    private async void OnProjectSearchChanged(object? sender, TextChangedEventArgs e)
     {
         if (_initialized)
         {
-            ViewModel.ApplyProjectFilter();
+            await ViewModel.ApplyProjectFilterAsync();
         }
     }
 
-    private void OnProjectFilterChanged(object? sender, SelectionChangedEventArgs e)
+    private async void OnProjectFilterChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_initialized)
         {
-            ViewModel.ApplyProjectFilter();
+            await ViewModel.ApplyProjectFilterAsync();
         }
     }
 
@@ -1778,6 +1785,7 @@ public sealed partial class MainWindow : Window
 
         ShowTaskWorkspace();
         await ViewModel.OpenGlobalSearchResultAsync(result);
+        UpdateConnectedPaneForCurrentView(autoOpen: false);
         UpdateWorkbenchLayout();
     }
 
