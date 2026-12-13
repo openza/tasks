@@ -603,7 +603,8 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         context.Window.UpdateLayout();
         var remove = pane.GetVisualDescendants().OfType<Button>().Single(button => button.DataContext is string label && label == "new");
         remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await UntilAsync(async () => !(await context.Store.GetTaskAsync("task-0"))!.Labels.Any(label => label.Name == "new"));
+        await UntilAsync(async () => !(await context.Store.GetTaskAsync("task-0"))!.Labels.Any(label => label.Name == "new"),
+            () => $"labels={context.Vm.DetailLabels}; selected={context.Vm.SelectedTask?.Task.Id}; status={context.Vm.StatusMessage}; button enabled={remove.IsEnabled}");
         var copy = (MenuFlyout)FindButton(pane, "Copy task").Flyout!;
         Assert.NotNull(context.Window.Clipboard);
         foreach (var item in copy.Items.OfType<MenuItem>().Where(item => item.IsVisible))
@@ -727,14 +728,17 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         var settings = context.Window.FindControl<ScrollViewer>("SettingsWorkspace")!;
         await Until(() => settings.IsVisible);
         context.Window.UpdateLayout();
+        var list = context.Window.FindControl<ListBox>("RestoreBackupList")!;
         Click(settings, "Create restore point");
         await Until(() => context.Vm.RestorePoints.Count > 0);
-        context.Vm.SelectedRestorePoint = context.Vm.RestorePoints[0];
-        var snapshot = context.Vm.SelectedRestorePoint;
+        list.SelectedItem = context.Vm.RestoreBackups.First(row => row.Local is not null);
+        var snapshot = context.Vm.SelectedRestoreBackup!.Local!;
         await context.Store.UpsertTaskAsync((await context.Store.GetTaskAsync("task-0"))! with { Title = "After snapshot" });
         Click(settings, "Restore selected");
         await Until(() => context.Window.OwnedWindows.OfType<ConfirmWindow>().Any());
-        Click(context.Window.OwnedWindows.OfType<ConfirmWindow>().Single(), "Cancel");
+        var confirmation = context.Window.OwnedWindows.OfType<ConfirmWindow>().Single();
+        Assert.Contains("Restore point from", confirmation.FindControl<TextBlock>("MessageText")!.Text);
+        Click(confirmation, "Cancel");
         Assert.Equal("After snapshot", (await context.Store.GetTaskAsync("task-0"))!.Title);
         Click(settings, "Restore selected");
         await Until(() => context.Window.OwnedWindows.OfType<ConfirmWindow>().Any());
@@ -742,11 +746,11 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         await Until(() => context.Vm.StatusMessage == "Database restored; a safety restore point was created" && !context.Vm.IsBusy);
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.Title == "Control test 0");
         await Until(() => !context.Vm.IsBusy);
-        context.Vm.SelectedRestorePoint = context.Vm.RestorePoints.Single(point => point.Backup.Path == snapshot.Backup.Path);
+        list.SelectedItem = context.Vm.RestoreBackups.Single(row => row.Local?.Path == snapshot.Path);
         Click(settings, "Delete selected");
         await Until(() => context.Window.OwnedWindows.OfType<ConfirmWindow>().Any());
         Click(context.Window.OwnedWindows.OfType<ConfirmWindow>().Single(), "Delete");
-        await Until(() => !File.Exists(snapshot.Backup.Path));
+        await Until(() => !File.Exists(snapshot.Path));
         Assert.Equal("Control test 0", (await context.Store.GetTaskAsync("task-0"))!.Title);
     });
 

@@ -152,7 +152,7 @@ these fields; nullable values are `null`, and `labels` is an array:
 | Field | Meaning and mutability |
 | --- | --- |
 | `id` | Stable task ID; read-only. |
-| `title` | Task title; editable for local tasks and Todoist-linked tasks. A Todoist edit queues a content-only write; pending or failed writes protect the Openza title until acknowledgement. Microsoft To Do titles remain provider-owned. Provider descriptions are read-only. |
+| `title` | Task title; editable for local tasks and writable Todoist- or Microsoft To Do-linked tasks. Linked title edits queue a title-only write; pending or failed writes protect the Openza title through provider pulls. Provider descriptions are read-only. |
 | `spaceId` | Space ID; editable except a provider-linked subtask cannot change space independently. |
 | `projectId` | Optional project ID; editable when listed in `editableFields`. |
 | `status` | Workflow status (`none`, `inbox`, `next`, `waiting`, `someday`); editable as a local enhancement when listed in `editableFields`, independent of completion. |
@@ -161,7 +161,7 @@ these fields; nullable values are `null`, and `labels` is an array:
 | `priorityValue` | Numeric priority: `1` highest through `4` low; read-only representation of `priority`. |
 | `plannedOn` | Optional planned date (`YYYY-MM-DD`); editable when listed in `editableFields`. |
 | `plannedAt` | Optional planned instant; read-only through the CLI (`--date` changes `plannedOn`). |
-| `deadlineOn` | Optional deadline date (`YYYY-MM-DD`); editable when listed in `editableFields`. |
+| `deadlineOn` | Optional deadline date (`YYYY-MM-DD`); editable when listed in `editableFields`. For non-recurring Microsoft To Do tasks this maps to the provider due date. For recurring Microsoft To Do tasks it stays read-only. |
 | `deadlineAt` | Optional deadline instant; read-only through the CLI (`--deadline` changes `deadlineOn`). |
 | `notes` | Optional task notes; editable when listed in `editableFields`. |
 | `labels` | Label names attached to the task; editable when listed in `editableFields`. |
@@ -175,7 +175,7 @@ these fields; nullable values are `null`, and `labels` is an array:
 | `scheduledEnd` | Optional scheduled end instant; read-only and calculated from `scheduledStart` and `durationMinutes`. |
 | `durationMinutes` | Optional scheduled duration; editable when listed in `editableFields`. |
 | `source` | `local` or the stable provider integration ID (for example, `todoist`); read-only. |
-| `editableFields` | Read-only list of task JSON field names that the CLI currently supports mutating for this task. Todoist-linked tasks include `title`; Microsoft To Do titles and provider-linked `parentId` are source-owned. Linked subtasks also omit `spaceId`. |
+| `editableFields` | Read-only list of task JSON field names that the CLI currently supports mutating for this task. Writable Todoist and Microsoft To Do links include `title`. Recurring Microsoft To Do tasks omit `plannedOn` and `deadlineOn`. Provider-linked tasks omit `parentId`, and linked subtasks also omit `spaceId`. |
 | `createdAt` | Stored creation timestamp; read-only. Local tasks use when they entered Openza. Linked tasks use the provider's creation time when stored, otherwise when they entered Openza. |
 | `updatedAt` | Nullable timestamp of the last stored task update; read-only. |
 | `completedAt` | Nullable Openza-stored completion timestamp; for provider-linked tasks it may record when sync observed completion, not the provider's original completion time; null when unset. Read-only. |
@@ -189,15 +189,15 @@ not promise that a provider accepts or stores every edit. Fields such as
 editable list includes `title` and can include `projectId`, `status`, `completed`, `priority`,
 `plannedOn`, `deadlineOn`, `notes`, `labels`, `reminderAt`, `scheduledStart`, and
 `durationMinutes`. A top-level linked task can also edit `spaceId`; a linked
-subtask cannot change space independently. Microsoft To Do owns `title`; linked
-providers own `parentId`; recurrence is not editable through the CLI. CLI help on
+subtask cannot change space independently. Linked providers own `parentId`;
+recurrence is not editable through the CLI. CLI help on
 `task show` and `task update` summarizes these boundaries.
 
 Task JSON remains `schemaVersion: 2` and adds `source` (`local` or the stable
 provider integration ID, such as `todoist`), `editableFields`, `createdAt`,
 nullable `updatedAt` and `completedAt`, and nullable `recurrenceOwner`.
-Todoist title edits queue provider write-back, while Microsoft To Do titles
-remain source-owned. `isRecurring` reflects the effective rule; `recurrenceOwner` identifies whether
+Title edits for Todoist and Microsoft To Do queue provider write-back.
+`isRecurring` reflects the effective rule; `recurrenceOwner` identifies whether
 that rule is local or provider-owned. Task search entries retain `kind` and
 `snippet` and include a full `task` object with the same shape as `task show`;
 project hits include the complete `project` object. Previous summary fields
@@ -205,10 +205,15 @@ remain for compatibility.
 
 Provider-linked subtasks cannot be moved to another space on their own; move
 their parent and subtasks together. This restricted operation returns exit code
-6. Microsoft To Do and other source-owned titles cannot be renamed locally;
-Todoist title edits queue a provider update. Personal Cloud still refuses
-renames of provider-linked tasks. This restricted operation returns exit code
-6 when a restriction applies.
+6. Personal Cloud itself still refuses renames of provider-linked tasks.
+
+For non-recurring linked tasks, set or clear a Todoist due date with
+`--date` or `--clear-date`, and a Microsoft To Do due date with
+`--deadline` or `--clear-deadline`. A different day queues a date-only
+update; leaving the day unchanged preserves an existing exact time. The
+separate Openza planning date is never written to Microsoft To Do. Dates on
+recurring Microsoft To Do tasks stay read-only; attempting to change them
+returns exit code 6.
 
 Reminders use `--reminder 2027-07-01T09:30:00-07:00` on `task add` or
 `task update`; `task update --clear-reminder` clears the value. The instant
@@ -417,8 +422,9 @@ returns unresolved task conflicts with revision tokens. Resolve one with
 changed after it was listed. Connect and disconnect remain desktop-only.
 
 When only the CLI is used, task edits are local immediately. Queued Todoist
-completions, reopens, and date updates reach Todoist on explicit
+completions, reopens, title edits, and date updates reach Todoist on explicit
 `sync run --direction push --scope pending --yes` (or the full `both/all` sync).
+Queued Microsoft To Do edits are sent by the desktop app's connected sync.
 With Personal Cloud connected, queued cloud edits reach the cloud on explicit
 `personal-cloud sync --yes`; that command also runs eligible Todoist sync and
 provider-bridge work. Without those commands, the CLI does not sync in the

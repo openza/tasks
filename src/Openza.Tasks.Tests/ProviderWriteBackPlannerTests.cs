@@ -106,7 +106,7 @@ public sealed class ProviderWriteBackPlannerTests
     }
 
     [Fact]
-    public void CreateTodoistDateUpdate_queues_changed_date_for_adopted_task()
+    public void CreateDateUpdate_queues_changed_date_for_adopted_task()
     {
         var original = new TaskItem
         {
@@ -119,7 +119,7 @@ public sealed class ProviderWriteBackPlannerTests
         };
         var updated = original with { PlannedOn = new DateOnly(2026, 8, 15) };
 
-        var pending = ProviderWriteBackPlanner.CreateTodoistDateUpdate(original, updated, Now);
+        var pending = ProviderWriteBackPlanner.CreateDateUpdate(original, updated, Now);
 
         Assert.NotNull(pending);
         Assert.Equal("todoist-task", pending.ProviderTaskId);
@@ -127,7 +127,7 @@ public sealed class ProviderWriteBackPlannerTests
     }
 
     [Fact]
-    public void CreateTodoistDateUpdate_accepts_source_provider_id_without_source_external_id()
+    public void CreateDateUpdate_accepts_source_provider_id_without_source_external_id()
     {
         var original = new TaskItem
         {
@@ -138,7 +138,7 @@ public sealed class ProviderWriteBackPlannerTests
             PlannedOn = new DateOnly(2026, 8, 14),
         };
 
-        var pending = ProviderWriteBackPlanner.CreateTodoistDateUpdate(
+        var pending = ProviderWriteBackPlanner.CreateDateUpdate(
             original,
             original with { PlannedOn = new DateOnly(2026, 8, 15) },
             Now);
@@ -148,7 +148,7 @@ public sealed class ProviderWriteBackPlannerTests
     }
 
     [Fact]
-    public void CreateTodoistDateUpdate_queues_date_clear_and_clears_exact_time()
+    public void CreateDateUpdate_queues_date_clear_and_clears_exact_time()
     {
         var original = new TaskItem
         {
@@ -162,7 +162,7 @@ public sealed class ProviderWriteBackPlannerTests
         };
         var updated = original with { PlannedOn = null, PlannedAt = null };
 
-        var pending = ProviderWriteBackPlanner.CreateTodoistDateUpdate(original, updated, Now);
+        var pending = ProviderWriteBackPlanner.CreateDateUpdate(original, updated, Now);
 
         Assert.NotNull(pending);
         Assert.Null(pending.PlannedOn);
@@ -170,7 +170,7 @@ public sealed class ProviderWriteBackPlannerTests
     }
 
     [Fact]
-    public void CreateTodoistDateUpdate_ignores_recurring_and_unchanged_tasks()
+    public void CreateDateUpdate_ignores_recurring_and_unchanged_tasks()
     {
         var original = new TaskItem
         {
@@ -182,8 +182,8 @@ public sealed class ProviderWriteBackPlannerTests
             PlannedOn = new DateOnly(2026, 8, 14),
         };
 
-        Assert.Null(ProviderWriteBackPlanner.CreateTodoistDateUpdate(original, original, Now));
-        Assert.Null(ProviderWriteBackPlanner.CreateTodoistDateUpdate(
+        Assert.Null(ProviderWriteBackPlanner.CreateDateUpdate(original, original, Now));
+        Assert.Null(ProviderWriteBackPlanner.CreateDateUpdate(
             original with { SourceMetadataJson = "{\"recurrenceRule\":\"every day\"}" },
             original with { SourceMetadataJson = "{\"recurrenceRule\":\"every day\"}", PlannedOn = new DateOnly(2026, 8, 15) },
             Now));
@@ -192,11 +192,11 @@ public sealed class ProviderWriteBackPlannerTests
     public void Local_recurrence_overlay_does_not_change_provider_date_writeback_ownership()
     {
         var original = new TaskItem { Id = "local_test", SourceIntegrationId = IntegrationIds.Todoist, SourceProviderTaskId = "synthetic-provider-id", RecurrenceRule = "weekly", PlannedOn = new DateOnly(2026, 10, 14) };
-        Assert.NotNull(ProviderWriteBackPlanner.CreateTodoistDateUpdate(original, original with { PlannedOn = new DateOnly(2026, 10, 15) }, Now));
+        Assert.NotNull(ProviderWriteBackPlanner.CreateDateUpdate(original, original with { PlannedOn = new DateOnly(2026, 10, 15) }, Now));
         var recurringSource = original with { SourceMetadataJson = "{\"recurrenceRule\":\"daily\"}", RecurrenceRule = null };
-        Assert.Null(ProviderWriteBackPlanner.CreateTodoistDateUpdate(recurringSource, recurringSource with { PlannedOn = new DateOnly(2026, 10, 15) }, Now));
+        Assert.Null(ProviderWriteBackPlanner.CreateDateUpdate(recurringSource, recurringSource with { PlannedOn = new DateOnly(2026, 10, 15) }, Now));
         var native = new TaskItem { IntegrationId = IntegrationIds.Todoist, ExternalId = "synthetic-provider-id", RecurrenceRule = "daily", PlannedOn = original.PlannedOn };
-        Assert.Equal("daily", native.SourceRecurrenceRule); Assert.Null(ProviderWriteBackPlanner.CreateTodoistDateUpdate(native, native with { PlannedOn = new DateOnly(2026, 10, 15) }, Now));
+        Assert.Equal("daily", native.SourceRecurrenceRule); Assert.Null(ProviderWriteBackPlanner.CreateDateUpdate(native, native with { PlannedOn = new DateOnly(2026, 10, 15) }, Now));
     }
 
     [Fact]

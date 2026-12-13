@@ -12,6 +12,7 @@ public static class TaskSourceDateChoice
         if (task is null ||
             !task.HasProviderSource ||
             IsTodoistNonRecurringSourceTask(task) ||
+            TaskFieldCapabilities.CanWriteMicrosoftToDoDeadline(task) ||
             !string.IsNullOrWhiteSpace(task.SourceRecurrenceRule))
         {
             return null;

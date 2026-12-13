@@ -93,11 +93,10 @@ public sealed partial class MainWindow
     }
     private async void OnUploadCloudClicked(object? sender, RoutedEventArgs e) => await ViewModel.UploadCloudBackupsAsync(createNew: true);
     private async void OnRefreshCloudClicked(object? sender, RoutedEventArgs e) => await ViewModel.RefreshCloudBackupsAsync();
-    private async void OnRestoreCloudClicked(object? sender, RoutedEventArgs e)
+    private void OnOneDriveCheckTick(object? sender, EventArgs e) => ViewModel.RefreshOneDriveCheckTime();
+    private async Task RestoreOneDriveBackupAsync(CloudBackupInfo backup)
     {
-        if (ViewModel.SelectedCloudBackup is not { } backup) return;
-        if (!await new ConfirmWindow("Restore OneDrive backup?", "Replace the local task database with this backup? A local safety restore point is created first.", "Restore", true).ShowDialog<bool>(this)) return;
-        var encrypted = backup.EncryptionMode == CloudBackupEncryptionModes.Passphrase;
+        var encrypted = string.Equals(backup.EncryptionMode, CloudBackupEncryptionModes.Passphrase, StringComparison.OrdinalIgnoreCase);
         var passphrase = encrypted ? await PromptPassphraseAsync(confirm: false) : null;
         if (encrypted && passphrase is null) return;
         await ViewModel.RestoreCloudBackupAsync(backup, passphrase);
