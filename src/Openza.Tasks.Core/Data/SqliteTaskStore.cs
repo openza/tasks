@@ -6210,14 +6210,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         await ExecuteNonQueryAsync(connection, $"ALTER TABLE {tableName} ADD COLUMN {columnName} {definition}", cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<bool> TableExistsAsync(SqliteConnection connection, string tableName, CancellationToken cancellationToken)
-    {
-        var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @name";
-        command.Parameters.AddWithValue("@name", tableName);
-        var count = (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? 0L);
-        return count > 0;
-    }
+    private static Task<bool> TableExistsAsync(SqliteConnection connection, string tableName, CancellationToken cancellationToken) =>
+        SqliteReadValues.TableExistsAsync(connection, tableName, cancellationToken);
 
     private static async Task<string?> ResolveProviderSourceSpaceIdAsync(
         SqliteConnection connection,

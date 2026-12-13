@@ -225,6 +225,35 @@ public sealed partial class CliContractTests
     }
 
     [Fact]
+    public async Task Project_list_counts_open_tasks_read_only_without_cloud_tables_on_schema_six()
+    {
+        var store = await CreateStoreAsync();
+        var space = Assert.Single(await store.GetSpacesAsync());
+        AssertSuccess(await RunAsync("project", "create", "Garden", "--space", space.Id));
+        AssertSuccess(await RunAsync("task", "add", "Prune", "--project", "Garden", "--status", "next"));
+        await using var connection = new SqliteConnection($"Data Source={store.DatabasePath}");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            DROP TABLE personal_cloud_tombstones;
+            DROP TABLE personal_cloud_workspace_records;
+            ALTER TABLE tasks DROP COLUMN reminder_at;
+            PRAGMA user_version = 6;
+            """;
+        await command.ExecuteNonQueryAsync();
+
+        var result = await RunAsync("project", "list", "--format", "json");
+
+        AssertSuccess(result);
+        using var json = JsonDocument.Parse(result.Stdout);
+        var project = Assert.Single(json.RootElement.GetProperty("data").EnumerateArray());
+        Assert.Equal("Garden", project.GetProperty("name").GetString());
+        Assert.Equal(1, project.GetProperty("openStatusCounts").GetProperty("next").GetInt32());
+        command.CommandText = "PRAGMA user_version";
+        Assert.Equal(6L, await command.ExecuteScalarAsync());
+    }
+
+    [Fact]
     public async Task Task_schedule_cli_moves_start_resizes_and_clears_duration_without_changing_planned_date()
     {
         var store = await CreateStoreAsync();

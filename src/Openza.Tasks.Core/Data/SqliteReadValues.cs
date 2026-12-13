@@ -7,6 +7,15 @@ namespace Openza.Tasks.Core.Data;
 /// <summary>Shared SQLite hydration and schema-read conventions for reads and transactional authoring.</summary>
 internal static class SqliteReadValues
 {
+    public static async Task<bool> TableExistsAsync(SqliteConnection connection, string tableName, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @name";
+        command.Parameters.AddWithValue("@name", tableName);
+        var count = (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? 0L);
+        return count > 0;
+    }
+
     public static async Task<HashSet<string>> GetColumnNamesAsync(SqliteConnection connection, string tableName, CancellationToken cancellationToken)
     {
         var command = connection.CreateCommand();
