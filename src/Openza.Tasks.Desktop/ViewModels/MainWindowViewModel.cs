@@ -2824,6 +2824,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (draft.Priority != before.Priority) DetailPriorityIndex = draft.Priority - 1;
         if (draft.PlannedOn != TaskDetailEditPlanner.DisplayPlannedOn(before)) DetailDate = draft.PlannedOn is { } date ? ToLocalDateTimeOffset(date) : null;
         if (draft.DeadlineOn != TaskDetailEditPlanner.DisplayDeadlineOn(before)) DetailDeadline = draft.DeadlineOn is { } deadline ? ToLocalDateTimeOffset(deadline) : null;
+        if (draft.ReminderAt != before.ReminderAt) DetailReminder = draft.ReminderAt;
         if (draft.ProjectId != before.ProjectId) DetailProject = ProjectOptions.FirstOrDefault(option => option.ProjectId == draft.ProjectId);
         if (!draft.Labels.Select(x => x.Name).Order().SequenceEqual(before.Labels.Select(x => x.Name).Order()))
         {

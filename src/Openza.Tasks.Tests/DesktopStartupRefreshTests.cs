@@ -217,6 +217,61 @@ public sealed class DesktopStartupRefreshTests(EditorTestSession fixture)
         }, CancellationToken.None);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reminder_edit_during_post_save_refresh_is_preserved_and_saved(bool clearReminder)
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var directory = Directory.CreateTempSubdirectory("openza-desktop-reminder-refresh-");
+            try
+            {
+                var sqlite = new SqliteTaskStore(Path.Combine(directory.FullName, "tasks.db"));
+                await sqlite.InitializeAsync();
+                var originalReminder = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.AddDays(2).ToUnixTimeSeconds());
+                DateTimeOffset? editedReminder = clearReminder ? null : originalReminder.AddHours(1);
+                await sqlite.UpsertTaskAsync(new TaskItem { Id = "task", Title = "Original", ReminderAt = originalReminder });
+                var store = DispatchProxy.Create<ITaskStore, ThreadCheckingStore>();
+                var proxy = (ThreadCheckingStore)store;
+                proxy.Inner = sqlite;
+                var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(),
+                    preferencesStore: new DesktopPreferencesStore(Path.Combine(directory.FullName, "settings.json")));
+                await vm.InitializeAsync();
+                await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
+                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var snapshots = 0;
+                proxy.Intercept = (method, args) => method.Name == nameof(ITaskStore.GetTaskListRefreshSnapshotAsync) &&
+                    Interlocked.Increment(ref snapshots) == 1 ? Pause((TaskQuery)args![0]!) : null;
+
+                async Task<TaskListRefreshSnapshot> Pause(TaskQuery query)
+                {
+                    var snapshot = await sqlite.GetTaskListRefreshSnapshotAsync(query);
+                    entered.SetResult();
+                    await release.Task;
+                    return snapshot;
+                }
+
+                vm.DetailTitle = "Saved title";
+                var save = vm.SaveSelectedAsync();
+                try
+                {
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    vm.DetailReminder = editedReminder;
+                }
+                finally { release.TrySetResult(); await save; }
+                Assert.True(await save);
+                var stored = await sqlite.GetTaskAsync("task");
+                Assert.Equal("Saved title", stored?.Title);
+                Assert.Equal(editedReminder, stored?.ReminderAt);
+                Assert.Equal(editedReminder, vm.DetailReminder);
+            }
+            finally { TestDirectory.Delete(directory.FullName); }
+            return true;
+        }, CancellationToken.None);
+    }
+
     public class ThreadCheckingStore : DispatchProxy
     {
         public ITaskStore Inner { get; set; } = null!;
