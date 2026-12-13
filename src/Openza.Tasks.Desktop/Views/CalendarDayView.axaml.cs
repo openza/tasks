@@ -971,7 +971,7 @@ public sealed partial class CalendarDayView : UserControl
         var deltaX = _activeBlockIsWeek && !_resizeGesture ? GetGestureDeltaX(e) : 0;
         if (!_blockWasDragged && Math.Abs(deltaY) < 4 && Math.Abs(deltaX) < 4) return;
         _blockWasDragged = true;
-        var dayDelta = GetDayDelta(deltaX);
+        var dayDelta = GetDayDelta(e);
         var schedule = GetDragSchedule(_activeBlock!, deltaY, dayDelta, _resizeGesture);
         UpdateBlockPreview(border, schedule.Start, schedule.End, dayDelta);
         e.Handled = true;
@@ -986,7 +986,7 @@ public sealed partial class CalendarDayView : UserControl
         var isWeek = _activeBlockIsWeek;
         var deltaY = GetGestureDeltaY(e);
         var deltaX = isWeek && !resizeGesture ? GetGestureDeltaX(e) : 0;
-        var dayDelta = GetDayDelta(deltaX);
+        var dayDelta = GetDayDelta(e);
         var startLeft = _blockLeftAtStart;
         var startTop = _blockTopAtStart;
         var startHeight = _blockHeightAtStart;
@@ -1069,16 +1069,15 @@ public sealed partial class CalendarDayView : UserControl
     private double GetGestureDeltaX(PointerEventArgs e) =>
         e.GetPosition(_gestureCoordinateRoot ?? this).X - _pointerOrigin.X;
 
-    private int GetDayDelta(double deltaX)
+    private int GetDayDelta(PointerEventArgs e)
     {
         if (!_activeBlockIsWeek || _resizeGesture) return 0;
         var width = WeekTimelineCanvas.Bounds.Width;
         if (width <= 0) return 0;
+        var pointerX = e.GetPosition(WeekTimelineCanvas).X;
         var colWidth = width / CalendarDayViewModel.DaysPerWeek;
-        var rawDelta = (int)Math.Round(deltaX / colWidth);
-        var minDelta = -_activeBlockColumnIndex;
-        var maxDelta = CalendarDayViewModel.DaysPerWeek - 1 - _activeBlockColumnIndex;
-        return Math.Clamp(rawDelta, minDelta, maxDelta);
+        var targetColumn = Math.Clamp((int)Math.Floor(pointerX / colWidth), 0, CalendarDayViewModel.DaysPerWeek - 1);
+        return targetColumn - _activeBlockColumnIndex;
     }
 
     private (DateTimeOffset Start, DateTimeOffset End) GetDragSchedule(
