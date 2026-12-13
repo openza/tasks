@@ -961,7 +961,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         _detailScheduleValidationError = null;
-        var start = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, _reminderTimeZone), TimeSpan.Zero);
+        DateTimeOffset start;
+        if (_detailScheduledStart is { } existingStart &&
+            TimeZoneInfo.ConvertTime(existingStart, _reminderTimeZone).DateTime == local)
+        {
+            start = existingStart;
+        }
+        else
+        {
+            start = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, _reminderTimeZone), TimeSpan.Zero);
+        }
         var end = start.AddMinutes(durationMinutes);
         _detailScheduledStart = start;
         _detailScheduledEnd = end;
