@@ -29,6 +29,11 @@ public sealed class TaskListItemViewModel
     public bool IsProjectView { get; }
     public string SubtaskProgressText { get; }
     public string MatchingSubtaskText { get; }
+    internal bool HasSameContent(TaskListItemViewModel other) =>
+        ProjectName == other.ProjectName && ViewKind == other.ViewKind && IsProjectView == other.IsProjectView &&
+        SubtaskProgressText == other.SubtaskProgressText && MatchingSubtaskText == other.MatchingSubtaskText &&
+        (Task == other.Task || ((Task with { Labels = other.Task.Labels }) == other.Task && Task.Labels.SequenceEqual(other.Task.Labels)));
+
     public string Status => Task.IsCompleted ? "Completed" : FormatStatus(Task.WorkflowStatus);
     public string DateText => FormatDate(Task);
     public bool CanEditDate => TaskFieldCapabilities.CanEdit(Task, "plannedOn");

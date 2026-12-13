@@ -1657,11 +1657,12 @@ public sealed partial class DesktopControlBehaviorTests
         var todayTask = Assert.Single(context.Vm.CalendarDay.FilteredTodayTasks, item => item.Task.Id == task.Id);
         await context.Vm.SelectTaskAsync(todayTask);
         context.Vm.DetailTitle = "Saved before completion";
-        var completion = context.Window.GetVisualDescendants().OfType<CheckBox>()
+        var completion = context.Window.FindControl<CalendarDayView>("CalendarDayView")!.GetVisualDescendants().OfType<CheckBox>()
             .Single(box => AutomationProperties.GetName(box) == "Complete Before completion");
 
         completion.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Until(() => !context.Vm.CalendarDay.FilteredTodayTasks.Any(item => item.Task.Id == task.Id));
+        await UntilAsync(() => Task.FromResult(!context.Vm.CalendarDay.FilteredTodayTasks.Any(item => item.Task.Id == task.Id)),
+            () => $"title={context.Vm.DetailTitle}; selected={context.Vm.SelectedTask?.Task.Id}; status={context.Vm.StatusMessage}");
 
         var saved = (await context.Store.GetTaskAsync(task.Id))!;
         Assert.Equal("Saved before completion", saved.Title);
@@ -1738,7 +1739,7 @@ public sealed partial class DesktopControlBehaviorTests
         var todayTask = Assert.Single(context.Vm.CalendarDay.FilteredTodayTasks, item => item.Task.Id == task.Id);
         await context.Vm.SelectTaskAsync(todayTask);
         context.Vm.DetailTitle = "   ";
-        var completion = context.Window.GetVisualDescendants().OfType<CheckBox>()
+        var completion = context.Window.FindControl<CalendarDayView>("CalendarDayView")!.GetVisualDescendants().OfType<CheckBox>()
             .Single(box => AutomationProperties.GetName(box) == "Complete Rejected completion");
         completion.IsChecked = true;
 
@@ -1852,6 +1853,8 @@ public sealed partial class DesktopControlBehaviorTests
         });
         await Until(() => !context.Vm.IsBusy && !context.Vm.IsUpdatingDetails &&
             context.Vm.CalendarDay.FilteredTodayTasks.Any(item => item.Task.Id == task.Id));
+        await context.Vm.ApplySearchAsync();
+        Assert.Equal(task.Id, context.Vm.SelectedTask?.Task.Id);
         context.Window.UpdateLayout();
 
         title = context.Window.GetVisualDescendants().OfType<TextBox>()
@@ -2339,6 +2342,30 @@ public sealed partial class DesktopControlBehaviorTests
             () => Task.FromResult(context.Vm.StatusMessage == "Connect GitHub in Settings first."),
             () => $"Replace link feedback: {context.Vm.StatusMessage}; selected task: {context.Vm.SelectedTask?.Task.Id}; busy: {context.Vm.IsBusy}");
         Assert.NotNull(await context.Store.GetTaskAsync("task-0"));
+    });
+
+    [Fact]
+    public Task GitHub_action_opens_existing_link_before_selection_loads_it() => Run(async context =>
+    {
+        foreach (var taskId in new[] { "task-0", "task-1" })
+            await context.Store.UpsertTaskExternalLinkAsync(new TaskExternalLinkInfo
+            {
+                Id = $"link-{taskId}", TaskId = taskId, IntegrationId = IntegrationIds.GitHub,
+                ExternalId = "invalid-link", DisplayName = taskId,
+            });
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
+        Assert.Equal("link-task-0", context.Vm.SelectedGitHubLink?.Id);
+
+        context.Vm.SelectedTask = context.Vm.Tasks.Single(item => item.Task.Id == "task-1");
+        Assert.Null(context.Vm.SelectedGitHubLink);
+        var button = context.Window.FindControl<Button>("DetailGitHubButton")!;
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        await Until(() => context.Window.OwnedWindows.Any(window => window.Title == "GitHub issue"));
+        var dialog = context.Window.OwnedWindows.Single(window => window.Title == "GitHub issue");
+        Assert.Equal("link-task-1", context.Vm.SelectedGitHubLink?.Id);
+        Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "task-1");
+        Click(dialog, "Done");
     });
 
     [Fact]

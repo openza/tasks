@@ -49,7 +49,7 @@ public sealed partial class WindowsContinuityIntegrationTests
                 {
                     window.Show();
                     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                    while (vm.SelectedNavigation is null || vm.IsBusy || !vm.StatusMessage.Contains("Credential access", StringComparison.Ordinal)) await Task.Delay(10, deadline.Token);
+                    while (vm.SelectedNavigation is null || vm.IsBusy || vm.IsFinishingStartup || !vm.StatusMessage.Contains("Credential access", StringComparison.Ordinal)) await Task.Delay(10, deadline.Token);
                     Assert.True(window.FindControl<Button>("SettingsNavigationButton")!.IsEnabled);
                     Assert.True(vm.AutomaticSyncEnabled);
                     Assert.False(preferences.Load().WindowsCloudRecoveryRequired);

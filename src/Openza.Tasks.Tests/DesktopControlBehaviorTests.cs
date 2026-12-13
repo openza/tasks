@@ -603,7 +603,8 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         context.Window.UpdateLayout();
         var remove = pane.GetVisualDescendants().OfType<Button>().Single(button => button.DataContext is string label && label == "new");
         remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await UntilAsync(async () => !(await context.Store.GetTaskAsync("task-0"))!.Labels.Any(label => label.Name == "new"));
+        await UntilAsync(async () => !(await context.Store.GetTaskAsync("task-0"))!.Labels.Any(label => label.Name == "new"),
+            () => $"labels={context.Vm.DetailLabels}; selected={context.Vm.SelectedTask?.Task.Id}; status={context.Vm.StatusMessage}; button enabled={remove.IsEnabled}");
         var copy = (MenuFlyout)FindButton(pane, "Copy task").Flyout!;
         Assert.NotNull(context.Window.Clipboard);
         foreach (var item in copy.Items.OfType<MenuItem>().Where(item => item.IsVisible))

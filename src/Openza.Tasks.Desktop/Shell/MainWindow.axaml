@@ -1019,6 +1019,15 @@
                 </StackPanel>
             </ScrollViewer>
 
+            <Border Grid.Row="1" Margin="20,8,20,12" Padding="12,8" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                    Background="{DynamicResource OpenzaElevatedSurfaceBrush}" BorderBrush="{DynamicResource OpenzaBorderBrush}"
+                    BorderThickness="1" CornerRadius="6" IsHitTestVisible="False" IsVisible="{Binding IsFinishingStartup}">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <ProgressBar Width="48" Height="4" VerticalAlignment="Center" IsIndeterminate="True"/>
+                    <TextBlock FontSize="12" Text="Finishing startup…" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+
             <Border x:Name="StatusOverlay" Grid.Row="1" MinWidth="320" MaxWidth="560" Margin="20,8,20,12" Padding="12,8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="{DynamicResource OpenzaElevatedSurfaceBrush}" BorderBrush="{DynamicResource OpenzaBorderBrush}" BorderThickness="1" CornerRadius="6" IsVisible="False">
                 <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10">
                     <ProgressBar Width="72" Height="4" VerticalAlignment="Center" IsIndeterminate="True" IsVisible="{Binding IsBusy}"/>
