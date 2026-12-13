@@ -309,6 +309,42 @@ public sealed class DesktopTodoistRoutingRuleTests : IDisposable
     }
 
     [Fact]
+    public async Task Bulk_add_preserves_another_Inbox_task_editor_and_its_queued_save()
+    {
+        var filingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFiling = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var client = new HttpClient(new MoveHandler(async (_, token) =>
+        {
+            filingStarted.TrySetResult();
+            await releaseFiling.Task.WaitAsync(token);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }));
+        var (store, viewModel) = await CreateBulkTodoistIntakeAsync(client, total: 1);
+        await store.UpsertTaskAsync(new TaskItem { Id = "existing", Title = "Existing task", WorkflowStatus = TaskWorkflowStatus.Inbox });
+        await viewModel.SelectNavigationAsync(viewModel.NavigationItems.Single(item => item.Kind == TaskListKind.Inbox));
+
+        var adoption = viewModel.AdoptAllConnectedTasksAsync();
+        Task<bool>? save = null;
+        try
+        {
+            await filingStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await viewModel.SelectTaskAsync(viewModel.Tasks.Single(task => task.Task.Id == "existing"));
+            viewModel.DetailTitle = "Edited during bulk add";
+            save = viewModel.SaveSelectedAsync();
+            Assert.False(save.IsCompleted);
+        }
+        finally
+        {
+            releaseFiling.TrySetResult();
+            await adoption;
+        }
+
+        Assert.True(await save!);
+        Assert.Equal("Edited during bulk add", (await store.GetTaskAsync("existing"))!.Title);
+        Assert.Equal("existing", viewModel.SelectedTask?.Task.Id);
+    }
+
+    [Fact]
     public async Task Bulk_Todoist_filing_retries_HTTP_429_after_the_provider_delay()
     {
         var attempts = new ConcurrentQueue<long>();

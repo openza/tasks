@@ -103,7 +103,7 @@ public sealed partial class MainWindowViewModel
                 }
                 SetConnectedAdoptionSummary(summary, failures);
                 await LoadConnectedTasksCoreAsync();
-                await RefreshAsyncCore(lastTaskId);
+                await RefreshAsyncCore(SelectedTask?.Task.Id ?? lastTaskId, preserveEditor: true);
             }, showBusy: false);
         }
         finally
