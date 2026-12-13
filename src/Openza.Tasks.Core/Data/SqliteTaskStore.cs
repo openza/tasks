@@ -553,13 +553,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
 
         await UpsertProviderSourceItemCoreAsync(connection, source, cancellationToken).ConfigureAwait(false);
         var parentContext = await ResolveAdoptedParentTaskContextAsync(connection, source, cancellationToken).ConfigureAwait(false);
-        if (source.AdoptionState == ProviderSourceAdoptionStates.NotAdopted &&
-            (parentContext is not null || (string.IsNullOrWhiteSpace(source.ParentExternalId) && ShouldBypassInbox(source))))
+        if (source.AdoptionState == ProviderSourceAdoptionStates.NotAdopted && parentContext is not null)
         {
             var now = DateTimeOffset.UtcNow;
-            var targetSpaceId = parentContext?.SpaceId ??
-                await ResolveTaskCreationSpaceIdAsync(connection, source.SuggestedSpaceId, cancellationToken).ConfigureAwait(false);
-            var task = CreateTaskFromSource(source, targetSpaceId, now, parentContext);
+            var task = CreateTaskFromSource(source, parentContext.SpaceId, now, parentContext);
             await UpsertTaskCoreAsync(connection, task, cancellationToken).ConfigureAwait(false);
             await SetTaskLabelsCoreAsync(connection, task.Id, task.Labels, cancellationToken).ConfigureAwait(false);
 

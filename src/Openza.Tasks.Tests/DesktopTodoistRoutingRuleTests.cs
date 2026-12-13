@@ -95,8 +95,10 @@ public sealed class DesktopTodoistRoutingRuleTests : IDisposable
         Assert.True(viewModel.HasNoTodoistRoutingRules);
     }
 
-    [Fact]
-    public async Task Adopting_matching_Todoist_task_applies_post_import_filing_immediately()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Adopting_matching_Todoist_task_applies_post_import_filing_immediately(bool repeating)
     {
         var store = await CreateStoreAsync();
         var credentials = new InMemoryCredentialStore();
@@ -109,9 +111,13 @@ public sealed class DesktopTodoistRoutingRuleTests : IDisposable
             SpaceIds.Default,
             "processed",
             MatchNoLabels: true));
-        await store.UpsertProviderSourceItemAsync(CreateTodoistSource());
+        var source = CreateTodoistSource();
+        await store.UpsertProviderSourceItemAsync(repeating
+            ? source with { PlannedOn = new DateOnly(2026, 7, 9), RecurrenceRule = "every day" }
+            : source);
         await viewModel.LoadConnectedTasksAsync();
 
+        Assert.Empty(provider.Moves);
         await viewModel.AdoptConnectedTaskAsync(Assert.Single(viewModel.FilteredConnectedTasks));
 
         Assert.Equal(("todoist-task", "processed"), Assert.Single(provider.Moves));

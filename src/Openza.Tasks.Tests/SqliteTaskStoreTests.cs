@@ -1002,40 +1002,47 @@ public sealed class SqliteTaskStoreTests : IDisposable
         Assert.Null(task.RecurrenceRule);
     }
 
-    [Fact]
-    public async Task UpsertProviderSourceItem_auto_adds_recurring_dated_source_task_to_someday()
+    [Theory]
+    [InlineData(IntegrationIds.MicrosoftToDo, "mstodo_default")]
+    [InlineData(IntegrationIds.Todoist, "todoist_default")]
+    public async Task UpsertProviderSourceItem_leaves_recurring_dated_source_waiting_until_added(string integrationId, string connectionId)
     {
         var store = CreateStore();
         await store.InitializeAsync();
 
         await store.UpsertProviderSourceItemAsync(new ProviderSourceItem
         {
-            Id = "source_todoist_auto_recurring",
-            IntegrationId = IntegrationIds.Todoist,
-            ProviderConnectionId = "todoist_default",
-            ExternalId = "remote_auto_recurring",
-            ProviderTaskId = "remote_auto_recurring",
-            Title = "Automatic recurring bill",
+            Id = "source_recurring",
+            IntegrationId = integrationId,
+            ProviderConnectionId = connectionId,
+            ExternalId = "remote_recurring",
+            ProviderTaskId = "remote_recurring",
+            Title = "Recurring bill",
             SuggestedSpaceId = SpaceIds.Default,
-            PlannedOn = new DateOnly(2026, 6, 6),
+            PlannedOn = integrationId == IntegrationIds.Todoist ? new DateOnly(2026, 6, 6) : null,
+            DeadlineOn = integrationId == IntegrationIds.MicrosoftToDo ? new DateOnly(2026, 6, 6) : null,
             RecurrenceRule = "every 6th",
         });
 
-        var source = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, includeAdopted: true));
-        var inbox = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Inbox, SpaceId = SpaceIds.Default });
-        var all = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All, SpaceId = SpaceIds.Default });
+        var source = Assert.Single(await store.GetProviderSourceItemsAsync(integrationId, spaceId: SpaceIds.Default));
+        Assert.Equal(ProviderSourceAdoptionStates.NotAdopted, source.AdoptionState);
+        Assert.Null(source.AdoptedTaskId);
+        Assert.Empty(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
 
-        Assert.Equal(ProviderSourceAdoptionStates.Adopted, source.AdoptionState);
-        Assert.Empty(inbox);
-        var task = Assert.Single(all);
-        Assert.Equal(source.AdoptedTaskId, task.Id);
+        var added = Assert.IsType<TaskItem>(await store.AdoptProviderSourceItemAsync(source.Id));
+        Assert.Empty(await store.GetProviderSourceItemsAsync(integrationId, spaceId: SpaceIds.Default));
+        Assert.Empty(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Inbox, SpaceId = SpaceIds.Default }));
+        var task = Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All, SpaceId = SpaceIds.Default }));
+        Assert.Equal(added.Id, task.Id);
         Assert.Equal(TaskWorkflowStatus.Someday, task.WorkflowStatus);
+        Assert.Equal(source.PlannedOn, task.PlannedOn);
+        Assert.Equal(source.DeadlineOn, task.DeadlineOn);
         Assert.Equal("every 6th", task.SourceRecurrenceRule);
         Assert.Null(task.RecurrenceRule);
     }
 
     [Fact]
-    public async Task UpsertProviderSourceItem_auto_add_uses_active_space_when_default_is_hidden()
+    public async Task AdoptProviderSourceItem_uses_active_space_when_default_is_hidden()
     {
         var store = CreateStore();
         await store.InitializeAsync();
@@ -1054,6 +1061,8 @@ public sealed class SqliteTaskStoreTests : IDisposable
             RecurrenceRule = "every 6th",
         });
 
+        var waiting = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist));
+        await store.AdoptProviderSourceItemAsync(waiting.Id);
         var source = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, includeAdopted: true));
         var workTasks = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All, SpaceId = "space_work" });
         var defaultTasks = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All, SpaceId = SpaceIds.Default });
