@@ -74,8 +74,17 @@ internal static partial class OpenzaCli
 
     private static Command BuildProjectManagementCommand(Option<string> format)
     {
-        var command = BuildReferenceListCommand("project", "List and manage projects.", format,
-            async (service, ct) => (await service.ListProjectsAsync(cancellationToken: ct)).Select(project => new ReferenceRow(project.Id, project.Name, project.SpaceId)).ToList());
+        var command = new Command("project", "List and manage projects.");
+        var list = new Command("list", "List projects.");
+        list.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
+        {
+            var projects = await context.Service.ListProjectsAsync(cancellationToken: cancellationToken);
+            var data = projects.Select(project => new { project.Id, project.Name, Detail = project.SpaceId, project.Description });
+            var rows = projects.Select(project => new[] { project.Id, project.Name, project.SpaceId });
+            context.Output.Write(data, rows, ["id", "name", "detail"], rows);
+            return Success;
+        }, cancellationToken));
+        command.Subcommands.Add(list);
         command.Subcommands.Add(BuildProjectCreateCommand(format));
         command.Subcommands.Add(BuildProjectRenameCommand(format));
         command.Subcommands.Add(BuildProjectUpdateCommand(format));
@@ -87,7 +96,7 @@ internal static partial class OpenzaCli
     {
         var name = new Argument<string>("name");
         var space = new Option<string?>("--space") { Description = "Target space exact ID or unique name." };
-        var description = new Option<string?>("--description");
+        var description = new Option<string?>("--description") { Description = "The project's notes." };
         var color = new Option<string?>("--color") { Description = "Color as #RRGGBB hex or a standard named color (for example, red)." };
         var icon = new Option<string?>("--icon");
         var command = new Command("create", "Create a project in a specific space.");
@@ -124,8 +133,8 @@ internal static partial class OpenzaCli
     {
         var id = new Argument<string>("id");
         var name = new Option<string?>("--name");
-        var description = new Option<string?>("--description");
-        var clearDescription = new Option<bool>("--clear-description");
+        var description = new Option<string?>("--description") { Description = "The project's notes." };
+        var clearDescription = new Option<bool>("--clear-description") { Description = "Clear the project's notes." };
         var color = new Option<string?>("--color") { Description = "Color as #RRGGBB hex or a standard named color (for example, red)." };
         var icon = new Option<string?>("--icon");
         var clearIcon = new Option<bool>("--clear-icon");
