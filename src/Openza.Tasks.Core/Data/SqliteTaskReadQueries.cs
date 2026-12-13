@@ -130,15 +130,22 @@ internal static class SqliteTaskReadQueries
             LEFT JOIN provider_source_items psi
               ON psi.provider_connection_id = t.source_connection_id
              AND psi.external_id = t.source_external_id
-            WHERE NOT EXISTS (
-              SELECT 1 FROM personal_cloud_tombstones pct
-              WHERE pct.product = 'tasks' AND pct.entity_id = t.id
-            )
             """.Replace("@revision_projection", revisionProjection, StringComparison.Ordinal)
                 .Replace("@reminder_projection", reminderProjection, StringComparison.Ordinal);
+        var hasTombstones = await TableExistsAsync(connection, "personal_cloud_tombstones", cancellationToken).ConfigureAwait(false);
+        if (hasTombstones)
+        {
+            command.CommandText += "\n" + """
+                WHERE NOT EXISTS (
+                  SELECT 1 FROM personal_cloud_tombstones pct
+                  WHERE pct.product = 'tasks' AND pct.entity_id = t.id
+                )
+                """;
+        }
+
         if (filterTaskId is not null)
         {
-            command.CommandText += " AND t.id = @task_id";
+            command.CommandText += hasTombstones ? " AND t.id = @task_id" : " WHERE t.id = @task_id";
             command.Parameters.AddWithValue("@task_id", filterTaskId);
         }
 

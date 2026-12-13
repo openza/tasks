@@ -64,15 +64,17 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         var localToday = DateOnly.FromDateTime(_timeProvider.GetUtcNow().LocalDateTime);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var tasks = await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false);
+        var spaceTasks = TaskListProjection.Build(tasks, new TaskQuery
+        {
+            SpaceId = query.SpaceId,
+            Kind = TaskListKind.All,
+            IncludeSubtasks = true,
+        }, localToday);
         return new TaskListRefreshSnapshot(
             TaskListProjection.Build(tasks, query, localToday),
-            TaskListProjection.Build(tasks, new TaskQuery
-            {
-                SpaceId = query.SpaceId,
-                Kind = TaskListKind.All,
-                IncludeSubtasks = true,
-            }, localToday),
-            TaskListProjection.Counts(tasks, query.SpaceId, localToday));
+            spaceTasks,
+            TaskListProjection.Counts(tasks, query.SpaceId, localToday),
+            TaskListProjection.CountProjectTasks(spaceTasks));
     }
 
     public async Task<IReadOnlyList<GlobalSearchResult>> SearchAsync(GlobalSearchQuery query, CancellationToken cancellationToken = default)
@@ -6205,14 +6207,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         await ExecuteNonQueryAsync(connection, $"ALTER TABLE {tableName} ADD COLUMN {columnName} {definition}", cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<bool> TableExistsAsync(SqliteConnection connection, string tableName, CancellationToken cancellationToken)
-    {
-        var command = connection.CreateCommand();
-        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @name";
-        command.Parameters.AddWithValue("@name", tableName);
-        var count = (long)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? 0L);
-        return count > 0;
-    }
+    private static Task<bool> TableExistsAsync(SqliteConnection connection, string tableName, CancellationToken cancellationToken) =>
+        SqliteReadValues.TableExistsAsync(connection, tableName, cancellationToken);
 
     private static async Task<string?> ResolveProviderSourceSpaceIdAsync(
         SqliteConnection connection,

@@ -25,6 +25,7 @@ public static class TaskListProjection
             TaskListKind.Calendar => filtered.Where(t => t.IsOpen && HasRelevantDate(t, query.DateScope)),
             TaskListKind.Overdue => filtered.Where(t => t.IsOpen && HasRelevantDateBefore(t, today, query.DateScope)),
             TaskListKind.Open => filtered.Where(t => t.IsOpen),
+            TaskListKind.NoProject => filtered.Where(IsOpenWithoutProject),
             TaskListKind.Completed => filtered.Where(t => t.IsCompleted),
             _ => filtered,
         };
@@ -78,9 +79,40 @@ public static class TaskListProjection
         filtered = SortTasks(filtered, query);
 
         var sorted = filtered.ToList();
-        return query.IncludeSubtasks || !string.IsNullOrWhiteSpace(query.ParentId)
+        return query.Kind == TaskListKind.NoProject || query.IncludeSubtasks || !string.IsNullOrWhiteSpace(query.ParentId)
             ? sorted
             : ArrangeWithSubtasks(tasks, sorted, query);
+    }
+
+    private static bool IsOpenWithoutProject(TaskItem task) =>
+        task.IsOpen && string.IsNullOrWhiteSpace(task.ProjectId);
+
+    public static ProjectPaneCounts CountProjectTasks(IReadOnlyList<TaskItem> tasks)
+    {
+        var noProject = 0;
+        var projects = new Dictionary<string, OpenWorkflowCounts>(StringComparer.Ordinal);
+        foreach (var task in tasks)
+        {
+            if (task.IntegrationId != IntegrationIds.Local || !task.IsOpen)
+                continue;
+            if (IsOpenWithoutProject(task))
+            {
+                noProject++;
+                continue;
+            }
+
+            var counts = projects.GetValueOrDefault(task.ProjectId!);
+            projects[task.ProjectId!] = task.WorkflowStatus switch
+            {
+                TaskWorkflowStatus.None => counts with { None = counts.None + 1 },
+                TaskWorkflowStatus.Inbox => counts with { Inbox = counts.Inbox + 1 },
+                TaskWorkflowStatus.Next => counts with { Next = counts.Next + 1 },
+                TaskWorkflowStatus.Waiting => counts with { Waiting = counts.Waiting + 1 },
+                TaskWorkflowStatus.Someday => counts with { Someday = counts.Someday + 1 },
+                _ => counts,
+            };
+        }
+        return new(noProject, projects);
     }
 
     public static TaskCountSummary Counts(IReadOnlyList<TaskItem> tasks, string? spaceId, DateOnly? localToday = null)

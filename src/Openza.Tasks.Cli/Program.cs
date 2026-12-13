@@ -436,7 +436,7 @@ internal static partial class OpenzaCli
 
     private static Command BuildTaskListCommand(Option<string> format)
     {
-        var view = new Option<string>("--view") { Description = "View: open, inbox, next (alias next-actions), waiting, someday, today, calendar, overdue, completed, or all. Open matches Projects > All tasks on desktop. Inbox is intake; next is actionable, waiting is blocked, someday is deferred.", DefaultValueFactory = _ => "open" };
+        var view = new Option<string>("--view") { Description = "View: open, inbox, next (alias next-actions), waiting, someday, today, calendar, overdue, completed, no-project, or all. Open matches Projects > All tasks on desktop; no-project lists open tasks without a project. Inbox is intake; next is actionable, waiting is blocked, someday is deferred.", DefaultValueFactory = _ => "open" };
         var space = new Option<string?>("--space") { Description = "Space exact ID or unique name." };
         var project = new Option<string?>("--project") { Description = "Project exact ID or unique name." };
         var label = new Option<string?>("--label") { Description = "Label exact ID or unique name." };
@@ -447,7 +447,7 @@ internal static partial class OpenzaCli
         createdAfter.Description = "Inclusive UTC calendar-date lower bound for createdAt (YYYY-MM-DD).";
         var createdBefore = CreateDateOption("--created-before");
         createdBefore.Description = "Inclusive UTC calendar-date upper bound for createdAt (YYYY-MM-DD).";
-        var includeSubtasks = new Option<bool>("--include-subtasks") { Description = "Include nested subtasks; default lists top-level tasks only." };
+        var includeSubtasks = new Option<bool>("--include-subtasks") { Description = "Include nested subtasks; default lists top-level tasks only, except no-project always includes subtasks." };
         var command = new Command("list", "List tasks.");
         foreach (var option in new Option[] { view, space, project, label, search, sort, descending, createdAfter, createdBefore, includeSubtasks }) command.Options.Add(option);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
@@ -466,10 +466,11 @@ internal static partial class OpenzaCli
             var spaceId = selectedSpace?.Id;
             var selectedProject = ResolveReference(parseResult.GetValue(project), await context.Service.ListProjectsAsync(spaceId, cancellationToken), x => x.Id, x => x.Name, "project");
             var selectedLabel = ResolveReference(parseResult.GetValue(label), await context.Service.ListLabelsAsync(cancellationToken), x => x.Id, x => x.Name, "label");
-            var includeNestedTasks = parseResult.GetValue(includeSubtasks);
+            var kind = ParseView(parseResult.GetValue(view));
+            var includeNestedTasks = kind == TaskListKind.NoProject || parseResult.GetValue(includeSubtasks);
             var tasks = await context.Service.ListTasksAsync(new TaskQuery
             {
-                Kind = ParseView(parseResult.GetValue(view)),
+                Kind = kind,
                 SpaceId = spaceId,
                 ProjectId = selectedProject?.Id,
                 LabelId = selectedLabel?.Id,
@@ -791,7 +792,7 @@ internal static partial class OpenzaCli
     private static TaskListKind ParseView(string? value) => value?.ToLowerInvariant() switch
     { "inbox" => TaskListKind.Inbox, "next" or "next-actions" => TaskListKind.NextActions, "waiting" => TaskListKind.Waiting, "someday" => TaskListKind.Someday,
       "today" => TaskListKind.Today, "calendar" => TaskListKind.Calendar, "overdue" => TaskListKind.Overdue, "completed" => TaskListKind.Completed, "all" => TaskListKind.All,
-      "open" or null => TaskListKind.Open, _ => throw new ArgumentException($"Unknown task view '{value}'.") };
+      "no-project" => TaskListKind.NoProject, "open" or null => TaskListKind.Open, _ => throw new ArgumentException($"Unknown task view '{value}'.") };
     private static TaskWorkflowStatus ParseStatus(string? value) => value?.ToLowerInvariant() switch
     { "none" => TaskWorkflowStatus.None, "inbox" => TaskWorkflowStatus.Inbox, "next" => TaskWorkflowStatus.Next, "waiting" => TaskWorkflowStatus.Waiting, "someday" => TaskWorkflowStatus.Someday,
       _ => throw new ArgumentException($"Unknown task status '{value}'.") };

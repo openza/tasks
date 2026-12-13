@@ -169,12 +169,27 @@ public sealed partial class CliContractTests
             project => project.GetProperty("id").GetString() == projectId);
         Assert.Equal(homeSpace.Id, listedProject.GetProperty("detail").GetString());
         Assert.Equal("Updated", listedProject.GetProperty("description").GetString());
+        Assert.Equal(0, listedProject.GetProperty("openStatusCounts").GetProperty("next").GetInt32());
         AssertCliError(await RunAsync("project", "update", projectId, "--format", "json"), 2, "invalid_arguments");
 
         var projectTask = await RunAsync("task", "add", "Project task", "--space", homeSpace.Id, "--project", projectId, "--format", "json");
         AssertSuccess(projectTask);
         using var projectTaskJson = JsonDocument.Parse(projectTask.Stdout);
         var projectTaskId = projectTaskJson.RootElement.GetProperty("data").GetProperty("id").GetString()!;
+        AssertSuccess(await RunAsync("task", "add", "Unfiled", "--space", homeSpace.Id, "--status", "none"));
+        var unfiled = await RunAsync("task", "list", "--view", "no-project", "--space", homeSpace.Id, "--format", "json");
+        AssertSuccess(unfiled);
+        using var unfiledJson = JsonDocument.Parse(unfiled.Stdout);
+        var unfiledTasks = unfiledJson.RootElement.GetProperty("data").EnumerateArray().ToArray();
+        Assert.Contains(unfiledTasks, task => task.GetProperty("title").GetString() == "Unfiled");
+        Assert.DoesNotContain(unfiledTasks, task => task.GetProperty("id").GetString() == projectTaskId);
+        var withTasks = await RunAsync("project", "list", "--format", "json");
+        AssertSuccess(withTasks);
+        using var withTasksJson = JsonDocument.Parse(withTasks.Stdout);
+        var statusCounts = Assert.Single(withTasksJson.RootElement.GetProperty("data").EnumerateArray(),
+            project => project.GetProperty("id").GetString() == projectId).GetProperty("openStatusCounts");
+        Assert.Equal(1, statusCounts.GetProperty("inbox").GetInt32());
+        Assert.Equal(0, statusCounts.GetProperty("next").GetInt32());
         AssertCliError(await RunAsync("project", "delete", projectId, "--format", "json"), 5, "confirmation_required");
         var deletedProject = await RunAsync("project", "delete", projectId, "--yes", "--format", "json");
         AssertSuccess(deletedProject);
@@ -207,6 +222,35 @@ public sealed partial class CliContractTests
         Assert.Equal(labelId, deletedLabelJson.RootElement.GetProperty("data").GetProperty("id").GetString());
         Assert.Empty((await store.GetTaskAsync(labeledTaskId))!.Labels);
         Assert.DoesNotContain(await store.GetLabelsAsync(), label => label.Id == labelId);
+    }
+
+    [Fact]
+    public async Task Project_list_counts_open_tasks_read_only_without_cloud_tables_on_schema_six()
+    {
+        var store = await CreateStoreAsync();
+        var space = Assert.Single(await store.GetSpacesAsync());
+        AssertSuccess(await RunAsync("project", "create", "Garden", "--space", space.Id));
+        AssertSuccess(await RunAsync("task", "add", "Prune", "--project", "Garden", "--status", "next"));
+        await using var connection = new SqliteConnection($"Data Source={store.DatabasePath}");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            DROP TABLE personal_cloud_tombstones;
+            DROP TABLE personal_cloud_workspace_records;
+            ALTER TABLE tasks DROP COLUMN reminder_at;
+            PRAGMA user_version = 6;
+            """;
+        await command.ExecuteNonQueryAsync();
+
+        var result = await RunAsync("project", "list", "--format", "json");
+
+        AssertSuccess(result);
+        using var json = JsonDocument.Parse(result.Stdout);
+        var project = Assert.Single(json.RootElement.GetProperty("data").EnumerateArray());
+        Assert.Equal("Garden", project.GetProperty("name").GetString());
+        Assert.Equal(1, project.GetProperty("openStatusCounts").GetProperty("next").GetInt32());
+        command.CommandText = "PRAGMA user_version";
+        Assert.Equal(6L, await command.ExecuteScalarAsync());
     }
 
     [Fact]

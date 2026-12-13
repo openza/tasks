@@ -124,11 +124,18 @@ Task JSON renders `priority` as `highest`, `high`, `normal`, or `low`, and also
 includes `priorityValue` as `1`, `2`, `3`, or `4` respectively. Workflow status
 accepts `none`, `inbox`, `next`, `waiting`, or `someday`. `none` means no workflow
 status is assigned; it does not change the task's project. Defaults remain unchanged.
-None tasks appear in Projects > All tasks, their project, and applicable date views, but not Inbox.
+Open None tasks appear in Projects > All tasks, in their project or No project, and in applicable date views, but not Inbox.
 Task-list views accept `open`,
-`inbox`, `next` (`next-actions` is an alias), `waiting`, `someday`, `today`,
+`no-project`, `inbox`, `next` (`next-actions` is an alias), `waiting`, `someday`, `today`,
 `calendar`, `overdue`, `completed`, or `all`. The default `open` view matches
-**Projects > All tasks** on desktop. Dates use `YYYY-MM-DD`.
+**Projects > All tasks** on desktop. `no-project` lists open tasks and subtasks
+without a project, regardless of workflow status. Use `--space` to scope the
+list to one space. Dates use `YYYY-MM-DD`.
+
+`project list --format json` includes an `openStatusCounts` object for every
+project, with integer counts for `none`, `inbox`, `next`, `waiting`, and
+`someday` (zero when there are no matches). These counts include open subtasks
+assigned to the project. Text and TSV project list columns are unchanged.
 
 Workflow status is independent of completion and project assignment. `none`
 means no workflow status; `inbox` is the default and is not the same as `none`.
@@ -250,7 +257,7 @@ rejected. Parent changes are refused for provider-linked tasks because their
 provider may overwrite local parent changes on the next sync. Changing a task's
 space moves the whole task tree, including subtasks, to match Desktop behavior.
 Task lists contain top-level tasks by default; use `--include-subtasks` to
-include nested tasks.
+include nested tasks. The `no-project` view always includes matching subtasks.
 
 Task JSON from `task list` and single-task commands add `parentId` (null for a
 top-level task) and `childCount` (the number of direct children). They also add

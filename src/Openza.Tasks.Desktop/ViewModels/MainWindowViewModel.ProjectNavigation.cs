@@ -28,7 +28,7 @@ public sealed partial class MainWindowViewModel
         var destination = ProjectItems.FirstOrDefault(candidate => candidate.Project.Id == project.Id);
         if (destination is null)
         {
-            destination = new ProjectNavigationItemViewModel(project, _projectCounts.GetValueOrDefault(project.Id));
+            destination = CreateProjectNavigationItem(project);
             ProjectItems.Add(destination);
             _projectPaneRows.Add(destination);
         }

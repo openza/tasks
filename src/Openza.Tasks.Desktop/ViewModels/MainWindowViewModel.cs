@@ -235,11 +235,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
     ];
 
     public ObservableCollection<ProjectNavigationItemViewModel> ProjectItems { get; } = [];
-    private readonly ObservableCollection<ProjectPaneRow> _projectPaneRows = [new("All tasks")];
+    private readonly NavigationItemViewModel _noProjectNavigation = new("No project", TaskListKind.NoProject, Icon.Folder);
+    private readonly ObservableCollection<ProjectPaneRow> _projectPaneRows = [new("All tasks"), new NoProjectPaneRow()];
+    private IReadOnlyDictionary<string, OpenWorkflowCounts> _projectStatusCounts = new Dictionary<string, OpenWorkflowCounts>();
     private ProjectPaneRow AllTasksRow => _projectPaneRows[0];
+    private NoProjectPaneRow NoProjectRow => (NoProjectPaneRow)_projectPaneRows[1];
     public IReadOnlyList<ProjectPaneRow> ProjectPaneRows => _projectPaneRows;
     public ProjectPaneRow? SelectedProjectPaneRow => SelectedProject ??
-        (SelectedNavigation?.Kind == TaskListKind.Open ? AllTasksRow : null);
+        (SelectedNavigation?.Kind switch
+        {
+            TaskListKind.Open => AllTasksRow,
+            TaskListKind.NoProject => NoProjectRow,
+            _ => null,
+        });
+    public bool IsNoProjectView => SelectedNavigation?.Kind == TaskListKind.NoProject;
+    public NavigationItemViewModel? SelectedSidebarNavigation => IsNoProjectView
+        ? NavigationItems.First(item => item.Kind == TaskListKind.Open)
+        : SelectedNavigation;
     public ObservableCollection<ProjectOptionViewModel> ProjectOptions { get; } = [];
     public ObservableCollection<SpaceNavigationItemViewModel> SpaceItems { get; } = [];
     public ObservableCollection<SpaceNavigationItemViewModel> EditableSpaceItems { get; } = [];
@@ -294,6 +306,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsCalendarDayView));
                 OnPropertyChanged(nameof(IsCalendarListView));
                 OnPropertyChanged(nameof(SelectedProjectPaneRow));
+                OnPropertyChanged(nameof(IsNoProjectView));
+                OnPropertyChanged(nameof(SelectedSidebarNavigation));
             }
         }
     }
@@ -367,6 +381,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TaskListKind.Overdue => "Nothing overdue",
         TaskListKind.Waiting => "Nothing waiting",
         TaskListKind.Someday => "No someday tasks",
+        TaskListKind.NoProject => "No open tasks without a project",
         TaskListKind.Completed => "No completed tasks yet",
         _ => "Nothing here",
     };
@@ -382,6 +397,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TaskListKind.Overdue => "Nothing needs recovery right now.",
         TaskListKind.Waiting => "Delegated or blocked tasks you are waiting on will appear here.",
         TaskListKind.Someday => "Ideas you may want later will appear here.",
+        TaskListKind.NoProject => "Open tasks without a project will appear here.",
         TaskListKind.Completed => "Completed tasks will appear here.",
         _ => "Create a task to start filling this list.",
     };
@@ -1002,8 +1018,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             SelectedSpace = initialSpace;
             _currentSpaceId = initialSpace.SpaceId;
             _showFirstRunInbox = counts?.All == 0;
-            SelectedNavigation = NavigationItems.FirstOrDefault(item => item.Kind.ToString() == preferences.LastView)
-                ?? NavigationItems[0];
+            SelectedNavigation = preferences.LastView == nameof(TaskListKind.NoProject)
+                ? _noProjectNavigation
+                : NavigationItems.FirstOrDefault(item => item.Kind.ToString() == preferences.LastView) ?? NavigationItems[0];
             if (_showFirstRunInbox) SelectedNavigation = NavigationItems[0];
             PageTitle = SelectedNavigation.PageTitle;
             await RefreshAsyncCore();
@@ -1223,6 +1240,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             StatusMessage = "Space renamed";
         });
     }
+
+    public Task SelectProjectPaneRowAsync(ProjectPaneRow item) => item is NoProjectPaneRow
+        ? SelectNavigationAsync(_noProjectNavigation)
+        : SelectProjectAsync(item as ProjectNavigationItemViewModel);
 
     public async Task SelectProjectAsync(ProjectNavigationItemViewModel? item)
     {
@@ -2732,7 +2753,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var projectNames = projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
             var subtaskProgress = BuildSubtaskProgress(snapshot.AllSpaceTasks);
             var matchingSubtasks = BuildMatchingSubtaskText(snapshot.VisibleTasks, query.SearchText);
-            var visibleRows = snapshot.VisibleTasks.Where(task => string.IsNullOrWhiteSpace(task.ParentId) || task.Id == projectJumpTaskId)
+            var visibleRows = snapshot.VisibleTasks.Where(task => query.Kind == TaskListKind.NoProject ||
+                    string.IsNullOrWhiteSpace(task.ParentId) || task.Id == projectJumpTaskId)
                 .Select(task => new TaskListItemViewModel(
                     task,
                     projectNames.GetValueOrDefault(task.ProjectId ?? string.Empty),
@@ -2802,6 +2824,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             _projectCounts[projectId] = count;
         }
+        var projectCounts = snapshot.ProjectCounts;
+        _projectStatusCounts = projectCounts.ByProject;
+        NoProjectRow.Count = projectCounts.NoProject;
         RebuildProjectItems();
 
         var selectedTask = selectTaskId is null
@@ -2904,7 +2929,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var grouping = IsTasksView()
             ? preferences.TaskViewSettings.GetValueOrDefault(SharedTasksSettingsKey())
             : stored;
-        GroupIndex = grouping?.GroupIndex ?? DefaultGroupIndexForCurrentView();
+        GroupIndex = IsNoProjectView ? DefaultGroupIndexForCurrentView() : grouping?.GroupIndex ?? DefaultGroupIndexForCurrentView();
         PriorityFilterIndex = stored?.PriorityFilterIndex ?? 0;
         RepeatFilterIndex = stored?.RepeatFilterIndex ?? 0;
         SelectedLabelFilter = LabelFilterOptions.FirstOrDefault(option =>
@@ -3247,10 +3272,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         var rows = ProjectSorting.Sort(projects, ProjectSort, _projectCounts)
-            .Select(project => new ProjectNavigationItemViewModel(project, _projectCounts.GetValueOrDefault(project.Id)))
+            .Select(CreateProjectNavigationItem)
             .ToArray();
         if (rows.Length == ProjectItems.Count && rows.Zip(ProjectItems).All(pair =>
-            pair.First.Project == pair.Second.Project && pair.First.CountText == pair.Second.CountText) &&
+            pair.First.Project == pair.Second.Project && pair.First.CountText == pair.Second.CountText &&
+            pair.First.StatusCounts == pair.Second.StatusCounts) &&
             (SelectedProject is null || ProjectItems.Contains(SelectedProject)))
             return;
 
@@ -3258,7 +3284,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         try
         {
             ReconcileItems(ProjectItems, rows, item => item.Project.Id, (existing, updated) => existing.UpdateFrom(updated));
-            ReconcileItems(_projectPaneRows, ProjectItems.Prepend(AllTasksRow), row => row, (existing, _) => existing);
+            ReconcileItems(_projectPaneRows, ProjectItems.Prepend<ProjectPaneRow>(NoProjectRow).Prepend(AllTasksRow), row => row, (existing, _) => existing);
             var selection = selectedProjectId is null ? null : ProjectItems.FirstOrDefault(item => item.Project.Id == selectedProjectId);
             // Suppress collection-induced null selections, but honor filtering out a project.
             if (selection is null)
@@ -3280,6 +3306,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         finally { IsRebuildingProjects = false; }
     }
+
+    private ProjectNavigationItemViewModel CreateProjectNavigationItem(ProjectItem project) =>
+        new(project, _projectCounts.GetValueOrDefault(project.Id), _projectStatusCounts.GetValueOrDefault(project.Id));
 
     public bool IsRebuildingProjects { get; private set; }
     public ProjectSortSettings ProjectSort { get; private set; } = new();
@@ -3496,6 +3525,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TaskListKind.Waiting => "Things you are waiting on.",
         TaskListKind.Someday => "Ideas and possibilities for later.",
         TaskListKind.Open => "All open tasks in this space.",
+        TaskListKind.NoProject => "Open tasks without a project.",
         TaskListKind.Completed => "A record of finished work.",
         _ => "Capture first. Organize when it helps.",
     };
