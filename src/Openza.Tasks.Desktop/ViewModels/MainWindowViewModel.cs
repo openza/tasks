@@ -2130,11 +2130,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         return RunBusyAsync(async () =>
         {
-            await _taskService.UpdateProjectAsync(new UpdateProjectRequest
+            try
             {
-                ProjectId = original.Id,
-                Description = OptionalValue<string?>.Set(notes),
-            });
+                await _taskService.UpdateProjectAsync(new UpdateProjectRequest
+                {
+                    ProjectId = original.Id,
+                    Description = OptionalValue<string?>.Set(notes),
+                });
+            }
+            catch (KeyNotFoundException)
+            {
+                return;
+            }
             StatusMessage = "Project notes saved";
             await RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: true);
         });

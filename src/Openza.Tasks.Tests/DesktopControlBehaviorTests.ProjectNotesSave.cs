@@ -7,8 +7,10 @@ namespace Openza.Tasks.Tests;
 
 public sealed partial class DesktopControlBehaviorTests
 {
-    [Fact]
-    public Task Project_switch_keeps_notes_draft_when_sqlite_rejects_the_save() => Run(async context =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Project_switch_keeps_notes_draft_when_sqlite_rejects_the_save(bool deleted) => Run(async context =>
     {
         await context.Store.UpsertProjectAsync(new ProjectItem { Id = "other", Name = "Other" });
         await context.Vm.ApplyListOptionsAsync();
@@ -47,6 +49,19 @@ public sealed partial class DesktopControlBehaviorTests
         {
             command.CommandText = "DROP TRIGGER reject_project_notes;";
             await command.ExecuteNonQueryAsync();
+        }
+
+        if (!deleted) return;
+        await context.Store.DeleteProjectAsync("project", moveTasksToInbox: true);
+        try
+        {
+            context.Window.Close();
+            await Until(() => !context.Window.IsVisible);
+        }
+        finally
+        {
+            if (context.Window.IsVisible)
+                await context.Store.UpsertProjectAsync(new ProjectItem { Id = "project", Name = "Release" });
         }
     });
 }
