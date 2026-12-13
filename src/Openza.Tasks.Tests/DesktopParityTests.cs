@@ -174,6 +174,7 @@ public sealed class DesktopParityTests : IDisposable
         var vm = new MainWindowViewModel(store, credentials, microsoftAuth: new StubMicrosoftAuth());
         await vm.SetAutomaticRestorePointsAsync(false);
         await vm.InitializeAsync();
+        await vm.RunDeferredStartupAsync();
         Assert.DoesNotContain("Not connected", vm.TodoistConnectionText);
         Assert.True(vm.HasConnectedTaskApp);
 

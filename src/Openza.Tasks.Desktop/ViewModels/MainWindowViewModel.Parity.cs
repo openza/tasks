@@ -55,11 +55,11 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(IsGetStartedVisible));
     }
 
-    public async Task<BackupInfo?> FindStartupRecoveryAsync()
+    public Task<BackupInfo?> FindStartupRecoveryAsync() => Task.Run(async () =>
     {
         if (_backupService.Value is not { } backup || !await backup.IsCurrentDatabaseFreshAsync()) return null;
         return await backup.FindLatestRestorableBackupAsync();
-    }
+    });
 
     public Task ExportSelectedRestorePointAsync(string destination)
     {

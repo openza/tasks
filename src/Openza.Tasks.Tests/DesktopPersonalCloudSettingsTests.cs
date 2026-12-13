@@ -521,6 +521,7 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 var vm = new MainWindowViewModel(new SqliteTaskStore(Path.Combine(directory, "tasks.db")), new InMemoryCredentialStore(),
                     preferencesStore: preferences, personalCloudSetup: service);
                 await vm.InitializeAsync();
+                await vm.RunDeferredStartupAsync();
                 Assert.Equal("Uploads paused", vm.PersonalCloudStatusText);
                 Assert.True(vm.CanRetryInitialSync);
                 Assert.Equal(10, vm.InitialSyncProgress!.Acknowledged);
@@ -559,6 +560,7 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 var vm = new MainWindowViewModel(new SqliteTaskStore(Path.Combine(directory, "tasks.db")), new InMemoryCredentialStore(),
                     preferencesStore: preferences, personalCloudSetup: service);
                 await vm.InitializeAsync();
+                await vm.RunDeferredStartupAsync();
                 Assert.Equal("Paused", vm.PersonalCloudStatusText);
                 Assert.True(vm.IsPersonalCloudPaused);
                 Assert.Contains("2026-10-20 00:00:00 UTC", vm.PersonalCloudSummaryText);

@@ -132,12 +132,14 @@ public sealed partial class MainWindow : Window
         {
             recoveryError = $"Startup recovery failed: {exception.Message}";
         }
-        await ViewModel.InitializeAsync();
+        if (!await ViewModel.InitializeAsync()) return;
         AutomaticSyncToggle.IsChecked = ViewModel.AutomaticSyncEnabled;
         _initialized = true;
-        UpdateAutomaticSyncTimer();
         UpdateConnectedPaneForCurrentView(autoOpen: true);
         UpdateWorkbenchLayout();
+        await ViewModel.RunDeferredStartupAsync();
+        if (!_initialized) return;
+        UpdateAutomaticSyncTimer();
         if (recoveryError is not null)
         {
             ViewModel.ReportError(recoveryError);
@@ -146,7 +148,6 @@ public sealed partial class MainWindow : Window
         var continuityNotices = _preferencesStore.Load().WindowsContinuityNotices;
         if (continuityNotices.Count > 0) ViewModel.ReportError(string.Join(" ", continuityNotices));
         if (ViewModel.SessionCloudNotice is { } sessionNotice) ViewModel.ReportError(sessionNotice);
-        await ViewModel.TryCompactPersonalCloudHistoryAsync();
         if (ViewModel.StartupView == "Settings") OnSettingsClicked(this, new RoutedEventArgs());
         else if (ViewModel.StartupView == "Sync") OnSyncNavigationClicked(this, new RoutedEventArgs());
         if (ViewModel.AutomaticSyncEnabled) OnAutomaticSyncTick(this, EventArgs.Empty);
@@ -155,7 +156,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnAutomaticSyncTick(object? sender, EventArgs e)
     {
-        if (_automaticSyncRunning)
+        if (!_initialized || ViewModel.IsFinishingStartup || _automaticSyncRunning)
         {
             return;
         }
@@ -1936,6 +1937,8 @@ public sealed partial class MainWindow : Window
 
     private async Task ShowTodoistRuleDialogAsync(TodoistRoutingRuleViewModel? existing)
     {
+        if (ViewModel.TodoistRoutingSpaceChoices.Count == 0)
+            await ViewModel.RefreshTodoistRoutingRulesAsync();
         var dialog = new TodoistRoutingRuleWindow(
             existing,
             ViewModel.TodoistRoutingLabelChoices,

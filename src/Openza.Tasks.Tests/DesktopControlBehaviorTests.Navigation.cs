@@ -1657,11 +1657,12 @@ public sealed partial class DesktopControlBehaviorTests
         var todayTask = Assert.Single(context.Vm.CalendarDay.FilteredTodayTasks, item => item.Task.Id == task.Id);
         await context.Vm.SelectTaskAsync(todayTask);
         context.Vm.DetailTitle = "Saved before completion";
-        var completion = context.Window.GetVisualDescendants().OfType<CheckBox>()
+        var completion = context.Window.FindControl<CalendarDayView>("CalendarDayView")!.GetVisualDescendants().OfType<CheckBox>()
             .Single(box => AutomationProperties.GetName(box) == "Complete Before completion");
 
         completion.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Until(() => !context.Vm.CalendarDay.FilteredTodayTasks.Any(item => item.Task.Id == task.Id));
+        await UntilAsync(() => Task.FromResult(!context.Vm.CalendarDay.FilteredTodayTasks.Any(item => item.Task.Id == task.Id)),
+            () => $"title={context.Vm.DetailTitle}; selected={context.Vm.SelectedTask?.Task.Id}; status={context.Vm.StatusMessage}");
 
         var saved = (await context.Store.GetTaskAsync(task.Id))!;
         Assert.Equal("Saved before completion", saved.Title);
@@ -1738,7 +1739,7 @@ public sealed partial class DesktopControlBehaviorTests
         var todayTask = Assert.Single(context.Vm.CalendarDay.FilteredTodayTasks, item => item.Task.Id == task.Id);
         await context.Vm.SelectTaskAsync(todayTask);
         context.Vm.DetailTitle = "   ";
-        var completion = context.Window.GetVisualDescendants().OfType<CheckBox>()
+        var completion = context.Window.FindControl<CalendarDayView>("CalendarDayView")!.GetVisualDescendants().OfType<CheckBox>()
             .Single(box => AutomationProperties.GetName(box) == "Complete Rejected completion");
         completion.IsChecked = true;
 
