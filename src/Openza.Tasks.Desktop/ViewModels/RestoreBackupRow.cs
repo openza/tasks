@@ -36,7 +36,7 @@ public sealed record RestoreBackupRow
         {
             0 => $"Today {local:t}",
             1 => $"Yesterday {local:t}",
-            >= 2 and <= 6 => $"{days} days ago",
+            >= 2 and <= 6 => $"{days} days ago {local:t}",
             _ => $"{local:g}",
         };
     }

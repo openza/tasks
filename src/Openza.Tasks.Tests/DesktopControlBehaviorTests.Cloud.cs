@@ -79,10 +79,17 @@ public sealed partial class DesktopControlBehaviorTests
             Assert.NotNull(list);
             Assert.Equal(new[] { "On this device", "OneDrive" }, vm.RestoreBackups.Where(row => !row.IsBackup).Select(row => row.Heading));
             var olderRow = Assert.Single(vm.RestoreBackups, row => row.Cloud?.BackupId == "prior");
-            Assert.Equal("3 days ago", olderRow.Date);
+            var olderDate = $"3 days ago {older.CreatedAt.LocalDateTime:t}";
+            Assert.Equal(olderDate, olderRow.Date);
             Assert.Equal("Daily", olderRow.Reason);
             Assert.Contains("4 KB", olderRow.Details);
             Assert.Contains("older app version", olderRow.VersionNote);
+            list.SelectedItem = olderRow;
+            Click(settings, "Restore selected");
+            await Until(() => window.OwnedWindows.OfType<ConfirmWindow>().Any());
+            var olderConfirmation = window.OwnedWindows.OfType<ConfirmWindow>().Single();
+            Assert.Contains($"OneDrive backup from {olderDate}", olderConfirmation.FindControl<TextBlock>("MessageText")!.Text);
+            Click(olderConfirmation, "Cancel");
             ToggleSwitch Toggle(string text) => settings.GetVisualDescendants().OfType<ToggleSwitch>().Single(toggle => Equals(toggle.Content, text));
             Toggle("Encrypt backups with a passphrase").IsChecked = true;
             await Until(() => window.OwnedWindows.Any(dialog => dialog.Title == "Backup passphrase"));
