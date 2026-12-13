@@ -10,7 +10,7 @@ namespace Openza.Tasks.Desktop.Shell;
 
 public sealed partial class MainWindow
 {
-    private static readonly Regex ProjectNotesLinks = new(@"https?://[^\s<>""']+", RegexOptions.IgnoreCase);
+    private static readonly Regex ProjectNotesLinks = new(@"https?://[^\s<>""]+", RegexOptions.IgnoreCase);
     private ProjectItem? _projectNotesEdit;
     private Task<bool> _projectNotesSave = Task.FromResult(true);
     private string? _displayedProjectId;
@@ -52,7 +52,9 @@ public sealed partial class MainWindow
         var offset = 0;
         foreach (Match match in ProjectNotesLinks.Matches(notes))
         {
-            var link = match.Value.TrimEnd('.', ',', ';', ':', '!', '?');
+            var link = match.Value.TrimEnd('.', ',');
+            if (match.Index > 0 && notes[match.Index - 1] == '\'' && link.EndsWith('\''))
+                link = link[..^1];
             while (link.EndsWith(')') && link.Count(c => c == ')') > link.Count(c => c == '('))
                 link = link[..^1];
             if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
