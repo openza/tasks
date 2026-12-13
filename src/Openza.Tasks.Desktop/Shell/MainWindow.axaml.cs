@@ -147,10 +147,9 @@ public sealed partial class MainWindow : Window
         var continuityNotices = _preferencesStore.Load().WindowsContinuityNotices;
         if (continuityNotices.Count > 0) ViewModel.ReportError(string.Join(" ", continuityNotices));
         if (ViewModel.SessionCloudNotice is { } sessionNotice) ViewModel.ReportError(sessionNotice);
-        var startupView = ViewModel.StartupView;
-        if (startupView == "Settings") OnSettingsClicked(this, new RoutedEventArgs());
-        else if (startupView == "Sync") OnSyncNavigationClicked(this, new RoutedEventArgs());
-        await InitializeWhatsNewAsync(showBanner: startupView is not ("Settings" or "Sync"));
+        if (ViewModel.StartupView == "Settings") OnSettingsClicked(this, new RoutedEventArgs());
+        else if (ViewModel.StartupView == "Sync") OnSyncNavigationClicked(this, new RoutedEventArgs());
+        await InitializeWhatsNewAsync();
         if (ViewModel.AutomaticSyncEnabled) OnAutomaticSyncTick(this, EventArgs.Empty);
         else await ViewModel.UploadCloudBackupsAsync(createNew: false);
     }

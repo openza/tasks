@@ -9,7 +9,7 @@ public sealed partial class MainWindow
     private Version? _whatsNewUpdate;
     private bool _whatsNewRecorded;
 
-    private async Task InitializeWhatsNewAsync(bool showBanner = true)
+    private async Task InitializeWhatsNewAsync()
     {
         var appVersion = ViewModel.AppVersion;
         try
@@ -33,7 +33,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        if (showBanner) await UpdateWhatsNewBannerAsync();
+        if (ViewModel.StartupView is not ("Settings" or "Sync")) await UpdateWhatsNewBannerAsync();
     }
 
     private async Task UpdateWhatsNewBannerAsync()
