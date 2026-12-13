@@ -160,7 +160,7 @@ public sealed partial class DesktopControlBehaviorTests
         link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
         var back = context.Window.FindControl<Button>("ProjectBackButton")!;
-        await UntilAsync(() => Task.FromResult(back.IsVisible && back.IsFocused && !context.Vm.IsBusy &&
+        await UntilAsync(() => Task.FromResult(back.IsVisible && back.IsFocused && ListOptionsIdle(context.Window) && !context.Vm.IsBusy &&
             (list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id == target),
             () => $"Jump from {context.Vm.SelectedNavigation?.Title} to {context.Vm.SelectedProject?.Title}; " +
                 $"target {target}, detail {context.Vm.SelectedTask?.Task.Id}, row {(list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id}, " +
