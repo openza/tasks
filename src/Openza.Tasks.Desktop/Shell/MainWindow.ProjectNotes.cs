@@ -52,11 +52,8 @@ public sealed partial class MainWindow
         var offset = 0;
         foreach (Match match in ProjectNotesLinks.Matches(notes))
         {
-            var link = match.Value.TrimEnd('.', ',');
-            if (match.Index > 0 && notes[match.Index - 1] == '\'' && link.EndsWith('\''))
-                link = link[..^1];
-            while (link.EndsWith(')') && link.Count(c => c == ')') > link.Count(c => c == '('))
-                link = link[..^1];
+            var opening = match.Index > 0 ? notes[match.Index - 1] : '\0';
+            var link = TrimProjectNotesLink(match.Value, opening);
             if (!Uri.TryCreate(link, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
                 continue;
 
@@ -76,6 +73,28 @@ public sealed partial class MainWindow
             offset = match.Index + link.Length;
         }
         inlines.Add(new Run(notes[offset..]));
+    }
+
+    private static string TrimProjectNotesLink(string link, char opening)
+    {
+        while (true)
+        {
+            link = link.TrimEnd('.', ',');
+            var beforePunctuation = link.TrimEnd(';', ':', '!', '?');
+            if (beforePunctuation.Length == 0) return link;
+
+            var removeCloser = beforePunctuation[^1] switch
+            {
+                ')' => beforePunctuation.Count(c => c == ')') > beforePunctuation.Count(c => c == '('),
+                ']' => beforePunctuation.Count(c => c == ']') > beforePunctuation.Count(c => c == '['),
+                '\'' => opening == '\'',
+                '’' => opening == '‘',
+                '”' => opening == '“',
+                _ => false,
+            };
+            if (!removeCloser) return link;
+            link = beforePunctuation[..^1];
+        }
     }
 
     private void OnProjectNotesLayoutUpdated(object? sender, EventArgs e)

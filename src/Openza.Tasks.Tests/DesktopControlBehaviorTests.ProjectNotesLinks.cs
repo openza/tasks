@@ -13,6 +13,7 @@ public sealed partial class DesktopControlBehaviorTests
             Description = """
                 Open https://example.org/O'Brien; or (https://example.org/page_(one)).
                 See https://example.org/search?q=what? and https://example.org/help.
+                Read (https://example.org/help); then [https://example.org/faq], and 'https://example.org/kb';.
                 """,
         });
         await context.Vm.ApplyListOptionsAsync();
@@ -25,6 +26,9 @@ public sealed partial class DesktopControlBehaviorTests
             "https://example.org/page_(one)",
             "https://example.org/search?q=what?",
             "https://example.org/help",
+            "https://example.org/help",
+            "https://example.org/faq",
+            "https://example.org/kb",
         }, preview.Inlines!.OfType<InlineUIContainer>()
             .Select(inline => Assert.IsType<HyperlinkButton>(inline.Child).NavigateUri!.OriginalString));
     });
