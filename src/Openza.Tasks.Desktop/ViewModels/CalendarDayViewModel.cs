@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Desktop.ViewModels.Navigation;
@@ -8,7 +9,9 @@ namespace Openza.Tasks.Desktop.ViewModels;
 public sealed class CalendarDayViewModel : ObservableObject
 {
     public const int HoursPerDay = 24;
+    public const int DaysPerWeek = 7;
     public const double HourHeight = 64;
+    public const int DefaultDragDurationMinutes = 30;
     internal const double TimelineHeightValue = HoursPerDay * HourHeight;
     private const int MinutesPerQuarterHour = 15;
     private const int LastQuarterHour = HoursPerDay * 60 - MinutesPerQuarterHour;
@@ -18,25 +21,31 @@ public sealed class CalendarDayViewModel : ObservableObject
     private readonly List<TaskListItemViewModel> _todayTaskSource = [];
     private readonly List<TaskListItemViewModel> _todayTasks = [];
     private readonly TimeZoneInfo _timeZone;
+    private readonly DayOfWeek _firstDayOfWeek;
     private TaskViewContext? _dayTaskContext;
     private DateOnly _selectedDate = DateOnly.FromDateTime(DateTime.Now);
     private DateTimeOffset _now = DateTimeOffset.Now;
     private string? _todaySpaceId;
-    private bool _isDayView;
+    private CalendarViewMode _viewMode = CalendarViewMode.List;
     private bool _isTodayPanelOpen;
     private bool _hasSetDayTasks;
     private string _todaySearchText = string.Empty;
+    private string _liveAnnouncement = string.Empty;
 
-    public CalendarDayViewModel(TimeZoneInfo? timeZone = null)
+    public CalendarDayViewModel(TimeZoneInfo? timeZone = null, DayOfWeek? firstDayOfWeek = null)
     {
         _timeZone = timeZone ?? TimeZoneInfo.Local;
+        _firstDayOfWeek = firstDayOfWeek ?? CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
+        RebuildWeekColumns();
     }
 
     public ObservableCollection<CalendarDayBlockViewModel> Blocks { get; } = [];
+    public ObservableCollection<CalendarWeekDayColumnViewModel> WeekColumns { get; } = [];
     public ObservableCollection<TaskListItemViewModel> FilteredTodayTasks { get; } = [];
     public IReadOnlyList<TaskListItemViewModel> BlockPickerTasks => _blockPickerTasks;
     public IReadOnlyList<int> Hours { get; } = Enumerable.Range(0, HoursPerDay).ToArray();
     public double TimelineHeight => TimelineHeightValue;
+    public DayOfWeek FirstDayOfWeek => _firstDayOfWeek;
 
     public DateOnly SelectedDate
     {
@@ -45,20 +54,57 @@ public sealed class CalendarDayViewModel : ObservableObject
         {
             if (!SetProperty(ref _selectedDate, value)) return;
             OnPropertyChanged(nameof(SelectedDateText));
+            OnPropertyChanged(nameof(WeekStart));
+            OnPropertyChanged(nameof(WeekEnd));
+            OnPropertyChanged(nameof(WeekRangeText));
+            OnPropertyChanged(nameof(HeaderDateText));
             OnPropertyChanged(nameof(IsSelectedDayToday));
+            OnPropertyChanged(nameof(IsCurrentPeriodToday));
             OnPropertyChanged(nameof(NowTop));
             RebuildBlocks();
         }
     }
 
     public DateTimeOffset Now => _now;
-    public bool IsDayView => _isDayView;
+    public CalendarViewMode ViewMode => _viewMode;
+    public bool IsDayView => _viewMode == CalendarViewMode.Day;
+    public bool IsWeekView => _viewMode == CalendarViewMode.Week;
+    public bool IsTimelineView => _viewMode is CalendarViewMode.Day or CalendarViewMode.Week;
     public bool IsTodayPanelOpen => _isTodayPanelOpen;
-    public bool IsSelectedDayToday => SelectedDate == DateOnly.FromDateTime(Now.LocalDateTime);
+    public DateOnly TodayDate => DateOnly.FromDateTime(LocalDateTimeFor(Now));
+    public bool IsSelectedDayToday => SelectedDate == TodayDate;
+    public bool IsCurrentPeriodToday => IsWeekView ? WeekColumns.Any(column => column.IsToday) : IsSelectedDayToday;
+    public DateOnly WeekStart
+    {
+        get
+        {
+            var offset = ((int)SelectedDate.DayOfWeek - (int)_firstDayOfWeek + DaysPerWeek) % DaysPerWeek;
+            return SelectedDate.AddDays(-offset);
+        }
+    }
+    public DateOnly WeekEnd => WeekStart.AddDays(DaysPerWeek - 1);
     public string SelectedDateText => SelectedDate.ToDateTime(TimeOnly.MinValue).ToString("dddd, d MMMM");
-    public string TodaySummaryText => $"{Now.LocalDateTime:dddd, d MMMM} · {_todayTasks.Count} task{(_todayTasks.Count == 1 ? string.Empty : "s")}";
-    public string NowText => $"Now · {Now.LocalDateTime:HH:mm}";
-    public double NowTop => Now.LocalDateTime.TimeOfDay.TotalMinutes * HourHeight / 60;
+    public string WeekRangeText
+    {
+        get
+        {
+            var start = WeekStart.ToDateTime(TimeOnly.MinValue);
+            var end = WeekEnd.ToDateTime(TimeOnly.MinValue);
+            if (WeekStart.Year == WeekEnd.Year && WeekStart.Month == WeekEnd.Month)
+                return $"{WeekStart.Day} – {end:d MMMM}";
+            if (WeekStart.Year == WeekEnd.Year)
+                return $"{start:d MMM} – {end:d MMM}";
+            return $"{start:d MMM yyyy} – {end:d MMM yyyy}";
+        }
+    }
+    public string HeaderDateText => IsWeekView ? WeekRangeText : SelectedDateText;
+    public string PreviousPeriodAccessibleName => IsWeekView ? "Previous week" : "Previous day";
+    public string NextPeriodAccessibleName => IsWeekView ? "Next week" : "Next day";
+    public bool HasAnyWeekAllDayTasks => WeekColumns.Any(column => column.HasAllDayTasks);
+    public string LiveAnnouncement => _liveAnnouncement;
+    public string TodaySummaryText => $"{LocalDateTimeFor(Now):dddd, d MMMM} · {_todayTasks.Count} task{(_todayTasks.Count == 1 ? string.Empty : "s")}";
+    public string NowText => $"Now · {LocalDateTimeFor(Now):HH:mm}";
+    public double NowTop => LocalDateTimeFor(Now).TimeOfDay.TotalMinutes * HourHeight / 60;
     public string TodayEmptyText => string.IsNullOrWhiteSpace(TodaySearchText) ? "Nothing for today" : "No matching tasks";
     public bool HasNoTodayTasks => FilteredTodayTasks.Count == 0;
 
@@ -74,12 +120,22 @@ public sealed class CalendarDayViewModel : ObservableObject
         }
     }
 
-    public void SetDayView(bool isDayView)
+    public void SetViewMode(CalendarViewMode mode)
     {
-        if (_isDayView == isDayView) return;
-        _isDayView = isDayView;
+        if (_viewMode == mode) return;
+        _viewMode = mode;
+        OnPropertyChanged(nameof(ViewMode));
         OnPropertyChanged(nameof(IsDayView));
+        OnPropertyChanged(nameof(IsWeekView));
+        OnPropertyChanged(nameof(IsTimelineView));
+        OnPropertyChanged(nameof(HeaderDateText));
+        OnPropertyChanged(nameof(IsCurrentPeriodToday));
+        OnPropertyChanged(nameof(PreviousPeriodAccessibleName));
+        OnPropertyChanged(nameof(NextPeriodAccessibleName));
     }
+
+    public void SetDayView(bool isDayView) =>
+        SetViewMode(isDayView ? CalendarViewMode.Day : CalendarViewMode.List);
 
     public void ToggleTodayPanel() => SetTodayPanelOpen(!IsTodayPanelOpen);
 
@@ -96,20 +152,74 @@ public sealed class CalendarDayViewModel : ObservableObject
 
     public void NextDay() => SetSelectedDate(SelectedDate.AddDays(1));
 
-    public void GoToToday() => SetSelectedDate(DateOnly.FromDateTime(Now.LocalDateTime));
+    public void PreviousWeek() => SetSelectedDate(SelectedDate.AddDays(-DaysPerWeek));
+
+    public void NextWeek() => SetSelectedDate(SelectedDate.AddDays(DaysPerWeek));
+
+    public void PreviousPeriod()
+    {
+        if (IsWeekView) PreviousWeek();
+        else PreviousDay();
+    }
+
+    public void NextPeriod()
+    {
+        if (IsWeekView) NextWeek();
+        else NextDay();
+    }
+
+    public void GoToToday() => SetSelectedDate(TodayDate);
 
     public void SetSelectedDate(DateOnly date) => SelectedDate = date;
+
+    public void Announce(string message)
+    {
+        if (_liveAnnouncement == message)
+        {
+            _liveAnnouncement = string.Empty;
+            OnPropertyChanged(nameof(LiveAnnouncement));
+        }
+
+        _liveAnnouncement = message;
+        OnPropertyChanged(nameof(LiveAnnouncement));
+    }
+
+    public void AnnounceScheduled(TaskListItemViewModel item, DateTimeOffset start, DateTimeOffset end)
+    {
+        var localStart = LocalDateTimeFor(start);
+        var localEnd = LocalDateTimeFor(end);
+        Announce($"Scheduled {item.Title} for {localStart:dddd, d MMMM}, {localStart:HH:mm} – {localEnd:HH:mm}");
+    }
+
+    public void AnnounceMoved(TaskListItemViewModel item, DateTimeOffset start, DateTimeOffset end)
+    {
+        var localStart = LocalDateTimeFor(start);
+        var localEnd = LocalDateTimeFor(end);
+        Announce($"Moved {item.Title} to {localStart:dddd, d MMMM}, {localStart:HH:mm} – {localEnd:HH:mm}");
+    }
+
+    public void AnnounceResized(TaskListItemViewModel item, DateTimeOffset start, DateTimeOffset end)
+    {
+        var localStart = LocalDateTimeFor(start);
+        var localEnd = LocalDateTimeFor(end);
+        Announce($"Resized {item.Title} to {localStart:HH:mm} – {localEnd:HH:mm}");
+    }
+
+    public void AnnounceUnscheduled(TaskListItemViewModel item) =>
+        Announce($"Unscheduled {item.Title}");
 
     public void SetNow(DateTimeOffset now)
     {
         if (_now == now) return;
-        var previousDate = DateOnly.FromDateTime(_now.LocalDateTime);
+        var previousDate = TodayDate;
         _now = now;
+        var currentDate = TodayDate;
         OnPropertyChanged(nameof(Now));
+        OnPropertyChanged(nameof(TodayDate));
         OnPropertyChanged(nameof(IsSelectedDayToday));
         OnPropertyChanged(nameof(NowText));
         OnPropertyChanged(nameof(NowTop));
-        if (previousDate != DateOnly.FromDateTime(now.LocalDateTime))
+        if (previousDate != currentDate)
         {
             RebuildTodayTasks();
         }
@@ -121,6 +231,15 @@ public sealed class CalendarDayViewModel : ObservableObject
         {
             block.SetNow(now);
         }
+        foreach (var column in WeekColumns)
+        {
+            column.IsToday = column.Date == currentDate;
+            foreach (var block in column.Blocks)
+            {
+                block.SetNow(now);
+            }
+        }
+        OnPropertyChanged(nameof(IsCurrentPeriodToday));
     }
 
     public void SetScheduledTasks(IEnumerable<TaskListItemViewModel> tasks)
@@ -181,9 +300,12 @@ public sealed class CalendarDayViewModel : ObservableObject
         left.Labels.OrderBy(label => label.Id, StringComparer.Ordinal)
             .SequenceEqual(right.Labels.OrderBy(label => label.Id, StringComparer.Ordinal));
 
-    public DateTimeOffset GetTimelineClickStart(double top)
+    public DateTimeOffset GetTimelineClickStart(double top) =>
+        GetTimelineClickStartForDate(SelectedDate, top);
+
+    public DateTimeOffset GetTimelineClickStartForDate(DateOnly date, double top)
     {
-        var clickedTime = LocalTimeAtTimelinePosition(top);
+        var clickedTime = LocalTimeAtTimelinePosition(date, top);
         var roundedTime = RoundToQuarterHour(clickedTime);
         if (IsInvalidLocalTime(roundedTime))
         {
@@ -197,6 +319,16 @@ public sealed class CalendarDayViewModel : ObservableObject
         }
 
         return ResolveLocalTime(roundedTime);
+    }
+
+    public (DateTimeOffset Start, DateTimeOffset End) GetDropSchedule(
+        DateOnly targetDate,
+        double top,
+        int? existingDurationMinutes = null)
+    {
+        var start = GetTimelineClickStartForDate(targetDate, top);
+        var durationMinutes = existingDurationMinutes is > 0 ? existingDurationMinutes.Value : DefaultDragDurationMinutes;
+        return (start, AddTimelineDuration(start, TimeSpan.FromMinutes(durationMinutes)));
     }
 
     public DateTimeOffset GetAddBlockStart(DateTimeOffset now)
@@ -213,21 +345,24 @@ public sealed class CalendarDayViewModel : ObservableObject
         return ResolveLocalTime(dayStart.AddMinutes(Math.Min(nextQuarter, LastQuarterHour)), localNow.Offset);
     }
 
-    public (DateTimeOffset Start, DateTimeOffset End) MoveBlockTo(CalendarDayBlockViewModel block, double top)
+    public (DateTimeOffset Start, DateTimeOffset End) MoveBlockTo(CalendarDayBlockViewModel block, double top) =>
+        MoveBlockTo(block, SelectedDate, top);
+
+    public (DateTimeOffset Start, DateTimeOffset End) MoveBlockTo(CalendarDayBlockViewModel block, DateOnly targetDate, double top)
     {
-        var start = SnapLocalTime(LocalTimeAtTimelinePosition(top), LocalOffsetFor(block.Start));
+        var start = SnapLocalTime(LocalTimeAtTimelinePosition(targetDate, top), LocalOffsetFor(block.Start));
         return (start, AddTimelineDuration(start, block.End - block.Start));
     }
 
-    public (DateTimeOffset Start, DateTimeOffset End) MoveBlockBy(CalendarDayBlockViewModel block, double verticalDelta)
+    public (DateTimeOffset Start, DateTimeOffset End) MoveBlockBy(CalendarDayBlockViewModel block, double verticalDelta, int dayDelta = 0)
     {
         var localStart = TimeZoneInfo.ConvertTime(block.Start, _timeZone).DateTime;
-        if (DateOnly.FromDateTime(localStart) >= SelectedDate)
+        if (dayDelta == 0 && DateOnly.FromDateTime(localStart) >= block.ColumnDate)
         {
-            return MoveBlockTo(block, block.Top + verticalDelta);
+            return MoveBlockTo(block, block.ColumnDate, block.Top + verticalDelta);
         }
 
-        var adjustedLocalStart = localStart.AddMinutes(verticalDelta * 60 / HourHeight);
+        var adjustedLocalStart = localStart.AddDays(dayDelta).AddMinutes(verticalDelta * 60 / HourHeight);
         var start = SnapLocalTime(adjustedLocalStart, LocalOffsetFor(block.Start));
         return (start, AddTimelineDuration(start, block.End - block.Start));
     }
@@ -235,10 +370,13 @@ public sealed class CalendarDayViewModel : ObservableObject
     public DateTimeOffset AddTimelineDuration(DateTimeOffset start, TimeSpan duration) =>
         TimeZoneInfo.ConvertTime(start.Add(duration), _timeZone);
 
-    public (double Top, double Height)? TimelineLayoutFor(DateTimeOffset start, DateTimeOffset end)
+    public (double Top, double Height)? TimelineLayoutFor(DateTimeOffset start, DateTimeOffset end) =>
+        TimelineLayoutFor(SelectedDate, start, end);
+
+    public (double Top, double Height)? TimelineLayoutFor(DateOnly date, DateTimeOffset start, DateTimeOffset end)
     {
-        var dayStartInstant = ResolveLocalDayBoundary(SelectedDate);
-        var dayEndInstant = ResolveLocalDayBoundary(SelectedDate.AddDays(1));
+        var dayStartInstant = ResolveLocalDayBoundary(date);
+        var dayEndInstant = ResolveLocalDayBoundary(date.AddDays(1));
         if (end <= start || end <= dayStartInstant || start >= dayEndInstant) return null;
 
         var visibleStart = start < dayStartInstant ? dayStartInstant : start;
@@ -311,8 +449,40 @@ public sealed class CalendarDayViewModel : ObservableObject
     private void RebuildBlocks()
     {
         Blocks.Clear();
-        var dayStartInstant = ResolveLocalDayBoundary(SelectedDate);
-        var dayEndInstant = ResolveLocalDayBoundary(SelectedDate.AddDays(1));
+        BuildBlocksForDate(SelectedDate, Blocks, includeDateInAccessibleName: false);
+        RebuildWeekColumns();
+    }
+
+    private void RebuildWeekColumns()
+    {
+        WeekColumns.Clear();
+        var weekStart = WeekStart;
+        var today = TodayDate;
+        for (var i = 0; i < DaysPerWeek; i++)
+        {
+            var date = weekStart.AddDays(i);
+            var column = new CalendarWeekDayColumnViewModel(date, date == today);
+            BuildBlocksForDate(date, column.Blocks, includeDateInAccessibleName: true);
+            foreach (var task in _scheduledTasks
+                         .Where(item => IsAllDayTaskForDate(item.Task, date))
+                         .OrderBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase))
+            {
+                column.AllDayTasks.Add(task);
+            }
+            WeekColumns.Add(column);
+        }
+
+        OnPropertyChanged(nameof(HasAnyWeekAllDayTasks));
+        OnPropertyChanged(nameof(IsCurrentPeriodToday));
+    }
+
+    private void BuildBlocksForDate(
+        DateOnly date,
+        ObservableCollection<CalendarDayBlockViewModel> target,
+        bool includeDateInAccessibleName)
+    {
+        var dayStartInstant = ResolveLocalDayBoundary(date);
+        var dayEndInstant = ResolveLocalDayBoundary(date.AddDays(1));
         foreach (var task in _scheduledTasks)
         {
             if (task.Task.ScheduledStart is not { } start ||
@@ -332,11 +502,25 @@ public sealed class CalendarDayViewModel : ObservableObject
 
             var localStart = TimeZoneInfo.ConvertTime(clippedStart, _timeZone).DateTime;
             var localEnd = TimeZoneInfo.ConvertTime(clippedEnd, _timeZone).DateTime;
-            Blocks.Add(new CalendarDayBlockViewModel(
-                task, start, end, clippedStart, clippedEnd, localStart, localEnd, Now));
+            target.Add(new CalendarDayBlockViewModel(
+                task, start, end, clippedStart, clippedEnd, localStart, localEnd, Now, includeDateInAccessibleName));
         }
 
-        AssignOverlapColumns(Blocks);
+        AssignOverlapColumns(target);
+    }
+
+    private bool IsAllDayTaskForDate(TaskItem task, DateOnly date)
+    {
+        if (!task.IsOpen || !string.IsNullOrWhiteSpace(task.ParentId) || task.ScheduledStart is not null)
+            return false;
+
+        var plannedDate = task.PlannedOn ?? (task.PlannedAt is { } plannedAt
+            ? DateOnly.FromDateTime(LocalDateTimeFor(plannedAt))
+            : (DateOnly?)null);
+        var deadlineDate = task.DeadlineOn ?? (task.DeadlineAt is { } deadlineAt
+            ? DateOnly.FromDateTime(LocalDateTimeFor(deadlineAt))
+            : (DateOnly?)null);
+        return plannedDate == date || deadlineDate == date;
     }
 
     private DateTimeOffset ResolveLocalDayBoundary(DateOnly date)
@@ -358,10 +542,10 @@ public sealed class CalendarDayViewModel : ObservableObject
         throw new InvalidOperationException($"No valid local time found for {date} in {_timeZone.Id}.");
     }
 
-    private DateTime LocalTimeAtTimelinePosition(double top)
+    private DateTime LocalTimeAtTimelinePosition(DateOnly date, double top)
     {
         var minutes = Math.Clamp(top * 60 / HourHeight, 0, LastQuarterHour);
-        return SelectedDate.ToDateTime(TimeOnly.MinValue).AddMinutes(minutes);
+        return date.ToDateTime(TimeOnly.MinValue).AddMinutes(minutes);
     }
 
     private DateTimeOffset SnapLocalTime(DateTime localTime, TimeSpan? preferredOffset = null) =>

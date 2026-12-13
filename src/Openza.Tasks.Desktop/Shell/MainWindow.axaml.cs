@@ -293,6 +293,8 @@ public sealed partial class MainWindow : Window
             nameof(MainWindowViewModel.SelectedProject) or
             nameof(MainWindowViewModel.SelectedTask) or
             nameof(MainWindowViewModel.IsCalendarDayView) or
+            nameof(MainWindowViewModel.IsCalendarWeekView) or
+            nameof(MainWindowViewModel.IsCalendarTimelineView) or
             nameof(MainWindowViewModel.CanReturnFromProject))
         {
             if (!ViewModel.CanReturnFromProject)
@@ -300,13 +302,13 @@ public sealed partial class MainWindow : Window
             UpdateWorkbenchLayout();
         }
 
-        if (e.PropertyName == nameof(MainWindowViewModel.IsCalendarDayView) && ViewModel.IsCalendarDayView)
+        if (e.PropertyName == nameof(MainWindowViewModel.IsCalendarTimelineView) && ViewModel.IsCalendarTimelineView)
         {
             ViewModel.RefreshCalendarTime();
             _calendarClockTimer.Start();
             CalendarDayView.ScrollToCurrentTime();
         }
-        else if (e.PropertyName == nameof(MainWindowViewModel.IsCalendarDayView))
+        else if (e.PropertyName == nameof(MainWindowViewModel.IsCalendarTimelineView))
         {
             _calendarClockTimer.Stop();
         }
@@ -409,9 +411,11 @@ public sealed partial class MainWindow : Window
         UpdateWorkbenchLayout();
     }
 
-    private void OnCalendarListViewClicked(object? sender, RoutedEventArgs e) => ViewModel.SetCalendarDayView(false);
+    private void OnCalendarListViewClicked(object? sender, RoutedEventArgs e) => ViewModel.SetCalendarViewMode(CalendarViewMode.List);
 
-    private void OnCalendarDayViewClicked(object? sender, RoutedEventArgs e) => ViewModel.SetCalendarDayView(true);
+    private void OnCalendarDayViewClicked(object? sender, RoutedEventArgs e) => ViewModel.SetCalendarViewMode(CalendarViewMode.Day);
+
+    private void OnCalendarWeekViewClicked(object? sender, RoutedEventArgs e) => ViewModel.SetCalendarViewMode(CalendarViewMode.Week);
 
     private void OnCalendarTodayPanelClicked(object? sender, RoutedEventArgs e) => ViewModel.ToggleCalendarTodayPanel();
 
@@ -1635,6 +1639,36 @@ public sealed partial class MainWindow : Window
         {
             await ViewModel.SaveSelectedAsync();
         }
+    }
+
+    private async void OnScheduleDateChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (!_initialized || !ViewModel.HasSelectedTask || ViewModel.IsUpdatingDetails) return;
+        ViewModel.DetailScheduleDate = DetailScheduleDatePicker.SelectedDate;
+        await ViewModel.SaveSelectedAsync();
+    }
+
+    private async void OnScheduleTimeChanged(object? sender, TimePickerSelectedValueChangedEventArgs e)
+    {
+        if (!_initialized || !ViewModel.HasSelectedTask || ViewModel.IsUpdatingDetails) return;
+        ViewModel.DetailScheduleTime = DetailScheduleTimePicker.SelectedTime;
+        await ViewModel.SaveSelectedAsync();
+    }
+
+    private async void OnScheduleDurationChanged(object? sender, NumericUpDownValueChangedEventArgs e)
+    {
+        if (!_initialized || !ViewModel.HasSelectedTask || ViewModel.IsUpdatingDetails) return;
+        ViewModel.DetailScheduleDurationMinutes = DetailScheduleDurationPicker.Value;
+        await ViewModel.SaveSelectedAsync();
+    }
+
+    private async void OnClearScheduleClicked(object? sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.HasSelectedTask) return;
+        var selected = ViewModel.SelectedTask;
+        ViewModel.ClearDetailSchedule();
+        await ViewModel.SaveSelectedAsync();
+        if (selected is not null) ViewModel.CalendarDay.AnnounceUnscheduled(selected);
     }
 
     private async void OnReminderDateChanged(object? sender, SelectionChangedEventArgs e)

@@ -82,6 +82,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private DateTime? _detailReminderDate;
     private TimeSpan? _detailReminderTime;
     private string? _detailReminderValidationError;
+    private DateTimeOffset? _detailScheduledStart;
+    private DateTimeOffset? _detailScheduledEnd;
+    private DateTime? _detailScheduleDate;
+    private TimeSpan? _detailScheduleTime;
+    private decimal? _detailScheduleDurationMinutes;
+    private bool _hasDetailScheduleEdit;
+    private string? _detailScheduleValidationError;
     private readonly TimeZoneInfo _reminderTimeZone;
     private string _detailLabels = string.Empty;
     private ProjectOptionViewModel? _detailProject;
@@ -139,6 +146,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         _store = store;
         _reminderTimeZone = reminderTimeZone ?? TimeZoneInfo.Local;
+        CalendarDay.PropertyChanged += OnCalendarDayViewModelPropertyChanged;
         _continuitySession = continuitySession ?? Openza.Tasks.Desktop.Services.Continuity.WindowsContinuityHost.Session;
         _personalCloudSetup = personalCloudSetup is not null && _continuitySession is not null ? _continuitySession.GuardCloudService(personalCloudSetup) : personalCloudSetup;
         if (_personalCloudSetup is IPersonalCloudInitialSyncProgressService progressService)
@@ -304,6 +312,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 OnPropertyChanged(nameof(EmptyStateMessage));
                 OnPropertyChanged(nameof(IsCalendarView));
                 OnPropertyChanged(nameof(IsCalendarDayView));
+                OnPropertyChanged(nameof(IsCalendarWeekView));
+                OnPropertyChanged(nameof(IsCalendarTimelineView));
                 OnPropertyChanged(nameof(IsCalendarListView));
                 OnPropertyChanged(nameof(SelectedProjectPaneRow));
                 OnPropertyChanged(nameof(IsNoProjectView));
@@ -314,7 +324,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public bool IsCalendarView => SelectedNavigation?.Kind == TaskListKind.Calendar;
     public bool IsCalendarDayView => IsCalendarView && CalendarDay.IsDayView;
-    public bool IsCalendarListView => IsCalendarView && !CalendarDay.IsDayView;
+    public bool IsCalendarWeekView => IsCalendarView && CalendarDay.IsWeekView;
+    public bool IsCalendarTimelineView => IsCalendarView && CalendarDay.IsTimelineView;
+    public bool IsCalendarListView => IsCalendarView && !CalendarDay.IsTimelineView;
 
     public ProjectNavigationItemViewModel? SelectedProject
     {
@@ -850,6 +862,131 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return false;
     }
 
+    public DateTimeOffset? DetailScheduledStart => _detailScheduledStart;
+    public DateTimeOffset? DetailScheduledEnd => _detailScheduledEnd;
+    public bool HasDetailSchedule => _detailScheduledStart is not null;
+
+    public DateTime? DetailScheduleDate
+    {
+        get => _detailScheduleDate;
+        set
+        {
+            if (!SetProperty(ref _detailScheduleDate, value?.Date)) return;
+            if (value is null) ClearDetailSchedule();
+            else UpdateScheduleFromLocalInputs();
+        }
+    }
+
+    public TimeSpan? DetailScheduleTime
+    {
+        get => _detailScheduleTime;
+        set
+        {
+            if (value is not null && SetProperty(ref _detailScheduleTime, value))
+                UpdateScheduleFromLocalInputs();
+        }
+    }
+
+    public decimal? DetailScheduleDurationMinutes
+    {
+        get => _detailScheduleDurationMinutes;
+        set
+        {
+            if (!SetProperty(ref _detailScheduleDurationMinutes, value)) return;
+            if (_detailScheduleDate is not null || _detailScheduledStart is not null)
+                UpdateScheduleFromLocalInputs();
+        }
+    }
+
+    public void ClearDetailSchedule()
+    {
+        var hadSchedule = _detailScheduledStart is not null || _detailScheduledEnd is not null || _detailScheduleDate is not null;
+        _detailScheduledStart = null;
+        _detailScheduledEnd = null;
+        _detailScheduleDate = null;
+        _detailScheduleTime = null;
+        _detailScheduleDurationMinutes = null;
+        _detailScheduleValidationError = null;
+        if (hadSchedule)
+        {
+            _hasDetailScheduleEdit = true;
+            MarkDetailEdited();
+        }
+        NotifyDetailScheduleChanged();
+    }
+
+    private void LoadDetailSchedule(TaskItem? task)
+    {
+        _detailScheduledStart = task?.ScheduledStart;
+        _detailScheduledEnd = task?.ScheduledEnd;
+        _detailScheduleValidationError = null;
+        _hasDetailScheduleEdit = false;
+        if (task?.ScheduledStart is { } start)
+        {
+            var local = TimeZoneInfo.ConvertTime(start, _reminderTimeZone).DateTime;
+            _detailScheduleDate = local.Date;
+            _detailScheduleTime = local.TimeOfDay;
+            var end = task.ScheduledEnd ?? start.AddHours(1);
+            var duration = task.DurationMinutes ?? (int)Math.Clamp(Math.Round((end - start).TotalMinutes), 1, 525600);
+            _detailScheduleDurationMinutes = Math.Clamp(duration, 1, 525600);
+        }
+        else
+        {
+            _detailScheduleDate = null;
+            _detailScheduleTime = null;
+            _detailScheduleDurationMinutes = null;
+        }
+        NotifyDetailScheduleChanged();
+    }
+
+    private void UpdateScheduleFromLocalInputs()
+    {
+        var date = _detailScheduleDate ?? TimeZoneInfo.ConvertTime(DateTimeOffset.Now, _reminderTimeZone).Date;
+        var time = _detailScheduleTime ?? TimeSpan.FromHours(9);
+        var durationMinutes = _detailScheduleDurationMinutes is > 0
+            ? (int)Math.Clamp(Math.Round((double)_detailScheduleDurationMinutes.Value), 1, 525600)
+            : CalendarDayViewModel.DefaultDragDurationMinutes;
+        _detailScheduleDate = date;
+        _detailScheduleTime = time;
+        _detailScheduleDurationMinutes = durationMinutes;
+
+        var local = DateTime.SpecifyKind(date + time, DateTimeKind.Unspecified);
+        if (_reminderTimeZone.IsInvalidTime(local))
+        {
+            _detailScheduleValidationError = "This scheduled time does not exist because clocks move forward. Choose another time.";
+            _hasDetailScheduleEdit = true;
+            MarkDetailEdited();
+            NotifyDetailScheduleChanged();
+            return;
+        }
+
+        _detailScheduleValidationError = null;
+        var start = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, _reminderTimeZone), TimeSpan.Zero);
+        var end = start.AddMinutes(durationMinutes);
+        _detailScheduledStart = start;
+        _detailScheduledEnd = end;
+        _hasDetailScheduleEdit = true;
+        MarkDetailEdited();
+        NotifyDetailScheduleChanged();
+    }
+
+    private void NotifyDetailScheduleChanged()
+    {
+        OnPropertyChanged(nameof(DetailScheduledStart));
+        OnPropertyChanged(nameof(DetailScheduledEnd));
+        OnPropertyChanged(nameof(HasDetailSchedule));
+        OnPropertyChanged(nameof(DetailScheduleDate));
+        OnPropertyChanged(nameof(DetailScheduleTime));
+        OnPropertyChanged(nameof(DetailScheduleDurationMinutes));
+    }
+
+    private bool ValidateDetailSchedule()
+    {
+        if (_detailScheduleValidationError is null) return true;
+        StatusMessage = _detailScheduleValidationError;
+        return false;
+    }
+
     public DateTimeOffset? DetailDeadline
     {
         get => _detailDeadline;
@@ -1078,12 +1215,30 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(() => RefreshAsyncCore(RememberedTaskSelection()));
     }
 
-    public void SetCalendarDayView(bool isDayView)
+    public void SetCalendarViewMode(CalendarViewMode mode)
     {
-        CalendarDay.SetDayView(isDayView);
-        PageSubtitle = isDayView ? "Scheduled time blocks" : _calendarListSubtitle;
+        CalendarDay.SetViewMode(mode);
+        PageSubtitle = CalendarDay.IsTimelineView ? "Scheduled time blocks" : _calendarListSubtitle;
         OnPropertyChanged(nameof(IsCalendarDayView));
+        OnPropertyChanged(nameof(IsCalendarWeekView));
+        OnPropertyChanged(nameof(IsCalendarTimelineView));
         OnPropertyChanged(nameof(IsCalendarListView));
+    }
+
+    public void SetCalendarDayView(bool isDayView) =>
+        SetCalendarViewMode(isDayView ? CalendarViewMode.Day : CalendarViewMode.List);
+
+    private void OnCalendarDayViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(CalendarDayViewModel.ViewMode))
+        {
+            if (IsCalendarView)
+                PageSubtitle = CalendarDay.IsTimelineView ? "Scheduled time blocks" : _calendarListSubtitle;
+            OnPropertyChanged(nameof(IsCalendarDayView));
+            OnPropertyChanged(nameof(IsCalendarWeekView));
+            OnPropertyChanged(nameof(IsCalendarTimelineView));
+            OnPropertyChanged(nameof(IsCalendarListView));
+        }
     }
 
     public void ToggleCalendarTodayPanel() => CalendarDay.ToggleTodayPanel();
@@ -2390,7 +2545,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 ScheduledStart = OptionalValue<DateTimeOffset?>.Set(start),
                 ScheduledEnd = OptionalValue<DateTimeOffset?>.Set(end),
             },
-            start is null ? "Removed from timeline" : "Scheduled time saved");
+            start is null ? "Task unscheduled" : "Scheduled time saved");
     }
 
     public Task SetTaskStatusFromRowAsync(TaskListItemViewModel item, TaskItemStatus status) =>
@@ -2502,7 +2657,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return false;
         }
 
-        if (!ValidateDetailReminder()) return false;
+        if (!ValidateDetailReminder() || !ValidateDetailSchedule()) return false;
         var taskId = SelectedTask.Task.Id;
         var valid = true;
         var succeeded = await RunBusyAsync(async () =>
@@ -2537,7 +2692,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
                 if (draft.Version != _detailEditVersion)
                 {
-                    if (!ValidateDetailReminder())
+                    if (!ValidateDetailReminder() || !ValidateDetailSchedule())
                     {
                         valid = false;
                         return;
@@ -2582,7 +2737,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 ? ResolveLabels(DetailLabelItems, SelectedTask?.Task.Labels)
                 : ParseLabels(DetailLabels),
             _sourceDateMismatchAcknowledgementKey,
-            _detailEditVersion, DetailReminder);
+            _detailEditVersion,
+            DetailReminder,
+            _hasDetailScheduleEdit,
+            _detailScheduledStart,
+            _detailScheduledEnd);
     }
 
     public async Task DeleteSelectedAsync()
@@ -2812,7 +2971,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(HasNoTasks));
         var taskCountText = $"{Tasks.Count} task{(Tasks.Count == 1 ? string.Empty : "s")}";
         _calendarListSubtitle = viewKind == TaskListKind.Inbox ? $"{taskCountText} · {SubtitleFor(viewKind)}" : taskCountText;
-        PageSubtitle = CalendarDay.IsDayView && viewKind == TaskListKind.Calendar
+        PageSubtitle = CalendarDay.IsTimelineView && viewKind == TaskListKind.Calendar
             ? "Scheduled time blocks"
             : _calendarListSubtitle;
 
@@ -2832,7 +2991,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var selectedTask = selectTaskId is null
             ? null
             : Tasks.FirstOrDefault(item => item.Task.Id == selectTaskId);
-        if (selectedTask is null && selectTaskId is not null && IsCalendarDayView && CalendarDay.IsTodayPanelOpen)
+        if (selectedTask is null && selectTaskId is not null && IsCalendarTimelineView && CalendarDay.IsTodayPanelOpen)
             selectedTask = CalendarDay.FilteredTodayTasks.FirstOrDefault(item => item.Task.Id == selectTaskId);
         if (selectedTask is null &&
             (selectFromSpace || (preserveEditor && editorTask is not null &&
@@ -2868,6 +3027,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (draft.PlannedOn != TaskDetailEditPlanner.DisplayPlannedOn(before)) DetailDate = draft.PlannedOn is { } date ? ToLocalDateTimeOffset(date) : null;
         if (draft.DeadlineOn != TaskDetailEditPlanner.DisplayDeadlineOn(before)) DetailDeadline = draft.DeadlineOn is { } deadline ? ToLocalDateTimeOffset(deadline) : null;
         if (draft.ReminderAt != before.ReminderAt) DetailReminder = draft.ReminderAt;
+        if (draft.HasScheduleEdit && (draft.ScheduledStart != before.ScheduledStart || draft.ScheduledEnd != before.ScheduledEnd))
+        {
+            if (draft.ScheduledStart is null) ClearDetailSchedule();
+            else
+            {
+                _detailScheduledStart = draft.ScheduledStart;
+                _detailScheduledEnd = draft.ScheduledEnd;
+                var local = TimeZoneInfo.ConvertTime(draft.ScheduledStart.Value, _reminderTimeZone).DateTime;
+                _detailScheduleDate = local.Date;
+                _detailScheduleTime = local.TimeOfDay;
+                var end = draft.ScheduledEnd ?? draft.ScheduledStart.Value.AddHours(1);
+                _detailScheduleDurationMinutes = (int)Math.Clamp(Math.Round((end - draft.ScheduledStart.Value).TotalMinutes), 1, 525600);
+                _hasDetailScheduleEdit = true;
+                NotifyDetailScheduleChanged();
+            }
+        }
         if (draft.ProjectId != before.ProjectId) DetailProject = ProjectOptions.FirstOrDefault(option => option.ProjectId == draft.ProjectId);
         if (!draft.Labels.Select(x => x.Name).Order().SequenceEqual(before.Labels.Select(x => x.Name).Order()))
         {
@@ -3351,6 +3526,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         DetailTitle = task?.Title ?? string.Empty;
         DetailNotes = task?.Notes ?? string.Empty;
         DetailReminder = task?.ReminderAt;
+        LoadDetailSchedule(task);
         DetailStatusIndex = StatusIndex(task?.Status ?? TaskItemStatus.Inbox);
         DetailPriorityIndex = Math.Clamp((task?.Priority ?? 2) - 1, 0, 3);
         DetailDate = TaskDetailEditPlanner.DisplayPlannedOn(task) is { } date

@@ -89,11 +89,11 @@ public sealed partial class MainWindow
             TaskList.SelectedItem = TaskEntriesItem(ViewModel.SelectedTask?.Task.Id);
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (ViewModel.IsCalendarDayView)
+                if (ViewModel.IsCalendarTimelineView)
                 {
                     CalendarDayView.TimelineOffset = offsets.Timeline;
                     CalendarDayView.TodayOffset = offsets.Today;
-                    CalendarDayViewButton.Focus();
+                    (ViewModel.IsCalendarWeekView ? CalendarWeekViewButton : CalendarDayViewButton).Focus();
                 }
                 else
                 {
@@ -161,7 +161,8 @@ public sealed partial class MainWindow
                 _taskSearchTimer.Stop();
                 await navigate();
                 TaskList.AutoScrollToSelectedItem = autoScroll;
-                afterAutoScroll?.Invoke();
+                if (afterAutoScroll is not null)
+                    await Dispatcher.UIThread.InvokeAsync(afterAutoScroll, DispatcherPriority.Input);
             }
         }
         finally

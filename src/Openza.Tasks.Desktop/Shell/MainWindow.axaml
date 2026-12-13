@@ -303,9 +303,10 @@
                                         </StackPanel.Styles>
                                         <ToggleButton x:Name="CalendarListViewButton" Classes="calendar-mode" Content="List" IsChecked="{Binding IsCalendarListView, Mode=OneWay}" Click="OnCalendarListViewClicked" />
                                         <ToggleButton x:Name="CalendarDayViewButton" Classes="calendar-mode" Content="Day" IsChecked="{Binding IsCalendarDayView, Mode=OneWay}" Click="OnCalendarDayViewClicked" />
+                                        <ToggleButton x:Name="CalendarWeekViewButton" Classes="calendar-mode" Content="Week" IsChecked="{Binding IsCalendarWeekView, Mode=OneWay}" Click="OnCalendarWeekViewClicked" />
                                     </StackPanel>
                                 </Border>
-                                <ToggleButton x:Name="CalendarTodayPanelButton" MinHeight="40" Padding="12,8" Background="{DynamicResource OpenzaElevatedSurfaceBrush}" BorderBrush="{DynamicResource OpenzaBorderBrush}" BorderThickness="1" CornerRadius="6" AutomationProperties.Name="Today's tasks" ToolTip.Tip="Today's tasks" IsVisible="{Binding IsCalendarDayView}" IsChecked="{Binding CalendarDay.IsTodayPanelOpen, Mode=OneWay}" Click="OnCalendarTodayPanelClicked">
+                                <ToggleButton x:Name="CalendarTodayPanelButton" MinHeight="40" Padding="12,8" Background="{DynamicResource OpenzaElevatedSurfaceBrush}" BorderBrush="{DynamicResource OpenzaBorderBrush}" BorderThickness="1" CornerRadius="6" AutomationProperties.Name="Today's tasks" ToolTip.Tip="Today's tasks" IsVisible="{Binding IsCalendarTimelineView}" IsChecked="{Binding CalendarDay.IsTodayPanelOpen, Mode=OneWay}" Click="OnCalendarTodayPanelClicked">
                                     <StackPanel Orientation="Horizontal" Spacing="8"><ic:FluentIcon Icon="CalendarToday" FontSize="18" /><TextBlock Text="Today's tasks" /></StackPanel>
                                 </ToggleButton>
                                 <Button x:Name="ProjectsCommand" Padding="12,8" Classes="command" Click="OnProjectsCommandClicked" IsVisible="False">
@@ -364,7 +365,7 @@
                             </Border>
                         </Grid>
 
-                        <Grid x:Name="TaskFilterGrid" Grid.Row="1" Margin="28,20,28,12" ColumnDefinitions="Auto,Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="10" IsVisible="{Binding !IsCalendarDayView}">
+                        <Grid x:Name="TaskFilterGrid" Grid.Row="1" Margin="28,20,28,12" ColumnDefinitions="Auto,Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="10" IsVisible="{Binding !IsCalendarTimelineView}">
                             <TextBox
                                 x:Name="SearchBox"
                                 Width="460"
@@ -438,7 +439,7 @@
                             </WrapPanel>
                         </Grid>
 
-                        <Grid x:Name="TaskListContent" Grid.Row="2" IsVisible="{Binding !IsCalendarDayView}">
+                        <Grid x:Name="TaskListContent" Grid.Row="2" IsVisible="{Binding !IsCalendarTimelineView}">
                             <views:TaskListBox AutomationProperties.Name="Tasks"
                                 x:Name="TaskList"
                                 Margin="28,0,22,0"
@@ -548,7 +549,7 @@
                                 <Button HorizontalAlignment="Center" Margin="0,6,0,0" Click="OnEmptyStateActionClicked" Content="{Binding EmptyStateActionText}" />
                             </StackPanel>
                         </Grid>
-                        <views:CalendarDayView x:Name="CalendarDayView" Grid.Row="1" Grid.RowSpan="2" Margin="28,20,22,12" DataContext="{Binding CalendarDay}" IsVisible="{Binding $parent[Window].DataContext.IsCalendarDayView}" />
+                        <views:CalendarDayView x:Name="CalendarDayView" Grid.Row="1" Grid.RowSpan="2" Margin="28,20,22,12" DataContext="{Binding CalendarDay}" IsVisible="{Binding $parent[Window].DataContext.IsCalendarTimelineView}" />
                     </Grid>
 
                     <!-- Task editor -->
@@ -631,6 +632,18 @@
                                             Text="{Binding DetailNotes, Mode=TwoWay}" TextWrapping="Wrap"
                                             LostFocus="OnDetailEditorLostFocus"/>
                                     </StackPanel>
+                                    <Grid ColumnDefinitions="72,*" ColumnSpacing="12">
+                                        <TextBlock Classes="field-label" VerticalAlignment="Top" Margin="0,8,0,0" Text="Schedule"/>
+                                        <StackPanel Grid.Column="1" Spacing="6">
+                                            <CalendarDatePicker x:Name="DetailScheduleDatePicker" AutomationProperties.Name="Scheduled date" HorizontalAlignment="Stretch" PlaceholderText="Choose a date" SelectedDate="{Binding DetailScheduleDate, Mode=TwoWay}" SelectedDateChanged="OnScheduleDateChanged"/>
+                                            <WrapPanel Orientation="Horizontal">
+                                                <TimePicker x:Name="DetailScheduleTimePicker" Margin="0,0,8,4" AutomationProperties.Name="Scheduled start time" SelectedTime="{Binding DetailScheduleTime, Mode=TwoWay}" SelectedTimeChanged="OnScheduleTimeChanged"/>
+                                                <NumericUpDown x:Name="DetailScheduleDurationPicker" Width="116" Margin="0,0,8,4" AutomationProperties.Name="Scheduled duration in minutes" Minimum="1" Maximum="525600" Increment="15" PlaceholderText="30 min" Value="{Binding DetailScheduleDurationMinutes, Mode=TwoWay}" ValueChanged="OnScheduleDurationChanged"/>
+                                                <Button x:Name="DetailUnscheduleButton" Margin="0,0,0,4" Content="Unschedule" AutomationProperties.Name="Unschedule task" IsVisible="{Binding HasDetailSchedule}" Click="OnClearScheduleClicked"/>
+                                            </WrapPanel>
+                                            <TextBlock Classes="field-label" TextWrapping="Wrap" Text="Plans a time block in Openza without changing the task's date, deadline, or connected apps."/>
+                                        </StackPanel>
+                                    </Grid>
                                     <Grid ColumnDefinitions="72,*" ColumnSpacing="12">
                                         <TextBlock Classes="field-label" VerticalAlignment="Top" Margin="0,8,0,0" Text="Reminder"/>
                                         <StackPanel Grid.Column="1" Spacing="6">
