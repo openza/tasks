@@ -172,7 +172,7 @@ public sealed partial class CalendarDayView : UserControl
         var viewportWidth = WeekHorizontalScrollViewer.Bounds.Width;
         var minWidth = HourGutterWidth + CalendarDayViewModel.DaysPerWeek * MinWeekColumnWidth;
         var targetWidth = viewportWidth > 0 ? Math.Max(viewportWidth, minWidth) : minWidth;
-        if (Math.Abs(WeekContentGrid.Width - targetWidth) > 0.5)
+        if (double.IsNaN(WeekContentGrid.Width) || Math.Abs(WeekContentGrid.Width - targetWidth) > 0.5)
         {
             WeekContentGrid.Width = targetWidth;
         }
