@@ -277,14 +277,14 @@
                     </Border>
 
                     <Grid x:Name="TaskListPane" Grid.Column="1" Background="{DynamicResource OpenzaAppCanvasBrush}" RowDefinitions="Auto,Auto,*">
-                        <Grid Margin="28,28,28,0" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+                        <Grid Margin="28,28,28,0" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
                             <StackPanel Orientation="Horizontal" Spacing="10">
                                 <Button x:Name="ProjectBackButton" Classes="list-command" Content="← Back" AutomationProperties.Name="Back"
                                         VerticalAlignment="Center" IsVisible="{Binding CanReturnFromProject}" Click="OnProjectBackClicked" />
-                                <TextBlock Classes="page-title" Text="{Binding PageTitle}" />
+                                <TextBlock x:Name="TaskPageTitle" Classes="page-title" Text="{Binding PageTitle}" />
                             </StackPanel>
                             <TextBlock Grid.Row="1" Classes="metadata" Margin="2,4,0,0" Text="{Binding PageSubtitle}" />
-                            <StackPanel Grid.Column="1" Grid.RowSpan="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
+                            <WrapPanel x:Name="TaskHeaderCommands" Grid.Column="1" Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Center" ItemSpacing="4" LineSpacing="4">
                                 <Border Padding="3" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="8" IsVisible="{Binding IsCalendarView}">
                                     <StackPanel Orientation="Horizontal">
                                         <StackPanel.Styles>
@@ -324,8 +324,8 @@
                                         <Flyout><StackPanel MinWidth="150"><Button Classes="menu-row" Click="OnImportClicked" Content="Import Markdown"/><Button Classes="menu-row" Click="OnExportClicked" Content="Export Markdown"/></StackPanel></Flyout>
                                     </Button.Flyout>
                                 </Button>
-                            </StackPanel>
-                            <StackPanel x:Name="ProjectNotesPanel" Grid.Row="2" Grid.ColumnSpan="2" Margin="2,8,0,0"
+                            </WrapPanel>
+                            <StackPanel x:Name="ProjectNotesPanel" Grid.Row="3" Grid.ColumnSpan="2" Margin="2,8,0,0"
                                         IsVisible="False">
                                 <StackPanel x:Name="ProjectNotesReadView" Spacing="2">
                                     <ScrollViewer MaxHeight="150" HorizontalScrollBarVisibility="Disabled">
@@ -345,7 +345,7 @@
                                          PlaceholderText="Add notes…" VerticalContentAlignment="Top"
                                          ScrollViewer.VerticalScrollBarVisibility="Auto" LostFocus="OnProjectNotesLostFocus" />
                             </StackPanel>
-                            <Border x:Name="GetStartedPanel" Grid.Row="3" Grid.ColumnSpan="2" Margin="0,12,0,0" Padding="12" Classes="settings-card" IsVisible="{Binding IsGetStartedVisible}">
+                            <Border x:Name="GetStartedPanel" Grid.Row="4" Grid.ColumnSpan="2" Margin="0,12,0,0" Padding="12" Classes="settings-card" IsVisible="{Binding IsGetStartedVisible}">
                                 <StackPanel Spacing="8"><TextBlock FontWeight="SemiBold" Text="Get started with Openza Tasks"/>
                                     <TextBlock Text="Add a task here or connect an app to bring in tasks." TextWrapping="Wrap"/>
                                     <WrapPanel>
@@ -357,7 +357,7 @@
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
-                            <Border x:Name="InitialSyncBanner" Grid.Row="4" Grid.ColumnSpan="2" Margin="0,12,0,0" Padding="12" Classes="settings-card" IsVisible="{Binding HasActiveInitialSyncProgress}">
+                            <Border x:Name="InitialSyncBanner" Grid.Row="5" Grid.ColumnSpan="2" Margin="0,12,0,0" Padding="12" Classes="settings-card" IsVisible="{Binding HasActiveInitialSyncProgress}">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                     <TextBlock Text="{Binding InitialSyncSummary}" TextWrapping="Wrap" VerticalAlignment="Center"/>
                                     <Button Grid.Column="1" Content="Retry Sync" Click="OnSyncClicked" IsVisible="{Binding CanRetryInitialSync}"/>
@@ -472,7 +472,7 @@
                                                 <Grid ColumnDefinitions="24,*,Auto" ColumnSpacing="12">
                                                     <CheckBox Width="24" Height="32" VerticalAlignment="Center" AutomationProperties.Name="{Binding Task.Title, StringFormat='Complete {0}'}" IsChecked="{Binding Task.IsCompleted, Mode=OneWay}" Click="OnTaskCompletionClicked" />
                                                     <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
-                                                        <SelectableTextBlock FontSize="14" FontWeight="Medium" MaxLines="3" Text="{Binding Task.Title}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+                                                        <SelectableTextBlock Classes="task-title" FontSize="14" FontWeight="Medium" MaxLines="3" Text="{Binding Task.Title}" TextTrimming="CharacterEllipsis" />
                                                         <DockPanel IsVisible="{Binding Task.ShowRowMetadataPanel}">
                                                             <Button Classes="task-project-link" DockPanel.Dock="Left" Margin="0,0,8,0"
                                                                     IsVisible="{Binding Task.ShowProjectLink}" AutomationProperties.Name="{Binding Task.GoToProjectAccessibleName}"

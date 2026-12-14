@@ -351,9 +351,14 @@ public sealed partial class MainWindow : Window
         var secondaryWidth = showDetails || _connectedPaneOpen ? Math.Clamp(width * 0.4, 420, 520) : 0;
         // Three panes must leave enough room for readable task titles and commands.
         var projectWidth = showProjects && (secondaryWidth == 0 || width >= 1240) ? 280 : 0;
-        var listWidth = narrow ? width : width - secondaryWidth - projectWidth;
+        var narrowProjectWidth = narrow && showProjects && _narrowProjectsOpen ? Math.Min(300, width * 0.42) : 0;
+        var listWidth = narrow ? width - narrowProjectWidth : width - secondaryWidth - projectWidth;
         TaskList.Classes.Set("hide-row-actions", showDetails || listWidth < 640);
         UpdateTaskFilterLayout(listWidth < 1000);
+        Grid.SetRow(TaskHeaderCommands, narrowProjectWidth > 0 ? 2 : 0);
+        Grid.SetRowSpan(TaskHeaderCommands, narrowProjectWidth > 0 ? 1 : 2);
+        Grid.SetColumn(TaskHeaderCommands, narrowProjectWidth > 0 ? 0 : 1);
+        Grid.SetColumnSpan(TaskHeaderCommands, narrowProjectWidth > 0 ? 2 : 1);
 
         ProjectsCommand.IsVisible = narrow && showProjects && !showDetails && !_connectedPaneOpen;
 
@@ -376,9 +381,7 @@ public sealed partial class MainWindow : Window
 
         if (narrow)
         {
-            WorkbenchGrid.ColumnDefinitions[0].Width = showProjects && _narrowProjectsOpen
-                ? new GridLength(Math.Min(300, width * 0.42))
-                : new GridLength(0);
+            WorkbenchGrid.ColumnDefinitions[0].Width = new GridLength(narrowProjectWidth);
             WorkbenchGrid.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
             WorkbenchGrid.ColumnDefinitions[2].Width = new GridLength(0);
             WorkbenchGrid.ColumnDefinitions[3].Width = new GridLength(0);

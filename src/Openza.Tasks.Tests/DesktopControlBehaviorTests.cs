@@ -119,6 +119,42 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public Task Projects_at_narrow_width_keep_the_full_header_and_truncate_task_titles(bool dark) => Run(async context =>
+    {
+        const string longTitle = "Prepare release notes and verify the Linux desktop packages";
+        var task = (await context.Store.GetTaskAsync("task-0"))!;
+        await context.Store.UpsertTaskAsync(task with { Title = longTitle });
+        await context.Vm.ApplySearchAsync();
+        context.Window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        var header = context.Window.FindControl<TextBlock>("TaskPageTitle")!;
+        var list = context.Window.FindControl<ListBox>("TaskList")!;
+        var projects = context.Window.FindControl<Border>("ProjectsPane")!;
+        var commands = context.Window.FindControl<WrapPanel>("TaskHeaderCommands")!;
+
+        SaveFrame(context.Window, $"projects-normal-{dark}");
+        Assert.True(projects.IsVisible);
+        Assert.Equal(0, Grid.GetRow(commands));
+
+        context.Window.MinWidth = 840;
+        context.Window.Width = 840;
+        await Until(() => context.Window.ClientSize.Width == 840);
+        var toggle = context.Window.FindControl<Button>("ProjectsCommand")!;
+        toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        SaveFrame(context.Window, $"projects-narrow-{dark}");
+
+        Assert.True(projects.IsVisible);
+        Assert.Equal("All tasks", header.Text);
+        Assert.True(header.Bounds.Right <= Assert.IsAssignableFrom<Control>(header.Parent).Bounds.Width);
+        Assert.Equal(2, Grid.GetRow(commands));
+        Assert.Contains("hide-row-actions", list.Classes);
+        var title = Assert.Single(list.GetVisualDescendants().OfType<SelectableTextBlock>(), text => text.Text == longTitle);
+        Assert.Equal(Avalonia.Media.TextWrapping.NoWrap, title.TextWrapping);
+        Assert.Equal(Avalonia.Media.TextTrimming.CharacterEllipsis, title.TextTrimming);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public Task Persistent_toast_wraps_and_keeps_dismiss_inside_its_surface(bool dark) => Run(async context =>
     {
         context.Window.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
