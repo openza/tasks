@@ -18,8 +18,11 @@ All notable changes to Openza Tasks will be documented in this file.
 ### Changed
 - The desktop app opens faster and stays responsive while loading tasks and syncing.
 - Restore local and OneDrive backups from one list in Settings. Review the selected backup before restoring, see progress during restore, and retry if your OneDrive backup passphrase is incorrect.
+- Automatic sync is off by default in new desktop profiles. Existing profiles keep their current behavior.
 
 ### Fixed
+- Task titles and header controls stay readable in narrow Projects windows.
+- The selected Calendar view is easier to see in light, dark, and high-contrast themes.
 - Title and deadline edits made in Openza now sync back to linked Microsoft To Do tasks.
 - New repeating tasks from connected apps wait in Connected until you choose Add.
 - New imports from Todoist and Microsoft To Do use Openza's priority scale consistently. Priorities on previously imported tasks are unchanged.
