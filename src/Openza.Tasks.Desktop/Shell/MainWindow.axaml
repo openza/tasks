@@ -296,9 +296,15 @@
                                                 <Setter Property="CornerRadius" Value="6" />
                                                 <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
                                             </Style>
-                                            <Style Selector="ToggleButton.calendar-mode:checked">
-                                                <Setter Property="Background" Value="{DynamicResource OpenzaElevatedSurfaceBrush}" />
-                                                <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+                                            <Style Selector="ToggleButton.calendar-mode:checked:not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
+                                                <Setter Property="Background" Value="{DynamicResource AccentButtonBackground}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource OpenzaOnAccentBrush}" />
+                                            </Style>
+                                            <Style Selector="ToggleButton.calendar-mode:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+                                                <Setter Property="Background" Value="{DynamicResource AccentButtonBackgroundPointerOver}" />
+                                            </Style>
+                                            <Style Selector="ToggleButton.calendar-mode:checked:pressed /template/ ContentPresenter#PART_ContentPresenter">
+                                                <Setter Property="Background" Value="{DynamicResource AccentButtonBackgroundPressed}" />
                                             </Style>
                                         </StackPanel.Styles>
                                         <ToggleButton x:Name="CalendarListViewButton" Classes="calendar-mode" Content="List" IsChecked="{Binding IsCalendarListView, Mode=OneWay}" Click="OnCalendarListViewClicked" />

@@ -116,6 +116,8 @@ public sealed class DesktopThemeController : IDisposable
         Brushes(colors.Background, "OpenzaOnDangerBrush");
         Brushes(colors.Highlight, "OpenzaAccentBrush", "OpenzaAccentHoverBrush", "OpenzaAccentPressedBrush");
         Brushes(colors.HighlightText, "OpenzaOnAccentBrush");
+        Brushes(colors.Highlight, "AccentButtonBackground", "AccentButtonBackgroundPointerOver", "AccentButtonBackgroundPressed");
+        Brushes(colors.HighlightText, "AccentButtonForeground", "AccentButtonForegroundPointerOver", "AccentButtonForegroundPressed");
         resources["OpenzaSelectionBorderThickness"] = new Thickness(2);
 
         string[] states = ["", "PointerOver", "Pressed", "Focused", "Unfocused", "FocusedPressed", "Disabled"];
