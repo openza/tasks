@@ -143,7 +143,7 @@ public sealed partial class DesktopControlBehaviorTests
 
         var list = context.Window.FindControl<ListBox>("TaskList")!;
         list.SelectedItem = context.Vm.TaskEntries.Single(item => item.Task?.Task.Id == original.Id);
-        await Until(() => context.Vm.SelectedTask?.Task.Id == original.Id);
+        await Until(() => context.Vm.SelectedTask?.Task.Id == original.Id && ListOptionsIdle(context.Window) && !context.Vm.IsBusy);
         context.Window.UpdateLayout();
         var scroll = Assert.IsType<ScrollViewer>(list.Scroll);
         scroll.Offset = new Vector(0, 450);
@@ -156,11 +156,14 @@ public sealed partial class DesktopControlBehaviorTests
             button.DataContext is TaskListEntryViewModel { Task.Task.Id: var id } && id != original.Id);
         var link = VisibleProjectLink();
         var target = Assert.IsType<TaskListEntryViewModel>(link.DataContext).Task!.Task.Id;
+        double? TargetViewportY() => context.Vm.TaskEntries.FirstOrDefault(item => item.Task?.Task.Id == target) is { } entry
+            ? list.ContainerFromItem(entry)?.TranslatePoint(default, scroll)?.Y : null;
+        var viewportY = TargetViewportY()!.Value;
         Assert.True(link.Focusable);
         link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
         var back = context.Window.FindControl<Button>("ProjectBackButton")!;
-        await UntilAsync(() => Task.FromResult(back.IsVisible && back.IsFocused && !context.Vm.IsBusy &&
+        await UntilAsync(() => Task.FromResult(back.IsVisible && back.IsFocused && ListOptionsIdle(context.Window) && !context.Vm.IsBusy &&
             (list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id == target),
             () => $"Jump from {context.Vm.SelectedNavigation?.Title} to {context.Vm.SelectedProject?.Title}; " +
                 $"target {target}, detail {context.Vm.SelectedTask?.Task.Id}, row {(list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id}, " +
@@ -174,10 +177,11 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Equal("unmatched project", context.Vm.ProjectSearchText);
 
         back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await UntilAsync(() => Task.FromResult(!back.IsVisible && !context.Vm.IsBusy &&
-            (list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id == original.Id && scroll.Offset == offset),
+        await UntilAsync(() => Task.FromResult(!back.IsVisible && ListOptionsIdle(context.Window) && !context.Vm.IsBusy &&
+            (list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id == original.Id &&
+            TargetViewportY() is { } y && Math.Abs(y - viewportY) < 1),
             () => $"Back to {context.Vm.SelectedNavigation?.Title}; detail {context.Vm.SelectedTask?.Task.Id}, " +
-                $"row {(list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id}, offset {scroll.Offset} vs. {offset}, status {context.Vm.StatusMessage}");
+                $"row {(list.SelectedItem as TaskListEntryViewModel)?.Task?.Task.Id}, viewport Y {TargetViewportY()} vs. {viewportY}, status {context.Vm.StatusMessage}");
         Assert.Same(source, context.Vm.SelectedNavigation);
         Assert.Same(source, navigation.SelectedItem);
         Assert.Same(originalProjectRow, projects.SelectedItem);
@@ -186,7 +190,7 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Equal("Control test", context.Vm.SearchText);
         Assert.Equal(1, context.Vm.PriorityFilterIndex);
         Assert.Equal(0, context.Vm.GroupIndex);
-        Assert.Equal(offset, scroll.Offset);
+        Assert.InRange(TargetViewportY()!.Value, viewportY - 1, viewportY + 1);
         Assert.Empty(context.Vm.ProjectItems);
 
         context.Window.UpdateLayout();

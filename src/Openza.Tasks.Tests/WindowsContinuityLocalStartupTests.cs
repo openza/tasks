@@ -58,7 +58,8 @@ public sealed partial class WindowsContinuityIntegrationTests
                 {
                     window.Show();
                     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                    while (vm.SelectedNavigation is null || vm.IsBusy || !vm.StatusMessage.Contains("Credential access", StringComparison.Ordinal)) await Task.Delay(10, deadline.Token);
+                    while (vm.SelectedNavigation is null || vm.IsBusy || !vm.StatusMessage.Contains("Credential access", StringComparison.Ordinal) ||
+                        preferences.Load().LastAppVersion != vm.AppVersion) await Task.Delay(10, deadline.Token);
                     Assert.True(window.FindControl<Button>("SettingsNavigationButton")!.IsEnabled);
                     Assert.Equal("Paused", vm.PersonalCloudStatusText);
                     Assert.Contains("restart Openza", vm.PersonalCloudSummaryText);
