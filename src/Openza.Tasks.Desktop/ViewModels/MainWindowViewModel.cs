@@ -117,7 +117,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string _gitHubDefaultRepository = string.Empty;
     private string _gitHubActionText = "Create GitHub issue";
     private TaskExternalLinkInfo? _selectedGitHubLink;
-    private bool _automaticSyncEnabled = true;
+    private bool _automaticSyncEnabled;
     private string _personalCloudStatusText = "Not connected";
     private string _personalCloudSummaryText = "Keep every Openza task available through your own Cloudflare account.";
     private string _personalCloudActionText = "Set up Personal Cloud";

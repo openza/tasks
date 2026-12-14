@@ -36,6 +36,7 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     public async Task Sync_preserves_unsaved_editor_and_rejects_duplicate_requests()
     {
         var (store, vm, provider) = await CreateAsync();
+        vm.SetAutomaticSyncEnabled(true);
         await vm.SelectNavigationAsync(vm.NavigationItems.Single(x => x.Kind == TaskListKind.Open));
         await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
         var sync = vm.RunTodoistSyncAsync();
