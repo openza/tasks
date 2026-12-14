@@ -4,11 +4,29 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+## [1.8.0] - Unreleased
+
 ### Added
-- Projects shows a No project list grouped by status, plus Inbox and Next counts on each project. The CLI adds `task list --view no-project` and workflow counts in project-list JSON.
-- Project notes can be read and edited on the desktop; the CLI includes them in the JSON project list.
-- Settings → About lists project links (website, documentation, source, issues, releases, security policy, license, and third-party notices) and shows Contact: hello@openza.org.
+- Plan your week in Calendar and drag tasks onto the Day or Week timeline to schedule time for them.
+- The Projects sidebar has an All tasks view, a No project list grouped by status, and Inbox and Next counts for each project. Open a project from a task row and use Back to return to your previous view. In the CLI, use `task list --view no-project` to list tasks without a project; the JSON project list includes workflow counts.
+- Read and edit project notes on the desktop. The CLI includes those notes in the JSON project list.
+- Bring Microsoft To Do lists into new or existing Openza projects and add their open tasks.
+- See progress when adding multiple tasks from Connected. You can stop the batch without removing tasks already added.
 - A dismissible What's new banner links to release notes after major and minor updates. Settings → About also links to the installed version's notes.
+- Settings → About links to documentation, support, and other project resources, and lists hello@openza.org as the contact address.
+
+### Changed
+- The desktop app opens faster and stays responsive while loading tasks and syncing.
+- Restore local and OneDrive backups from one list in Settings. Review the selected backup before restoring, see progress during restore, and retry if your OneDrive backup passphrase is incorrect.
+- Automatic sync is off by default in new desktop profiles. Existing profiles keep their current behavior.
+
+### Fixed
+- Task titles and header controls stay readable in narrow Projects windows.
+- The selected Calendar view is easier to see in light, dark, and high-contrast themes.
+- Title and deadline edits made in Openza now sync back to linked Microsoft To Do tasks.
+- New repeating tasks from connected apps wait in Connected until you choose Add.
+- New imports from Todoist and Microsoft To Do use Openza's priority scale consistently. Priorities on previously imported tasks are unchanged.
+- Personal Cloud preview clears old sync history once it is no longer needed, helping keep the local database smaller.
 
 ## [1.7.2] - Unreleased
 
