@@ -528,6 +528,31 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     });
 
     [Fact]
+    public Task Row_date_flyout_recovers_from_an_external_date_change_without_reopening() => Run(async context =>
+    {
+        var dateTrigger = context.Window.FindControl<ListBox>("TaskList")!.GetVisualDescendants().OfType<Button>()
+            .Single(button => AutomationProperties.GetName(button) == "Change date for Control test 0");
+        var flyout = (Flyout)dateTrigger.Flyout!;
+        flyout.ShowAt(dateTrigger);
+        try
+        {
+            var content = (StackPanel)flyout.Content!;
+            var picker = content.Children.OfType<CalendarDatePicker>().Single();
+            var externalDate = DateOnly.FromDateTime(DateTime.Today.AddDays(7));
+            var original = (await context.Store.GetTaskAsync("task-0"))!;
+            await context.Store.UpsertTaskAsync(original with { PlannedOn = externalDate });
+
+            picker.SelectedDate = DateTime.Today.AddDays(8);
+            await Until(() => context.Vm.StatusMessage == "This task was updated elsewhere. The view has been refreshed." && !context.Vm.IsBusy);
+            Assert.Equal(externalDate, (await context.Store.GetTaskAsync("task-0"))!.PlannedOn);
+
+            Click(content, "Clear date");
+            await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.PlannedOn is null);
+        }
+        finally { flyout.Hide(); }
+    });
+
+    [Fact]
     public Task Routing_form_checks_labels_suggestions_destinations_and_no_label_mode() => Run(async context =>
     {
         var dialog = new TodoistRoutingRuleWindow(null, [new("review", "review")], [new("space", "Space")], [new("remote", "Remote project")]);

@@ -2547,7 +2547,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 PlannedOn = OptionalValue<DateOnly?>.Set(plannedOn),
             },
             plannedOn is null ? "Task date cleared" : "Task date changed",
-            saved => entry.UpdateFrom(TaskListEntryViewModel.Item(new TaskListItemViewModel(saved, entry.Task!.ProjectName))));
+            current => entry.UpdateFrom(TaskListEntryViewModel.Item(new TaskListItemViewModel(current, entry.Task!.ProjectName))));
 
     public async Task SetCalendarTaskScheduleAsync(TaskListItemViewModel item, DateTimeOffset? start, DateTimeOffset? end)
     {
@@ -2641,13 +2641,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
         UpdateTaskFromRowAsync(() => item.Task, request, statusMessage);
 
     private async Task UpdateTaskFromRowAsync(Func<TaskItem> snapshot, UpdateTaskRequest request, string statusMessage,
-        Action<TaskItem>? saved = null)
+        Action<TaskItem>? updateSnapshot = null)
     {
         var selectedId = SelectedTask?.Task.Id;
         await RunBusyAsync(async () =>
         {
-            var updated = await _taskService.UpdateTaskFromSnapshotAsync(request, snapshot());
-            saved?.Invoke(updated);
+            TaskItem updated;
+            try
+            {
+                updated = await _taskService.UpdateTaskFromSnapshotAsync(request, snapshot());
+            }
+            catch (TaskConflictException) when (updateSnapshot is not null)
+            {
+                if (await _store.GetTaskAsync(request.TaskId) is { } current) updateSnapshot(current);
+                throw;
+            }
+            updateSnapshot?.Invoke(updated);
             StatusMessage = statusMessage;
             await RefreshAsyncCore(selectedId);
         });
