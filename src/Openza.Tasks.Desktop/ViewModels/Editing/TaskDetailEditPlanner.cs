@@ -66,7 +66,7 @@ public static class TaskDetailEditPlanner
             || !SameLabels(original.Labels, draft.Labels);
     }
 
-    private static bool WorkflowChanged(TaskItem task, TaskDetailDraft draft) => draft.PreserveCompletion
+    public static bool WorkflowChanged(TaskItem task, TaskDetailDraft draft) => draft.PreserveCompletion
         ? draft.Status.ToWorkflowStatus() != task.WorkflowStatus
         : draft.Status != task.Status;
 

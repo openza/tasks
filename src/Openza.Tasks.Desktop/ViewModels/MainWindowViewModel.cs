@@ -3028,7 +3028,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (draft.Title != before.Title) DetailTitle = rawTitle;
         if (NullIfEmpty(draft.Notes) != NullIfEmpty(before.Notes)) DetailNotes = draft.Notes;
-        if (draft.Status != before.Status || draft.PreserveCompletion)
+        if (TaskDetailEditPlanner.WorkflowChanged(before, draft))
         {
             _detailWorkflowDraftPreservesCompletion = draft.PreserveCompletion ||
                 (!before.IsCompleted && SelectedTask?.Task.IsCompleted == true && draft.Status != TaskItemStatus.Completed);

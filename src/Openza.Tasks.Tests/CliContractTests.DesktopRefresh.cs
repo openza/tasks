@@ -30,6 +30,32 @@ public sealed partial class CliContractTests
     }
 
     [Fact]
+    public async Task Saved_workflow_draft_does_not_override_a_later_cli_status()
+    {
+        var store = await CreateStoreAsync();
+        const string id = "synthetic_workflow_resave";
+        await store.UpsertTaskAsync(new TaskItem { Id = id, Title = "Workflow draft" });
+        var vm = new MainWindowViewModel(store, new InMemoryCredentialStore());
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+        await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
+        vm.DetailStatusIndex = 1;
+        AssertSuccess(await RunAsync("task", "complete", id));
+        await vm.RefreshExternalTaskChangesAsync();
+        Assert.True(await vm.SaveSelectedAsync());
+        Assert.Equal(TaskWorkflowStatus.Next, (await store.GetTaskAsync(id))!.WorkflowStatus);
+
+        AssertSuccess(await RunAsync("task", "update", id, "--status", "waiting"));
+        await vm.RefreshExternalTaskChangesAsync();
+        vm.DetailNotes = "New notes";
+        Assert.True(await vm.SaveSelectedAsync());
+
+        var saved = Assert.IsType<TaskItem>(await store.GetTaskAsync(id));
+        Assert.True(saved.IsCompleted);
+        Assert.Equal(TaskWorkflowStatus.Waiting, saved.WorkflowStatus);
+        Assert.Equal("New notes", saved.Notes);
+    }
+
+    [Fact]
     public async Task Moving_an_open_task_through_cli_preserves_disjoint_notes()
     {
         var store = await CreateStoreAsync();
