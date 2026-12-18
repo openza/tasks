@@ -357,8 +357,9 @@ public sealed partial class MainWindow : Window
     private void OnStatusHideTick(object? sender, EventArgs e)
     {
         _statusHideTimer.Stop();
-        if (!ViewModel.IsTaskActionBusy)
+        if (!ViewModel.IsTaskActionBusy && !ViewModel.IsStatusMessagePersistent)
         {
+            ViewModel.ExpireTaskConflictNotice();
             TaskStatusRow.IsVisible = false;
             UpdateStatusOverlay();
             _statusHideTimer.Stop();

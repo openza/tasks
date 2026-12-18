@@ -18,14 +18,16 @@ namespace Openza.Tasks.Tests;
 public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Successful_sync_retry_clears_only_a_sync_warning(bool taskConflict)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Sync_errors_are_independent_of_task_conflict_notices(bool taskConflict, bool expireConflict)
     {
         await fixture.Session.Dispatch(async () =>
         {
             var directory = Path.Combine(Path.GetTempPath(), "openza-sync-retry", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
+            MainWindow? window = null;
             try
             {
                 var runtime = Openza.Tasks.Application.Runtime.OpenzaRuntimeContext.Create(
@@ -54,11 +56,26 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
 
                 if (taskConflict)
                 {
+                    if (expireConflict) window = new MainWindow(vm);
                     await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
                     vm.DetailTitle = "Unsaved";
                     await store.UpsertTaskAsync(vm.SelectedTask!.Task with { Title = "External change" });
                     await vm.RefreshExternalTaskChangesAsync();
                     Assert.Equal("This task was updated elsewhere. The view has been refreshed.", vm.StatusMessage);
+                }
+
+                if (window is not null)
+                {
+                    var row = window.FindControl<Grid>("TaskStatusRow")!;
+                    Assert.True(row.IsVisible);
+                    typeof(MainWindow).GetMethod("OnStatusHideTick", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(window, [null, EventArgs.Empty]);
+                    Assert.False(row.IsVisible);
+                    await vm.RunTodoistSyncAsync();
+                    Assert.Contains("Synthetic sync failure.", vm.StatusMessage);
+                    Assert.True(vm.IsStatusMessagePersistent);
+                    Assert.True(row.IsVisible);
+                    return true;
                 }
 
                 service.SyncAction = null;
@@ -69,7 +86,11 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 Assert.False(vm.IsStatusMessagePersistent);
                 return true;
             }
-            finally { TestDirectory.Delete(directory); }
+            finally
+            {
+                window?.Close();
+                TestDirectory.Delete(directory);
+            }
         }, CancellationToken.None);
     }
 

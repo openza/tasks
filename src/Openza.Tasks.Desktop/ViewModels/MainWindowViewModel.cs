@@ -2154,6 +2154,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         StatusMessage = string.Empty;
     }
 
+    internal void ExpireTaskConflictNotice()
+    {
+        if (StatusMessage == TaskRefreshedMessage) DismissStatusMessage();
+    }
+
     private async Task<TodoistFilingResult> TryApplyTodoistPostImportFilingAsync(
         ProviderSourceItem source,
         IReadOnlyList<SyncRouteInfo>? routes = null,
