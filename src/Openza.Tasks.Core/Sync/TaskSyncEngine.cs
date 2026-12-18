@@ -272,7 +272,13 @@ public sealed class TaskSyncEngine(ITaskStore store)
                 : [];
             try
             {
-                await provider.CompleteTaskAsync(completion, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                // A Todoist close can advance a recurring task before the response arrives.
+                // Let the HTTP timeout bound the call rather than canceling a dispatched close.
+                var requestToken = completion.Completed && provider.IntegrationId == IntegrationIds.Todoist
+                    ? CancellationToken.None
+                    : cancellationToken;
+                await provider.CompleteTaskAsync(completion, requestToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

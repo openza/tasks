@@ -70,6 +70,36 @@ public sealed class TaskSyncEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task Cancellation_before_todoist_acknowledgement_does_not_replay_a_recurring_completion()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        await store.QueueCompletionAsync(new PendingCompletion
+        {
+            Id = "recurring_completion",
+            TaskId = "recurring_task",
+            Provider = IntegrationIds.Todoist,
+            ProviderTaskId = "remote_1",
+            Completed = true,
+        });
+        using var cancellation = new CancellationTokenSource();
+        var provider = new FakeProvider { RecurrenceRule = "FREQ=DAILY" };
+        provider.AsyncCompletionFailure = async (_, token) =>
+        {
+            cancellation.Cancel();
+            await Task.Yield();
+            token.ThrowIfCancellationRequested();
+            return null;
+        };
+        var engine = new TaskSyncEngine(store);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => engine.SyncAsync(provider, cancellation.Token));
+        Assert.True((await engine.SyncAsync(provider)).Success);
+        Assert.Equal(1, provider.CompletedCalls);
+        Assert.Empty(await store.GetPendingCompletionsAsync(IntegrationIds.Todoist));
+    }
+
+    [Fact]
     public async Task Sync_failure_does_not_move_a_newer_same_id_completion_or_date_write_to_failed_state()
     {
         var store = CreateStore();
