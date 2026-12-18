@@ -49,6 +49,9 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
             await vm.RunTodoistSyncAsync().WaitAsync(TimeSpan.FromSeconds(2));
             await vm.RunAutomaticTodoistSyncAsync().WaitAsync(TimeSpan.FromSeconds(2));
             Assert.Equal(1, provider.FetchCalls);
+            Assert.True(vm.IsSyncPhaseRunning);
+            Assert.StartsWith("Provider sync", vm.SyncNotice);
+            Assert.NotEqual(vm.SyncNotice, vm.StatusMessage);
             await vm.SetProjectSortAsync(new());
             Assert.True(vm.IsBusy);
             Assert.True(vm.IsSyncing);
@@ -61,6 +64,9 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
         Assert.Equal("Original", (await store.GetTaskAsync("task"))!.Title);
         Assert.False(vm.IsBusy);
         Assert.False(vm.IsSyncing);
+        Assert.False(vm.IsSyncPhaseRunning);
+        Assert.Equal("Sync complete", vm.SyncNotice);
+        Assert.Equal("Complete", vm.SyncPhases[0].Result);
     }
 
     [Fact]

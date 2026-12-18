@@ -73,16 +73,18 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 Assert.Equal("completion_failed_refresh", Assert.Single(viewModel.FailedProviderWrites).Id);
 
                 await viewModel.RunTodoistSyncAsync();
-                Assert.Equal("Another sync is already running.", viewModel.StatusMessage);
+                Assert.Equal("Another sync is already running.", viewModel.SyncNotice);
+                Assert.Equal(previousStatus, viewModel.StatusMessage);
                 Assert.False(viewModel.IsStatusMessagePersistent);
                 Assert.False(viewModel.IsSyncing);
 
                 var statusOverlay = window.FindControl<Border>("StatusOverlay")!;
                 Assert.True(statusOverlay.IsVisible);
-                typeof(MainWindow).GetMethod("OnStatusHideTick", BindingFlags.Instance | BindingFlags.NonPublic)!
+                typeof(MainWindow).GetMethod("OnSyncNoticeTick", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(window, [null, EventArgs.Empty]);
                 Assert.False(statusOverlay.IsVisible);
-                Assert.Empty(viewModel.StatusMessage);
+                Assert.Empty(viewModel.SyncNotice);
+                Assert.Equal(previousStatus, viewModel.StatusMessage);
 
                 window.FindControl<Button>("SettingsNavigationButton")!
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -93,7 +95,8 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                     await Task.Delay(10, deadline.Token);
                     Dispatcher.UIThread.RunJobs();
                 }
-                Assert.Empty(viewModel.StatusMessage);
+                Assert.Empty(viewModel.SyncNotice);
+                Assert.Equal(previousStatus, viewModel.StatusMessage);
                 Assert.False(statusOverlay.IsVisible);
                 return true;
             }

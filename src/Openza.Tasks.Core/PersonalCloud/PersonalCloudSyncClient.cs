@@ -19,7 +19,8 @@ public sealed partial class PersonalCloudSyncClient(
     PersonalCloudDeviceIdentityClient identity,
     SqliteTaskStore store,
     PersonalCloudConnectionProfile connection,
-    Func<PersonalCloudInitialSyncPhase, CancellationToken, Task>? progress = null)
+    Func<PersonalCloudInitialSyncPhase, CancellationToken, Task>? progress = null,
+    Action<int, int>? reportCounts = null)
 {
     private const int ChangePageLimit = PersonalCloudK3Codec.ChangePageLimit;
     private const int PushBatchLimit = 100;
@@ -57,6 +58,7 @@ public sealed partial class PersonalCloudSyncClient(
             (pushed, blockedCode) = await PushBudgetedPendingAsync(prefix, access.AccessToken, cancellationToken).ConfigureAwait(false);
         else if (prefix.PauseAfter && PersonalCloudDispatchHttp.PolicyFor(http) is { } pausedDispatch)
             blockedCode = (await pausedDispatch.GetStatusAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false)).Code;
+        reportCounts?.Invoke(pushed, 0);
 
         var canContinueOtherWork = blockedCode is null &&
             await store.HasDeferredHistoricalCompletionImportsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
@@ -112,6 +114,7 @@ public sealed partial class PersonalCloudSyncClient(
                 pageJson,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             pulled = checked(pulled + page.Changes.Count);
+            reportCounts?.Invoke(pushed, pulled);
             if (page.HasMore is false || page.HasMore is null && page.Changes.Count < ChangePageLimit)
             {
                 caughtUp = true;

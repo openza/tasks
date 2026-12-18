@@ -729,8 +729,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (_isBusy == value) return;
             _isBusy = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(IsTaskActionBusy));
         }
     }
+
+    public bool IsTaskActionBusy => _isBusy;
 
     public bool IsSyncing
     {
@@ -1987,15 +1990,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         // Network work has its own gate and cannot queue navigation behind a provider.
         if (!await _syncGate.WaitAsync(0)) return;
         var previousLastSyncResult = LastSyncResult;
-        var previousStatusMessage = StatusMessage;
-        var previousStatusWasPersistent = IsStatusMessagePersistent;
         IsSyncing = true;
         try
         {
             if (!await SaveSelectedAsync()) return;
-            LastSyncResult = "Syncing connected apps…";
-            StatusMessage = LastSyncResult;
-            var result = await _connectedSync.RunAsync(new SyncProgressReporter(this), tasksApplied: RefreshExternalTaskChangesAsync);
+            var previousPhases = SyncPhases.ToArray();
+            SyncPhases.Clear();
+            var result = await _connectedSync.RunAsync(new SyncProgressReporter(this), tasksApplied: RefreshExternalTaskChangesAsync,
+                phaseChanged: ApplySyncPhase);
             if (result.Providers.FirstOrDefault(summary => summary.Provider == IntegrationIds.MicrosoftToDo) is { Success: true } microsoft)
                 _currentMicrosoftToDoLists = microsoft.MicrosoftToDoListIds.ToHashSet(StringComparer.Ordinal);
             await RefreshFailedProviderWritesAsync();
@@ -2011,15 +2013,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (syncBusy && summaries.Count == 0 && personalCloud is null && personalCloudError is null && bridgeResult is null)
             {
                 LastSyncResult = previousLastSyncResult;
-                if (showMissingConnection)
-                {
-                    StatusMessage = ManualSyncBusyStatusMessage;
-                }
-                else
-                {
-                    StatusMessage = previousStatusMessage;
-                    IsStatusMessagePersistent = previousStatusWasPersistent;
-                }
+                SyncPhases.Clear();
+                foreach (var phase in previousPhases) SyncPhases.Add(phase);
+                SyncNotice = showMissingConnection ? ManualSyncBusyStatusMessage : string.Empty;
                 return;
             }
             if (result.CloudAttempted)
@@ -2043,7 +2039,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (summaries.Count == 0 && personalCloud is null && personalCloudError is null)
             {
                 LastSyncResult = "No connected sync provider.";
-                StatusMessage = showMissingConnection ? "Connect an app in Settings before syncing." : string.Empty;
+                SyncNotice = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.TimedOut)
+                    ? "Sync timed out" : showMissingConnection ? "Connect an app in Settings before syncing." : string.Empty;
+                if (SyncNotice == "Sync timed out") PublishSyncErrors(result);
                 return;
             }
             await RunBusyAsync(async () =>
@@ -2062,17 +2060,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 resultMessages.Add(_cloudDispatchStatus is { IsPaused: true } pause ? pause.Summary : $"Personal Cloud sync failed: {personalCloudError}");
             if (bridgeResult is not null) resultMessages.Add(bridgeResult.Summary);
             LastSyncResult = $"{DateTimeOffset.Now:g} · " + string.Join("; ", resultMessages);
-            if (StatusMessage != TaskRefreshedMessage)
-            {
-                if (summaries.Any(summary => !summary.Success) || personalCloudError is not null) SetPersistentStatusMessage(LastSyncResult);
-                else if (syncBusy && showMissingConnection) StatusMessage = ManualSyncBusyStatusMessage;
-                else StatusMessage = LastSyncResult;
-            }
+            SyncNotice = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.TimedOut) ? "Sync timed out"
+                : result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.Failed) || personalCloudError is not null ? "Sync finished with errors"
+                : "Sync complete";
+            PublishSyncErrors(result, personalCloudError);
         }
         catch (Exception exception)
         {
             LastSyncResult = $"Sync failed: {exception.Message}";
-            SetPersistentStatusMessage(LastSyncResult);
+            SyncNotice = "Sync failed";
+            if (StatusMessage != TaskRefreshedMessage) SetPersistentStatusMessage(LastSyncResult);
         }
         finally { IsSyncing = false; OnPropertyChanged(nameof(CanRetryInitialSync)); _syncGate.Release(); }
     }
@@ -2154,12 +2151,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         IsStatusMessagePersistent = false;
         StatusMessage = string.Empty;
-    }
-
-    public void ClearManualSyncBusyStatusMessage()
-    {
-        if (!IsStatusMessagePersistent && string.Equals(StatusMessage, ManualSyncBusyStatusMessage, StringComparison.Ordinal))
-            StatusMessage = string.Empty;
     }
 
     private async Task<TodoistFilingResult> TryApplyTodoistPostImportFilingAsync(

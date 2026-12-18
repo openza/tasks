@@ -74,6 +74,8 @@ public interface IPersonalCloudSyncService
 {
     PersonalCloudConnectionProfile? CurrentConnection { get; }
     Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default);
+    Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken, Action<string> report) =>
+        SyncAsync(cancellationToken);
 }
 
 public interface IPersonalCloudSetupService : IPersonalCloudSyncService
@@ -123,12 +125,18 @@ public sealed partial class PersonalCloudSetupService(
             new PersonalCloudProviderDeliveryClient(syncHttp, deviceIdentity, current), current);
     }
 
-    public async Task<PersonalCloudProviderBridgeResult> RunProviderBridgeAsync(IReadOnlyList<PersonalCloudConfiguredProvider> providers,
-        CancellationToken cancellationToken = default)
+    public Task<PersonalCloudProviderBridgeResult> RunProviderBridgeAsync(IReadOnlyList<PersonalCloudConfiguredProvider> providers,
+        CancellationToken cancellationToken = default) => RunProviderBridgeCoreAsync(providers, cancellationToken, null);
+
+    public Task<PersonalCloudProviderBridgeResult> RunProviderBridgeAsync(IReadOnlyList<PersonalCloudConfiguredProvider> providers,
+        CancellationToken cancellationToken, Action<string> report) => RunProviderBridgeCoreAsync(providers, cancellationToken, report);
+
+    private async Task<PersonalCloudProviderBridgeResult> RunProviderBridgeCoreAsync(IReadOnlyList<PersonalCloudConfiguredProvider> providers,
+        CancellationToken cancellationToken, Action<string>? report)
     {
         using var lease = taskStore is null ? null : PersonalCloudConnectionLease.AcquireAuthoring(taskStore.DatabasePath);
         await EnsureDispatchAvailableAsync(cancellationToken).ConfigureAwait(false);
-        return await CreateProviderBridge().RunAsync(providers, cancellationToken).ConfigureAwait(false);
+        return await CreateProviderBridge().RunAsync(providers, cancellationToken, report).ConfigureAwait(false);
     }
 
     public async Task RetryProviderCommandAsync(string taskId, CancellationToken cancellationToken = default)

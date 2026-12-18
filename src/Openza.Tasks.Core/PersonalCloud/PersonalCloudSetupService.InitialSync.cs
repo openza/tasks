@@ -25,7 +25,11 @@ public sealed partial class PersonalCloudSetupService
             ? progress with { Phase = PersonalCloudInitialSyncPhase.Interrupted, ErrorCode = "interrupted" } : progress;
     }
 
-    public async Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
+    public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default) => SyncCoreAsync(cancellationToken, null);
+
+    public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken, Action<string> report) => SyncCoreAsync(cancellationToken, report);
+
+    private async Task<PersonalCloudSyncResult> SyncCoreAsync(CancellationToken cancellationToken, Action<string>? report)
     {
         using var syncLease = taskStore is null ? null : PersonalCloudSyncLease.Acquire(taskStore.DatabasePath);
         await _syncProgressGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -41,10 +45,13 @@ public sealed partial class PersonalCloudSetupService
             await EnsureDispatchAvailableAsync(cancellationToken).ConfigureAwait(false);
 
             var initial = await taskStore.GetPersonalCloudInitialSyncProgressAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
+            var uploaded = 0;
+            var downloaded = 0;
             // Legacy journals do not identify their initial seed. Pending ordinary edits are not evidence of first sync.
             var tracking = initial is { IsComplete: false };
             client = new PersonalCloudSyncClient(syncHttp, deviceIdentity, taskStore, current,
-                tracking ? (phase, token) => PublishInitialProgressAsync(current, phase, cancellationToken: token) : null);
+                tracking ? (phase, token) => PublishInitialProgressAsync(current, phase, cancellationToken: token) : null,
+                report is null ? null : (pushed, pulled) => report($"{uploaded + pushed} uploaded, {downloaded + pulled} downloaded"));
             async Task<PersonalCloudSyncResult> FinishAsync(PersonalCloudSyncResult result)
             {
                 var finished = await FinishPassAsync(current, result, tracking, cancellationToken).ConfigureAwait(false);
@@ -62,6 +69,8 @@ public sealed partial class PersonalCloudSetupService
                 heartbeat = HeartbeatAsync(current, client, heartbeatCancellation.Token);
             }
             var firstPass = await client.SyncAsync(cancellationToken).ConfigureAwait(false);
+            uploaded = firstPass.PushedMutations;
+            downloaded = firstPass.PulledChanges;
             if (firstPass.BlockedCode is not null && !firstPass.CanContinueOtherWork)
                 return await FinishAsync(firstPass).ConfigureAwait(false);
 
@@ -80,6 +89,8 @@ public sealed partial class PersonalCloudSetupService
                     var pass = await client.SyncAsync(cancellationToken).ConfigureAwait(false);
                     pushed = checked(pushed + pass.PushedMutations);
                     pulled = checked(pulled + pass.PulledChanges);
+                    uploaded = pushed;
+                    downloaded = pulled;
                     checkpoint = pass.Checkpoint;
                     blockedCode = pass.BlockedCode;
                     canContinueOtherWork = pass.CanContinueOtherWork;
@@ -95,10 +106,11 @@ public sealed partial class PersonalCloudSetupService
         {
             await heartbeatCancellation.CancelAsync().ConfigureAwait(false);
             PersonalCloudK0ContractException? backedOff = null;
-            if (exception is PersonalCloudK0ContractException { DispatchStatus: null, Code: "invalid_response" or "sync_failed" or "health_mismatch" or "health_unavailable" } failure &&
+            if (!cancellationToken.IsCancellationRequested &&
+                exception is PersonalCloudK0ContractException { DispatchStatus: null, Code: "invalid_response" or "sync_failed" or "health_mismatch" or "health_unavailable" } failure &&
                 syncHttp is not null && PersonalCloudDispatchHttp.PolicyFor(syncHttp) is { } dispatch && CurrentConnection is { } failedConnection)
             {
-                var status = await dispatch.RecordFailureAsync(failedConnection.ServiceOrigin, CancellationToken.None).ConfigureAwait(false);
+                var status = await dispatch.RecordFailureAsync(failedConnection.ServiceOrigin, cancellationToken).ConfigureAwait(false);
                 backedOff = new(failure.Code, failure.Message, failure) { DispatchStatus = status };
             }
             if (CurrentConnection is { } current && taskStore is not null)
@@ -109,7 +121,8 @@ public sealed partial class PersonalCloudSetupService
                     : code == "unauthorized" ? "unauthorized" : code is "version_conflict" or "entity_exists" or "pending_changes" ? "conflict"
                     : exception is OperationCanceledException ? "interrupted" : exception is HttpRequestException ? "offline" : "cloud_unavailable");
                 await PublishInitialProgressAsync(current, phase, error, CancellationToken.None,
-                    reportToCloud: client?.HasCurrentCapabilities == true).ConfigureAwait(false);
+                    reportToCloud: client?.HasCurrentCapabilities == true && !cancellationToken.IsCancellationRequested,
+                    reportCancellationToken: cancellationToken).ConfigureAwait(false);
             }
             if (backedOff is not null) throw backedOff;
             throw;
@@ -147,7 +160,8 @@ public sealed partial class PersonalCloudSetupService
     }
 
     private async Task PublishInitialProgressAsync(PersonalCloudConnectionProfile current, PersonalCloudInitialSyncPhase phase,
-        string? errorCode = null, CancellationToken cancellationToken = default, bool reportToCloud = true)
+        string? errorCode = null, CancellationToken cancellationToken = default, bool reportToCloud = true,
+        CancellationToken? reportCancellationToken = null)
     {
         if (taskStore is null) return;
         var before = await taskStore.GetPersonalCloudInitialSyncProgressAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
@@ -159,7 +173,9 @@ public sealed partial class PersonalCloudSetupService
             await taskStore.SetPersonalCloudInitialSyncPhaseAsync(current.InstanceId, current.DeviceId, phase, errorCode, cancellationToken).ConfigureAwait(false);
         var progress = before with { Phase = phase, ErrorCode = errorCode };
         InitialSyncProgressChanged?.Invoke(progress);
-        if (reportToCloud) await ReportInitialProgressAsync(current, progress, false, cancellationToken).ConfigureAwait(false);
+        var reportToken = reportCancellationToken ?? cancellationToken;
+        if (reportToCloud && !reportToken.IsCancellationRequested)
+            await ReportInitialProgressAsync(current, progress, false, reportToken).ConfigureAwait(false);
     }
 
     private async Task HeartbeatAsync(PersonalCloudConnectionProfile current, PersonalCloudSyncClient client, CancellationToken cancellationToken)
