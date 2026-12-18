@@ -63,6 +63,8 @@ public sealed partial class MainWindow : Window
         Interval = TimeSpan.FromMinutes(1),
     };
     private readonly DispatcherTimer _oneDriveCheckTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private readonly DispatcherTimer _databaseChangeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private TaskDatabaseChangeMonitor? _databaseChangeMonitor;
     private bool _confirmingRestore;
     public MainWindow()
         : this(new MainWindowViewModel(new SqliteTaskStore(DesktopDataPaths.DatabasePath)))
@@ -98,6 +100,7 @@ public sealed partial class MainWindow : Window
         _taskSearchTimer.Tick += OnTaskSearchTick;
         _calendarClockTimer.Tick += OnCalendarClockTick;
         _oneDriveCheckTimer.Tick += OnOneDriveCheckTick;
+        _databaseChangeTimer.Tick += OnDatabaseChangeTick;
     }
 
     public MainWindowViewModel ViewModel { get; }
@@ -140,6 +143,11 @@ public sealed partial class MainWindow : Window
         if (!await ViewModel.InitializeAsync()) return;
         AutomaticSyncToggle.IsChecked = ViewModel.AutomaticSyncEnabled;
         _initialized = true;
+        if (File.Exists(ViewModel.DatabasePath))
+        {
+            _databaseChangeMonitor = new TaskDatabaseChangeMonitor(ViewModel.DatabasePath);
+            _databaseChangeTimer.Start();
+        }
         UpdateConnectedPaneForCurrentView(autoOpen: true);
         UpdateWorkbenchLayout();
         await ViewModel.RunDeferredStartupAsync();
@@ -209,6 +217,9 @@ public sealed partial class MainWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _initialized = false;
+        _databaseChangeTimer.Stop();
+        _databaseChangeTimer.Tick -= OnDatabaseChangeTick;
+        _databaseChangeMonitor?.Dispose();
         _automaticSyncTimer.Stop();
         _automaticSyncTimer.Tick -= OnAutomaticSyncTick;
         _statusHideTimer.Stop();
@@ -223,6 +234,17 @@ public sealed partial class MainWindow : Window
         RemoveHandler(InputElement.PointerPressedEvent, OnPointerPressed);
         RemoveHandler(InputElement.PointerReleasedEvent, OnPointerReleased);
         RemoveHandler(InputElement.PointerCaptureLostEvent, OnPointerCaptureLost);
+    }
+
+    private async void OnDatabaseChangeTick(object? sender, EventArgs e)
+    {
+        if (!_initialized || _databaseChangeMonitor?.TakeChange() != true) return;
+        _databaseChangeTimer.Stop();
+        try { await ViewModel.RefreshExternalTaskChangesAsync(); }
+        finally
+        {
+            if (_initialized) _databaseChangeTimer.Start();
+        }
     }
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
@@ -465,8 +487,9 @@ public sealed partial class MainWindow : Window
                 return task.Task.IsCompleted;
             }
 
-            await ViewModel.ToggleSelectedCompletionAsync();
-            return !task.Task.IsCompleted;
+            return await ViewModel.ToggleSelectedCompletionAsync(task.Task)
+                ? !task.Task.IsCompleted
+                : ViewModel.SelectedTask?.Task.IsCompleted ?? task.Task.IsCompleted;
         }
         finally
         {
@@ -1152,7 +1175,7 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            await ViewModel.ToggleSelectedCompletionAsync();
+            await ViewModel.ToggleSelectedCompletionAsync(item.Task);
         }
         finally
         {
@@ -1195,28 +1218,27 @@ public sealed partial class MainWindow : Window
 
     private void OnRowDateFlyoutOpened(object? sender, EventArgs e)
     {
-        if (sender is Flyout { Content: Control content, Target.DataContext: TaskListEntryViewModel entry })
+        if (sender is Flyout { Content: Control content, Target.DataContext: TaskListEntryViewModel { Task: { } item } })
         {
-            // Keep the selected task stable while saving a date refreshes/recycles its row.
-            content.DataContext = entry;
+            content.DataContext = TaskListEntryViewModel.Item(item);
         }
     }
 
     private async void OnRowDateChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (sender is CalendarDatePicker { DataContext: TaskListEntryViewModel { Task: { } item }, SelectedDate: { } selectedDate })
+        if (sender is CalendarDatePicker { DataContext: TaskListEntryViewModel { Task: not null } entry, SelectedDate: { } selectedDate })
         {
             e.Handled = true;
-            await ViewModel.SetTaskDateFromRowAsync(item, DateOnly.FromDateTime(selectedDate));
+            await ViewModel.SetTaskDateFromRowAsync(entry, DateOnly.FromDateTime(selectedDate));
         }
     }
 
     private async void OnClearRowDateClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { DataContext: TaskListEntryViewModel { Task: { } item } })
+        if (sender is Button { DataContext: TaskListEntryViewModel { Task: not null } entry })
         {
             e.Handled = true;
-            await ViewModel.SetTaskDateFromRowAsync(item, null);
+            await ViewModel.SetTaskDateFromRowAsync(entry, null);
         }
     }
 
@@ -1708,19 +1730,19 @@ public sealed partial class MainWindow : Window
 
     private async void OnDeleteTaskClicked(object? sender, RoutedEventArgs e)
     {
-        if (ViewModel.SelectedTask is null)
+        if (ViewModel.SelectedTask?.Task is not { } task)
         {
             return;
         }
 
         var dialog = new ConfirmWindow(
             "Delete task?",
-            $"Delete “{ViewModel.SelectedTask.Title}” from Openza? Tasks still linked to a provider must be deleted there first.");
+            $"Delete “{task.Title}” from Openza? Tasks still linked to a provider must be deleted there first.");
         if (await dialog.ShowDialog<bool>(this))
         {
             try
             {
-                await ViewModel.DeleteSelectedAsync();
+                await ViewModel.DeleteSelectedAsync(task);
             }
             catch (ProviderLinkedTaskDeleteException exception)
             {

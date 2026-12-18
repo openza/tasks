@@ -10,7 +10,8 @@ public sealed record TaskDetailDraft(
     DateTimeOffset? ReminderAt = null,
     bool HasScheduleEdit = false,
     DateTimeOffset? ScheduledStart = null,
-    DateTimeOffset? ScheduledEnd = null);
+    DateTimeOffset? ScheduledEnd = null,
+    bool PreserveCompletion = false);
 
 /// <summary>Plans the editor's explicit changes without persisting or owning async UI state.</summary>
 public static class TaskDetailEditPlanner
@@ -29,8 +30,8 @@ public static class TaskDetailEditPlanner
             ExpectedRevision = current.Revision,
             Title = draft.Title == baseline.Title ? default : OptionalValue<string?>.Set(draft.Title),
             Notes = NullIfEmpty(draft.Notes) == NullIfEmpty(baseline.Notes) ? default : OptionalValue<string?>.Set(NullIfEmpty(draft.Notes)),
-            Status = completed || draft.Status == baseline.Status ? default : OptionalValue<TaskWorkflowStatus>.Set(draft.Status.ToWorkflowStatus()),
-            Completed = completed == baseline.IsCompleted ? default : OptionalValue<bool>.Set(completed),
+            Status = completed || !WorkflowChanged(baseline, draft) ? default : OptionalValue<TaskWorkflowStatus>.Set(draft.Status.ToWorkflowStatus()),
+            Completed = draft.PreserveCompletion || completed == baseline.IsCompleted ? default : OptionalValue<bool>.Set(completed),
             Priority = draft.Priority == baseline.Priority ? default : OptionalValue<int>.Set(draft.Priority),
             Project = draft.ProjectId == baseline.ProjectId ? default : OptionalValue<string?>.Set(draft.ProjectId),
             PlannedOn = draft.PlannedOn == DisplayPlannedOn(baseline) ? default : OptionalValue<DateOnly?>.Set(draft.PlannedOn),
@@ -53,8 +54,8 @@ public static class TaskDetailEditPlanner
         var localMetadataJson = TaskSourceDateChoice.WithAcknowledgement(original.LocalMetadataJson, draft.SourceDateMismatchAcknowledgementKey);
         return !string.Equals(original.Title, draft.Title, StringComparison.Ordinal)
             || !string.Equals(NullIfEmpty(original.Notes), NullIfEmpty(draft.Notes), StringComparison.Ordinal)
-            || original.Status != draft.Status
-            || original.IsCompleted != completed
+            || WorkflowChanged(original, draft)
+            || (!draft.PreserveCompletion && original.IsCompleted != completed)
             || original.Priority != draft.Priority
             || !string.Equals(original.ProjectId, draft.ProjectId, StringComparison.Ordinal)
             || DisplayPlannedOn(original) != draft.PlannedOn
@@ -64,6 +65,10 @@ public static class TaskDetailEditPlanner
             || !string.Equals(original.LocalMetadataJson, localMetadataJson, StringComparison.Ordinal)
             || !SameLabels(original.Labels, draft.Labels);
     }
+
+    public static bool WorkflowChanged(TaskItem task, TaskDetailDraft draft) => draft.PreserveCompletion
+        ? draft.Status.ToWorkflowStatus() != task.WorkflowStatus
+        : draft.Status != task.Status;
 
     private static bool SameLabels(IReadOnlyList<LabelItem> left, IReadOnlyList<LabelItem> right)
     {
@@ -76,7 +81,9 @@ public static class TaskDetailEditPlanner
     // could otherwise turn a second keystroke into replacement of untouched fields.
     public static TaskItem Rebase(TaskItem baseline, TaskDetailDraft draft) => baseline with
     {
-        Title = draft.Title, Notes = draft.Notes, Status = draft.Status,
+        Title = draft.Title, Notes = draft.Notes,
+        WorkflowStatus = draft.Status == TaskItemStatus.Completed ? baseline.WorkflowStatus : draft.Status.ToWorkflowStatus(),
+        CompletionState = draft.PreserveCompletion ? baseline.CompletionState : draft.Status.ToCompletionState(),
         Priority = draft.Priority, ProjectId = draft.ProjectId,
         PlannedOn = draft.PlannedOn == DisplayPlannedOn(baseline) ? baseline.PlannedOn : draft.PlannedOn,
         PlannedAt = draft.PlannedOn == DisplayPlannedOn(baseline) ? baseline.PlannedAt : null,

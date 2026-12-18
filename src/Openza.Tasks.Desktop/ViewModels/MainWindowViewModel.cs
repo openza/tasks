@@ -75,6 +75,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string _detailTitle = string.Empty;
     private string _detailNotes = string.Empty;
     private int _detailStatusIndex;
+    private bool _detailWorkflowDraftPreservesCompletion;
     private int _detailPriorityIndex = 1;
     private DateTimeOffset? _detailDate;
     private DateTimeOffset? _detailDeadline;
@@ -775,6 +776,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             if (SetProperty(ref _detailStatusIndex, value))
             {
+                if (_detailUpdateDepth == 0) _detailWorkflowDraftPreservesCompletion = false;
                 MarkDetailEdited();
             }
         }
@@ -1993,7 +1995,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (!await SaveSelectedAsync()) return;
             LastSyncResult = "Syncing connected apps…";
             StatusMessage = LastSyncResult;
-            var result = await Task.Run(() => _connectedSync.RunAsync(new SyncProgressReporter(this)));
+            var result = await _connectedSync.RunAsync(new SyncProgressReporter(this), tasksApplied: RefreshExternalTaskChangesAsync);
             if (result.Providers.FirstOrDefault(summary => summary.Provider == IntegrationIds.MicrosoftToDo) is { Success: true } microsoft)
                 _currentMicrosoftToDoLists = microsoft.MicrosoftToDoListIds.ToHashSet(StringComparer.Ordinal);
             await RefreshFailedProviderWritesAsync();
@@ -2060,9 +2062,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 resultMessages.Add(_cloudDispatchStatus is { IsPaused: true } pause ? pause.Summary : $"Personal Cloud sync failed: {personalCloudError}");
             if (bridgeResult is not null) resultMessages.Add(bridgeResult.Summary);
             LastSyncResult = $"{DateTimeOffset.Now:g} · " + string.Join("; ", resultMessages);
-            if (summaries.Any(summary => !summary.Success) || personalCloudError is not null) SetPersistentStatusMessage(LastSyncResult);
-            else if (syncBusy && showMissingConnection) StatusMessage = ManualSyncBusyStatusMessage;
-            else StatusMessage = LastSyncResult;
+            if (StatusMessage != TaskRefreshedMessage)
+            {
+                if (summaries.Any(summary => !summary.Success) || personalCloudError is not null) SetPersistentStatusMessage(LastSyncResult);
+                else if (syncBusy && showMissingConnection) StatusMessage = ManualSyncBusyStatusMessage;
+                else StatusMessage = LastSyncResult;
+            }
         }
         catch (Exception exception)
         {
@@ -2514,33 +2519,35 @@ public sealed partial class MainWindowViewModel : ObservableObject
         });
     }
 
-    public async Task ToggleSelectedCompletionAsync()
+    public async Task<bool> ToggleSelectedCompletionAsync(TaskItem? snapshot = null)
     {
-        if (SelectedTask is null)
+        if ((snapshot ?? SelectedTask?.Task) is not { } task) return false;
+        var applied = false;
+        var succeeded = await RunBusyAsync(async () =>
         {
-            return;
-        }
-
-        var taskId = SelectedTask.Task.Id;
-        await RunBusyAsync(async () =>
-        {
-            if (SelectedTask?.Task is not { } task || task.Id != taskId) return;
-            await SetTaskCompletionAsync(task, !task.IsCompleted);
+            if (SelectedTask?.Task.Id != task.Id) return;
+            await _taskService.SetCompletedFromSnapshotAsync(task, !task.IsCompleted);
+            applied = true;
             StatusMessage = task.IsCompleted ? "Task reopened" : "Task completed";
 
             await RefreshAsyncCore();
         });
+        return succeeded && applied;
     }
 
     public Task SetTaskDateFromRowAsync(TaskListItemViewModel item, DateOnly? plannedOn) =>
+        SetTaskDateFromRowAsync(TaskListEntryViewModel.Item(item), plannedOn);
+
+    internal Task SetTaskDateFromRowAsync(TaskListEntryViewModel entry, DateOnly? plannedOn) =>
         UpdateTaskFromRowAsync(
-            item,
+            () => entry.Task!.Task,
             new UpdateTaskRequest
             {
-                TaskId = item.Task.Id,
+                TaskId = entry.Task!.Task.Id,
                 PlannedOn = OptionalValue<DateOnly?>.Set(plannedOn),
             },
-            plannedOn is null ? "Task date cleared" : "Task date changed");
+            plannedOn is null ? "Task date cleared" : "Task date changed",
+            current => entry.UpdateFrom(TaskListEntryViewModel.Item(new TaskListItemViewModel(current, entry.Task!.ProjectName))));
 
     public async Task SetCalendarTaskScheduleAsync(TaskListItemViewModel item, DateTimeOffset? start, DateTimeOffset? end)
     {
@@ -2624,30 +2631,32 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var selectedId = SelectedTask?.Task.Id;
         await RunBusyAsync(async () =>
         {
-            var current = await _store.GetTaskAsync(item.Task.Id);
-            if (current is null)
-            {
-                return;
-            }
-
-            await _taskService.DeleteTaskAsync(current.Id, current.Revision);
+            await _taskService.DeleteTaskFromSnapshotAsync(item.Task);
             StatusMessage = "Task deleted";
-            await RefreshAsyncCore(string.Equals(selectedId, current.Id, StringComparison.Ordinal) ? null : selectedId);
+            await RefreshAsyncCore(string.Equals(selectedId, item.Task.Id, StringComparison.Ordinal) ? null : selectedId);
         }, rethrow: true, reportError: false);
     }
 
-    private async Task UpdateTaskFromRowAsync(TaskListItemViewModel item, UpdateTaskRequest request, string statusMessage)
+    private Task UpdateTaskFromRowAsync(TaskListItemViewModel item, UpdateTaskRequest request, string statusMessage) =>
+        UpdateTaskFromRowAsync(() => item.Task, request, statusMessage);
+
+    private async Task UpdateTaskFromRowAsync(Func<TaskItem> snapshot, UpdateTaskRequest request, string statusMessage,
+        Action<TaskItem>? updateSnapshot = null)
     {
         var selectedId = SelectedTask?.Task.Id;
         await RunBusyAsync(async () =>
         {
-            var current = await _store.GetTaskAsync(item.Task.Id);
-            if (current is null)
+            TaskItem updated;
+            try
             {
-                return;
+                updated = await _taskService.UpdateTaskFromSnapshotAsync(request, snapshot());
             }
-
-            await _taskService.UpdateTaskAsync(request with { ExpectedRevision = current.Revision });
+            catch (TaskConflictException) when (updateSnapshot is not null)
+            {
+                if (await _store.GetTaskAsync(request.TaskId) is { } current) updateSnapshot(current);
+                throw;
+            }
+            updateSnapshot?.Invoke(updated);
             StatusMessage = statusMessage;
             await RefreshAsyncCore(selectedId);
         });
@@ -2676,17 +2685,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var savedChanges = false;
             while (SelectedTask is not null && string.Equals(SelectedTask.Task.Id, draft.TaskId, StringComparison.Ordinal))
             {
-                var original = await _store.GetTaskAsync(draft.TaskId);
-                if (original is null)
-                {
-                    return;
-                }
-
-                TaskItem? updated = null;
-                var request = TaskDetailEditPlanner.CreateRequest(baseline, original, draft);
+                var request = TaskDetailEditPlanner.CreateRequest(baseline, baseline, draft);
                 if (request is not null)
                 {
-                    updated = await _taskService.UpdateTaskAsync(request);
+                    await _taskService.UpdateTaskFromSnapshotAsync(request, baseline);
                     savedChanges = true;
                 }
 
@@ -2694,9 +2696,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 {
                     StatusMessage = "Changes saved";
                     var selectedId = SelectedTask?.Task.Id;
-                    await RefreshAsyncCore(string.Equals(selectedId, original.Id, StringComparison.Ordinal)
-                        ? updated?.Id ?? original.Id
-                        : selectedId, preserveEditor: true, editorBaseline: TaskDetailEditPlanner.Rebase(baseline, draft));
+                    await RefreshAsyncCore(selectedId, preserveEditor: true,
+                        editorBaseline: TaskDetailEditPlanner.Rebase(baseline, draft));
                 }
 
                 if (draft.Version != _detailEditVersion)
@@ -2750,23 +2751,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
             DetailReminder,
             _hasDetailScheduleEdit,
             _detailScheduledStart,
-            _detailScheduledEnd);
+            _detailScheduledEnd,
+            _detailWorkflowDraftPreservesCompletion);
     }
 
-    public async Task DeleteSelectedAsync()
+    public async Task DeleteSelectedAsync(TaskItem? snapshot = null)
     {
-        if (SelectedTask is null)
-        {
-            return;
-        }
-
-        var taskId = SelectedTask.Task.Id;
-        var revision = SelectedTask.Task.Revision;
+        if ((snapshot ?? SelectedTask?.Task) is not { } task) return;
         await RunBusyAsync(async () =>
         {
-            await _taskService.DeleteTaskAsync(taskId, revision);
+            await _taskService.DeleteTaskFromSnapshotAsync(task);
             StatusMessage = "Task deleted";
-            await RefreshAsyncCore();
+            var selectedId = SelectedTask?.Task.Id;
+            await RefreshAsyncCore(selectedId == task.Id ? null : selectedId);
         }, rethrow: true, reportError: false);
     }
 
@@ -2852,16 +2849,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var parentId = SelectedTask?.Task.Id;
         await RunBusyAsync(async () =>
         {
-            await SetTaskCompletionAsync(subtask.Task, !subtask.Task.IsCompleted);
+            await _taskService.SetCompletedFromSnapshotAsync(subtask.Task, !subtask.Task.IsCompleted);
             StatusMessage = subtask.Task.IsCompleted ? "Subtask reopened" : "Subtask completed";
             await RefreshAsyncCore(parentId);
         });
     }
 
-    private async Task SetTaskCompletionAsync(TaskItem task, bool completed)
-    {
-        await _taskService.SetCompletedAsync(task.Id, completed, task.Revision);
-    }
+    public Task RefreshExternalTaskChangesAsync() => RunBusyAsync(
+        () => RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: true), showBusy: false);
 
     private async Task RefreshAsync()
     {
@@ -2869,12 +2864,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     private async Task RefreshAsyncCore(string? selectTaskId = null, bool preserveEditor = false, TaskItem? editorBaseline = null,
-        bool selectFromSpace = false)
+        bool selectFromSpace = false, string? discardEditorTaskId = null)
     {
         var timer = Stopwatch.StartNew();
         try
         {
-            if (!await RefreshTaskListAsync(selectTaskId, preserveEditor, editorBaseline, selectFromSpace)) return;
+            if (!await RefreshTaskListAsync(selectTaskId, preserveEditor, editorBaseline, selectFromSpace, discardEditorTaskId)) return;
             await LoadSubtasksAsync();
             await LoadSelectedGitHubLinkAsync();
             OnPropertyChanged(nameof(HasNoSelectedTask));
@@ -2882,7 +2877,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         finally { Trace.TraceInformation("Desktop task list refresh: {0} ms", timer.ElapsedMilliseconds); }
     }
 
-    private async Task<bool> RefreshTaskListAsync(string? selectTaskId, bool preserveEditor, TaskItem? editorBaseline, bool selectFromSpace)
+    private async Task<bool> RefreshTaskListAsync(string? selectTaskId, bool preserveEditor, TaskItem? editorBaseline,
+        bool selectFromSpace, string? discardEditorTaskId)
     {
         var context = CurrentTaskViewContext;
         var selectionBeforeReads = SelectedTask;
@@ -2933,11 +2929,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return (snapshot, projects, visibleRows, subtaskProgress, matchingSubtasks);
         });
         if (context != CurrentTaskViewContext) return false;
+        var selectionAfterReads = SelectedTask;
+        TaskItem? taskOutsideSpace = null;
+        if (query.SpaceId is not null && (preserveEditor || _detailEditVersion != editVersionBeforeReads) &&
+            selectionAfterReads?.Task is { } selectedBeforeLookup &&
+            !snapshot.AllSpaceTasks.Any(task => task.Id == selectedBeforeLookup.Id))
+        {
+            taskOutsideSpace = await Task.Run(() => _store.GetTaskAsync(selectedBeforeLookup.Id));
+            if (context != CurrentTaskViewContext || !ReferenceEquals(selectionAfterReads, SelectedTask)) return false;
+        }
         // Capture at publication time, after reads, so edits made during awaits survive.
         if (!ReferenceEquals(selectionBeforeReads, SelectedTask))
             selectTaskId = SelectedTask?.Task.Id;
         var editorTask = preserveEditor || _detailEditVersion != editVersionBeforeReads ? SelectedTask : null;
-        var editorDraft = editorTask is null ? null : CaptureDetailSaveDraft(editorTask.Task.Id);
+        var editorDraft = editorTask is null || editorTask.Task.Id == discardEditorTaskId ? null : CaptureDetailSaveDraft(editorTask.Task.Id);
         var before = editorBaseline?.Id == editorTask?.Task.Id ? editorBaseline : editorTask?.Task;
         var editorTitle = DetailTitle;
         using var detailUpdate = BeginDetailUpdate();
@@ -3015,11 +3020,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 subtaskProgress.GetValueOrDefault(refreshedTask.Id, string.Empty),
                 matchingSubtasks.GetValueOrDefault(refreshedTask.Id, string.Empty));
         }
-        if (selectedTask is null && before is not null && editorDraft is not null &&
+        var currentEditorTask = selectedTask?.Task ?? taskOutsideSpace;
+        var draftConflicted = before is not null && editorDraft is not null &&
+            TaskDetailEditPlanner.CreateRequest(before, currentEditorTask ?? before, editorDraft) is { } draftRequest &&
+            (currentEditorTask is null
+                ? !snapshot.AllSpaceTasks.Any(task => task.Id == before.Id)
+                : currentEditorTask.Id == before.Id && draftRequest.OverlapsChanges(before, currentEditorTask));
+        if (!draftConflicted && selectedTask is null && before is not null && editorDraft is not null &&
             TaskDetailEditPlanner.HasChanges(before, editorDraft))
-            selectedTask = editorTask;
+            selectedTask = taskOutsideSpace is { } movedTask
+                ? new TaskListItemViewModel(movedTask, projectNames.GetValueOrDefault(movedTask.ProjectId ?? string.Empty), viewKind, isProjectView)
+                : editorTask;
         SelectedTask = selectedTask;
-        if (before is not null && editorDraft is not null)
+        if (draftConflicted)
+            StatusMessage = TaskRefreshedMessage;
+        else if (before is not null && editorDraft is not null)
         {
             if (SelectedTask?.Task.Id == before.Id)
                 RestoreEditedFields(before, editorDraft, editorTitle);
@@ -3031,7 +3046,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (draft.Title != before.Title) DetailTitle = rawTitle;
         if (NullIfEmpty(draft.Notes) != NullIfEmpty(before.Notes)) DetailNotes = draft.Notes;
-        if (draft.Status != before.Status) DetailStatusIndex = StatusIndex(draft.Status);
+        if (TaskDetailEditPlanner.WorkflowChanged(before, draft))
+        {
+            _detailWorkflowDraftPreservesCompletion = draft.PreserveCompletion ||
+                (!before.IsCompleted && SelectedTask?.Task.IsCompleted == true && draft.Status != TaskItemStatus.Completed);
+            DetailStatusIndex = StatusIndex(draft.Status);
+        }
         if (draft.Priority != before.Priority) DetailPriorityIndex = draft.Priority - 1;
         if (draft.PlannedOn != TaskDetailEditPlanner.DisplayPlannedOn(before)) DetailDate = draft.PlannedOn is { } date ? ToLocalDateTimeOffset(date) : null;
         if (draft.DeadlineOn != TaskDetailEditPlanner.DisplayDeadlineOn(before)) DetailDeadline = draft.DeadlineOn is { } deadline ? ToLocalDateTimeOffset(deadline) : null;
@@ -3531,6 +3551,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void LoadDetails(TaskItem? task)
     {
+        _detailWorkflowDraftPreservesCompletion = false;
         _sourceDateMismatchAcknowledgementKey = TaskSourceDateChoice.ReadAcknowledgement(task?.LocalMetadataJson);
         DetailTitle = task?.Title ?? string.Empty;
         DetailNotes = task?.Notes ?? string.Empty;
@@ -3857,6 +3878,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return new DateTimeOffset(value, TimeZoneInfo.Local.GetUtcOffset(value));
     }
 
+    private const string TaskRefreshedMessage = "This task was updated elsewhere. The view has been refreshed.";
+
     private async Task<bool> RunBusyAsync(Func<Task> action, bool rethrow = false, bool reportError = true, bool showBusy = true)
     {
         await _operationGate.WaitAsync();
@@ -3868,6 +3891,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             await action();
             return true;
+        }
+        catch (TaskConflictException exception)
+        {
+            await RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: true, discardEditorTaskId: exception.TaskId);
+            if (SelectedTask?.Task.Id == exception.TaskId)
+            {
+                using var detailUpdate = BeginDetailUpdate();
+                LoadDetails(SelectedTask.Task);
+            }
+            StatusMessage = TaskRefreshedMessage;
+            return false;
         }
         catch (Exception exception)
         {

@@ -341,13 +341,20 @@ public sealed class CalendarWeekAndPlanningTests
             var msTodoItem = new TaskListItemViewModel(msTodoTask, null, TaskListKind.Calendar);
 
             // Schedule (30 min), Move, Resize, and Unschedule for both providers
-            foreach (var item in new[] { todoistItem, msTodoItem })
+            foreach (var initialItem in new[] { todoistItem, msTodoItem })
             {
+                var item = initialItem;
                 await vm.SetCalendarTaskScheduleAsync(item, AtUtc(TestWednesday, 9, 0), AtUtc(TestWednesday, 9, 30));
+                item = await ReadScheduledTaskAsync(item);
                 await vm.SetCalendarTaskScheduleAsync(item, AtUtc(TestWednesday.AddDays(1), 11, 0), AtUtc(TestWednesday.AddDays(1), 11, 30));
+                item = await ReadScheduledTaskAsync(item);
                 await vm.SetCalendarTaskScheduleAsync(item, AtUtc(TestWednesday.AddDays(1), 11, 0), AtUtc(TestWednesday.AddDays(1), 12, 15));
+                item = await ReadScheduledTaskAsync(item);
                 await vm.SetCalendarTaskScheduleAsync(item, null, null);
             }
+
+            async Task<TaskListItemViewModel> ReadScheduledTaskAsync(TaskListItemViewModel item) =>
+                new((await store.GetTaskAsync(item.Task.Id))!, null, TaskListKind.Calendar);
 
             foreach (var provider in new[] { IntegrationIds.Todoist, IntegrationIds.MicrosoftToDo })
             {

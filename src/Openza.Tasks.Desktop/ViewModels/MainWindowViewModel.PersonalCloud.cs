@@ -175,6 +175,7 @@ public sealed partial class MainWindowViewModel
         try
         {
             var result = await _personalCloudSetup!.SyncAsync(cancellationToken);
+            await RefreshExternalTaskChangesAsync();
             await RefreshPersonalCloudSyncResultAsync(result);
             return result;
         }
