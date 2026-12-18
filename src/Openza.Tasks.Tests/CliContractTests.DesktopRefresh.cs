@@ -30,6 +30,35 @@ public sealed partial class CliContractTests
     }
 
     [Fact]
+    public async Task Moving_an_open_task_through_cli_preserves_disjoint_notes()
+    {
+        var store = await CreateStoreAsync();
+        const string id = "synthetic_moved_draft";
+        await store.UpsertTaskAsync(new TaskItem { Id = id, Title = "Moving task" });
+        const string target = "Synthetic destination";
+        AssertSuccess(await RunAsync("space", "create", target));
+        var spaces = await store.GetSpacesAsync();
+        var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(),
+            preferencesStore: new DesktopPreferencesStore(Path.Combine(_directory, "preferences.json")));
+        await vm.SelectSpaceAsync(new SpaceNavigationItemViewModel(spaces.Single(space => space.Id == SpaceIds.Default)));
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+        await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
+        vm.DetailNotes = "Unsaved notes";
+
+        AssertSuccess(await RunAsync("task", "update", id, "--space", target));
+        await vm.RefreshExternalTaskChangesAsync();
+
+        Assert.Empty(vm.Tasks);
+        var destination = spaces.Single(space => space.Name == target).Id;
+        Assert.Equal(destination, vm.SelectedTask?.Task.SpaceId);
+        Assert.Equal("Unsaved notes", vm.DetailNotes);
+        Assert.True(await vm.SaveSelectedAsync());
+        var saved = Assert.IsType<TaskItem>(await store.GetTaskAsync(id));
+        Assert.Equal(destination, saved.SpaceId);
+        Assert.Equal("Unsaved notes", saved.Notes);
+    }
+
+    [Fact]
     public async Task Detected_cli_write_refreshes_the_open_task_and_preserves_a_disjoint_draft()
     {
         var store = await CreateStoreAsync();

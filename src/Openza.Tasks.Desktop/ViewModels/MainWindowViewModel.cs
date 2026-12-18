@@ -2911,6 +2911,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return (snapshot, projects, visibleRows, subtaskProgress, matchingSubtasks);
         });
         if (context != CurrentTaskViewContext) return false;
+        var selectionAfterReads = SelectedTask;
+        TaskItem? taskOutsideSpace = null;
+        if (query.SpaceId is not null && (preserveEditor || _detailEditVersion != editVersionBeforeReads) &&
+            selectionAfterReads?.Task is { } selectedBeforeLookup &&
+            !snapshot.AllSpaceTasks.Any(task => task.Id == selectedBeforeLookup.Id))
+        {
+            taskOutsideSpace = await Task.Run(() => _store.GetTaskAsync(selectedBeforeLookup.Id));
+            if (context != CurrentTaskViewContext || !ReferenceEquals(selectionAfterReads, SelectedTask)) return false;
+        }
         // Capture at publication time, after reads, so edits made during awaits survive.
         if (!ReferenceEquals(selectionBeforeReads, SelectedTask))
             selectTaskId = SelectedTask?.Task.Id;
@@ -2993,14 +3002,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 subtaskProgress.GetValueOrDefault(refreshedTask.Id, string.Empty),
                 matchingSubtasks.GetValueOrDefault(refreshedTask.Id, string.Empty));
         }
+        var currentEditorTask = selectedTask?.Task ?? taskOutsideSpace;
         var draftConflicted = before is not null && editorDraft is not null &&
-            TaskDetailEditPlanner.CreateRequest(before, selectedTask?.Task ?? before, editorDraft) is { } draftRequest &&
-            (selectedTask is null
+            TaskDetailEditPlanner.CreateRequest(before, currentEditorTask ?? before, editorDraft) is { } draftRequest &&
+            (currentEditorTask is null
                 ? !snapshot.AllSpaceTasks.Any(task => task.Id == before.Id)
-                : selectedTask.Task.Id == before.Id && draftRequest.OverlapsChanges(before, selectedTask.Task));
+                : currentEditorTask.Id == before.Id && draftRequest.OverlapsChanges(before, currentEditorTask));
         if (!draftConflicted && selectedTask is null && before is not null && editorDraft is not null &&
             TaskDetailEditPlanner.HasChanges(before, editorDraft))
-            selectedTask = editorTask;
+            selectedTask = taskOutsideSpace is { } movedTask
+                ? new TaskListItemViewModel(movedTask, projectNames.GetValueOrDefault(movedTask.ProjectId ?? string.Empty), viewKind, isProjectView)
+                : editorTask;
         SelectedTask = selectedTask;
         if (draftConflicted)
             StatusMessage = TaskRefreshedMessage;
