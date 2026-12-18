@@ -55,6 +55,24 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         Assert.Null(result.PersonalCloudError);
     }
 
+    [Fact]
+    public async Task Task_refresh_completes_after_each_provider_or_cloud_pass_before_the_next_phase()
+    {
+        var service = await CreateAsync(new(_trace), new Cloud(_trace));
+
+        await service.RunAsync(tasksApplied: () =>
+        {
+            _trace.Add("refresh");
+            return Task.CompletedTask;
+        });
+
+        Assert.Equal(new[]
+        {
+            "resolve:todoist", "fetch:todoist", "resolve:msToDo", "fetch:msToDo", "refresh",
+            "cloud:1", "refresh", "bridge", "cloud:2", "refresh",
+        }, _trace);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]

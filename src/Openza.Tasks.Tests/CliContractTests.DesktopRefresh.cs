@@ -1,0 +1,53 @@
+using Openza.Tasks.Core.Credentials;
+using Openza.Tasks.Core.Data;
+using Openza.Tasks.Core.Models;
+using Openza.Tasks.Desktop.Services;
+using Openza.Tasks.Desktop.ViewModels;
+
+namespace Openza.Tasks.Tests;
+
+public sealed partial class CliContractTests
+{
+    [Fact]
+    public async Task Detected_cli_write_refreshes_the_open_task_and_preserves_a_disjoint_draft()
+    {
+        var store = await CreateStoreAsync();
+        const string id = "synthetic_cli_writer";
+        await store.UpsertTaskAsync(new TaskItem { Id = id, Title = "Before CLI update" });
+        var vm = new MainWindowViewModel(store, new InMemoryCredentialStore());
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+        await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
+        using var monitor = new TaskDatabaseChangeMonitor(store.DatabasePath);
+        vm.DetailNotes = "Draft from the desktop";
+
+        AssertSuccess(await RunAsync("task", "update", id, "--title", "Updated through CLI"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (!monitor.TakeChange()) await Task.Delay(20, timeout.Token);
+        await vm.RefreshExternalTaskChangesAsync();
+
+        Assert.Equal(id, vm.SelectedTask?.Task.Id);
+        Assert.Equal("Updated through CLI", vm.DetailTitle);
+        Assert.Equal("Draft from the desktop", vm.DetailNotes);
+        Assert.True(await vm.SaveSelectedAsync());
+        Assert.Equal("Draft from the desktop", (await store.GetTaskAsync(id))!.Notes);
+    }
+
+    [Fact]
+    public async Task Overlapping_cli_edit_reloads_the_open_task_without_exposing_its_id()
+    {
+        var store = await CreateStoreAsync();
+        const string id = "synthetic_stale_task";
+        await store.UpsertTaskAsync(new TaskItem { Id = id, Title = "Before CLI update" });
+        var vm = new MainWindowViewModel(store, new InMemoryCredentialStore());
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+        await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
+        vm.DetailTitle = "Stale desktop edit";
+        AssertSuccess(await RunAsync("task", "update", id, "--title", "Newer CLI title"));
+
+        Assert.False(await vm.SaveSelectedAsync());
+        Assert.Equal(id, vm.SelectedTask?.Task.Id);
+        Assert.Equal("Newer CLI title", vm.DetailTitle);
+        Assert.Equal("Newer CLI title", (await store.GetTaskAsync(id))!.Title);
+        Assert.Equal("This task was updated elsewhere. The view has been refreshed.", vm.StatusMessage);
+    }
+}

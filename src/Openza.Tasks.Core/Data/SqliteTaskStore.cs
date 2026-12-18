@@ -4996,90 +4996,107 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
              (cloudManaged ? !providerOpenIsFresh : confirmedAt is not null && !providerOpenIsFresh));
         var command = connection.CreateCommand();
         command.CommandText = """
+            WITH refreshed AS MATERIALIZED (
+                SELECT
+                    CASE
+                        WHEN EXISTS (SELECT 1 FROM pending_task_title_updates WHERE task_id = @task_id)
+                          OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id=@task_id
+                              AND type='title-update' AND retry_count>=@max_retry)
+                        THEN title
+                        ELSE @title
+                    END AS title,
+                    @source_description AS source_description,
+                    CASE
+                        WHEN @parent_id IS NOT NULL AND TRIM(@parent_id) != '' THEN @parent_space_id
+                        ELSE space_id
+                    END AS space_id,
+                    CASE
+                        WHEN @parent_id IS NOT NULL
+                             AND TRIM(@parent_id) != ''
+                             AND (project_id IS NULL OR TRIM(project_id) = '')
+                        THEN @parent_project_id
+                        ELSE project_id
+                    END AS project_id,
+                    COALESCE(@parent_id, parent_id) AS parent_id,
+                    CASE
+                        WHEN @parent_id IS NOT NULL
+                             AND TRIM(@parent_id) != ''
+                             AND workflow_status = 'inbox'
+                             AND (project_id IS NULL OR TRIM(project_id) = '')
+                        THEN @parent_workflow_status
+                        ELSE workflow_status
+                    END AS workflow_status,
+                    CASE
+                        WHEN @preserve_completion = 1 THEN completion_state
+                        ELSE @completion_state
+                    END AS completion_state,
+                    @source_integration_id AS source_integration_id,
+                    @source_connection_id AS source_connection_id,
+                    @source_external_id AS source_external_id,
+                    @source_provider_task_id AS source_provider_task_id,
+                    @source_url AS source_url,
+                    json_patch(@source_metadata, json_patch(
+                        CASE WHEN json_extract(source_metadata,'$.msToDoCategoriesApplied')=1 THEN '{"msToDoCategoriesApplied":true}' ELSE '{}' END,
+                        json_patch(CASE WHEN json_extract(source_metadata,'$.msToDoStepsApplied')=1 THEN '{"msToDoStepsApplied":true}' ELSE '{}' END,
+                                CASE WHEN json_extract(source_metadata,'$.msToDoReminderApplied')=1 THEN '{"msToDoReminderApplied":true}' ELSE '{}' END))) AS source_metadata,
+                    CASE
+                        WHEN @sync_planned_date = 1
+                             AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
+                             AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id=@task_id
+                                 AND type='date-update' AND retry_count>=@max_retry)
+                        THEN @planned_on
+                        ELSE planned_on
+                    END AS planned_on,
+                    CASE
+                        WHEN @sync_planned_date = 1
+                             AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
+                             AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id=@task_id
+                                 AND type='date-update' AND retry_count>=@max_retry)
+                        THEN @planned_at
+                        ELSE planned_at
+                    END AS planned_at,
+                    CASE
+                        WHEN @sync_deadline = 1 AND (
+                            @source_integration_id != @microsoft_todo OR (
+                                NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
+                                AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id
+                                    AND type='date-update' AND retry_count>=@max_retry)))
+                        THEN @deadline_on
+                        ELSE deadline_on
+                    END AS deadline_on,
+                    CASE
+                        WHEN @sync_deadline = 1 AND (
+                            @source_integration_id != @microsoft_todo OR (
+                                NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
+                                AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id
+                                    AND type='date-update' AND retry_count>=@max_retry)))
+                        THEN @deadline_at
+                        ELSE deadline_at
+                    END AS deadline_at,
+                    CASE
+                        WHEN @preserve_completion = 1 THEN completed_at
+                        WHEN @completion_state = 'completed' THEN COALESCE(completed_at, @updated_at)
+                        ELSE NULL
+                    END AS completed_at
+                FROM tasks WHERE id = @task_id
+            )
             UPDATE tasks
-            SET title = CASE
-                    WHEN EXISTS (SELECT 1 FROM pending_task_title_updates WHERE task_id = @task_id)
-                      OR EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id=@task_id
-                          AND type='title-update' AND retry_count>=@max_retry)
-                    THEN title
-                    ELSE @title
-                END,
-                source_description = @source_description,
-                space_id = CASE
-                    WHEN @parent_id IS NOT NULL AND TRIM(@parent_id) != '' THEN @parent_space_id
-                    ELSE space_id
-                END,
-                project_id = CASE
-                    WHEN @parent_id IS NOT NULL
-                         AND TRIM(@parent_id) != ''
-                         AND (project_id IS NULL OR TRIM(project_id) = '')
-                    THEN @parent_project_id
-                    ELSE project_id
-                END,
-                parent_id = COALESCE(@parent_id, parent_id),
-                workflow_status = CASE
-                    WHEN @parent_id IS NOT NULL
-                         AND TRIM(@parent_id) != ''
-                         AND workflow_status = 'inbox'
-                         AND (project_id IS NULL OR TRIM(project_id) = '')
-                    THEN @parent_workflow_status
-                    ELSE workflow_status
-                END,
-                completion_state = CASE
-                    WHEN @preserve_completion = 1 THEN completion_state
-                    ELSE @completion_state
-                END,
-                source_integration_id = @source_integration_id,
-                source_connection_id = @source_connection_id,
-                source_external_id = @source_external_id,
-                source_provider_task_id = @source_provider_task_id,
-                source_url = @source_url,
-                source_metadata = json_patch(@source_metadata, json_patch(
-                    CASE WHEN json_extract(source_metadata,'$.msToDoCategoriesApplied')=1 THEN '{"msToDoCategoriesApplied":true}' ELSE '{}' END,
-                    json_patch(CASE WHEN json_extract(source_metadata,'$.msToDoStepsApplied')=1 THEN '{"msToDoStepsApplied":true}' ELSE '{}' END,
-                            CASE WHEN json_extract(source_metadata,'$.msToDoReminderApplied')=1 THEN '{"msToDoReminderApplied":true}' ELSE '{}' END))),
-                planned_on = CASE
-                    WHEN @sync_planned_date = 1
-                         AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
-                         AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id=@task_id
-                             AND type='date-update' AND retry_count>=@max_retry)
-                    THEN @planned_on
-                    ELSE planned_on
-                END,
-                planned_at = CASE
-                    WHEN @sync_planned_date = 1
-                         AND NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
-                         AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id=@task_id
-                             AND type='date-update' AND retry_count>=@max_retry)
-                    THEN @planned_at
-                    ELSE planned_at
-                END,
-                deadline_on = CASE
-                    WHEN @sync_deadline = 1 AND (
-                        @source_integration_id != @microsoft_todo OR (
-                            NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
-                            AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id
-                                AND type='date-update' AND retry_count>=@max_retry)))
-                    THEN @deadline_on
-                    ELSE deadline_on
-                END,
-                deadline_at = CASE
-                    WHEN @sync_deadline = 1 AND (
-                        @source_integration_id != @microsoft_todo OR (
-                            NOT EXISTS (SELECT 1 FROM pending_task_date_updates WHERE task_id = @task_id)
-                            AND NOT EXISTS (SELECT 1 FROM failed_provider_writes WHERE task_id = @task_id
-                                AND type='date-update' AND retry_count>=@max_retry)))
-                    THEN @deadline_at
-                    ELSE deadline_at
-                END,
+            SET (title, source_description, space_id, project_id, parent_id, workflow_status, completion_state,
+                 source_integration_id, source_connection_id, source_external_id, source_provider_task_id, source_url,
+                 source_metadata, planned_on, planned_at, deadline_on, deadline_at, completed_at) =
+                (SELECT title, source_description, space_id, project_id, parent_id, workflow_status, completion_state,
+                        source_integration_id, source_connection_id, source_external_id, source_provider_task_id, source_url,
+                        source_metadata, planned_on, planned_at, deadline_on, deadline_at, completed_at FROM refreshed),
                 updated_at = @updated_at,
-                revision = revision + 1,
-                completed_at = CASE
-                    WHEN @preserve_completion = 1 THEN completed_at
-                    WHEN @completion_state = 'completed' THEN COALESCE(completed_at, @updated_at)
-                    ELSE NULL
-                END
+                revision = revision + 1
             WHERE id = @task_id
+              AND (title, source_description, space_id, project_id, parent_id, workflow_status, completion_state,
+                   source_integration_id, source_connection_id, source_external_id, source_provider_task_id, source_url,
+                   json_remove(source_metadata, '$.source.synced_at'), planned_on, planned_at, deadline_on, deadline_at, completed_at) IS NOT
+                (SELECT title, source_description, space_id, project_id, parent_id, workflow_status, completion_state,
+                        source_integration_id, source_connection_id, source_external_id, source_provider_task_id, source_url,
+                        json_remove(source_metadata, '$.source.synced_at'), planned_on, planned_at, deadline_on, deadline_at, completed_at
+                 FROM refreshed)
             """;
         command.Parameters.AddWithValue("@task_id", source.AdoptedTaskId);
         command.Parameters.AddWithValue("@max_retry", TaskSyncEngine.MaxProviderWriteAttempts);

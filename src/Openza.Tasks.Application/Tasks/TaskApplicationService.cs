@@ -138,6 +138,48 @@ public sealed partial class TaskApplicationService(
         return await Store.GetTaskAsync(task.Id, cancellationToken).ConfigureAwait(false) ?? task;
     }
 
+    public Task<TaskItem> UpdateTaskFromSnapshotAsync(UpdateTaskRequest request, TaskItem snapshot, CancellationToken cancellationToken = default) =>
+        WriteFromSnapshotAsync(snapshot, async current =>
+        {
+            if (request.OverlapsChanges(snapshot, current)) throw new TaskConflictException(current.Id);
+            return await UpdateTaskAsync(request with { ExpectedRevision = current.Revision }, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
+
+    public Task<TaskItem> SetCompletedFromSnapshotAsync(TaskItem snapshot, bool completed, CancellationToken cancellationToken = default) =>
+        WriteFromSnapshotAsync(snapshot, async current =>
+        {
+            if (current.CompletionState != snapshot.CompletionState)
+                throw new TaskConflictException(current.Id);
+            return await SetCompletedAsync(current.Id, completed, current.Revision, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
+
+    public Task<TaskDeletionPreview> DeleteTaskFromSnapshotAsync(TaskItem snapshot, CancellationToken cancellationToken = default) =>
+        WriteFromSnapshotAsync(snapshot, current => DeleteTaskWithSummaryAsync(current.Id, current.Revision, cancellationToken), cancellationToken);
+
+    private async Task<T> WriteFromSnapshotAsync<T>(TaskItem snapshot, Func<TaskItem, Task<T>> write, CancellationToken cancellationToken)
+    {
+        using var connectionLease = AcquirePersonalCloudAuthoringLease();
+        if (Store is SqliteTaskStore sqlite)
+        {
+            try
+            {
+                return await sqlite.ExecuteInTransactionAsync(WriteCurrentAsync, cancellationToken, immediate: true).ConfigureAwait(false);
+            }
+            catch (PersonalCloudK0ContractException error) when (error.Code == "version_conflict")
+            {
+                throw new TaskConflictException(snapshot.Id);
+            }
+        }
+        return await WriteCurrentAsync().ConfigureAwait(false);
+
+        async Task<T> WriteCurrentAsync()
+        {
+            var current = await Store.GetTaskAsync(snapshot.Id, cancellationToken).ConfigureAwait(false)
+                ?? throw new TaskConflictException(snapshot.Id);
+            return await write(current).ConfigureAwait(false);
+        }
+    }
+
     public async Task<TaskItem> UpdateTaskAsync(UpdateTaskRequest request, CancellationToken cancellationToken = default)
     {
         using var connectionLease = AcquirePersonalCloudAuthoringLease();

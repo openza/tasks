@@ -431,6 +431,7 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Equal(task.PlannedOn, scheduled.PlannedOn);
         Assert.Equal(75, scheduled.DurationMinutes);
 
+        item = Assert.Single(context.Vm.CalendarDay.BlockPickerTasks, candidate => candidate.Task.Id == task.Id);
         await context.Vm.SetCalendarTaskScheduleAsync(item, start.AddHours(1), null);
 
         var startOnly = (await context.Store.GetTaskAsync(task.Id))!;
@@ -439,6 +440,7 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Null(startOnly.DurationMinutes);
         Assert.Equal(task.PlannedOn, startOnly.PlannedOn);
 
+        item = Assert.Single(context.Vm.CalendarDay.BlockPickerTasks, candidate => candidate.Task.Id == task.Id);
         await context.Vm.SetCalendarTaskScheduleAsync(item, null, null);
 
         var removed = (await context.Store.GetTaskAsync(task.Id))!;

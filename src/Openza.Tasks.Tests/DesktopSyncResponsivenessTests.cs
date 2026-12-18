@@ -146,6 +146,99 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
         finally { provider.Release.TrySetResult(); await sync; }
     }
 
+    [Fact]
+    public async Task Provider_refresh_updates_the_open_task_and_preserves_selection()
+    {
+        var (store, vm, provider) = await CreateAsync();
+        var source = new ProviderSourceItem
+        {
+            Id = "source", IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
+            ExternalId = "remote", ProviderTaskId = "remote", Title = "Original provider task",
+        };
+        await store.UpsertProviderSourceItemAsync(source);
+        var task = (await store.AdoptProviderSourceItemAsync(source.Id))!;
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(x => x.Kind == TaskListKind.Open));
+        await vm.SelectTaskAsync(vm.Tasks.Single(x => x.Task.Id == task.Id));
+        provider.Snapshot = new([new TaskItem
+        {
+            Id = "provider-task", IntegrationId = IntegrationIds.Todoist, ExternalId = "remote",
+            Title = "New provider title", SpaceId = task.SpaceId,
+        }], [], []);
+        var sync = vm.RunTodoistSyncAsync();
+        await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        vm.DetailNotes = "Local draft";
+        provider.Release.TrySetResult();
+        await sync;
+
+        Assert.Equal(task.Id, vm.SelectedTask?.Task.Id);
+        Assert.Equal("New provider title", vm.DetailTitle);
+        Assert.Equal("Local draft", vm.DetailNotes);
+        var updated = (await store.GetTaskAsync(task.Id))!;
+        Assert.True(updated.Revision > task.Revision);
+        Assert.True(await vm.SaveSelectedAsync());
+        var saved = (await store.GetTaskAsync(task.Id))!;
+        await vm.RunTodoistSyncAsync();
+        var unchanged = (await store.GetTaskAsync(task.Id))!;
+        Assert.Equal(saved.Revision, unchanged.Revision);
+        Assert.Equal(saved.UpdatedAt, unchanged.UpdatedAt);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Complete_or_delete_accepts_a_disjoint_write_while_provider_is_waiting(bool delete)
+    {
+        var (store, vm, provider) = await CreateAsync();
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(x => x.Kind == TaskListKind.Open));
+        await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
+        var sync = vm.RunTodoistSyncAsync();
+        await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            var task = (await store.GetTaskAsync("task"))!;
+            await store.UpsertTaskAsync(task with { Title = "Changed during sync" });
+            Assert.Equal("Original", vm.DetailTitle);
+
+            if (delete)
+            {
+                await vm.DeleteSelectedAsync();
+                Assert.Null(await store.GetTaskAsync(task.Id));
+                Assert.Equal("Task deleted", vm.StatusMessage);
+            }
+            else
+            {
+                await vm.ToggleSelectedCompletionAsync();
+                var completed = (await store.GetTaskAsync(task.Id))!;
+                Assert.True(completed.IsCompleted);
+                Assert.Equal("Changed during sync", completed.Title);
+                Assert.Equal("Task completed", vm.StatusMessage);
+            }
+        }
+        finally { provider.Release.TrySetResult(); await sync; }
+    }
+
+    [Theory]
+    [InlineData(IntegrationIds.Todoist, "todoist_default")]
+    [InlineData(IntegrationIds.MicrosoftToDo, "mstodo_default")]
+    public async Task Unchanged_provider_observation_does_not_rewrite_an_adopted_task(string integration, string connectionId)
+    {
+        var (store, _, _) = await CreateAsync();
+        var source = new ProviderSourceItem
+        {
+            Id = "source", IntegrationId = integration, ProviderConnectionId = connectionId,
+            ExternalId = "remote", ProviderTaskId = "remote", Title = "Provider task",
+        };
+        await store.UpsertProviderSourceItemAsync(source);
+        var task = (await store.AdoptProviderSourceItemAsync(source.Id))!;
+        var before = (await store.GetTaskAsync(task.Id))!;
+        await store.UpsertProviderSourceItemAsync(source with { LastSeenAt = source.LastSeenAt.AddMinutes(1) });
+        var after = (await store.GetTaskAsync(task.Id))!;
+
+        Assert.Equal(before.Revision, after.Revision);
+        Assert.Equal(before.UpdatedAt, after.UpdatedAt);
+        Assert.Equal(before.SourceMetadataJson, after.SourceMetadataJson);
+    }
+
     private async Task<(SqliteTaskStore, MainWindowViewModel, SlowProvider)> CreateAsync()
     {
         var store = new SqliteTaskStore(Path.Combine(_directory, "tasks.db"));
@@ -161,6 +254,7 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     {
         public int FetchCalls { get; private set; }
         public Func<Task> Complete { get; set; } = () => Task.CompletedTask;
+        public ProviderSnapshot Snapshot { get; set; } = new([], [], []);
         public string IntegrationId => IntegrationIds.Todoist;
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -169,7 +263,7 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
             FetchCalls++;
             Started.TrySetResult();
             await Release.Task.WaitAsync(cancellationToken);
-            return new([], [], []);
+            return Snapshot;
         }
         public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default) => Complete();
     }

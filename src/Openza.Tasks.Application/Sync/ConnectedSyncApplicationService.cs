@@ -33,7 +33,8 @@ public sealed class ConnectedSyncApplicationService(
 
     public async Task<ConnectedSyncResult> RunAsync(
         IProgress<PersonalCloudInitialSyncProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<Task>? tasksApplied = null)
     {
         var cloudService = desktopSetupService ?? personalCloud;
         if (store is SqliteTaskStore sqlite)
@@ -68,6 +69,7 @@ public sealed class ConnectedSyncApplicationService(
             await SyncProvider(IntegrationIds.MicrosoftToDo);
             return results;
         });
+        if (summaries.Count > 0 && tasksApplied is not null) await tasksApplied();
 
         PersonalCloudSyncResult? cloudResult = null;
         PersonalCloudProviderBridgeResult? bridgeResult = null;
@@ -101,6 +103,7 @@ public sealed class ConnectedSyncApplicationService(
         async Task<PersonalCloudSyncResult> SyncCloudAsync()
         {
             var result = await cloudService!.SyncAsync(cancellationToken);
+            if (tasksApplied is not null) await tasksApplied();
             if (result.InitialSyncProgress is { } value) progress?.Report(value);
             return result;
         }

@@ -40,6 +40,26 @@ public sealed record UpdateTaskRequest
     public OptionalValue<int?> DurationMinutes { get; init; }
     public OptionalValue<IReadOnlyList<string>> Labels { get; init; }
     public OptionalValue<string?> LocalMetadataJson { get; init; }
+
+    public bool OverlapsChanges(TaskItem baseline, TaskItem current) =>
+        (Title.IsSpecified && baseline.Title != current.Title) ||
+        (Notes.IsSpecified && baseline.Notes != current.Notes) ||
+        (Space.IsSpecified && baseline.SpaceId != current.SpaceId) ||
+        (Project.IsSpecified && baseline.ProjectId != current.ProjectId) ||
+        (ParentId.IsSpecified && baseline.ParentId != current.ParentId) ||
+        (Space.IsSpecified && (baseline.ProjectId != current.ProjectId || baseline.ParentId != current.ParentId)) ||
+        (Status.IsSpecified && baseline.WorkflowStatus != current.WorkflowStatus) ||
+        (Completed.IsSpecified && baseline.CompletionState != current.CompletionState) ||
+        (Priority.IsSpecified && baseline.Priority != current.Priority) ||
+        (PlannedOn.IsSpecified && (baseline.PlannedOn, baseline.PlannedAt) != (current.PlannedOn, current.PlannedAt)) ||
+        (DeadlineOn.IsSpecified && (baseline.DeadlineOn, baseline.DeadlineAt) != (current.DeadlineOn, current.DeadlineAt)) ||
+        (ReminderAt.IsSpecified && baseline.ReminderAt != current.ReminderAt) ||
+        ((ScheduledStart.IsSpecified || ScheduledEnd.IsSpecified || DurationMinutes.IsSpecified) &&
+         (baseline.ScheduledStart, baseline.ScheduledEnd, baseline.DurationMinutes) !=
+         (current.ScheduledStart, current.ScheduledEnd, current.DurationMinutes)) ||
+        (Labels.IsSpecified && !baseline.Labels.Select(label => label.Name).ToHashSet(StringComparer.CurrentCultureIgnoreCase)
+            .SetEquals(current.Labels.Select(label => label.Name))) ||
+        (LocalMetadataJson.IsSpecified && baseline.LocalMetadataJson != current.LocalMetadataJson);
 }
 
 public sealed record UpdateProjectRequest
@@ -54,7 +74,10 @@ public sealed record UpdateProjectRequest
 }
 
 public sealed class TaskConflictException(string taskId)
-    : InvalidOperationException($"Task '{taskId}' changed after it was loaded. Refresh and try again.");
+    : InvalidOperationException("This task changed after it was loaded. Refresh and try again.")
+{
+    public string TaskId { get; } = taskId;
+}
 
 public sealed class OperationRestrictedException(string message) : InvalidOperationException(message);
 
