@@ -128,6 +128,20 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Provider_timeout_skips_bridge_catalog_publication_from_an_incomplete_provider_pass()
+    {
+        var cloud = new Cloud(_trace);
+        var service = await CreateAsync(new(_trace) { HangTodoist = true }, cloud, TimeSpan.FromMilliseconds(300));
+
+        var result = await service.RunAsync();
+
+        Assert.Equal(new[] { "resolve:todoist", "cloud:1" }, _trace);
+        Assert.Equal(ConnectedSyncPhaseOutcome.TimedOut, result.Phases.Single(phase => phase.Phase == ConnectedSyncPhase.Providers).Outcome);
+        Assert.Equal(ConnectedSyncPhaseOutcome.Skipped, result.Phases.Single(phase => phase.Phase == ConnectedSyncPhase.ProviderBridge).Outcome);
+        Assert.Null(result.ProviderBridge);
+    }
+
+    [Fact]
     public async Task Cancellation_while_applying_provider_snapshot_rolls_back_the_snapshot()
     {
         var store = new SqliteTaskStore(Path.Combine(_directory, "tasks.db"));
@@ -265,16 +279,19 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
     {
         public bool ResolverFailure { get; init; }
         public bool FetchFailure { get; init; }
+        public bool HangTodoist { get; init; }
         public bool Missing { get; init; }
         public bool Cancel { get; init; }
         public CancellationToken LastToken { get; private set; }
-        public Task<PersonalCloudConfiguredProvider?> ResolveAsync(string integrationId, CancellationToken cancellationToken = default)
+        public async Task<PersonalCloudConfiguredProvider?> ResolveAsync(string integrationId, CancellationToken cancellationToken = default)
         {
             trace.Add("resolve:" + integrationId);
             LastToken = cancellationToken;
             if (Cancel) throw new OperationCanceledException("Synthetic cancellation", cancellationToken);
             if (ResolverFailure && integrationId == IntegrationIds.Todoist) throw new InvalidOperationException("Synthetic provider failure");
-            return Task.FromResult<PersonalCloudConfiguredProvider?>(Missing ? null : new(new Provider(integrationId, trace, FetchFailure), "synthetic-binding"));
+            if (HangTodoist && integrationId == IntegrationIds.Todoist)
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return Missing ? null : new(new Provider(integrationId, trace, FetchFailure), "synthetic-binding");
         }
     }
 

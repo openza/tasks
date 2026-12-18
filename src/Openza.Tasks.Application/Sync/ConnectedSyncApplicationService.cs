@@ -92,6 +92,7 @@ public sealed class ConnectedSyncApplicationService(
                     .Select(value => $"{IntegrationIds.DisplayName(value.Provider)}: {value.Error}")) : null,
             });
         if (providerResult.Error is InvalidOperationException && summaries.Count == 0) throw providerResult.Error;
+        var providerTimedOut = phases[^1].Outcome == ConnectedSyncPhaseOutcome.TimedOut;
         if ((summaries.Count > 0 || providerResult.Error is not null) && tasksApplied is not null) await tasksApplied();
 
         PersonalCloudSyncResult? cloudResult = null;
@@ -102,7 +103,7 @@ public sealed class ConnectedSyncApplicationService(
         if (cloudAttempted)
         {
             (cloudResult, var error) = await SyncCloudAsync(ConnectedSyncPhase.PersonalCloud);
-            if (cloudResult is not null && (cloudResult.BlockedCode is null || cloudResult.CanContinueOtherWork) &&
+            if (!providerTimedOut && cloudResult is not null && (cloudResult.BlockedCode is null || cloudResult.CanContinueOtherWork) &&
                 cloudService is IPersonalCloudProviderBridgeService bridge)
             {
                 (bridgeResult, error) = await RunPhaseAsync(ConnectedSyncPhase.ProviderBridge,
