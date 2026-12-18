@@ -303,9 +303,10 @@ public sealed class TaskSyncEngine(ITaskStore store)
                 hasFailures = true;
                 continue;
             }
-            await store.TryMarkCompletionSyncedAsync(completion, cancellationToken).ConfigureAwait(false);
+            await store.TryMarkCompletionSyncedAsync(completion, CancellationToken.None).ConfigureAwait(false);
             foreach (var update in obsoleteDateUpdates)
-                await store.TryMarkTaskDateUpdateSyncedAsync(update, cancellationToken).ConfigureAwait(false);
+                await store.TryMarkTaskDateUpdateSyncedAsync(update, CancellationToken.None).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
 
             synced++;
             if (!completion.Completed) reopensSynced++;
