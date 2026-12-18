@@ -4,6 +4,16 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+## [1.8.1] - Unreleased
+
+### Changed
+- Sync shows progress and results separately for connected apps, Personal Cloud preview, the provider bridge, and the Personal Cloud follow-up. Each phase has a three-minute timeout. Sync notices dismiss automatically, while sync errors remain visible.
+
+### Fixed
+- The desktop task list refreshes after connected app sync, Personal Cloud changes, or detected CLI writes, without clearing the selection when the task is still in the list.
+- Edits, completions, and deletions can continue when a task changed elsewhere and the changes don't overlap. When the same field changed, the desktop keeps the newer value and explains that the task was refreshed. Unrelated draft edits are kept when an open task refreshes.
+- If the connected app phase times out, sync skips the provider bridge and the Personal Cloud follow-up instead of marking unchecked providers unavailable.
+
 ## [1.8.0] - Unreleased
 
 ### Added
