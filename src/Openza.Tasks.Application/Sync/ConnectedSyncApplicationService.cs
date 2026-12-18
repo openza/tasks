@@ -102,7 +102,7 @@ public sealed class ConnectedSyncApplicationService(
 
         async Task<PersonalCloudSyncResult> SyncCloudAsync()
         {
-            var result = await cloudService!.SyncAsync(cancellationToken);
+            var result = await Task.Run(async () => await cloudService!.SyncAsync(cancellationToken).ConfigureAwait(false));
             if (tasksApplied is not null) await tasksApplied();
             if (result.InitialSyncProgress is { } value) progress?.Report(value);
             return result;
