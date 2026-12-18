@@ -3013,42 +3013,46 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 matchingSubtasks.GetValueOrDefault(refreshedTask.Id, string.Empty));
         }
         var currentEditorTask = selectedTask?.Task ?? taskOutsideSpace;
-        var draftConflicted = before is not null && editorDraft is not null &&
-            TaskDetailEditPlanner.CreateRequest(before, currentEditorTask ?? before, editorDraft) is { } draftRequest &&
+        var draftRequest = before is not null && editorDraft is not null
+            ? TaskDetailEditPlanner.CreateRequest(before, currentEditorTask ?? before, editorDraft)
+            : null;
+        var draftConflicted = draftRequest is not null && before is not null &&
             (currentEditorTask is null
                 ? !snapshot.AllSpaceTasks.Any(task => task.Id == before.Id)
                 : currentEditorTask.Id == before.Id && draftRequest.OverlapsChanges(before, currentEditorTask));
-        if (!draftConflicted && selectedTask is null && before is not null && editorDraft is not null &&
-            TaskDetailEditPlanner.HasChanges(before, editorDraft))
+        if (selectedTask is null && draftRequest is not null && (taskOutsideSpace is not null || !draftConflicted))
             selectedTask = taskOutsideSpace is { } movedTask
                 ? new TaskListItemViewModel(movedTask, projectNames.GetValueOrDefault(movedTask.ProjectId ?? string.Empty), viewKind, isProjectView)
                 : editorTask;
         SelectedTask = selectedTask;
+        if (before is not null && editorDraft is not null && draftRequest is not null && SelectedTask?.Task is { } current && current.Id == before.Id)
+            RestoreEditedFields(before, current, editorDraft, draftRequest, editorTitle);
         if (draftConflicted)
             StatusMessage = TaskRefreshedMessage;
-        else if (before is not null && editorDraft is not null)
-        {
-            if (SelectedTask?.Task.Id == before.Id)
-                RestoreEditedFields(before, editorDraft, editorTitle);
-        }
         return true;
     }
 
-    private void RestoreEditedFields(TaskItem before, TaskDetailDraft draft, string rawTitle)
+    private void RestoreEditedFields(TaskItem before, TaskItem current, TaskDetailDraft draft, UpdateTaskRequest request, string rawTitle)
     {
-        if (draft.Title != before.Title) DetailTitle = rawTitle;
-        if (NullIfEmpty(draft.Notes) != NullIfEmpty(before.Notes)) DetailNotes = draft.Notes;
-        if (TaskDetailEditPlanner.WorkflowChanged(before, draft))
+        if (request.Title.IsSpecified && before.Title == current.Title) DetailTitle = rawTitle;
+        if (request.Notes.IsSpecified && before.Notes == current.Notes) DetailNotes = draft.Notes;
+        var restoreWorkflow = request.Status.IsSpecified && before.WorkflowStatus == current.WorkflowStatus;
+        var restoreCompletion = request.Completed.IsSpecified && before.CompletionState == current.CompletionState;
+        if (restoreWorkflow || restoreCompletion)
         {
-            _detailWorkflowDraftPreservesCompletion = draft.PreserveCompletion ||
-                (!before.IsCompleted && SelectedTask?.Task.IsCompleted == true && draft.Status != TaskItemStatus.Completed);
-            DetailStatusIndex = StatusIndex(draft.Status);
+            var workflow = restoreWorkflow ? draft.Status.ToWorkflowStatus() : current.WorkflowStatus;
+            var status = restoreCompletion ? workflow.ToLegacyStatus(draft.Status.ToCompletionState()) : draft.Status;
+            _detailWorkflowDraftPreservesCompletion = !restoreCompletion && current.IsCompleted;
+            DetailStatusIndex = StatusIndex(status);
         }
-        if (draft.Priority != before.Priority) DetailPriorityIndex = draft.Priority - 1;
-        if (draft.PlannedOn != TaskDetailEditPlanner.DisplayPlannedOn(before)) DetailDate = draft.PlannedOn is { } date ? ToLocalDateTimeOffset(date) : null;
-        if (draft.DeadlineOn != TaskDetailEditPlanner.DisplayDeadlineOn(before)) DetailDeadline = draft.DeadlineOn is { } deadline ? ToLocalDateTimeOffset(deadline) : null;
-        if (draft.ReminderAt != before.ReminderAt) DetailReminder = draft.ReminderAt;
-        if (draft.HasScheduleEdit && (draft.ScheduledStart != before.ScheduledStart || draft.ScheduledEnd != before.ScheduledEnd))
+        if (request.Priority.IsSpecified && before.Priority == current.Priority) DetailPriorityIndex = draft.Priority - 1;
+        if (request.PlannedOn.IsSpecified && (before.PlannedOn, before.PlannedAt) == (current.PlannedOn, current.PlannedAt))
+            DetailDate = draft.PlannedOn is { } date ? ToLocalDateTimeOffset(date) : null;
+        if (request.DeadlineOn.IsSpecified && (before.DeadlineOn, before.DeadlineAt) == (current.DeadlineOn, current.DeadlineAt))
+            DetailDeadline = draft.DeadlineOn is { } deadline ? ToLocalDateTimeOffset(deadline) : null;
+        if (request.ReminderAt.IsSpecified && before.ReminderAt == current.ReminderAt) DetailReminder = draft.ReminderAt;
+        if (request.ScheduledStart.IsSpecified && (before.ScheduledStart, before.ScheduledEnd, before.DurationMinutes) ==
+            (current.ScheduledStart, current.ScheduledEnd, current.DurationMinutes))
         {
             if (draft.ScheduledStart is null) ClearDetailSchedule();
             else
@@ -3064,13 +3068,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 NotifyDetailScheduleChanged();
             }
         }
-        if (draft.ProjectId != before.ProjectId) DetailProject = ProjectOptions.FirstOrDefault(option => option.ProjectId == draft.ProjectId);
-        if (!draft.Labels.Select(x => x.Name).Order().SequenceEqual(before.Labels.Select(x => x.Name).Order()))
+        if (request.Project.IsSpecified && before.ProjectId == current.ProjectId)
+            DetailProject = ProjectOptions.FirstOrDefault(option => option.ProjectId == draft.ProjectId);
+        if (request.Labels.IsSpecified && before.Labels.Select(label => label.Name).ToHashSet(StringComparer.CurrentCultureIgnoreCase)
+            .SetEquals(current.Labels.Select(label => label.Name)))
         {
             ReconcileItems(DetailLabelItems, draft.Labels.Select(label => label.Name), name => name, (existing, _) => existing);
             SyncDetailLabels();
         }
-        if (draft.SourceDateMismatchAcknowledgementKey != TaskSourceDateChoice.ReadAcknowledgement(before.LocalMetadataJson))
+        if (request.LocalMetadataJson.IsSpecified && before.LocalMetadataJson == current.LocalMetadataJson)
             _sourceDateMismatchAcknowledgementKey = draft.SourceDateMismatchAcknowledgementKey;
     }
 
