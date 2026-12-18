@@ -75,6 +75,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string _detailTitle = string.Empty;
     private string _detailNotes = string.Empty;
     private int _detailStatusIndex;
+    private bool _detailWorkflowDraftPreservesCompletion;
     private int _detailPriorityIndex = 1;
     private DateTimeOffset? _detailDate;
     private DateTimeOffset? _detailDeadline;
@@ -775,6 +776,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             if (SetProperty(ref _detailStatusIndex, value))
             {
+                if (_detailUpdateDepth == 0) _detailWorkflowDraftPreservesCompletion = false;
                 MarkDetailEdited();
             }
         }
@@ -2731,7 +2733,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             DetailReminder,
             _hasDetailScheduleEdit,
             _detailScheduledStart,
-            _detailScheduledEnd);
+            _detailScheduledEnd,
+            _detailWorkflowDraftPreservesCompletion);
     }
 
     public async Task DeleteSelectedAsync(TaskItem? snapshot = null)
@@ -3013,7 +3016,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (draft.Title != before.Title) DetailTitle = rawTitle;
         if (NullIfEmpty(draft.Notes) != NullIfEmpty(before.Notes)) DetailNotes = draft.Notes;
-        if (draft.Status != before.Status) DetailStatusIndex = StatusIndex(draft.Status);
+        if (draft.Status != before.Status || draft.PreserveCompletion)
+        {
+            _detailWorkflowDraftPreservesCompletion = draft.PreserveCompletion ||
+                (!before.IsCompleted && SelectedTask?.Task.IsCompleted == true && draft.Status != TaskItemStatus.Completed);
+            DetailStatusIndex = StatusIndex(draft.Status);
+        }
         if (draft.Priority != before.Priority) DetailPriorityIndex = draft.Priority - 1;
         if (draft.PlannedOn != TaskDetailEditPlanner.DisplayPlannedOn(before)) DetailDate = draft.PlannedOn is { } date ? ToLocalDateTimeOffset(date) : null;
         if (draft.DeadlineOn != TaskDetailEditPlanner.DisplayDeadlineOn(before)) DetailDeadline = draft.DeadlineOn is { } deadline ? ToLocalDateTimeOffset(deadline) : null;
@@ -3513,6 +3521,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void LoadDetails(TaskItem? task)
     {
+        _detailWorkflowDraftPreservesCompletion = false;
         _sourceDateMismatchAcknowledgementKey = TaskSourceDateChoice.ReadAcknowledgement(task?.LocalMetadataJson);
         DetailTitle = task?.Title ?? string.Empty;
         DetailNotes = task?.Notes ?? string.Empty;

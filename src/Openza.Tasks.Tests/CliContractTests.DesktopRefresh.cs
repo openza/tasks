@@ -9,6 +9,27 @@ namespace Openza.Tasks.Tests;
 public sealed partial class CliContractTests
 {
     [Fact]
+    public async Task Workflow_draft_does_not_reopen_task_completed_through_cli()
+    {
+        var store = await CreateStoreAsync();
+        const string id = "synthetic_workflow_draft";
+        await store.UpsertTaskAsync(new TaskItem { Id = id, Title = "Workflow draft" });
+        var vm = new MainWindowViewModel(store, new InMemoryCredentialStore());
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+        await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
+        vm.DetailStatusIndex = 1;
+
+        AssertSuccess(await RunAsync("task", "complete", id));
+        await vm.RefreshExternalTaskChangesAsync();
+        Assert.Equal(id, vm.SelectedTask?.Task.Id);
+        Assert.True(await vm.SaveSelectedAsync());
+
+        var saved = Assert.IsType<TaskItem>(await store.GetTaskAsync(id));
+        Assert.True(saved.IsCompleted);
+        Assert.Equal(TaskWorkflowStatus.Next, saved.WorkflowStatus);
+    }
+
+    [Fact]
     public async Task Detected_cli_write_refreshes_the_open_task_and_preserves_a_disjoint_draft()
     {
         var store = await CreateStoreAsync();
