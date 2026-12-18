@@ -1218,28 +1218,27 @@ public sealed partial class MainWindow : Window
 
     private void OnRowDateFlyoutOpened(object? sender, EventArgs e)
     {
-        if (sender is Flyout { Content: Control content, Target.DataContext: TaskListEntryViewModel entry })
+        if (sender is Flyout { Content: Control content, Target.DataContext: TaskListEntryViewModel { Task: { } item } })
         {
-            // Keep the selected task stable while saving a date refreshes/recycles its row.
-            content.DataContext = entry;
+            content.DataContext = TaskListEntryViewModel.Item(item);
         }
     }
 
     private async void OnRowDateChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (sender is CalendarDatePicker { DataContext: TaskListEntryViewModel { Task: { } item }, SelectedDate: { } selectedDate })
+        if (sender is CalendarDatePicker { DataContext: TaskListEntryViewModel { Task: not null } entry, SelectedDate: { } selectedDate })
         {
             e.Handled = true;
-            await ViewModel.SetTaskDateFromRowAsync(item, DateOnly.FromDateTime(selectedDate));
+            await ViewModel.SetTaskDateFromRowAsync(entry, DateOnly.FromDateTime(selectedDate));
         }
     }
 
     private async void OnClearRowDateClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { DataContext: TaskListEntryViewModel { Task: { } item } })
+        if (sender is Button { DataContext: TaskListEntryViewModel { Task: not null } entry })
         {
             e.Handled = true;
-            await ViewModel.SetTaskDateFromRowAsync(item, null);
+            await ViewModel.SetTaskDateFromRowAsync(entry, null);
         }
     }
 

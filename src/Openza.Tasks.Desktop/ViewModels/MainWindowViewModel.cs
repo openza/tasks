@@ -2536,14 +2536,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     public Task SetTaskDateFromRowAsync(TaskListItemViewModel item, DateOnly? plannedOn) =>
+        SetTaskDateFromRowAsync(TaskListEntryViewModel.Item(item), plannedOn);
+
+    internal Task SetTaskDateFromRowAsync(TaskListEntryViewModel entry, DateOnly? plannedOn) =>
         UpdateTaskFromRowAsync(
-            item,
+            () => entry.Task!.Task,
             new UpdateTaskRequest
             {
-                TaskId = item.Task.Id,
+                TaskId = entry.Task!.Task.Id,
                 PlannedOn = OptionalValue<DateOnly?>.Set(plannedOn),
             },
-            plannedOn is null ? "Task date cleared" : "Task date changed");
+            plannedOn is null ? "Task date cleared" : "Task date changed",
+            saved => entry.UpdateFrom(TaskListEntryViewModel.Item(new TaskListItemViewModel(saved, entry.Task!.ProjectName))));
 
     public async Task SetCalendarTaskScheduleAsync(TaskListItemViewModel item, DateTimeOffset? start, DateTimeOffset? end)
     {
@@ -2633,12 +2637,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }, rethrow: true, reportError: false);
     }
 
-    private async Task UpdateTaskFromRowAsync(TaskListItemViewModel item, UpdateTaskRequest request, string statusMessage)
+    private Task UpdateTaskFromRowAsync(TaskListItemViewModel item, UpdateTaskRequest request, string statusMessage) =>
+        UpdateTaskFromRowAsync(() => item.Task, request, statusMessage);
+
+    private async Task UpdateTaskFromRowAsync(Func<TaskItem> snapshot, UpdateTaskRequest request, string statusMessage,
+        Action<TaskItem>? saved = null)
     {
         var selectedId = SelectedTask?.Task.Id;
         await RunBusyAsync(async () =>
         {
-            await _taskService.UpdateTaskFromSnapshotAsync(request, item.Task);
+            var updated = await _taskService.UpdateTaskFromSnapshotAsync(request, snapshot());
+            saved?.Invoke(updated);
             StatusMessage = statusMessage;
             await RefreshAsyncCore(selectedId);
         });
