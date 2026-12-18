@@ -1182,7 +1182,7 @@ public sealed partial class DesktopControlBehaviorTests
 
         var syncTask = context.Vm.RunTodoistSyncAsync();
         await UntilAsync(() => Task.FromResult(
-            context.Vm.IsSyncing && context.Vm.StatusMessage == "Syncing connected apps…"));
+            context.Vm.IsSyncing && context.Vm.IsSyncPhaseRunning && context.Vm.SyncNotice.StartsWith("Personal Cloud", StringComparison.Ordinal)));
         var wheelOffsetDelta = 0d;
         var wheelOffsetChanges = new List<double>();
         for (var wheel = 0; wheel < wheelCount; wheel++)
@@ -1205,12 +1205,10 @@ public sealed partial class DesktopControlBehaviorTests
         var statusCanvasSize = canvas.Bounds.Size;
         var statusScrollOffset = scrollViewer.Offset;
         var scrollChangedOffsetDelta = scrollChanges.Sum(change => change.OffsetDelta.Y);
-        Assert.Contains(scrollChanges, change => change.ViewportDelta.Y != 0 || change.ExtentDelta.Y != 0);
         if (wheelCount != 0)
         {
             Assert.NotEqual(0, scrollChangedOffsetDelta);
-            Assert.Contains(scrollChanges, change => change.OffsetDelta.Y != 0 &&
-                (change.ViewportDelta.Y != 0 || change.ExtentDelta.Y != 0));
+            Assert.Equal(wheelOffsetDelta, scrollChangedOffsetDelta, 3);
         }
         Assert.Equal(canvasSize, statusCanvasSize);
         Assert.Equal(scrollOffset.Y + scrollChangedOffsetDelta, statusScrollOffset.Y);
@@ -2393,7 +2391,7 @@ public sealed partial class DesktopControlBehaviorTests
         var banner = context.Window.FindControl<Border>("GetStartedPanel")!;
         Assert.True(banner.IsVisible);
         Click(banner, "Sync");
-        await Until(() => context.Vm.StatusMessage == "Connect an app in Settings before syncing." && !context.Vm.IsSyncing);
+        await Until(() => context.Vm.SyncNotice == "Connect an app in Settings before syncing." && !context.Vm.IsSyncing);
         Click(banner, "Add task");
         await Until(() => context.Window.OwnedWindows.OfType<AddTaskWindow>().Any());
         Click(context.Window.OwnedWindows.OfType<AddTaskWindow>().Single(), "Cancel");
@@ -2412,7 +2410,7 @@ public sealed partial class DesktopControlBehaviorTests
         context.Window.FindControl<Button>("SyncNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => context.Window.FindControl<ScrollViewer>("SyncWorkspace")!.IsVisible);
         context.Window.UpdateLayout(); context.Vm.ReportStatus(""); Click(context.Window.FindControl<ScrollViewer>("SyncWorkspace")!, "Sync now");
-        await Until(() => context.Vm.StatusMessage == "Connect an app in Settings before syncing." && !context.Vm.IsSyncing);
+        await Until(() => context.Vm.SyncNotice == "Connect an app in Settings before syncing." && !context.Vm.IsSyncing);
     });
 
     [Fact]

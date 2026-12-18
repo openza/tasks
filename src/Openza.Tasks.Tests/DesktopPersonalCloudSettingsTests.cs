@@ -17,6 +17,83 @@ namespace Openza.Tasks.Tests;
 [Collection(nameof(EditorTestCollection))]
 public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Sync_errors_are_independent_of_task_conflict_notices(bool taskConflict, bool expireConflict)
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "openza-sync-retry", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            MainWindow? window = null;
+            try
+            {
+                var runtime = Openza.Tasks.Application.Runtime.OpenzaRuntimeContext.Create(
+                    Openza.Tasks.Application.Runtime.OpenzaChannel.Dev, directory);
+                var store = new SqliteTaskStore(runtime.DatabasePath);
+                await store.InitializeAsync();
+                await store.UpsertTaskAsync(new TaskItem { Id = "retry-task", Title = "Original" });
+                var origin = new Uri("https://sync-retry.example.test/");
+                var service = new StubSetupService(new(origin, "worker", "database", "synthetic", origin),
+                    new PersonalCloudConnectionProfile
+                    {
+                        ServiceOrigin = origin, InstanceId = "instance_retry", DeviceId = "device_retry",
+                        ArtifactVersion = "synthetic", ConnectedAt = DateTimeOffset.UtcNow,
+                    })
+                {
+                    SyncAction = _ => Task.FromException<PersonalCloudSyncResult>(new IOException("Synthetic sync failure.")),
+                };
+                var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(),
+                    preferencesStore: new(Path.Combine(directory, "settings.json")),
+                    personalCloudSetup: service, syncRuntimeOverride: runtime);
+                await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+
+                await vm.RunTodoistSyncAsync();
+                Assert.Contains("Synthetic sync failure.", vm.StatusMessage);
+                Assert.True(vm.IsStatusMessagePersistent);
+
+                if (taskConflict)
+                {
+                    if (expireConflict) window = new MainWindow(vm);
+                    await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
+                    vm.DetailTitle = "Unsaved";
+                    await store.UpsertTaskAsync(vm.SelectedTask!.Task with { Title = "External change" });
+                    await vm.RefreshExternalTaskChangesAsync();
+                    Assert.Equal("This task was updated elsewhere. The view has been refreshed.", vm.StatusMessage);
+                }
+
+                if (window is not null)
+                {
+                    var row = window.FindControl<Grid>("TaskStatusRow")!;
+                    Assert.True(row.IsVisible);
+                    typeof(MainWindow).GetMethod("OnStatusHideTick", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(window, [null, EventArgs.Empty]);
+                    Assert.False(row.IsVisible);
+                    await vm.RunTodoistSyncAsync();
+                    Assert.Contains("Synthetic sync failure.", vm.StatusMessage);
+                    Assert.True(vm.IsStatusMessagePersistent);
+                    Assert.True(row.IsVisible);
+                    return true;
+                }
+
+                service.SyncAction = null;
+                await vm.RunTodoistSyncAsync();
+
+                Assert.Equal("Sync complete", vm.SyncNotice);
+                Assert.Equal(taskConflict ? "This task was updated elsewhere. The view has been refreshed." : "", vm.StatusMessage);
+                Assert.False(vm.IsStatusMessagePersistent);
+                return true;
+            }
+            finally
+            {
+                window?.Close();
+                TestDirectory.Delete(directory);
+            }
+        }, CancellationToken.None);
+    }
+
     [Fact]
     public async Task Sync_busy_is_silent_for_automatic_sync_and_a_temporary_note_for_manual_sync()
     {
@@ -73,16 +150,18 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 Assert.Equal("completion_failed_refresh", Assert.Single(viewModel.FailedProviderWrites).Id);
 
                 await viewModel.RunTodoistSyncAsync();
-                Assert.Equal("Another sync is already running.", viewModel.StatusMessage);
+                Assert.Equal("Another sync is already running.", viewModel.SyncNotice);
+                Assert.Equal(previousStatus, viewModel.StatusMessage);
                 Assert.False(viewModel.IsStatusMessagePersistent);
                 Assert.False(viewModel.IsSyncing);
 
                 var statusOverlay = window.FindControl<Border>("StatusOverlay")!;
                 Assert.True(statusOverlay.IsVisible);
-                typeof(MainWindow).GetMethod("OnStatusHideTick", BindingFlags.Instance | BindingFlags.NonPublic)!
+                typeof(MainWindow).GetMethod("OnSyncNoticeTick", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(window, [null, EventArgs.Empty]);
                 Assert.False(statusOverlay.IsVisible);
-                Assert.Empty(viewModel.StatusMessage);
+                Assert.Empty(viewModel.SyncNotice);
+                Assert.Equal(previousStatus, viewModel.StatusMessage);
 
                 window.FindControl<Button>("SettingsNavigationButton")!
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -93,7 +172,8 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                     await Task.Delay(10, deadline.Token);
                     Dispatcher.UIThread.RunJobs();
                 }
-                Assert.Empty(viewModel.StatusMessage);
+                Assert.Empty(viewModel.SyncNotice);
+                Assert.Equal(previousStatus, viewModel.StatusMessage);
                 Assert.False(statusOverlay.IsVisible);
                 return true;
             }

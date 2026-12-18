@@ -11,6 +11,15 @@ public interface IConnectedSyncProviderResolver
     Task<PersonalCloudConfiguredProvider?> ResolveAsync(string integrationId, CancellationToken cancellationToken = default);
 }
 
+public enum ConnectedSyncPhase { Providers, PersonalCloud, ProviderBridge, PersonalCloudFollowUp }
+public enum ConnectedSyncPhaseOutcome { Running, Succeeded, Failed, TimedOut, Skipped }
+
+public sealed record ConnectedSyncPhaseStatus(ConnectedSyncPhase Phase, ConnectedSyncPhaseOutcome Outcome)
+{
+    public string? Detail { get; init; }
+    public string? Error { get; init; }
+}
+
 public sealed record ConnectedSyncResult(
     IReadOnlyList<SyncSummary> Providers,
     bool CloudAttempted,
@@ -19,6 +28,7 @@ public sealed record ConnectedSyncResult(
     string? PersonalCloudError)
 {
     public string? PersonalCloudErrorCode { get; init; }
+    public IReadOnlyList<ConnectedSyncPhaseStatus> Phases { get; init; } = [];
 }
 
 /// <summary>Runs connected providers followed by cloud/bridge reconciliation, without presentation state.</summary>
@@ -31,45 +41,59 @@ public sealed class ConnectedSyncApplicationService(
     private readonly TaskSyncEngine _syncEngine = new(store);
     private readonly IPersonalCloudSetupService? desktopSetupService = personalCloud as IPersonalCloudSetupService;
 
+    public TimeSpan PhaseTimeout { get; init; } = TimeSpan.FromMinutes(3);
+
     public async Task<ConnectedSyncResult> RunAsync(
         IProgress<PersonalCloudInitialSyncProgress>? progress = null,
         CancellationToken cancellationToken = default,
-        Func<Task>? tasksApplied = null)
+        Func<Task>? tasksApplied = null,
+        Action<ConnectedSyncPhaseStatus>? phaseChanged = null)
     {
         var cloudService = desktopSetupService ?? personalCloud;
         if (store is SqliteTaskStore sqlite)
             sqlite.PersonalCloudConnection = () => cloudService?.CurrentConnection;
         var bridgeProviders = new List<PersonalCloudConfiguredProvider>();
-        // Preserve the caller's context for progress publication. Provider and bridge
-        // work retain their separate background passes, outside the host's UI busy gate.
-        var summaries = await Task.Run(async () =>
+        var phases = new List<ConnectedSyncPhaseStatus>();
+        var summaries = new List<SyncSummary>();
+        var providerResult = await RunPhaseAsync(ConnectedSyncPhase.Providers, async (token, report) =>
         {
             using var databaseLease = ChannelRuntimeLease.AcquireDatabaseRead(runtime);
-            var results = new List<SyncSummary>();
             async Task SyncProvider(string integrationId)
             {
                 try
                 {
                     using var lease = ChannelRuntimeLease.AcquireProviderSync(runtime, integrationId);
-                    var configuration = await providers.ResolveAsync(integrationId, cancellationToken).ConfigureAwait(false);
+                    var configuration = await providers.ResolveAsync(integrationId, token).ConfigureAwait(false);
                     if (configuration is not null)
                     {
-                        var summary = await _syncEngine.SyncAsync(configuration.Provider, cancellationToken).ConfigureAwait(false);
-                        results.Add(summary);
+                        var summary = await _syncEngine.SyncAsync(configuration.Provider, token,
+                            (done, total) => report($"{IntegrationIds.DisplayName(integrationId)}: {done} of {total} items processed")).ConfigureAwait(false);
+                        summaries.Add(summary);
                         if (summary.Success) bridgeProviders.Add(configuration);
                     }
                 }
-                catch (Exception exception)
+                catch (Exception exception) when (!token.IsCancellationRequested || cancellationToken.IsCancellationRequested)
                 {
-                    results.Add(new SyncSummary(integrationId, false, 0, 0, 0, 0, 0, 0, exception.Message)
+                    summaries.Add(new SyncSummary(integrationId, false, 0, 0, 0, 0, 0, 0, exception.Message)
                     { ErrorCode = (exception as PersonalCloudK0ContractException)?.Code });
                 }
             }
             await SyncProvider(IntegrationIds.Todoist);
             await SyncProvider(IntegrationIds.MicrosoftToDo);
-            return results;
-        });
-        if (summaries.Count > 0 && tasksApplied is not null) await tasksApplied();
+            return summaries;
+        }, results => results.Count == 0
+            ? new(ConnectedSyncPhase.Providers, ConnectedSyncPhaseOutcome.Skipped)
+            : new(ConnectedSyncPhase.Providers, results.All(value => value.ErrorCode == "sync_busy") ? ConnectedSyncPhaseOutcome.Skipped
+                : results.Any(value => !value.Success && value.ErrorCode != "sync_busy") ? ConnectedSyncPhaseOutcome.Failed : ConnectedSyncPhaseOutcome.Succeeded)
+            {
+                Detail = string.Join("; ", results.Where(value => value.Success).Select(value =>
+                    $"{IntegrationIds.DisplayName(value.Provider)}: {value.TasksAdded} new, {value.TasksUpdated} updated, {value.CompletionsSynced} completions")),
+                Error = results.Any(value => !value.Success && value.ErrorCode != "sync_busy") ? string.Join("; ", results.Where(value => !value.Success && value.ErrorCode != "sync_busy")
+                    .Select(value => $"{IntegrationIds.DisplayName(value.Provider)}: {value.Error}")) : null,
+            });
+        if (providerResult.Error is InvalidOperationException && summaries.Count == 0) throw providerResult.Error;
+        var providerTimedOut = phases[^1].Outcome == ConnectedSyncPhaseOutcome.TimedOut;
+        if ((summaries.Count > 0 || providerResult.Error is not null) && tasksApplied is not null) await tasksApplied();
 
         PersonalCloudSyncResult? cloudResult = null;
         PersonalCloudProviderBridgeResult? bridgeResult = null;
@@ -78,34 +102,91 @@ public sealed class ConnectedSyncApplicationService(
         var cloudAttempted = cloudService?.CurrentConnection is not null;
         if (cloudAttempted)
         {
-            try
+            (cloudResult, var error) = await SyncCloudAsync(ConnectedSyncPhase.PersonalCloud);
+            if (!providerTimedOut && cloudResult is not null && (cloudResult.BlockedCode is null || cloudResult.CanContinueOtherWork) &&
+                cloudService is IPersonalCloudProviderBridgeService bridge)
             {
-                cloudResult = await SyncCloudAsync();
-                if ((cloudResult.BlockedCode is null || cloudResult.CanContinueOtherWork) && cloudService is IPersonalCloudProviderBridgeService bridge)
+                (bridgeResult, error) = await RunPhaseAsync(ConnectedSyncPhase.ProviderBridge,
+                    (token, report) => bridge.RunProviderBridgeAsync(bridgeProviders, token, report),
+                    value => new(ConnectedSyncPhase.ProviderBridge, ConnectedSyncPhaseOutcome.Succeeded) { Detail = value.Summary });
+                if (bridgeResult is not null)
                 {
-                    bridgeResult = await Task.Run(() => bridge.RunProviderBridgeAsync(bridgeProviders, cancellationToken));
-                    var resultPass = await SyncCloudAsync();
-                    cloudResult = new PersonalCloudSyncResult(cloudResult.PushedMutations + resultPass.PushedMutations,
+                    (var resultPass, error) = await SyncCloudAsync(ConnectedSyncPhase.PersonalCloudFollowUp);
+                    if (resultPass is not null)
+                        cloudResult = new PersonalCloudSyncResult(cloudResult.PushedMutations + resultPass.PushedMutations,
                         cloudResult.PulledChanges + resultPass.PulledChanges, resultPass.Checkpoint)
                     { BlockedCode = resultPass.BlockedCode, InitialSyncProgress = resultPass.InitialSyncProgress,
                         CanContinueOtherWork = resultPass.CanContinueOtherWork, TaskConflictCount = resultPass.TaskConflictCount };
                 }
             }
+            cloudError = error?.Message;
+            cloudErrorCode = (error as PersonalCloudK0ContractException)?.Code;
+        }
+        foreach (var phase in Enum.GetValues<ConnectedSyncPhase>())
+            if (phases.All(status => status.Phase != phase)) Publish(new(phase, ConnectedSyncPhaseOutcome.Skipped));
+        return new(summaries, cloudAttempted, cloudResult, bridgeResult, cloudError)
+        { PersonalCloudErrorCode = cloudErrorCode, Phases = phases };
+
+        async Task<(PersonalCloudSyncResult? Result, Exception? Error)> SyncCloudAsync(ConnectedSyncPhase phase)
+        {
+            var (result, error) = await RunPhaseAsync(phase, (token, report) => cloudService!.SyncAsync(token, report),
+                value => new(phase, value.BlockedCode switch
+                {
+                    null => ConnectedSyncPhaseOutcome.Succeeded,
+                    "sync_busy" => ConnectedSyncPhaseOutcome.Skipped,
+                    _ => ConnectedSyncPhaseOutcome.Failed,
+                })
+                {
+                    Detail = $"{value.PushedMutations} uploaded, {value.PulledChanges} downloaded",
+                    Error = value.BlockedCode is null ? null : "Personal Cloud could not finish all sync work.",
+                });
+            if (tasksApplied is not null) await tasksApplied();
+            if (result?.InitialSyncProgress is { } value) progress?.Report(value);
+            return (result, error);
+        }
+
+        void Publish(ConnectedSyncPhaseStatus status)
+        {
+            phases.Add(status);
+            phaseChanged?.Invoke(status);
+        }
+
+        async Task<(T? Value, Exception? Error)> RunPhaseAsync<T>(ConnectedSyncPhase phase,
+            Func<CancellationToken, Action<string>, Task<T>> work, Func<T, ConnectedSyncPhaseStatus> describe) where T : class
+        {
+            var running = new ConnectedSyncPhaseStatus(phase, ConnectedSyncPhaseOutcome.Running);
+            phaseChanged?.Invoke(running);
+            var active = 1;
+            var updates = new Progress<string>(detail =>
+            {
+                if (Volatile.Read(ref active) != 0) phaseChanged?.Invoke(running with { Detail = detail });
+            });
+            using var deadline = new CancellationTokenSource(PhaseTimeout);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+            // Join cancellation cleanup before publishing the terminal state or releasing sync leases.
+            var token = cancellationToken.IsCancellationRequested ? cancellationToken : linked.Token;
+            try
+            {
+                var value = await Task.Run(async () => await work(token, ((IProgress<string>)updates).Report).ConfigureAwait(false));
+                Interlocked.Exchange(ref active, 0);
+                if (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested) throw new OperationCanceledException(token);
+                Publish(describe(value));
+                return (value, null);
+            }
+            catch (Exception) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                Interlocked.Exchange(ref active, 0);
+                Publish(new(phase, ConnectedSyncPhaseOutcome.TimedOut));
+                return (null, new TimeoutException("Sync phase timed out."));
+            }
             catch (Exception exception)
             {
-                cloudError = exception.Message;
-                cloudErrorCode = (exception as PersonalCloudK0ContractException)?.Code;
+                Interlocked.Exchange(ref active, 0);
+                Publish(exception is PersonalCloudK0ContractException { Code: "sync_busy" }
+                    ? new(phase, ConnectedSyncPhaseOutcome.Skipped)
+                    : new(phase, ConnectedSyncPhaseOutcome.Failed) { Error = exception.Message });
+                return (null, exception);
             }
-        }
-        return new(summaries, cloudAttempted, cloudResult, bridgeResult, cloudError)
-        { PersonalCloudErrorCode = cloudErrorCode };
-
-        async Task<PersonalCloudSyncResult> SyncCloudAsync()
-        {
-            var result = await Task.Run(async () => await cloudService!.SyncAsync(cancellationToken).ConfigureAwait(false));
-            if (tasksApplied is not null) await tasksApplied();
-            if (result.InitialSyncProgress is { } value) progress?.Report(value);
-            return result;
         }
     }
 }

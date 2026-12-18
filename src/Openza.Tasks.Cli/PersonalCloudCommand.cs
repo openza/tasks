@@ -105,15 +105,22 @@ internal static partial class OpenzaCli
             var service = new ConnectedSyncApplicationService(context.Store, providerResolver, context.Runtime, cloud);
             var result = await service.RunAsync(cancellationToken: cancellationToken);
             var providerFailure = result.Providers.FirstOrDefault(summary => !summary.Success);
+            var timedOut = result.Phases.FirstOrDefault(phase => phase.Outcome == ConnectedSyncPhaseOutcome.TimedOut);
             var data = new
             {
-                success = result.PersonalCloudError is null && result.PersonalCloud?.BlockedCode is null && providerFailure is null,
+                success = timedOut is null && result.PersonalCloudError is null && result.PersonalCloud?.BlockedCode is null && providerFailure is null,
                 providers = result.Providers,
                 personalCloud = result.PersonalCloud,
                 providerBridge = result.ProviderBridge,
-                error = result.PersonalCloudError,
-                errorCode = result.PersonalCloudErrorCode,
+                error = timedOut is null ? result.PersonalCloudError : $"{timedOut.Phase} sync phase timed out.",
+                errorCode = timedOut is null ? result.PersonalCloudErrorCode : "sync_timeout",
             };
+            if (timedOut is not null)
+            {
+                var exitCode = MapPersonalCloudContractExitCode("sync_timeout");
+                context.Output.WriteError(exitCode, "sync_timeout", WithPartialResults(data.error!, result), data);
+                return exitCode;
+            }
             if (result.PersonalCloudError is not null)
             {
                 var code = result.PersonalCloudErrorCode ?? "sync_failed";

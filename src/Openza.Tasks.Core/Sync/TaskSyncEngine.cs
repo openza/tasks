@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
@@ -12,7 +13,8 @@ public sealed class TaskSyncEngine(ITaskStore store)
     // Existing failed-write rows interpret retry_count against this persisted threshold.
     public const int MaxProviderWriteAttempts = 5;
 
-    public async Task<SyncSummary> SyncAsync(ISyncProvider provider, CancellationToken cancellationToken = default)
+    public async Task<SyncSummary> SyncAsync(ISyncProvider provider, CancellationToken cancellationToken = default,
+        Action<int, int>? snapshotProgress = null)
     {
         var dateUpdateOutcome = new ProviderWriteSyncOutcome(0, false);
         var titleUpdateOutcome = new ProviderWriteSyncOutcome(0, false);
@@ -28,120 +30,151 @@ public sealed class TaskSyncEngine(ITaskStore store)
             var providerWriteFailed = dateUpdateOutcome.HasFailures || titleUpdateOutcome.HasFailures || completionOutcome.HasFailures;
             var providerReadStartedAt = DateTimeOffset.UtcNow;
             var snapshot = await provider.FetchSnapshotAsync(cancellationToken).ConfigureAwait(false);
-            async Task SaveSourceAsync(ProviderSourceItem source)
-            {
-                await store.UpsertProviderSourceItemAsync(source with { LastSeenAt = providerReadStartedAt }, cancellationToken).ConfigureAwait(false);
-            }
-            var providerConnectionId = provider.ProviderConnectionId;
-            var existing = await store.GetProviderSourceItemsAsync(provider.IntegrationId, includeAdopted: true, includeIgnored: true, cancellationToken: cancellationToken).ConfigureAwait(false);
-            var existingByExternalId = existing
-                .Where(t => ProviderConnectionMatches(t.ProviderConnectionId, providerConnectionId, provider.IntegrationId))
-                .ToDictionary(t => t.ExternalId, StringComparer.Ordinal);
-            var projectNames = snapshot.Projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
-            var remoteExternalIds = new HashSet<string>(StringComparer.Ordinal);
-            var routingPolicy = ProviderSourceRoutingPolicy.FromRoutes(
-                await store.GetSyncRoutesAsync(cancellationToken).ConfigureAwait(false),
-                providerConnectionId,
-                provider.IntegrationId);
-            var projectsSynced = 0;
-            foreach (var project in snapshot.Projects)
-            {
-                await store.UpsertProjectAsync(WithProviderConnection(project, providerConnectionId), cancellationToken).ConfigureAwait(false);
-                projectsSynced++;
-            }
+            if (store is not SqliteTaskStore sqlite)
+                return await ApplySnapshotAsync().ConfigureAwait(false);
 
-            var labelsSynced = 0;
-            foreach (var label in snapshot.Labels)
+            ExceptionDispatchInfo? applyFailure = null;
+            var summary = await sqlite.ExecuteInTransactionAsync(async () =>
             {
-                await store.UpsertLabelAsync(WithProviderConnection(label, providerConnectionId), cancellationToken).ConfigureAwait(false);
-                labelsSynced++;
-            }
-
-            var sourceItemsAdded = 0;
-            var sourceItemsUpdated = 0;
-
-            foreach (var incomingTask in SortParentsFirst(snapshot.Tasks))
-            {
-                var task = string.IsNullOrWhiteSpace(incomingTask.ProviderConnectionId)
-                    ? incomingTask with { ProviderConnectionId = providerConnectionId }
-                    : incomingTask;
-                if (string.IsNullOrWhiteSpace(task.ExternalId))
+                try { return await ApplySnapshotAsync().ConfigureAwait(false); }
+                catch (Exception exception) when (exception is not OperationCanceledException && !cancellationToken.IsCancellationRequested)
                 {
-                    continue;
+                    applyFailure = ExceptionDispatchInfo.Capture(exception);
+                    return null;
+                }
+            }, cancellationToken, immediate: true).ConfigureAwait(false);
+            applyFailure?.Throw();
+            return summary!;
+
+            async Task<SyncSummary> ApplySnapshotAsync()
+            {
+                async Task SaveSourceAsync(ProviderSourceItem source)
+                {
+                    await store.UpsertProviderSourceItemAsync(source with { LastSeenAt = providerReadStartedAt }, cancellationToken).ConfigureAwait(false);
+                }
+                var providerConnectionId = provider.ProviderConnectionId;
+                var existing = await store.GetProviderSourceItemsAsync(provider.IntegrationId, includeAdopted: true, includeIgnored: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+                var existingByExternalId = existing
+                    .Where(t => ProviderConnectionMatches(t.ProviderConnectionId, providerConnectionId, provider.IntegrationId))
+                    .ToDictionary(t => t.ExternalId, StringComparer.Ordinal);
+                var projectNames = snapshot.Projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
+                var remoteExternalIds = new HashSet<string>(StringComparer.Ordinal);
+                var routingPolicy = ProviderSourceRoutingPolicy.FromRoutes(
+                    await store.GetSyncRoutesAsync(cancellationToken).ConfigureAwait(false),
+                    providerConnectionId,
+                    provider.IntegrationId);
+                var total = snapshot.Projects.Count + snapshot.Labels.Count + snapshot.Tasks.Count + snapshot.CompletedTasks.Count;
+                var processed = 0;
+                void ReportProgress()
+                {
+                    if (++processed % 50 == 0 || processed == total) snapshotProgress?.Invoke(processed, total);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+                if (total > 0) snapshotProgress?.Invoke(0, total);
+                var projectsSynced = 0;
+                foreach (var project in snapshot.Projects)
+                {
+                    await store.UpsertProjectAsync(WithProviderConnection(project, providerConnectionId), cancellationToken).ConfigureAwait(false);
+                    projectsSynced++;
+                    ReportProgress();
                 }
 
-                remoteExternalIds.Add(task.ExternalId);
-                var isNewSourceItem = !existingByExternalId.ContainsKey(task.ExternalId);
-                var routeMatch = routingPolicy.Match(task);
-                var routedTask = ApplyRouting(task, routeMatch);
-
-                await SaveSourceAsync(ToProviderSourceItem(routedTask, providerConnectionId, projectNames)).ConfigureAwait(false);
-                if (!isNewSourceItem)
+                var labelsSynced = 0;
+                foreach (var label in snapshot.Labels)
                 {
+                    await store.UpsertLabelAsync(WithProviderConnection(label, providerConnectionId), cancellationToken).ConfigureAwait(false);
+                    labelsSynced++;
+                    ReportProgress();
+                }
+
+                var sourceItemsAdded = 0;
+                var sourceItemsUpdated = 0;
+
+                foreach (var incomingTask in SortParentsFirst(snapshot.Tasks))
+                {
+                    ReportProgress();
+                    var task = string.IsNullOrWhiteSpace(incomingTask.ProviderConnectionId)
+                        ? incomingTask with { ProviderConnectionId = providerConnectionId }
+                        : incomingTask;
+                    if (string.IsNullOrWhiteSpace(task.ExternalId))
+                    {
+                        continue;
+                    }
+
+                    remoteExternalIds.Add(task.ExternalId);
+                    var isNewSourceItem = !existingByExternalId.ContainsKey(task.ExternalId);
+                    var routeMatch = routingPolicy.Match(task);
+                    var routedTask = ApplyRouting(task, routeMatch);
+
+                    await SaveSourceAsync(ToProviderSourceItem(routedTask, providerConnectionId, projectNames)).ConfigureAwait(false);
+                    if (!isNewSourceItem)
+                    {
+                        sourceItemsUpdated++;
+                        continue;
+                    }
+
+                    sourceItemsAdded++;
+                }
+
+                foreach (var incomingCompletedTask in snapshot.CompletedTasks)
+                {
+                    ReportProgress();
+                    var completedTask = string.IsNullOrWhiteSpace(incomingCompletedTask.ProviderConnectionId)
+                        ? incomingCompletedTask with { ProviderConnectionId = providerConnectionId }
+                        : incomingCompletedTask;
+                    if (string.IsNullOrWhiteSpace(completedTask.ExternalId) ||
+                        remoteExternalIds.Contains(completedTask.ExternalId) ||
+                        !existingByExternalId.TryGetValue(completedTask.ExternalId, out var existingSource) ||
+                        existingSource.AdoptionState != ProviderSourceAdoptionStates.Adopted)
+                    {
+                        continue;
+                    }
+
+                    var mergedTask = MergeCompletedTask(completedTask, existingSource, providerConnectionId);
+                    await SaveSourceAsync(ToProviderSourceItem(mergedTask, providerConnectionId, projectNames)).ConfigureAwait(false);
+                    remoteExternalIds.Add(completedTask.ExternalId);
                     sourceItemsUpdated++;
-                    continue;
                 }
 
-                sourceItemsAdded++;
-            }
-
-            foreach (var incomingCompletedTask in snapshot.CompletedTasks)
-            {
-                var completedTask = string.IsNullOrWhiteSpace(incomingCompletedTask.ProviderConnectionId)
-                    ? incomingCompletedTask with { ProviderConnectionId = providerConnectionId }
-                    : incomingCompletedTask;
-                if (string.IsNullOrWhiteSpace(completedTask.ExternalId) ||
-                    remoteExternalIds.Contains(completedTask.ExternalId) ||
-                    !existingByExternalId.TryGetValue(completedTask.ExternalId, out var existingSource) ||
-                    existingSource.AdoptionState != ProviderSourceAdoptionStates.Adopted)
+                var sourceItemsRemoved = 0;
+                foreach (var orphan in existingByExternalId.Values.Where(t =>
+                    t.AdoptionState != ProviderSourceAdoptionStates.Ignored &&
+                    !remoteExternalIds.Contains(t.ExternalId)))
                 {
-                    continue;
+                    if (orphan.AdoptionState == ProviderSourceAdoptionStates.Adopted)
+                    {
+                        // Keep the local wrapper; detach the stale source link so local cleanup can proceed.
+                        await store.DetachProviderSourceItemAsync(orphan.Id, cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    if (await store.DeleteProviderSourceItemAsync(orphan.Id, cancellationToken).ConfigureAwait(false))
+                    {
+                        sourceItemsRemoved++;
+                    }
                 }
 
-                var mergedTask = MergeCompletedTask(completedTask, existingSource, providerConnectionId);
-                await SaveSourceAsync(ToProviderSourceItem(mergedTask, providerConnectionId, projectNames)).ConfigureAwait(false);
-                remoteExternalIds.Add(completedTask.ExternalId);
-                sourceItemsUpdated++;
-            }
-
-            var sourceItemsRemoved = 0;
-            foreach (var orphan in existingByExternalId.Values.Where(t =>
-                t.AdoptionState != ProviderSourceAdoptionStates.Ignored &&
-                !remoteExternalIds.Contains(t.ExternalId)))
-            {
-                if (orphan.AdoptionState == ProviderSourceAdoptionStates.Adopted)
+                await store.UpdateIntegrationSyncAsync(provider.IntegrationId, DateTimeOffset.UtcNow, snapshot.SyncToken, cancellationToken).ConfigureAwait(false);
+                return new SyncSummary(
+                    provider.IntegrationId,
+                    !providerWriteFailed,
+                    sourceItemsAdded,
+                    sourceItemsUpdated,
+                    sourceItemsRemoved,
+                    projectsSynced,
+                    labelsSynced,
+                    completionOutcome.Synced,
+                    providerWriteFailed ? "One or more provider writes failed; retry or review failed changes." : null,
+                    NewSyncToken: snapshot.SyncToken,
+                    DateUpdatesSynced: dateUpdateOutcome.Synced,
+                    TitleUpdatesSynced: titleUpdateOutcome.Synced)
                 {
-                    // Keep the local wrapper; detach the stale source link so local cleanup can proceed.
-                    await store.DetachProviderSourceItemAsync(orphan.Id, cancellationToken).ConfigureAwait(false);
-                    continue;
-                }
-
-                if (await store.DeleteProviderSourceItemAsync(orphan.Id, cancellationToken).ConfigureAwait(false))
-                {
-                    sourceItemsRemoved++;
-                }
+                    ReopensSynced = completionOutcome.ReopensSynced,
+                    MicrosoftToDoListIds = provider.IntegrationId == IntegrationIds.MicrosoftToDo
+                        ? snapshot.Projects.Select(project => project.Id).ToArray()
+                        : [],
+                };
             }
-
-            await store.UpdateIntegrationSyncAsync(provider.IntegrationId, DateTimeOffset.UtcNow, snapshot.SyncToken, cancellationToken).ConfigureAwait(false);
-            return new SyncSummary(
-                provider.IntegrationId,
-                !providerWriteFailed,
-                sourceItemsAdded,
-                sourceItemsUpdated,
-                sourceItemsRemoved,
-                projectsSynced,
-                labelsSynced,
-                completionOutcome.Synced,
-                providerWriteFailed ? "One or more provider writes failed; retry or review failed changes." : null,
-                NewSyncToken: snapshot.SyncToken,
-                DateUpdatesSynced: dateUpdateOutcome.Synced,
-                TitleUpdatesSynced: titleUpdateOutcome.Synced)
-            {
-                ReopensSynced = completionOutcome.ReopensSynced,
-                MicrosoftToDoListIds = provider.IntegrationId == IntegrationIds.MicrosoftToDo
-                    ? snapshot.Projects.Select(project => project.Id).ToArray()
-                    : [],
-            };
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -239,7 +272,13 @@ public sealed class TaskSyncEngine(ITaskStore store)
                 : [];
             try
             {
-                await provider.CompleteTaskAsync(completion, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                // A Todoist close can advance a recurring task before the response arrives.
+                // Let the HTTP timeout bound the call rather than canceling a dispatched close.
+                var requestToken = completion.Completed && provider.IntegrationId == IntegrationIds.Todoist
+                    ? CancellationToken.None
+                    : cancellationToken;
+                await provider.CompleteTaskAsync(completion, requestToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -270,9 +309,10 @@ public sealed class TaskSyncEngine(ITaskStore store)
                 hasFailures = true;
                 continue;
             }
-            await store.TryMarkCompletionSyncedAsync(completion, cancellationToken).ConfigureAwait(false);
+            await store.TryMarkCompletionSyncedAsync(completion, CancellationToken.None).ConfigureAwait(false);
             foreach (var update in obsoleteDateUpdates)
-                await store.TryMarkTaskDateUpdateSyncedAsync(update, cancellationToken).ConfigureAwait(false);
+                await store.TryMarkTaskDateUpdateSyncedAsync(update, CancellationToken.None).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
 
             synced++;
             if (!completion.Completed) reopensSynced++;

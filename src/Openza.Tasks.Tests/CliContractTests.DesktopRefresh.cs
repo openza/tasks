@@ -109,6 +109,31 @@ public sealed partial class CliContractTests
     }
 
     [Fact]
+    public async Task Overlapping_cli_refresh_keeps_the_disjoint_fields_of_the_draft()
+    {
+        var store = await CreateStoreAsync();
+        const string id = "synthetic_mixed_draft";
+        await store.UpsertTaskAsync(new TaskItem { Id = id, Title = "Original title" });
+        var vm = new MainWindowViewModel(store, new InMemoryCredentialStore());
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+        await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
+        vm.DetailTitle = "Stale desktop title";
+        vm.DetailNotes = "Unrelated notes draft";
+        AssertSuccess(await RunAsync("task", "update", id, "--title", "Newer CLI title"));
+
+        await vm.RefreshExternalTaskChangesAsync();
+
+        Assert.Equal(id, vm.SelectedTask?.Task.Id);
+        Assert.Equal("Newer CLI title", vm.DetailTitle);
+        Assert.Equal("This task was updated elsewhere. The view has been refreshed.", vm.StatusMessage);
+        Assert.Equal("Unrelated notes draft", vm.DetailNotes);
+        Assert.True(await vm.SaveSelectedAsync());
+        var saved = (await store.GetTaskAsync(id))!;
+        Assert.Equal("Newer CLI title", saved.Title);
+        Assert.Equal("Unrelated notes draft", saved.Notes);
+    }
+
+    [Fact]
     public async Task Overlapping_cli_edit_reloads_the_open_task_without_exposing_its_id()
     {
         var store = await CreateStoreAsync();

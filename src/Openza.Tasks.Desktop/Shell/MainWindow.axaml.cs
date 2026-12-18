@@ -54,6 +54,7 @@ public sealed partial class MainWindow : Window
     {
         Interval = TimeSpan.FromSeconds(4),
     };
+    private readonly DispatcherTimer _syncNoticeTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private readonly DispatcherTimer _taskSearchTimer = new()
     {
         Interval = TimeSpan.FromMilliseconds(250),
@@ -97,6 +98,7 @@ public sealed partial class MainWindow : Window
         AddHandler(InputElement.PointerCaptureLostEvent, OnPointerCaptureLost, RoutingStrategies.Bubble, handledEventsToo: true);
         _automaticSyncTimer.Tick += OnAutomaticSyncTick;
         _statusHideTimer.Tick += OnStatusHideTick;
+        _syncNoticeTimer.Tick += OnSyncNoticeTick;
         _taskSearchTimer.Tick += OnTaskSearchTick;
         _calendarClockTimer.Tick += OnCalendarClockTick;
         _oneDriveCheckTimer.Tick += OnOneDriveCheckTick;
@@ -224,6 +226,8 @@ public sealed partial class MainWindow : Window
         _automaticSyncTimer.Tick -= OnAutomaticSyncTick;
         _statusHideTimer.Stop();
         _statusHideTimer.Tick -= OnStatusHideTick;
+        _syncNoticeTimer.Stop();
+        _syncNoticeTimer.Tick -= OnSyncNoticeTick;
         _taskSearchTimer.Stop();
         _taskSearchTimer.Tick -= OnTaskSearchTick;
         _calendarClockTimer.Stop();
@@ -297,15 +301,23 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName == nameof(MainWindowViewModel.SelectedProject)) UpdateProjectNotesView();
 
         if (e.PropertyName is nameof(MainWindowViewModel.StatusMessage) or
-            nameof(MainWindowViewModel.IsBusy) or
+            nameof(MainWindowViewModel.IsTaskActionBusy) or
             nameof(MainWindowViewModel.IsStatusMessagePersistent))
         {
-            StatusOverlay.IsVisible = ViewModel.IsBusy || !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
+            TaskStatusRow.IsVisible = ViewModel.IsTaskActionBusy || !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
+            UpdateStatusOverlay();
             _statusHideTimer.Stop();
-            if (!ViewModel.IsBusy && !ViewModel.IsStatusMessagePersistent && !string.IsNullOrWhiteSpace(ViewModel.StatusMessage))
+            if (!ViewModel.IsTaskActionBusy && !ViewModel.IsStatusMessagePersistent && !string.IsNullOrWhiteSpace(ViewModel.StatusMessage))
             {
                 _statusHideTimer.Start();
             }
+        }
+        if (e.PropertyName is nameof(MainWindowViewModel.SyncNotice) or nameof(MainWindowViewModel.IsSyncPhaseRunning))
+        {
+            SyncNoticeRow.IsVisible = !string.IsNullOrWhiteSpace(ViewModel.SyncNotice);
+            UpdateStatusOverlay();
+            _syncNoticeTimer.Stop();
+            if (!ViewModel.IsSyncPhaseRunning && SyncNoticeRow.IsVisible) _syncNoticeTimer.Start();
         }
 
         if (e.PropertyName == nameof(MainWindowViewModel.IsStatusMessagePersistent))
@@ -345,13 +357,22 @@ public sealed partial class MainWindow : Window
     private void OnStatusHideTick(object? sender, EventArgs e)
     {
         _statusHideTimer.Stop();
-        if (!ViewModel.IsBusy)
+        if (!ViewModel.IsTaskActionBusy && !ViewModel.IsStatusMessagePersistent)
         {
-            ViewModel.ClearManualSyncBusyStatusMessage();
-            StatusOverlay.IsVisible = false;
+            ViewModel.ExpireTaskConflictNotice();
+            TaskStatusRow.IsVisible = false;
+            UpdateStatusOverlay();
             _statusHideTimer.Stop();
         }
     }
+
+    private void OnSyncNoticeTick(object? sender, EventArgs e)
+    {
+        _syncNoticeTimer.Stop();
+        if (!ViewModel.IsSyncPhaseRunning) ViewModel.ClearSyncNotice();
+    }
+
+    private void UpdateStatusOverlay() => StatusOverlay.IsVisible = TaskStatusRow.IsVisible || SyncNoticeRow.IsVisible;
 
     private void OnCalendarClockTick(object? sender, EventArgs e) => ViewModel.RefreshCalendarTime();
 
@@ -827,7 +848,6 @@ public sealed partial class MainWindow : Window
     private async Task OpenSettingsAsync(bool showAppConnections = false, bool showRestore = false)
     {
         if (!await ViewModel.SaveSelectedAsync()) return;
-        ViewModel.ClearManualSyncBusyStatusMessage();
         await ViewModel.SaveLastViewAsync("Settings");
         TaskWorkspace.IsVisible = false;
         SyncWorkspace.IsVisible = false;
@@ -1372,7 +1392,8 @@ public sealed partial class MainWindow : Window
     private void OnDismissStatusClicked(object? sender, RoutedEventArgs e)
     {
         ViewModel.DismissStatusMessage();
-        StatusOverlay.IsVisible = false;
+        TaskStatusRow.IsVisible = false;
+        UpdateStatusOverlay();
         e.Handled = true;
     }
 

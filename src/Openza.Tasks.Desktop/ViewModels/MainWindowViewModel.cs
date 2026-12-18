@@ -710,6 +710,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         get => _statusMessage;
         private set
         {
+            _isSyncError = false;
             IsStatusMessagePersistent = false;
             SetProperty(ref _statusMessage, value);
         }
@@ -729,8 +730,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (_isBusy == value) return;
             _isBusy = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(IsTaskActionBusy));
         }
     }
+
+    public bool IsTaskActionBusy => _isBusy;
 
     public bool IsSyncing
     {
@@ -1987,15 +1991,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         // Network work has its own gate and cannot queue navigation behind a provider.
         if (!await _syncGate.WaitAsync(0)) return;
         var previousLastSyncResult = LastSyncResult;
-        var previousStatusMessage = StatusMessage;
-        var previousStatusWasPersistent = IsStatusMessagePersistent;
         IsSyncing = true;
         try
         {
             if (!await SaveSelectedAsync()) return;
-            LastSyncResult = "Syncing connected apps…";
-            StatusMessage = LastSyncResult;
-            var result = await _connectedSync.RunAsync(new SyncProgressReporter(this), tasksApplied: RefreshExternalTaskChangesAsync);
+            var previousPhases = SyncPhases.ToArray();
+            SyncPhases.Clear();
+            var result = await _connectedSync.RunAsync(new SyncProgressReporter(this), tasksApplied: RefreshExternalTaskChangesAsync,
+                phaseChanged: ApplySyncPhase);
             if (result.Providers.FirstOrDefault(summary => summary.Provider == IntegrationIds.MicrosoftToDo) is { Success: true } microsoft)
                 _currentMicrosoftToDoLists = microsoft.MicrosoftToDoListIds.ToHashSet(StringComparer.Ordinal);
             await RefreshFailedProviderWritesAsync();
@@ -2011,15 +2014,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (syncBusy && summaries.Count == 0 && personalCloud is null && personalCloudError is null && bridgeResult is null)
             {
                 LastSyncResult = previousLastSyncResult;
-                if (showMissingConnection)
-                {
-                    StatusMessage = ManualSyncBusyStatusMessage;
-                }
-                else
-                {
-                    StatusMessage = previousStatusMessage;
-                    IsStatusMessagePersistent = previousStatusWasPersistent;
-                }
+                SyncPhases.Clear();
+                foreach (var phase in previousPhases) SyncPhases.Add(phase);
+                SyncNotice = showMissingConnection ? ManualSyncBusyStatusMessage : string.Empty;
                 return;
             }
             if (result.CloudAttempted)
@@ -2043,7 +2040,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (summaries.Count == 0 && personalCloud is null && personalCloudError is null)
             {
                 LastSyncResult = "No connected sync provider.";
-                StatusMessage = showMissingConnection ? "Connect an app in Settings before syncing." : string.Empty;
+                SyncNotice = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.TimedOut)
+                    ? "Sync timed out" : showMissingConnection ? "Connect an app in Settings before syncing." : string.Empty;
+                if (SyncNotice == "Sync timed out") PublishSyncErrors(result);
                 return;
             }
             await RunBusyAsync(async () =>
@@ -2062,17 +2061,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 resultMessages.Add(_cloudDispatchStatus is { IsPaused: true } pause ? pause.Summary : $"Personal Cloud sync failed: {personalCloudError}");
             if (bridgeResult is not null) resultMessages.Add(bridgeResult.Summary);
             LastSyncResult = $"{DateTimeOffset.Now:g} · " + string.Join("; ", resultMessages);
-            if (StatusMessage != TaskRefreshedMessage)
-            {
-                if (summaries.Any(summary => !summary.Success) || personalCloudError is not null) SetPersistentStatusMessage(LastSyncResult);
-                else if (syncBusy && showMissingConnection) StatusMessage = ManualSyncBusyStatusMessage;
-                else StatusMessage = LastSyncResult;
-            }
+            var timedOut = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.TimedOut);
+            var failed = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.Failed) || personalCloudError is not null;
+            SyncNotice = timedOut ? "Sync timed out" : failed ? "Sync finished with errors" : "Sync complete";
+            PublishSyncErrors(result, personalCloudError, clearPrevious: !syncBusy && !timedOut && !failed);
         }
         catch (Exception exception)
         {
             LastSyncResult = $"Sync failed: {exception.Message}";
-            SetPersistentStatusMessage(LastSyncResult);
+            SyncNotice = "Sync failed";
+            if (StatusMessage != TaskRefreshedMessage) SetPersistentStatusMessage(LastSyncResult, fromSync: true);
         }
         finally { IsSyncing = false; OnPropertyChanged(nameof(CanRetryInitialSync)); _syncGate.Release(); }
     }
@@ -2156,10 +2154,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         StatusMessage = string.Empty;
     }
 
-    public void ClearManualSyncBusyStatusMessage()
+    internal void ExpireTaskConflictNotice()
     {
-        if (!IsStatusMessagePersistent && string.Equals(StatusMessage, ManualSyncBusyStatusMessage, StringComparison.Ordinal))
-            StatusMessage = string.Empty;
+        if (StatusMessage == TaskRefreshedMessage) DismissStatusMessage();
     }
 
     private async Task<TodoistFilingResult> TryApplyTodoistPostImportFilingAsync(
@@ -3021,42 +3018,46 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 matchingSubtasks.GetValueOrDefault(refreshedTask.Id, string.Empty));
         }
         var currentEditorTask = selectedTask?.Task ?? taskOutsideSpace;
-        var draftConflicted = before is not null && editorDraft is not null &&
-            TaskDetailEditPlanner.CreateRequest(before, currentEditorTask ?? before, editorDraft) is { } draftRequest &&
+        var draftRequest = before is not null && editorDraft is not null
+            ? TaskDetailEditPlanner.CreateRequest(before, currentEditorTask ?? before, editorDraft)
+            : null;
+        var draftConflicted = draftRequest is not null && before is not null &&
             (currentEditorTask is null
                 ? !snapshot.AllSpaceTasks.Any(task => task.Id == before.Id)
                 : currentEditorTask.Id == before.Id && draftRequest.OverlapsChanges(before, currentEditorTask));
-        if (!draftConflicted && selectedTask is null && before is not null && editorDraft is not null &&
-            TaskDetailEditPlanner.HasChanges(before, editorDraft))
+        if (selectedTask is null && draftRequest is not null && (taskOutsideSpace is not null || !draftConflicted))
             selectedTask = taskOutsideSpace is { } movedTask
                 ? new TaskListItemViewModel(movedTask, projectNames.GetValueOrDefault(movedTask.ProjectId ?? string.Empty), viewKind, isProjectView)
                 : editorTask;
         SelectedTask = selectedTask;
+        if (before is not null && editorDraft is not null && draftRequest is not null && SelectedTask?.Task is { } current && current.Id == before.Id)
+            RestoreEditedFields(before, current, editorDraft, draftRequest, editorTitle);
         if (draftConflicted)
             StatusMessage = TaskRefreshedMessage;
-        else if (before is not null && editorDraft is not null)
-        {
-            if (SelectedTask?.Task.Id == before.Id)
-                RestoreEditedFields(before, editorDraft, editorTitle);
-        }
         return true;
     }
 
-    private void RestoreEditedFields(TaskItem before, TaskDetailDraft draft, string rawTitle)
+    private void RestoreEditedFields(TaskItem before, TaskItem current, TaskDetailDraft draft, UpdateTaskRequest request, string rawTitle)
     {
-        if (draft.Title != before.Title) DetailTitle = rawTitle;
-        if (NullIfEmpty(draft.Notes) != NullIfEmpty(before.Notes)) DetailNotes = draft.Notes;
-        if (TaskDetailEditPlanner.WorkflowChanged(before, draft))
+        if (request.Title.IsSpecified && before.Title == current.Title) DetailTitle = rawTitle;
+        if (request.Notes.IsSpecified && before.Notes == current.Notes) DetailNotes = draft.Notes;
+        var restoreWorkflow = request.Status.IsSpecified && before.WorkflowStatus == current.WorkflowStatus;
+        var restoreCompletion = request.Completed.IsSpecified && before.CompletionState == current.CompletionState;
+        if (restoreWorkflow || restoreCompletion)
         {
-            _detailWorkflowDraftPreservesCompletion = draft.PreserveCompletion ||
-                (!before.IsCompleted && SelectedTask?.Task.IsCompleted == true && draft.Status != TaskItemStatus.Completed);
-            DetailStatusIndex = StatusIndex(draft.Status);
+            var workflow = restoreWorkflow ? draft.Status.ToWorkflowStatus() : current.WorkflowStatus;
+            var status = restoreCompletion ? workflow.ToLegacyStatus(draft.Status.ToCompletionState()) : draft.Status;
+            _detailWorkflowDraftPreservesCompletion = !restoreCompletion && current.IsCompleted;
+            DetailStatusIndex = StatusIndex(status);
         }
-        if (draft.Priority != before.Priority) DetailPriorityIndex = draft.Priority - 1;
-        if (draft.PlannedOn != TaskDetailEditPlanner.DisplayPlannedOn(before)) DetailDate = draft.PlannedOn is { } date ? ToLocalDateTimeOffset(date) : null;
-        if (draft.DeadlineOn != TaskDetailEditPlanner.DisplayDeadlineOn(before)) DetailDeadline = draft.DeadlineOn is { } deadline ? ToLocalDateTimeOffset(deadline) : null;
-        if (draft.ReminderAt != before.ReminderAt) DetailReminder = draft.ReminderAt;
-        if (draft.HasScheduleEdit && (draft.ScheduledStart != before.ScheduledStart || draft.ScheduledEnd != before.ScheduledEnd))
+        if (request.Priority.IsSpecified && before.Priority == current.Priority) DetailPriorityIndex = draft.Priority - 1;
+        if (request.PlannedOn.IsSpecified && (before.PlannedOn, before.PlannedAt) == (current.PlannedOn, current.PlannedAt))
+            DetailDate = draft.PlannedOn is { } date ? ToLocalDateTimeOffset(date) : null;
+        if (request.DeadlineOn.IsSpecified && (before.DeadlineOn, before.DeadlineAt) == (current.DeadlineOn, current.DeadlineAt))
+            DetailDeadline = draft.DeadlineOn is { } deadline ? ToLocalDateTimeOffset(deadline) : null;
+        if (request.ReminderAt.IsSpecified && before.ReminderAt == current.ReminderAt) DetailReminder = draft.ReminderAt;
+        if (request.ScheduledStart.IsSpecified && (before.ScheduledStart, before.ScheduledEnd, before.DurationMinutes) ==
+            (current.ScheduledStart, current.ScheduledEnd, current.DurationMinutes))
         {
             if (draft.ScheduledStart is null) ClearDetailSchedule();
             else
@@ -3072,13 +3073,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 NotifyDetailScheduleChanged();
             }
         }
-        if (draft.ProjectId != before.ProjectId) DetailProject = ProjectOptions.FirstOrDefault(option => option.ProjectId == draft.ProjectId);
-        if (!draft.Labels.Select(x => x.Name).Order().SequenceEqual(before.Labels.Select(x => x.Name).Order()))
+        if (request.Project.IsSpecified && before.ProjectId == current.ProjectId)
+            DetailProject = ProjectOptions.FirstOrDefault(option => option.ProjectId == draft.ProjectId);
+        if (request.Labels.IsSpecified && before.Labels.Select(label => label.Name).ToHashSet(StringComparer.CurrentCultureIgnoreCase)
+            .SetEquals(current.Labels.Select(label => label.Name)))
         {
             ReconcileItems(DetailLabelItems, draft.Labels.Select(label => label.Name), name => name, (existing, _) => existing);
             SyncDetailLabels();
         }
-        if (draft.SourceDateMismatchAcknowledgementKey != TaskSourceDateChoice.ReadAcknowledgement(before.LocalMetadataJson))
+        if (request.LocalMetadataJson.IsSpecified && before.LocalMetadataJson == current.LocalMetadataJson)
             _sourceDateMismatchAcknowledgementKey = draft.SourceDateMismatchAcknowledgementKey;
     }
 
@@ -3928,9 +3931,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private static string? NullIfEmpty(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private void SetPersistentStatusMessage(string message)
+    private void SetPersistentStatusMessage(string message, bool fromSync = false)
     {
         StatusMessage = message;
+        _isSyncError = fromSync;
         IsStatusMessagePersistent = true;
     }
 }

@@ -18,6 +18,8 @@ public interface IPersonalCloudProviderBridgeService
 {
     Task<PersonalCloudProviderBridgeResult> RunProviderBridgeAsync(IReadOnlyList<PersonalCloudConfiguredProvider> providers,
         CancellationToken cancellationToken = default);
+    Task<PersonalCloudProviderBridgeResult> RunProviderBridgeAsync(IReadOnlyList<PersonalCloudConfiguredProvider> providers,
+        CancellationToken cancellationToken, Action<string> report) => RunProviderBridgeAsync(providers, cancellationToken);
     Task RetryProviderCommandAsync(string taskId, CancellationToken cancellationToken = default);
 }
 
@@ -25,7 +27,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
     PersonalCloudConnectionProfile connection)
 {
     public async Task<PersonalCloudProviderBridgeResult> RunAsync(IReadOnlyList<PersonalCloudConfiguredProvider> providers,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Action<string>? report = null)
     {
         using var connectionLease = PersonalCloudConnectionLease.AcquireAuthoring(store.DatabasePath);
         // A second process may sync/pull while this one runs, but cannot dispatch this replica's attempts.
@@ -70,6 +72,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
         {
         var commands = await store.GetPendingPersonalCloudProviderCommandsAsync(connection.InstanceId, afterRequestedSequence, cancellationToken).ConfigureAwait(false);
         if (commands.Count == 0) break;
+        report?.Invoke($"{confirmed + rejected + uncertain + pending} provider requests checked");
         afterRequestedSequence = commands[^1].RequestedChangeSeq;
         foreach (var request in commands)
         {

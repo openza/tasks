@@ -844,7 +844,33 @@
                         </ItemsControl>
                     </StackPanel>
                     <StackPanel Spacing="10"><TextBlock FontWeight="SemiBold" Text="How Openza sync works"/><Border Padding="18" Classes="settings-card"><TextBlock Text="Local tasks  ·  Your offline Openza workspace is always available and remains the core task database." TextWrapping="Wrap"/></Border><Border Padding="18" Classes="settings-card"><TextBlock Text="Connected integrations  ·  Todoist and Microsoft To Do tasks are imported and completion changes are written back on sync." TextWrapping="Wrap"/></Border><Border Padding="18" Classes="settings-card"><TextBlock Text="Sync routes  ·  Future automation can route tasks between connected services and Openza." TextWrapping="Wrap"/></Border></StackPanel>
-                    <StackPanel Spacing="10"><TextBlock FontWeight="SemiBold" Text="Integrations"/><Border Padding="18" Classes="settings-card"><Grid ColumnDefinitions="*,Auto"><StackPanel><TextBlock FontWeight="SemiBold" Text="Connection status"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Manage provider connections in Settings."/></StackPanel><Button Grid.Column="1" Click="OnSettingsClicked" Content="Integration settings"/></Grid></Border><Border Padding="18" Classes="settings-card"><Grid ColumnDefinitions="*,Auto"><StackPanel><TextBlock FontWeight="SemiBold" Text="Last result"/><ProgressBar IsVisible="{Binding IsSyncing}" IsIndeterminate="True"/><TextBlock Text="{Binding LastSyncResult}" TextWrapping="Wrap"/><TextBlock Text="{Binding TodoistConnectionText, StringFormat='Todoist: {0}'}"/><TextBlock Text="{Binding MicrosoftConnectionText, StringFormat='Microsoft To Do: {0}'}"/></StackPanel><Button Grid.Column="1" Click="OnConnectedTasksClicked" Content="Open Inbox"/></Grid></Border></StackPanel>
+                    <StackPanel Spacing="10">
+                        <TextBlock FontWeight="SemiBold" Text="Integrations"/>
+                        <Border Padding="18" Classes="settings-card"><Grid ColumnDefinitions="*,Auto"><StackPanel><TextBlock FontWeight="SemiBold" Text="Connection status"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Manage provider connections in Settings."/></StackPanel><Button Grid.Column="1" Click="OnSettingsClicked" Content="Integration settings"/></Grid></Border>
+                        <Border Padding="18" Classes="settings-card">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel Spacing="8">
+                                    <TextBlock FontWeight="SemiBold" Text="Sync phases"/>
+                                    <ItemsControl ItemsSource="{Binding SyncPhases}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,3">
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+                                                        <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding Detail}" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Result}"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="{Binding TodoistConnectionText, StringFormat='Todoist: {0}'}"/>
+                                    <TextBlock Text="{Binding MicrosoftConnectionText, StringFormat='Microsoft To Do: {0}'}"/>
+                                </StackPanel>
+                                <Button Grid.Column="1" VerticalAlignment="Top" Click="OnConnectedTasksClicked" Content="Open Inbox"/>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
                 </StackPanel>
             </ScrollViewer>
 
@@ -1121,14 +1147,20 @@
             </Border>
 
             <Border x:Name="StatusOverlay" Grid.Row="1" MinWidth="320" MaxWidth="560" Margin="20,8,20,12" Padding="12,8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="{DynamicResource OpenzaElevatedSurfaceBrush}" BorderBrush="{DynamicResource OpenzaBorderBrush}" BorderThickness="1" CornerRadius="6" IsVisible="False">
-                <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10">
-                    <ProgressBar Width="72" Height="4" VerticalAlignment="Center" IsIndeterminate="True" IsVisible="{Binding IsBusy}"/>
+                <StackPanel Spacing="8">
+                <Grid x:Name="SyncNoticeRow" ColumnDefinitions="Auto,*" ColumnSpacing="10" IsVisible="False">
+                    <ProgressBar Width="72" Height="4" VerticalAlignment="Center" IsIndeterminate="{Binding IsSyncPhaseRunning}" IsVisible="{Binding IsSyncPhaseRunning}"/>
+                    <TextBlock Grid.Column="1" FontSize="12" Text="{Binding SyncNotice}" TextWrapping="Wrap"/>
+                </Grid>
+                <Grid x:Name="TaskStatusRow" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" IsVisible="False">
+                    <ProgressBar Width="72" Height="4" VerticalAlignment="Center" IsIndeterminate="{Binding IsTaskActionBusy}" IsVisible="{Binding IsTaskActionBusy}"/>
                     <ic:FluentIcon Grid.Column="1" Icon="Warning" FontSize="17" VerticalAlignment="Center" IsVisible="{Binding IsStatusMessagePersistent}" />
                     <ScrollViewer Grid.Column="2" MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <SelectableTextBlock VerticalAlignment="Center" FontSize="12" Text="{Binding StatusMessage}" TextWrapping="Wrap"/>
                     </ScrollViewer>
                     <Button Grid.Column="3" Width="36" Height="36" Padding="0" Classes="quiet" AutomationProperties.Name="Dismiss notification" Click="OnDismissStatusClicked" IsVisible="{Binding IsStatusMessagePersistent}" ToolTip.Tip="Dismiss"><ic:FluentIcon Icon="DismissCircle" FontSize="15" /></Button>
                 </Grid>
+                </StackPanel>
             </Border>
         </Grid>
     </Grid>

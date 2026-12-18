@@ -12,12 +12,12 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "openza-connected-sync", Guid.NewGuid().ToString("N"));
     private readonly List<string> _trace = [];
 
-    private async Task<ConnectedSyncApplicationService> CreateAsync(Resolver resolver, Cloud? cloud = null)
+    private async Task<ConnectedSyncApplicationService> CreateAsync(Resolver resolver, Cloud? cloud = null, TimeSpan? timeout = null)
     {
         var runtime = OpenzaRuntimeContext.Create(OpenzaChannel.Dev, _directory);
         var store = new SqliteTaskStore(runtime.DatabasePath);
         await store.InitializeAsync();
-        return new(store, resolver, runtime, cloud);
+        return new(store, resolver, runtime, cloud) { PhaseTimeout = timeout ?? TimeSpan.FromMinutes(3) };
     }
 
     [Fact]
@@ -90,6 +90,75 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         Assert.Equal(failureStage == 1 ? null : 10L, result.PersonalCloud?.Checkpoint);
         Assert.Equal(failureStage == 3, result.ProviderBridge is not null);
         Assert.Equal(failureStage == 3 ? 2 : 1, cloud.SyncCalls);
+        var failedPhase = Assert.Single(result.Phases, phase => phase.Outcome == ConnectedSyncPhaseOutcome.Failed);
+        Assert.Equal((ConnectedSyncPhase)failureStage, failedPhase.Phase);
+        Assert.Equal("Synthetic cloud failure", failedPhase.Error);
+    }
+
+    [Fact]
+    public async Task Hanging_cloud_phase_times_out_only_after_cancellation_cleanup_and_skips_dependent_phases()
+    {
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cloud = new Cloud(_trace) { OnSync = async token =>
+        {
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, token); }
+            finally { cancelled.SetResult(); await cleanup.Task; }
+            throw new InvalidOperationException("Unreachable");
+        } };
+        var service = await CreateAsync(new(_trace) { Missing = true }, cloud, TimeSpan.FromMilliseconds(300));
+        var run = service.RunAsync();
+        try
+        {
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(run.IsCompleted);
+        }
+        finally { cleanup.TrySetResult(); }
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Collection(result.Phases,
+            provider => Assert.Equal(ConnectedSyncPhaseOutcome.Skipped, provider.Outcome),
+            timedOut =>
+            {
+                Assert.Equal(ConnectedSyncPhase.PersonalCloud, timedOut.Phase);
+                Assert.Equal(ConnectedSyncPhaseOutcome.TimedOut, timedOut.Outcome);
+            },
+            bridge => Assert.Equal(ConnectedSyncPhaseOutcome.Skipped, bridge.Outcome),
+            followUp => Assert.Equal(ConnectedSyncPhaseOutcome.Skipped, followUp.Outcome));
+        Assert.DoesNotContain("bridge", _trace);
+    }
+
+    [Fact]
+    public async Task Provider_timeout_skips_bridge_catalog_publication_from_an_incomplete_provider_pass()
+    {
+        var cloud = new Cloud(_trace);
+        var service = await CreateAsync(new(_trace) { HangTodoist = true }, cloud, TimeSpan.FromMilliseconds(300));
+
+        var result = await service.RunAsync();
+
+        Assert.Equal(new[] { "resolve:todoist", "cloud:1" }, _trace);
+        Assert.Equal(ConnectedSyncPhaseOutcome.TimedOut, result.Phases.Single(phase => phase.Phase == ConnectedSyncPhase.Providers).Outcome);
+        Assert.Equal(ConnectedSyncPhaseOutcome.Skipped, result.Phases.Single(phase => phase.Phase == ConnectedSyncPhase.ProviderBridge).Outcome);
+        Assert.Null(result.ProviderBridge);
+    }
+
+    [Fact]
+    public async Task Cancellation_while_applying_provider_snapshot_rolls_back_the_snapshot()
+    {
+        var store = new SqliteTaskStore(Path.Combine(_directory, "tasks.db"));
+        await store.InitializeAsync();
+        using var cancellation = new CancellationTokenSource();
+        var snapshot = new ProviderSnapshot(
+            Enumerable.Range(1, 51).Select(index => new TaskItem
+            {
+                Id = $"synthetic-{index}", ExternalId = index.ToString(), IntegrationId = IntegrationIds.Todoist,
+                Title = $"Synthetic task {index}",
+            }).ToArray(), [], []);
+        var provider = new Provider(IntegrationIds.Todoist, _trace, false) { Snapshot = snapshot };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new TaskSyncEngine(store).SyncAsync(provider, cancellation.Token,
+            (done, _) => { if (done == 50) cancellation.Cancel(); }));
+        Assert.Empty(await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist));
+        Assert.True((await new TaskSyncEngine(store).SyncAsync(provider)).Success);
+        Assert.Equal(51, (await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist)).Count);
     }
 
     [Fact]
@@ -210,27 +279,31 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
     {
         public bool ResolverFailure { get; init; }
         public bool FetchFailure { get; init; }
+        public bool HangTodoist { get; init; }
         public bool Missing { get; init; }
         public bool Cancel { get; init; }
         public CancellationToken LastToken { get; private set; }
-        public Task<PersonalCloudConfiguredProvider?> ResolveAsync(string integrationId, CancellationToken cancellationToken = default)
+        public async Task<PersonalCloudConfiguredProvider?> ResolveAsync(string integrationId, CancellationToken cancellationToken = default)
         {
             trace.Add("resolve:" + integrationId);
             LastToken = cancellationToken;
             if (Cancel) throw new OperationCanceledException("Synthetic cancellation", cancellationToken);
             if (ResolverFailure && integrationId == IntegrationIds.Todoist) throw new InvalidOperationException("Synthetic provider failure");
-            return Task.FromResult<PersonalCloudConfiguredProvider?>(Missing ? null : new(new Provider(integrationId, trace, FetchFailure), "synthetic-binding"));
+            if (HangTodoist && integrationId == IntegrationIds.Todoist)
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return Missing ? null : new(new Provider(integrationId, trace, FetchFailure), "synthetic-binding");
         }
     }
 
     private sealed class Provider(string integrationId, List<string> trace, bool fail) : ISyncProvider
     {
         public string IntegrationId => integrationId;
+        public ProviderSnapshot Snapshot { get; init; } = new([], [], []);
         public Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default)
         {
             trace.Add("fetch:" + integrationId);
             if (fail && integrationId == IntegrationIds.Todoist) throw new InvalidOperationException("Synthetic provider failure");
-            return Task.FromResult(new ProviderSnapshot([], [], []));
+            return Task.FromResult(Snapshot);
         }
         public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
@@ -243,6 +316,7 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         public bool DeferredHistory { get; init; }
         public bool Cancel { get; init; }
         public int FailureStage { get; init; }
+        public Func<CancellationToken, Task<PersonalCloudSyncResult>>? OnSync { get; init; }
         public string? ContractErrorCode { get; init; }
         public int FinalTaskConflictCount { get; init; }
         public int SyncCalls { get; private set; }
@@ -255,6 +329,7 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         {
             trace.Add("cloud:" + ++SyncCalls);
             LastToken = cancellationToken;
+            if (OnSync is not null) return OnSync(cancellationToken);
             if (Cancel) throw new OperationCanceledException("Synthetic cancellation", cancellationToken);
             if (ContractErrorCode is { } code) throw new PersonalCloudK0ContractException(code, "Synthetic contract rejection");
             if (FailureStage == 1 || (FailureStage == 3 && SyncCalls == 2)) throw new InvalidOperationException("Synthetic cloud failure");
