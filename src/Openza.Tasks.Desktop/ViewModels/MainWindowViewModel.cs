@@ -710,6 +710,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         get => _statusMessage;
         private set
         {
+            _isSyncError = false;
             IsStatusMessagePersistent = false;
             SetProperty(ref _statusMessage, value);
         }
@@ -2060,16 +2061,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 resultMessages.Add(_cloudDispatchStatus is { IsPaused: true } pause ? pause.Summary : $"Personal Cloud sync failed: {personalCloudError}");
             if (bridgeResult is not null) resultMessages.Add(bridgeResult.Summary);
             LastSyncResult = $"{DateTimeOffset.Now:g} · " + string.Join("; ", resultMessages);
-            SyncNotice = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.TimedOut) ? "Sync timed out"
-                : result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.Failed) || personalCloudError is not null ? "Sync finished with errors"
-                : "Sync complete";
-            PublishSyncErrors(result, personalCloudError);
+            var timedOut = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.TimedOut);
+            var failed = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.Failed) || personalCloudError is not null;
+            SyncNotice = timedOut ? "Sync timed out" : failed ? "Sync finished with errors" : "Sync complete";
+            PublishSyncErrors(result, personalCloudError, clearPrevious: !syncBusy && !timedOut && !failed);
         }
         catch (Exception exception)
         {
             LastSyncResult = $"Sync failed: {exception.Message}";
             SyncNotice = "Sync failed";
-            if (StatusMessage != TaskRefreshedMessage) SetPersistentStatusMessage(LastSyncResult);
+            if (StatusMessage != TaskRefreshedMessage) SetPersistentStatusMessage(LastSyncResult, fromSync: true);
         }
         finally { IsSyncing = false; OnPropertyChanged(nameof(CanRetryInitialSync)); _syncGate.Release(); }
     }
@@ -3919,9 +3920,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private static string? NullIfEmpty(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private void SetPersistentStatusMessage(string message)
+    private void SetPersistentStatusMessage(string message, bool fromSync = false)
     {
         StatusMessage = message;
+        _isSyncError = fromSync;
         IsStatusMessagePersistent = true;
     }
 }

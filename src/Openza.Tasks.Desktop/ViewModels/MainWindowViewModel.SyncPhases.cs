@@ -11,6 +11,7 @@ public sealed partial class MainWindowViewModel
 
     private string _syncNotice = string.Empty;
     private bool _isSyncPhaseRunning;
+    private bool _isSyncError;
 
     public string SyncNotice
     {
@@ -47,7 +48,7 @@ public sealed partial class MainWindowViewModel
             : $"{name}: {row.Result.ToLowerInvariant()}";
     }
 
-    private void PublishSyncErrors(ConnectedSyncResult result, string? cloudError = null)
+    private void PublishSyncErrors(ConnectedSyncResult result, string? cloudError = null, bool clearPrevious = false)
     {
         if (StatusMessage == TaskRefreshedMessage) return;
         var errors = result.Phases.Where(phase => phase.Outcome is ConnectedSyncPhaseOutcome.Failed or ConnectedSyncPhaseOutcome.TimedOut)
@@ -55,7 +56,8 @@ public sealed partial class MainWindowViewModel
         if (cloudError is not null && !result.Phases.Any(phase => phase.Phase != ConnectedSyncPhase.Providers &&
             phase.Outcome is ConnectedSyncPhaseOutcome.Failed or ConnectedSyncPhaseOutcome.TimedOut))
             errors.Add($"Personal Cloud: {cloudError}");
-        if (errors.Count > 0) SetPersistentStatusMessage(string.Join(Environment.NewLine, errors));
+        if (errors.Count > 0) SetPersistentStatusMessage(string.Join(Environment.NewLine, errors), fromSync: true);
+        else if (clearPrevious && _isSyncError) DismissStatusMessage();
     }
 
     private static string SyncPhaseName(ConnectedSyncPhase phase) => phase switch

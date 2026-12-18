@@ -17,6 +17,62 @@ namespace Openza.Tasks.Tests;
 [Collection(nameof(EditorTestCollection))]
 public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Successful_sync_retry_clears_only_a_sync_warning(bool taskConflict)
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "openza-sync-retry", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var runtime = Openza.Tasks.Application.Runtime.OpenzaRuntimeContext.Create(
+                    Openza.Tasks.Application.Runtime.OpenzaChannel.Dev, directory);
+                var store = new SqliteTaskStore(runtime.DatabasePath);
+                await store.InitializeAsync();
+                await store.UpsertTaskAsync(new TaskItem { Id = "retry-task", Title = "Original" });
+                var origin = new Uri("https://sync-retry.example.test/");
+                var service = new StubSetupService(new(origin, "worker", "database", "synthetic", origin),
+                    new PersonalCloudConnectionProfile
+                    {
+                        ServiceOrigin = origin, InstanceId = "instance_retry", DeviceId = "device_retry",
+                        ArtifactVersion = "synthetic", ConnectedAt = DateTimeOffset.UtcNow,
+                    })
+                {
+                    SyncAction = _ => Task.FromException<PersonalCloudSyncResult>(new IOException("Synthetic sync failure.")),
+                };
+                var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(),
+                    preferencesStore: new(Path.Combine(directory, "settings.json")),
+                    personalCloudSetup: service, syncRuntimeOverride: runtime);
+                await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+
+                await vm.RunTodoistSyncAsync();
+                Assert.Contains("Synthetic sync failure.", vm.StatusMessage);
+                Assert.True(vm.IsStatusMessagePersistent);
+
+                if (taskConflict)
+                {
+                    await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
+                    vm.DetailTitle = "Unsaved";
+                    await store.UpsertTaskAsync(vm.SelectedTask!.Task with { Title = "External change" });
+                    await vm.RefreshExternalTaskChangesAsync();
+                    Assert.Equal("This task was updated elsewhere. The view has been refreshed.", vm.StatusMessage);
+                }
+
+                service.SyncAction = null;
+                await vm.RunTodoistSyncAsync();
+
+                Assert.Equal("Sync complete", vm.SyncNotice);
+                Assert.Equal(taskConflict ? "This task was updated elsewhere. The view has been refreshed." : "", vm.StatusMessage);
+                Assert.False(vm.IsStatusMessagePersistent);
+                return true;
+            }
+            finally { TestDirectory.Delete(directory); }
+        }, CancellationToken.None);
+    }
+
     [Fact]
     public async Task Sync_busy_is_silent_for_automatic_sync_and_a_temporary_note_for_manual_sync()
     {
