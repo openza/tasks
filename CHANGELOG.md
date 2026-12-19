@@ -14,7 +14,7 @@ All notable changes to Openza Tasks will be documented in this file.
 - Edits, completions, and deletions can continue when a task changed elsewhere and the changes don't overlap. When the same field changed, the desktop keeps the newer value and explains that the task was refreshed. Unrelated draft edits are kept when an open task refreshes.
 - If the connected app phase times out, sync skips the provider bridge and the Personal Cloud follow-up instead of marking unchecked providers unavailable.
 
-## [1.8.0] - Unreleased
+## [1.8.0] - 2026-12-14
 
 ### Added
 - Plan your week in Calendar and drag tasks onto the Day or Week timeline to schedule time for them.
