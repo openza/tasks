@@ -4,7 +4,7 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
-## [1.8.1] - Unreleased
+## [1.8.1] - 2026-12-19
 
 ### Changed
 - Sync shows progress and results separately for connected apps, Personal Cloud preview, the provider bridge, and the Personal Cloud follow-up. Each phase has a three-minute timeout. Sync notices dismiss automatically, while sync errors remain visible.

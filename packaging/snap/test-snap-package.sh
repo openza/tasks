@@ -42,7 +42,7 @@ grep -Fq 'opt/openza-tasks/cli/openza' "$repo_root/snap/local/openza-cli-launch"
 grep -Fqx 'Exec=openza-tasks' "$repo_root/snap/gui/openza-tasks.desktop"
 grep -Fqx 'Icon=${SNAP}/meta/gui/openza-tasks.png' "$repo_root/snap/gui/openza-tasks.desktop"
 grep -Fq '<launchable type="desktop-id">openza-tasks.desktop</launchable>' "$repo_root/snap/gui/com.openza.Tasks.metainfo.xml"
-grep -Fq '<release version="1.8.1" date="2026-12-18" />' "$repo_root/snap/gui/com.openza.Tasks.metainfo.xml"
+grep -Fq '<release version="1.8.1" date="2026-12-19" />' "$repo_root/snap/gui/com.openza.Tasks.metainfo.xml"
 grep -Fq 'release: edge' "$repo_root/.github/workflows/snap-store.yml"
 ! grep -Eq 'release: (stable|candidate|beta)' "$repo_root/.github/workflows/snap-store.yml"
 
