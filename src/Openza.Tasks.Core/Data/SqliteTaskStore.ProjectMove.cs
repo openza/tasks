@@ -135,9 +135,13 @@ public sealed partial class SqliteTaskStore
             foreach (var child in children[movedProjects[i].Id])
                 if (projectIds.Add(child.Id)) movedProjects.Add(child);
         var allTasks = await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false);
+        var tasksById = allTasks.ToDictionary(t => t.Id, StringComparer.Ordinal);
         var taskChildren = allTasks.ToLookup(t => t.ParentId, StringComparer.Ordinal);
         var movedTasks = allTasks.Where(t => t.ProjectId is { } project && projectIds.Contains(project)).ToList();
         var taskIds = movedTasks.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        for (var i = 0; i < movedTasks.Count; i++)
+            if (movedTasks[i].ParentId is { } parent && tasksById.TryGetValue(parent, out var parentTask) && taskIds.Add(parent))
+                movedTasks.Add(parentTask);
         for (var i = 0; i < movedTasks.Count; i++)
             foreach (var child in taskChildren[movedTasks[i].Id])
                 if (taskIds.Add(child.Id)) movedTasks.Add(child);

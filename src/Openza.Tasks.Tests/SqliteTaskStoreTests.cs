@@ -440,6 +440,42 @@ public sealed class SqliteTaskStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task MoveProject_preserves_provider_tree_when_only_a_subtask_is_assigned()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var target = new SpaceItem { Id = "space_project_tree", Name = "Work" };
+        var project = new ProjectItem { Id = "project_tree", Name = "Trees" };
+        await store.UpsertSpaceAsync(target);
+        await store.UpsertProjectAsync(project);
+        ProviderSourceItem Source(string id, string? parent = null) => new()
+        {
+            IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
+            ExternalId = id, ProviderTaskId = id, ParentExternalId = parent, Title = id,
+        };
+        var parentSource = Source("tree_parent") with { Id = "source_tree_parent" };
+        var childSource = Source("tree_child", "tree_parent");
+        await store.UpsertProviderSourceItemAsync(parentSource);
+        var parent = (await store.AdoptProviderSourceItemAsync(parentSource.Id))!;
+        await store.UpsertProviderSourceItemAsync(childSource);
+        await store.UpsertProviderSourceItemAsync(Source("tree_sibling", "tree_parent"));
+        var children = (await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All, IncludeSubtasks = true }))
+            .Where(task => task.ParentId == parent.Id).ToArray();
+        var child = children.Single(task => task.Title == "tree_child");
+        var sibling = children.Single(task => task.Title == "tree_sibling");
+        await store.UpsertTaskAsync(child with { ProjectId = project.Id });
+
+        Assert.Equal(3, (await store.PreviewProjectMoveAsync(project.Id, target.Id)).TaskCount);
+        await store.MoveProjectAsync(project.Id, target.Id, null, null);
+        await store.UpsertProviderSourceItemAsync(childSource with { Title = "Refreshed" });
+        Assert.Equal(target.Id, (await store.GetTaskAsync(parent.Id))!.SpaceId);
+        var moved = (await store.GetTaskAsync(child.Id))!;
+        Assert.Equal(("Refreshed", target.Id, project.Id, parent.Id), (moved.Title, moved.SpaceId, moved.ProjectId, moved.ParentId));
+        var movedSibling = (await store.GetTaskAsync(sibling.Id))!;
+        Assert.Equal((target.Id, parent.Id), (movedSibling.SpaceId, movedSibling.ParentId));
+    }
+
+    [Fact]
     public async Task MoveProject_preserves_archived_children_and_merges_shared_scoped_labels()
     {
         var store = CreateStore();
