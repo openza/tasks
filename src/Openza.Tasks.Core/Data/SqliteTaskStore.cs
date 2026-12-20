@@ -171,6 +171,11 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     public async Task<IReadOnlyList<ProjectItem>> GetProjectsAsync(string? spaceId = null, bool includeArchived = false, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadProjectsAsync(connection, spaceId, includeArchived, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<ProjectItem>> ReadProjectsAsync(SqliteConnection connection, string? spaceId, bool includeArchived, CancellationToken cancellationToken)
+    {
         var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, external_id, space_id, integration_id, provider_connection_id, name, description, color, icon, parent_id,
@@ -216,6 +221,11 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     public async Task<IReadOnlyList<LabelItem>> GetLabelsAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadLabelsAsync(connection, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<LabelItem>> ReadLabelsAsync(SqliteConnection connection, CancellationToken cancellationToken)
+    {
         var command = connection.CreateCommand();
         var scopeColumn = await LabelScopeColumnAsync(connection, cancellationToken).ConfigureAwait(false);
         command.CommandText = $"""
@@ -3198,7 +3208,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             "task.setProject" or "task.move" or "task.addLabel" or "task.removeLabel" or "task.setParent" =>
                 checked(JsonDocument.Parse(canonicalJson).RootElement.GetProperty("baseEntityVersion").GetInt64() + 1),
             "source.refreshSnapshot" or "externalCommand.confirm" or "externalCommand.reject" or "externalCommand.cancel" => 0L,
-            "space.put" or "project.put" or "project.delete" or "label.put" or "task.patch" or "task.moveTree" or
+            "space.put" or "project.put" or "project.delete" or "project.move" or "label.put" or "task.patch" or "task.moveTree" or
             "provider.scope.put" or "provider.catalog.put" or "provider.intent.request" or "provider.intent.start" or "provider.intent.resolve" =>
                 WorkspaceMutationVersion(canonicalJson),
             _ => throw new PersonalCloudK0ContractException("invalid_request", "The local outbox operation is unsupported."),

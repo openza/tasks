@@ -104,6 +104,7 @@ The current v1 columns are:
 | `label list` | `id`, `name`, `detail`, `space_id` |
 | `space create`, `space rename`, `space archive` | `id`, `name`, `color`, `icon`, `sort_order`, `is_archived` |
 | `project create`, `project rename`, `project update` | `id`, `space_id`, `name`, `description`, `color`, `icon`, `status`, `is_archived`, `is_favorite` |
+| `project update --space` | `project_id`, `space_id`, `task_count`, `completed_task_count`, `subtask_count`, `child_project_count`, `label_count` |
 | `project delete`, `label delete` | `deleted`, `id` |
 | `label create`, `label update`, `label rename` | `id`, `name`, `color`, `description`, `space_id` |
 | `restore-point create`, `restore-point list` | `file_name`, `created_at`, `size_bytes`, `reason`, `note`, `task_count`, `project_count`, `space_count`, `integrity_status` |
@@ -301,6 +302,18 @@ other project fields remains restricted to local projects. `project delete ID
 --yes` deletes a local project and moves its
 tasks to Inbox. Create/rename/update results contain `id`, `spaceId`, `name`,
 `description`, `color`, `icon`, `status`, `isArchived`, and `isFavorite`.
+
+`project update ID --space SPACE_ID_OR_UNIQUE_NAME [--name NEW_NAME] [--dry-run]`
+moves a project, its child projects, and its open and completed tasks and
+subtasks. A real move creates a restore point before writing. Use
+`--dry-run --format json` to preview the task, completed task, subtask,
+child project, and label counts, affected label names, and name clashes
+without writing or creating a restore point. Exit `0` means success;
+exit `4` means a name clash or a subtask with a parent outside the move.
+JSON lists these subtasks in `blockedTasks`; move or detach them before
+retrying. Use `--name` to resolve a clash for the
+project itself; rename conflicting children before retrying. No provider
+writes are made.
 
 `label list --space SPACE` lists labels visible in that Space, including
 All-spaces labels. Without a flag it uses the default Space; use `--all` to

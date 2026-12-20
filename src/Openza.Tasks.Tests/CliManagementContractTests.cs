@@ -10,6 +10,116 @@ namespace Openza.Tasks.Tests;
 
 public sealed partial class CliContractTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Project_move_lists_blocked_subtasks_in_json(bool dryRun)
+    {
+        var store = await CreateStoreAsync();
+        var space = new SpaceItem { Id = "space_move_blocked", Name = "Work" };
+        var project = new ProjectItem { Id = "project_move_blocked", Name = "Garden" };
+        var parent = new TaskItem { Id = "task_move_parent", Title = "Parent" };
+        var child = new TaskItem { Id = "task_move_child", Title = "Child", ParentId = parent.Id, ProjectId = project.Id };
+        await store.UpsertSpaceAsync(space);
+        await store.UpsertProjectAsync(project);
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(child);
+
+        var result = await RunAsync(["project", "update", project.Id, "--space", space.Id, "--format", "json", .. (dryRun ? new[] { "--dry-run" } : [])]);
+        Assert.Equal(4, result.ExitCode);
+        using var json = JsonDocument.Parse(result.Stdout);
+        var blocked = Assert.Single(json.RootElement.GetProperty("data").GetProperty("blockedTasks").EnumerateArray());
+        Assert.Equal(child.Id, blocked.GetProperty("taskId").GetString());
+        Assert.Equal(parent.Id, blocked.GetProperty("parentId").GetString());
+        Assert.Equal(SpaceIds.Default, (await store.GetProjectAsync(project.Id))!.SpaceId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Project_move_refuses_a_parked_sync_conflict(bool dryRun)
+    {
+        var store = await CreateStoreAsync();
+        var space = new SpaceItem { Id = "space_parked_project", Name = "Work" };
+        var project = new ProjectItem { Id = "project_parked", Name = "Garden" };
+        await store.UpsertSpaceAsync(space);
+        const string instanceId = "instance_00000000000000000000000000000017";
+        const string deviceId = "device_00000000000000000000000000000017";
+        var connectionStore = new JsonPersonalCloudConnectionStore(Path.Combine(_directory, "personal-cloud-connection.json"));
+        await connectionStore.SaveAsync(new PersonalCloudConnectionProfile
+        {
+            ServiceOrigin = new Uri("https://openza-personal-test.workers.dev/"),
+            InstanceId = instanceId,
+            DeviceId = deviceId,
+            ArtifactVersion = "1.2.3",
+            ConnectedAt = DateTimeOffset.UtcNow,
+        });
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(instanceId, true, false);
+        await store.UpsertProjectWithPersonalCloudIntentAsync(project, instanceId, deviceId);
+        var pending = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(instanceId, deviceId));
+        Assert.True(await store.ParkPersonalCloudTaskConflictAsync(pending));
+
+        string[] command = ["project", "update", project.Id, "--space", space.Id, "--format", "json", .. (dryRun ? new[] { "--dry-run" } : [])];
+        var result = await RunAsync(command);
+        AssertCliError(result, 4, "version_conflict");
+        using var error = JsonDocument.Parse(result.Stderr);
+        Assert.Equal("Resolve this project's sync conflict first", error.RootElement.GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal(SpaceIds.Default, (await store.GetProjectAsync(project.Id))!.SpaceId);
+
+        await connectionStore.ClearAsync();
+        AssertSuccess(await RunAsync(command));
+        Assert.Equal(dryRun ? SpaceIds.Default : space.Id, (await store.GetProjectAsync(project.Id))!.SpaceId);
+        Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(instanceId));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Project_move_rejects_a_blank_target(string target)
+    {
+        var store = await CreateStoreAsync();
+        var space = new SpaceItem { Id = "space_move_blank", Name = "Work" };
+        var project = new ProjectItem { Id = "project_move_blank", Name = "Garden", SpaceId = space.Id };
+        await store.UpsertSpaceAsync(space);
+        await store.UpsertProjectAsync(project);
+
+        AssertCliError(await RunAsync("project", "update", project.Id, "--space", target, "--format", "json"), 2, "invalid_arguments");
+        Assert.Equal(space.Id, (await store.GetProjectAsync(project.Id))!.SpaceId);
+    }
+
+    [Fact]
+    public async Task Project_move_dry_run_does_not_create_a_database()
+    {
+        var result = await RunAsync("project", "update", "project_missing", "--space", "Work", "--dry-run");
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.False(File.Exists(Path.Combine(_directory, "openza-tasks.db")));
+    }
+
+    [Fact]
+    public async Task Project_cli_previews_move_counts_and_creates_restore_point_only_when_moving()
+    {
+        var store = await CreateStoreAsync();
+        var target = new SpaceItem { Id = "space_project_move_cli", Name = "Work" };
+        var project = new ProjectItem { Id = "project_move_cli", Name = "Garden" };
+        await store.UpsertSpaceAsync(target);
+        await store.UpsertProjectAsync(project);
+        await store.UpsertProjectAsync(new ProjectItem { Id = "project_move_cli_clash", Name = "garden", SpaceId = target.Id });
+        await store.UpsertTaskAsync(new TaskItem { Id = "task_project_move_cli", Title = "Buy seeds", ProjectId = project.Id });
+
+        var clash = await RunAsync("project", "update", project.Id, "--space", target.Id, "--dry-run", "--format", "json");
+        Assert.Equal(4, clash.ExitCode);
+        using var preview = JsonDocument.Parse(clash.Stdout);
+        Assert.Equal(1, preview.RootElement.GetProperty("data").GetProperty("taskCount").GetInt32());
+        Assert.Equal(SpaceIds.Default, (await store.GetProjectAsync(project.Id))!.SpaceId);
+        using (var backups = JsonDocument.Parse((await RunAsync("restore-point", "list", "--format", "json")).Stdout))
+            Assert.Empty(backups.RootElement.GetProperty("data").EnumerateArray());
+
+        AssertSuccess(await RunAsync("project", "update", project.Id, "--space", target.Id, "--name", "Garden moved"));
+        Assert.Equal(target.Id, (await store.GetProjectAsync(project.Id))!.SpaceId);
+        using (var backups = JsonDocument.Parse((await RunAsync("restore-point", "list", "--format", "json")).Stdout))
+            Assert.Single(backups.RootElement.GetProperty("data").EnumerateArray());
+    }
+
     [Fact]
     public async Task Task_cli_supports_subtasks_time_blocks_and_additive_json_fields()
     {

@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Tests;
@@ -437,6 +438,134 @@ public sealed class SqliteTaskStoreTests : IDisposable
             await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, includeAdopted: true),
             source => source.ExternalId == "remote_child");
         Assert.Equal("space_target", childSource.SuggestedSpaceId);
+    }
+
+    [Fact]
+    public async Task MoveProject_treats_a_missing_task_parent_as_a_root()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var project = new ProjectItem { Id = "project_orphan_move", Name = "Garden" };
+        var target = new SpaceItem { Id = "space_orphan_move", Name = "Work" };
+        var task = new TaskItem { Id = "task_orphan_move", Title = "Water", ProjectId = project.Id, ParentId = "task_missing_parent" };
+        await store.UpsertSpaceAsync(target);
+        await store.UpsertProjectAsync(project);
+        await store.UpsertTaskAsync(task);
+        Assert.Equal(task.ParentId, (await store.GetTaskAsync(task.Id))!.ParentId);
+
+        var preview = await store.PreviewProjectMoveAsync(project.Id, target.Id);
+        Assert.Empty(preview.BlockedTasks);
+        Assert.Equal(0, preview.SubtaskCount);
+        await store.MoveProjectAsync(project.Id, target.Id, null, null);
+        var moved = (await store.GetTaskAsync(task.Id))!;
+        Assert.Equal(target.Id, moved.SpaceId);
+        Assert.Null(moved.ParentId);
+    }
+
+    [Fact]
+    public async Task MoveProject_skips_a_child_already_in_another_space()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        foreach (var id in new[] { "space_project_source", "space_project_target" })
+            await store.UpsertSpaceAsync(new SpaceItem { Id = id, Name = id });
+        var project = new ProjectItem { Id = "project_cross_space", Name = "Trees", SpaceId = "space_project_source" };
+        await store.UpsertProjectAsync(project);
+        var parent = new TaskItem { Id = "task_cross_parent", Title = "Parent", SpaceId = project.SpaceId, ProjectId = project.Id };
+        var child = new TaskItem { Id = "task_cross_child", Title = "Child", ParentId = parent.Id };
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(child);
+
+        Assert.Equal(1, (await store.PreviewProjectMoveAsync(project.Id, "space_project_target")).TaskCount);
+        await store.MoveProjectAsync(project.Id, "space_project_target", null, null);
+        Assert.Equal("space_project_target", (await store.GetTaskAsync(parent.Id))!.SpaceId);
+        var untouched = (await store.GetTaskAsync(child.Id))!;
+        Assert.Equal((SpaceIds.Default, parent.Id), (untouched.SpaceId, untouched.ParentId));
+    }
+
+    [Fact]
+    public async Task MoveProject_rejects_splitting_a_provider_task_tree()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var target = new SpaceItem { Id = "space_project_tree", Name = "Work" };
+        var project = new ProjectItem { Id = "project_tree", Name = "Trees" };
+        await store.UpsertSpaceAsync(target);
+        await store.UpsertProjectAsync(project);
+        ProviderSourceItem Source(string id, string? parent = null) => new()
+        {
+            IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
+            ExternalId = id, ProviderTaskId = id, ParentExternalId = parent, Title = id,
+        };
+        var parentSource = Source("tree_parent") with { Id = "source_tree_parent" };
+        var childSource = Source("tree_child", "tree_parent");
+        await store.UpsertProviderSourceItemAsync(parentSource);
+        var parent = (await store.AdoptProviderSourceItemAsync(parentSource.Id))!;
+        await store.UpsertProviderSourceItemAsync(childSource);
+        await store.UpsertProviderSourceItemAsync(Source("tree_sibling", "tree_parent"));
+        var children = (await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All, IncludeSubtasks = true }))
+            .Where(task => task.ParentId == parent.Id).ToArray();
+        var child = children.Single(task => task.Title == "tree_child");
+        var sibling = children.Single(task => task.Title == "tree_sibling");
+        await store.UpsertTaskAsync(child with { ProjectId = project.Id });
+
+        var preview = await store.PreviewProjectMoveAsync(project.Id, target.Id);
+        Assert.Equal(1, preview.TaskCount);
+        Assert.Equal(new ProjectMoveBlockedTask(child.Id, child.Title, parent.Id, parent.Title), Assert.Single(preview.BlockedTasks));
+        var error = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => store.MoveProjectAsync(project.Id, target.Id, null, null));
+        Assert.Equal("'tree_child' is a subtask of 'tree_parent', which isn't in this project. Move or detach it first.", error.Message);
+        await store.UpsertProviderSourceItemAsync(childSource with { Title = "Refreshed" });
+        Assert.Equal(SpaceIds.Default, (await store.GetProjectAsync(project.Id))!.SpaceId);
+        Assert.Equal(SpaceIds.Default, (await store.GetTaskAsync(parent.Id))!.SpaceId);
+        var moved = (await store.GetTaskAsync(child.Id))!;
+        Assert.Equal(("Refreshed", SpaceIds.Default, project.Id, parent.Id), (moved.Title, moved.SpaceId, moved.ProjectId, moved.ParentId));
+        var movedSibling = (await store.GetTaskAsync(sibling.Id))!;
+        Assert.Equal((SpaceIds.Default, parent.Id), (movedSibling.SpaceId, movedSibling.ParentId));
+    }
+
+    [Fact]
+    public async Task MoveProject_preserves_archived_children_and_merges_shared_scoped_labels()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        const string destination = "space_move_project";
+        await store.UpsertSpaceAsync(new SpaceItem { Id = destination, Name = "Work" });
+        var root = new ProjectItem { Id = "project_move_root", Name = "Garden" };
+        var child = new ProjectItem { Id = "project_move_child", Name = "Plants", ParentId = root.Id,
+            Status = ProjectLifecycleStates.Archived, IsArchived = true };
+        await store.UpsertProjectAsync(root);
+        await store.UpsertProjectAsync(child);
+        await store.UpsertProjectAsync(new ProjectItem { Id = "project_move_clash", Name = "garden", SpaceId = destination });
+        var shared = new LabelItem { Id = "label_move_shared", Name = "Focus", SpaceId = SpaceIds.Default };
+        var target = new LabelItem { Id = "label_move_target", Name = "Focus", SpaceId = destination };
+        await store.UpsertLabelAsync(shared);
+        await store.UpsertLabelAsync(target);
+        var task = new TaskItem { Id = "task_project_move", Title = "Plant", ProjectId = child.Id, Notes = "Keep" };
+        var subtask = new TaskItem { Id = "task_project_sub", Title = "Water", ParentId = task.Id };
+        var outside = new TaskItem { Id = "task_project_stays", Title = "Stay" };
+        foreach (var item in new[] { task, subtask, outside })
+            await store.UpsertTaskAsync(item);
+        await store.SetTaskLabelsAsync(task.Id, [shared]);
+        await store.SetTaskLabelsAsync(outside.Id, [shared]);
+
+        var preview = await store.PreviewProjectMoveAsync(root.Id, destination);
+        Assert.Equal(2, preview.TaskCount);
+        Assert.Equal(1, preview.SubtaskCount);
+        Assert.Equal(1, preview.ChildProjectCount);
+        Assert.Equal(["Focus"], preview.Labels);
+        Assert.True(preview.HasLabelMerges);
+        Assert.Equal(["Garden"], preview.NameClashes);
+        Assert.Equal(SpaceIds.Default, (await store.GetProjectAsync(root.Id))!.SpaceId);
+
+        await store.MoveProjectAsync(root.Id, destination, "Garden moved", null);
+        Assert.Equal(destination, (await store.GetProjectAsync(root.Id))!.SpaceId);
+        Assert.Equal(root.Id, (await store.GetProjectAsync(child.Id))!.ParentId);
+        Assert.Equal(ProjectLifecycleStates.Archived, (await store.GetProjectAsync(child.Id))!.EffectiveStatus);
+        var moved = (await store.GetTaskAsync(task.Id))!;
+        Assert.Equal((destination, child.Id, "Keep"), (moved.SpaceId, moved.ProjectId, moved.Notes));
+        Assert.Equal(target.Id, Assert.Single(moved.Labels).Id);
+        Assert.Equal(shared.Id, Assert.Single((await store.GetTaskAsync(outside.Id))!.Labels).Id);
+        Assert.Equal((destination, task.Id), ((await store.GetTaskAsync(subtask.Id))!.SpaceId, (await store.GetTaskAsync(subtask.Id))!.ParentId));
     }
 
     [Fact]

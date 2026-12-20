@@ -711,8 +711,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         private set
         {
             _isSyncError = false;
+            _movedProject = null;
             IsStatusMessagePersistent = false;
             SetProperty(ref _statusMessage, value);
+            OnPropertyChanged(nameof(CanOpenMovedProject));
         }
     }
 
@@ -2795,6 +2797,43 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var source = spaces.FirstOrDefault(space => space.Id == current.SpaceId)?.Name ?? current.SpaceId;
         StatusMessage = removed == 0 ? $"Moved to {target}" :
             $"Moved to {target} · removed {removed} {source} {(removed == 1 ? "label" : "labels")}";
+    }
+
+    private (string ProjectId, string SpaceId)? _movedProject;
+    public bool CanOpenMovedProject => _movedProject is not null && !string.IsNullOrEmpty(StatusMessage);
+
+    internal Task<ProjectMovePreview> PreviewProjectMoveAsync(string projectId, string spaceId, string? name) =>
+        _taskService.PreviewProjectMoveAsync(projectId, spaceId, name);
+
+    internal Task MoveProjectAsync(string projectId, string spaceId, string? name) => RunBusyAsync(async () =>
+    {
+        var backup = _backupService.Value ?? throw new InvalidOperationException("Restore points are unavailable.");
+        var moved = await _taskService.MoveProjectAsync(projectId, spaceId, name, backup);
+        if (SelectedProject is { } project && project.Project.SpaceId != spaceId)
+        {
+            var current = await _store.GetProjectAsync(project.Project.Id);
+            if (current?.SpaceId == spaceId)
+            {
+                SelectedProject = null;
+                SelectedNavigation = NavigationItems.First(item => item.Kind == TaskListKind.Open);
+                PageTitle = SelectedNavigation.PageTitle;
+                PageSubtitle = SubtitleFor(SelectedNavigation.Kind);
+            }
+        }
+        await RefreshAsyncCore();
+        LoadRestorePointsCore();
+        StatusMessage = $"Moved to {moved.TargetSpaceName}";
+        _movedProject = (projectId, moved.TargetSpaceId);
+        OnPropertyChanged(nameof(CanOpenMovedProject));
+    });
+
+    internal async Task OpenMovedProjectAsync()
+    {
+        if (_movedProject is not { } moved || SpaceItems.FirstOrDefault(item => item.SpaceId == moved.SpaceId) is not { } target) return;
+        StatusMessage = string.Empty;
+        await SelectSpaceAsync(target);
+        if (ProjectItems.FirstOrDefault(item => item.Project.Id == moved.ProjectId) is { } project)
+            await SelectProjectAsync(project);
     }
 
     internal async Task<IReadOnlyList<LabelItem>> GetVisibleLabelsAsync(string spaceId) =>

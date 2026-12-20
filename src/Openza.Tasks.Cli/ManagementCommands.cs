@@ -146,11 +146,42 @@ internal static partial class OpenzaCli
         var status = new Option<string?>("--status") { Description = "Project lifecycle status: active, completed, or archived." };
         var favorite = new Option<bool>("--favorite") { Description = "Mark the project as a favorite." };
         var unfavorite = new Option<bool>("--unfavorite") { Description = "Remove the project from favorites." };
-        var command = new Command("update", "Update project details, color, status, or favorite state.");
+        var space = new Option<string?>("--space") { Description = "Move the project and its contents to another Space." };
+        var dryRun = new Option<bool>("--dry-run") { Description = "Preview a Space move without writing." };
+        var command = new Command("update", "Update project details or move the project to another Space.");
         command.Arguments.Add(id);
-        foreach (var option in new Option[] { name, description, clearDescription, color, icon, clearIcon, status, favorite, unfavorite }) command.Options.Add(option);
+        foreach (var option in new Option[] { name, description, clearDescription, color, icon, clearIcon, status, favorite, unfavorite, space, dryRun }) command.Options.Add(option);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
+            if (parseResult.GetValue(space) is { } target)
+            {
+                if (parseResult.GetValue(description) is not null || parseResult.GetValue(clearDescription) ||
+                    parseResult.GetValue(color) is not null || parseResult.GetValue(icon) is not null || parseResult.GetValue(clearIcon) ||
+                    parseResult.GetValue(status) is not null || parseResult.GetValue(favorite) || parseResult.GetValue(unfavorite))
+                    throw new ArgumentException("With --space, only --name and --dry-run are supported.");
+                var previewOnly = parseResult.GetValue(dryRun);
+                var projectId = parseResult.GetValue(id)!;
+                var newName = parseResult.GetValue(name);
+                var move = await context.Service.PreviewProjectMoveAsync(projectId, target, newName, cancellationToken);
+                if (!previewOnly && move.BlockedTasks.Count == 0)
+                    move = await context.Service.MoveProjectAsync(projectId, target, newName, CreateBackupService(context), cancellationToken);
+                var blocked = move.BlockedTasks.Count != 0;
+                context.Output.Write(new { ProjectId = projectId, move.ProjectName, move.TargetSpaceId, move.TargetSpaceName,
+                    move.TaskCount, move.CompletedTaskCount, move.SubtaskCount, move.ChildProjectCount, LabelCount = move.Labels.Count,
+                    move.Labels, move.NameClashes, move.BlockedTasks, DryRun = previewOnly },
+                    [[blocked ? "Cannot move project" : previewOnly ? $"Move to {move.TargetSpaceName}" : $"Moved to {move.TargetSpaceName}"],
+                        [$"{move.TaskCount} tasks ({move.CompletedTaskCount} completed, {move.SubtaskCount} subtasks), {move.ChildProjectCount} child projects"],
+                        [$"Labels ({move.Labels.Count}): {string.Join(", ", move.Labels)}"],
+                        [$"Name clashes: {string.Join(", ", move.NameClashes)}"],
+                        .. move.BlockedTasks.Select(task => new[] { task.Message })],
+                    ["project_id", "space_id", "task_count", "completed_task_count", "subtask_count", "child_project_count", "label_count"],
+                    [[projectId, move.TargetSpaceId, move.TaskCount.ToString(CultureInfo.InvariantCulture),
+                        move.CompletedTaskCount.ToString(CultureInfo.InvariantCulture), move.SubtaskCount.ToString(CultureInfo.InvariantCulture),
+                        move.ChildProjectCount.ToString(CultureInfo.InvariantCulture), move.Labels.Count.ToString(CultureInfo.InvariantCulture)]]);
+                return !blocked && move.NameClashes.Count == 0 ? Success : Conflict;
+            }
+            if (parseResult.GetValue(dryRun))
+                throw new ArgumentException("--dry-run requires --space.");
             EnsureNotBoth(parseResult, description, clearDescription);
             EnsureNotBoth(parseResult, icon, clearIcon);
             if (parseResult.GetValue(favorite) && parseResult.GetValue(unfavorite))
@@ -172,7 +203,7 @@ internal static partial class OpenzaCli
             var project = await context.Service.UpdateProjectAsync(request, cancellationToken);
             WriteProject(context.Output, project);
             return Success;
-        }, cancellationToken));
+        }, cancellationToken, readOnlyOverride: parseResult.GetValue(dryRun)));
         return command;
     }
 

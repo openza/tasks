@@ -24,6 +24,18 @@ namespace Openza.Tasks.Tests;
 [Collection(nameof(EditorTestCollection))]
 public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixture)
 {
+    [Theory]
+    [InlineData(2, 1, 0, 0, false, "Move 'Garden beds' and its 2 tasks (1 completed) to Work?\n\n1 Home label will move with it: Planting.")]
+    [InlineData(1, 0, 1, 1, true, "Move 'Garden beds' and its 1 child project and 1 task (1 subtask) to Work?\n\n2 Home labels will move or merge with it: Planting, Focus.")]
+    [InlineData(0, 0, 0, 0, false, "Move 'Garden beds' to Work?")]
+    public void Project_move_confirmation_omits_zero_counts_and_names_moving_labels(
+        int tasks, int completed, int subtasks, int children, bool merges, string expected)
+    {
+        var preview = new ProjectMovePreview("Garden beds", "work", "Work", tasks, completed, subtasks,
+            children, merges ? ["Planting", "Focus"] : tasks > 0 ? ["Planting"] : [], [], "Home", merges);
+        Assert.Equal(expected, MainWindow.FormatProjectMoveConfirmation(preview));
+    }
+
     [Fact]
     public Task Every_task_sort_direction_and_group_menu_choice_updates_the_workspace() => Run(async context =>
     {
@@ -221,7 +233,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         context.Vm.ReportError(string.Join(" ", Enumerable.Repeat("The backup could not be saved. Choose another location and try again.", 4)));
         context.Window.UpdateLayout();
         var toast = context.Window.FindControl<Border>("StatusOverlay")!;
-        var dismiss = toast.GetVisualDescendants().OfType<Button>().Single();
+        var dismiss = toast.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "DismissStatusButton");
         SaveFrame(context.Window, $"persistent-toast-{dark}");
         var location = dismiss.TranslatePoint(default, toast)!.Value;
         Assert.True(toast.IsVisible);

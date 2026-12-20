@@ -17,19 +17,38 @@ public sealed partial class SqliteTaskStore
             """, cancellationToken, ("@i", instanceId), ("@m", mutationId),
             ("@ids", JsonSerializer.Serialize(references.OfType<string>().Distinct(StringComparer.Ordinal))));
 
+    internal async Task<bool> HasDeferredProjectMovesAsync(string instanceId, string deviceId, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d
+              AND acknowledged_at IS NULL AND device_sequence IS NULL AND operation='project.move')
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@d", deviceId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;
+    }
+
     internal async Task<(IReadOnlyList<PersonalCloudK1OutboxEntry> Pending, bool Deferred)> PreparePersonalCloudLabelQueueAsync(
-        string instanceId, string deviceId, bool supportsLabelSpaces,
+        string instanceId, string deviceId, bool supportsLabelSpaces, CancellationToken cancellationToken) =>
+        await PreparePersonalCloudLabelQueueAsync(instanceId, deviceId, supportsLabelSpaces, false, cancellationToken).ConfigureAwait(false);
+
+    internal async Task<(IReadOnlyList<PersonalCloudK1OutboxEntry> Pending, bool Deferred)> PreparePersonalCloudLabelQueueAsync(
+        string instanceId, string deviceId, bool supportsLabelSpaces, bool supportsProjectMove,
         CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        if (await HasProjectMoveConflictAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false))
+            return ([], false);
         var command = connection.CreateCommand();
         command.CommandText = """
             SELECT mutation_id,operation,entity_id,device_sequence,canonical_json FROM personal_cloud_outbox
             WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
               AND EXISTS(SELECT 1 FROM personal_cloud_outbox
                   WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
-                    AND (operation='label.put' OR device_sequence IS NULL))
+                    AND (operation IN ('label.put','project.move') OR device_sequence IS NULL))
             ORDER BY local_sequence
             """;
         command.Parameters.AddWithValue("@i", instanceId);
@@ -47,7 +66,7 @@ public sealed partial class SqliteTaskStore
             return (ready, deferred);
         }
 
-        if (pending.Count == 0 || supportsLabelSpaces && pending.All(row => row.Sequence is not null))
+        if (pending.Count == 0 || supportsLabelSpaces && supportsProjectMove && pending.All(row => row.Sequence is not null))
             return await SnapshotAsync(false).ConfigureAwait(false);
         var dependencies = await ReadLabelQueueDependenciesAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
         var heldEntities = new HashSet<string>(StringComparer.Ordinal);
@@ -59,7 +78,7 @@ public sealed partial class SqliteTaskStore
             entities.Add(row.EntityId);
             AddLabelQueuePayloadDependencies(row, entities);
             var defer = row.Sequence is null || row.Operation == "label.put" && !supportsLabelSpaces ||
-                entities.Overlaps(heldEntities);
+                row.Operation == "project.move" && !supportsProjectMove || entities.Overlaps(heldEntities);
             if (!defer) continue;
             held.Add(row);
             heldEntities.UnionWith(entities);
@@ -97,7 +116,9 @@ public sealed partial class SqliteTaskStore
             next -= newlyHeld.Length;
         }
 
-        if (supportsLabelSpaces && hadDeferred)
+        var blocked = held.Any(row => row.Operation == "label.put" && !supportsLabelSpaces ||
+            row.Operation == "project.move" && !supportsProjectMove);
+        if (!blocked && (hadDeferred || newlyHeld.Length != 0))
         {
             foreach (var row in held)
                 await ResequenceLabelQueueEntryAsync(connection, row with { Sequence = null }, next++, cancellationToken).ConfigureAwait(false);
@@ -105,7 +126,7 @@ public sealed partial class SqliteTaskStore
         await WorkspaceExecuteAsync(connection,
             "UPDATE personal_cloud_device_state SET next_device_sequence=@q WHERE instance_id=@i AND device_id=@d",
             cancellationToken, ("@i", instanceId), ("@d", deviceId), ("@q", next)).ConfigureAwait(false);
-        return await SnapshotAsync(!supportsLabelSpaces).ConfigureAwait(false);
+        return await SnapshotAsync(blocked).ConfigureAwait(false);
     }
 
     private static async Task<Dictionary<string, HashSet<string>>> ReadLabelQueueDependenciesAsync(
@@ -160,7 +181,7 @@ public sealed partial class SqliteTaskStore
     private static void AddLabelQueuePayloadDependencies(LabelQueueEntry row, HashSet<string> entities)
     {
         if (row.Operation is not ("task.addLabel" or "task.removeLabel" or "task.createRich" or "task.setParent" or
-            "task.setProject" or "task.patch" or "project.put"))
+            "task.setProject" or "task.patch" or "project.put" or "project.move"))
             return;
         using var document = JsonDocument.Parse(row.Json);
         var payload = document.RootElement.GetProperty("payload");
@@ -177,6 +198,14 @@ public sealed partial class SqliteTaskStore
             case "task.setProject": Add(payload.GetProperty("project"), "id"); break;
             case "task.patch": Add(payload.GetProperty("fields"), "projectId"); break;
             case "project.put": Add(payload.GetProperty("project"), "parentId"); break;
+            case "project.move":
+                Add(payload, "spaceId");
+                foreach (var label in payload.GetProperty("labels").EnumerateArray())
+                {
+                    Add(label, "id");
+                    Add(label, "targetId");
+                }
+                break;
             case "task.createRich":
                 var task = payload.GetProperty("task");
                 Add(task, "projectId");

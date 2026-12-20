@@ -137,7 +137,7 @@ public sealed class DesktopWhatsNewTests(EditorTestSession fixture)
                 Assert.Null(preferences.Load().LastWhatsNewVersion);
 
                 var notification = window.FindControl<Border>("StatusOverlay")!;
-                notification.GetLogicalDescendants().OfType<Button>().Single()
+                notification.GetLogicalDescendants().OfType<Button>().Single(button => button.Name == "DismissStatusButton")
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.True(banner.IsVisible);
                 Assert.Equal(vm.AppVersion, preferences.Load().LastWhatsNewVersion);

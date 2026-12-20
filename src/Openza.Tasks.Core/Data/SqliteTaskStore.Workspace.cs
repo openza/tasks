@@ -178,13 +178,13 @@ public sealed partial class SqliteTaskStore
     }
 
     private async Task ApplyWorkspacePayloadAsync(SqliteConnection connection, string instanceId, JsonElement payload, CancellationToken cancellationToken,
-        IReadOnlyDictionary<string, TaskItem>? priorTasks = null, bool applyStoredTask = false, JsonElement? bootstrapLabels = null)
+        IReadOnlyDictionary<string, TaskItem>? priorTasks = null, bool applyStoredTask = false, JsonElement? bootstrapLabels = null, bool applyStoredMetadata = false)
     {
         // Store every complete server record atomically. While delivery is pending, domain
         // rows retain their optimistic overlay; its exact outbox envelope remains authoritative.
         foreach (var item in payload.GetProperty("spaces").EnumerateArray())
         {
-            if (!await SaveWorkspaceRecordAsync(connection, instanceId, "spaces", item, cancellationToken).ConfigureAwait(false)) continue;
+            if (!applyStoredMetadata && !await SaveWorkspaceRecordAsync(connection, instanceId, "spaces", item, cancellationToken).ConfigureAwait(false)) continue;
             if (await HasPendingWorkspaceOverlayAsync(connection, instanceId, WText(item, "id")!, cancellationToken).ConfigureAwait(false)) continue;
             await WorkspaceExecuteAsync(connection, """
                 INSERT INTO spaces(id,name,color,icon,sort_order,is_archived,created_at,updated_at) VALUES(@id,@n,@c,@ic,@o,@a,@cr,@u)
@@ -198,11 +198,11 @@ public sealed partial class SqliteTaskStore
         if (bootstrapLabels is not null || payload.TryGetProperty("labels", out _))
         {
             foreach (var label in (bootstrapLabels ?? payload.GetProperty("labels")).EnumerateArray())
-                await ApplyWorkspaceLabelAsync(connection, instanceId, label, cancellationToken).ConfigureAwait(false);
+                await ApplyWorkspaceLabelAsync(connection, instanceId, label, cancellationToken, applyStoredMetadata).ConfigureAwait(false);
         }
         foreach (var item in payload.GetProperty("projects").EnumerateArray())
         {
-            if (!await SaveWorkspaceRecordAsync(connection, instanceId, "projects", item, cancellationToken).ConfigureAwait(false)) continue;
+            if (!applyStoredMetadata && !await SaveWorkspaceRecordAsync(connection, instanceId, "projects", item, cancellationToken).ConfigureAwait(false)) continue;
             if (await HasPendingWorkspaceOverlayAsync(connection, instanceId, WText(item, "id")!, cancellationToken).ConfigureAwait(false)) continue;
             if (WText(item, "deletedAt") is not null)
             {
@@ -214,13 +214,14 @@ public sealed partial class SqliteTaskStore
             await WorkspaceExecuteAsync(connection, """
                 INSERT INTO projects(id,space_id,integration_id,name,description,color,icon,parent_id,sort_order,status,is_archived,is_favorite,created_at,updated_at)
                 VALUES(@id,@s,'openza_tasks',@n,@d,@c,@ic,@p,@o,@st,@a,@f,@cr,@u)
-                ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,color=excluded.color,
+                ON CONFLICT(id) DO UPDATE SET space_id=excluded.space_id,name=excluded.name,description=excluded.description,color=excluded.color,
                   icon=excluded.icon,parent_id=excluded.parent_id,sort_order=excluded.sort_order,status=excluded.status,
                   is_archived=excluded.is_archived,is_favorite=excluded.is_favorite,created_at=excluded.created_at,updated_at=excluded.updated_at
                 """, cancellationToken, ("@id", WText(item, "id")), ("@s", WText(item, "spaceId")), ("@n", WText(item, "name")),
                 ("@d", WText(item, "description")), ("@c", WText(item, "color")), ("@ic", WText(item, "icon")), ("@p", WText(item, "parentId")),
                 ("@o", item.GetProperty("sortOrder").GetInt32()), ("@st", WText(item, "status")), ("@a", WText(item, "status") == "archived" ? 1 : 0),
                 ("@f", item.GetProperty("isFavorite").GetBoolean() ? 1 : 0), ("@cr", WDate(item, "createdAt")), ("@u", WDate(item, "updatedAt"))).ConfigureAwait(false);
+            await MoveMicrosoftToDoProjectDestinationsAsync(connection, [WText(item, "id")!], WText(item, "spaceId")!, cancellationToken).ConfigureAwait(false);
         }
         var existing = priorTasks ?? (payload.GetProperty("tasks").GetArrayLength() == 0 ? new Dictionary<string, TaskItem>() :
             (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false)).ToDictionary(t => t.Id, StringComparer.Ordinal));
@@ -388,14 +389,18 @@ public sealed partial class SqliteTaskStore
         }
     }
 
-    private static async Task ApplyWorkspaceLabelAsync(SqliteConnection connection, string instanceId, JsonElement label, CancellationToken cancellationToken)
+    private static async Task ApplyWorkspaceLabelAsync(SqliteConnection connection, string instanceId, JsonElement label, CancellationToken cancellationToken, bool applyStored = false)
     {
         var id = WText(label, "id")!;
-        if (WText(label, "deletedAt") is not null) return;
         var scoped = label.TryGetProperty("spaceId", out _);
-        if (scoped && label.GetProperty("entityVersion").GetInt64() > 0)
-            await SaveWorkspaceRecordAsync(connection, instanceId, "labels", label, cancellationToken).ConfigureAwait(false);
+        if (!applyStored && scoped && label.GetProperty("entityVersion").GetInt64() > 0)
+            if (!await SaveWorkspaceRecordAsync(connection, instanceId, "labels", label, cancellationToken).ConfigureAwait(false)) return;
         if (await HasPendingWorkspaceOverlayAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false)) return;
+        if (WText(label, "deletedAt") is not null)
+        {
+            if (scoped) await WorkspaceExecuteAsync(connection, "DELETE FROM labels WHERE id=@id", cancellationToken, ("@id", id)).ConfigureAwait(false);
+            return;
+        }
         await WorkspaceExecuteAsync(connection, """
             INSERT INTO labels(id,integration_id,name,created_at,space_id) VALUES(@id,'openza_tasks',@name,@at,@space)
             ON CONFLICT(id) DO UPDATE SET name=excluded.name,space_id=CASE WHEN @scoped=1 THEN excluded.space_id ELSE labels.space_id END

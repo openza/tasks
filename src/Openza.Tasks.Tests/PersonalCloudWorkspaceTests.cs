@@ -234,10 +234,11 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
         durationMinutes = 30, recurrenceRule = "weekly", notes = "Notes", completedAt = (string?)null, createdAt = Stamp, entityVersion = version,
         deletedAt = (string?)null, labels = new[] { new { id = "label_test", name = "Example label" } }, source = (object?)null, sourceOwnerDeviceId = (string?)null,
     };
-    internal static string Page(long seq, object[]? spaces = null, object[]? projects = null, object[]? tasks = null, object[]? catalog = null, object[]? intents = null, object[]? routes = null, object[]? scopes = null)
+    internal static string Page(long seq, object[]? spaces = null, object[]? projects = null, object[]? tasks = null, object[]? catalog = null, object[]? intents = null, object[]? routes = null, object[]? scopes = null, object[]? labels = null)
     {
         var payload = new Dictionary<string, object?> { ["spaces"] = spaces ?? [], ["projects"] = projects ?? [], ["tasks"] = tasks ?? [], ["catalog"] = catalog ?? [], ["intents"] = intents ?? [], ["routes"] = routes ?? [] };
         if (scopes is not null) payload["scopes"] = scopes;
+        if (labels is not null) payload["labels"] = labels;
         return PersonalCloudK0Codec.Serialize(new {
         protocolVersion = 1, product = "tasks", nextCheckpoint = seq,
         changes = new[] { new { protocolVersion = 1, product = "tasks", changeSeq = seq, mutationId = $"mutation_workspace_{seq}", operation = "workspace.changed", entityKind = "workspace",

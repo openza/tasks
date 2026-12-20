@@ -60,6 +60,10 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
             var labelSpaces = body.Capabilities is { ValueKind: JsonValueKind.Object } caps && caps.TryGetProperty("labelSpaces", out labels);
             if (labelSpaces && (!workspace || body.SchemaVersion < 29 || !ExactCapability(labels, "protocolVersion") || !Integer(labels, "protocolVersion", 1)))
                 throw new PersonalCloudK0ContractException("health_mismatch", "Invalid label spaces capability.");
+            JsonElement move = default;
+            var projectMove = body.Capabilities is { ValueKind: JsonValueKind.Object } features && features.TryGetProperty("projectMove", out move);
+            if (projectMove && (!labelSpaces || body.SchemaVersion < 30 || !ExactCapability(move, "protocolVersion") || !Integer(move, "protocolVersion", 1)))
+                throw new PersonalCloudK0ContractException("health_mismatch", "Invalid project move capability.");
             var catalogProtocol = ParseProviderCatalog(body.Capabilities);
             var catalog = catalogProtocol > 0;
             var paging = ParseWorkspacePaging(body.Capabilities);
@@ -75,6 +79,7 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
                 MutationBatch = batch, SupportsWorkspace = workspace, SupportsProviderCatalog = catalog, ProviderCatalogProtocolVersion = catalogProtocol,
                 SupportsWorkspacePaging = paging,
                 SupportsLabelSpaces = labelSpaces,
+                SupportsProjectMove = projectMove,
                 SupportsFanoutBudget = ParseFanoutBudget(body.Capabilities),
                 SupportsCatchupStatus = ParseCatchupStatus(body.Capabilities),
                 SupportsProviderObservedReopen = providerObservedReopen,
@@ -212,6 +217,7 @@ public sealed record PersonalCloudHealth(string ArtifactVersion, int SchemaVersi
     public PersonalCloudMutationBatchCapability? MutationBatch { get; init; }
     public bool SupportsWorkspace { get; init; }
     public bool SupportsLabelSpaces { get; init; }
+    public bool SupportsProjectMove { get; init; }
     public bool SupportsProviderCatalog { get; init; }
     public int ProviderCatalogProtocolVersion { get; init; }
     public bool SupportsWorkspacePaging { get; init; }
