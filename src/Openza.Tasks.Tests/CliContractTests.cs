@@ -1427,7 +1427,7 @@ public sealed partial class CliContractTests : IDisposable
 
         AssertTsvSchema(await RunAsync("space", "list", "--format", "tsv"), "id", "name", "detail");
         AssertTsvSchema(await RunAsync("project", "list", "--format", "tsv"), "id", "name", "detail");
-        AssertTsvSchema(await RunAsync("label", "list", "--format", "tsv"), "id", "name", "detail");
+        AssertTsvSchema(await RunAsync("label", "list", "--format", "tsv"), "id", "name", "detail", "space_id");
     }
 
     [Fact]

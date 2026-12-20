@@ -103,7 +103,7 @@ public sealed partial class SqliteTaskStore
                     AND NOT (o.operation='task.complete' AND EXISTS(
                       SELECT 1 FROM personal_cloud_initial_sync seed
                       WHERE seed.instance_id=o.instance_id AND seed.device_id=o.device_id
-                        AND seed.seed_end_sequence IS NOT NULL AND o.device_sequence<=seed.seed_end_sequence)))
+                        AND (o.device_sequence<=seed.seed_end_sequence OR o.deferred_label_seed=1))))
                 OR EXISTS(SELECT 1 FROM personal_cloud_provider_commands c
                     JOIN personal_cloud_provider_sources s ON s.instance_id=c.instance_id AND s.task_id=c.task_id
                     WHERE c.task_id=@t AND c.command='complete' AND c.state='pending_desktop'
@@ -113,7 +113,7 @@ public sealed partial class SqliteTaskStore
                       AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o
                         JOIN personal_cloud_initial_sync seed ON seed.instance_id=o.instance_id AND seed.device_id=o.device_id
                         WHERE o.instance_id=c.instance_id AND o.entity_id=c.task_id AND o.operation='task.complete'
-                          AND seed.seed_end_sequence IS NOT NULL AND o.device_sequence<=seed.seed_end_sequence
+                          AND (o.device_sequence<=seed.seed_end_sequence OR o.deferred_label_seed=1)
                           AND COALESCE(o.server_change_seq,(SELECT applied.change_seq FROM personal_cloud_applied_changes applied
                             WHERE applied.instance_id=o.instance_id AND applied.product='tasks'
                               AND applied.mutation_id=o.mutation_id AND applied.entity_id=o.entity_id))=c.requested_seq)
@@ -147,7 +147,7 @@ public sealed partial class SqliteTaskStore
                             WHERE applied.instance_id=o.instance_id AND applied.product='tasks'
                               AND applied.mutation_id=o.mutation_id AND applied.entity_id=o.entity_id))
                         WHERE seed.instance_id=o.instance_id AND seed.device_id=o.device_id
-                          AND seed.seed_end_sequence IS NOT NULL AND o.device_sequence<=seed.seed_end_sequence))
+                          AND (o.device_sequence<=seed.seed_end_sequence OR o.deferred_label_seed=1)))
                       AND o.local_sequence=(SELECT MAX(latest.local_sequence) FROM personal_cloud_outbox latest
                         WHERE latest.instance_id=o.instance_id AND latest.entity_id=o.entity_id
                           AND latest.operation IN ('task.complete','task.reopen') AND latest.acknowledged_at IS NOT NULL)
@@ -310,11 +310,11 @@ public sealed partial class SqliteTaskStore
             confirmedEntityVersion = storedVersion is null or DBNull ? null : Convert.ToInt64(storedVersion);
         }
         var tailRead = connection.CreateCommand();
-        tailRead.CommandText = "SELECT local_sequence,mutation_id,device_sequence,operation,entity_id,canonical_json,created_at FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL AND device_sequence>=@q ORDER BY device_sequence";
+        tailRead.CommandText = "SELECT local_sequence,mutation_id,device_sequence,operation,entity_id,canonical_json,created_at,deferred_label_seed FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL AND device_sequence>=@q ORDER BY device_sequence";
         tailRead.Parameters.AddWithValue("@i", instanceId); tailRead.Parameters.AddWithValue("@d", deviceId); tailRead.Parameters.AddWithValue("@q", rejected.Value.Sequence);
-        var tail = new List<(long Local,string Id,long Sequence,string Operation,string Entity,string Json,long Created)>();
+        var tail = new List<(long Local,string Id,long Sequence,string Operation,string Entity,string Json,long Created,long LabelSeed)>();
         await using (var reader = await tailRead.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) tail.Add((reader.GetInt64(0),reader.GetString(1),reader.GetInt64(2),reader.GetString(3),reader.GetString(4),reader.GetString(5),reader.GetInt64(6)));
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) tail.Add((reader.GetInt64(0),reader.GetString(1),reader.GetInt64(2),reader.GetString(3),reader.GetString(4),reader.GetString(5),reader.GetInt64(6),reader.GetInt64(7)));
         var blocked = connection.CreateCommand();
         blocked.CommandText = "UPDATE personal_cloud_provider_observed_reopens SET blocked_artifact_version=@v WHERE instance_id=@i AND observation_id=@m";
         blocked.Parameters.AddWithValue("@v", artifactVersion); blocked.Parameters.AddWithValue("@i", instanceId); blocked.Parameters.AddWithValue("@m", mutationId);
@@ -341,10 +341,11 @@ public sealed partial class SqliteTaskStore
                 jsonNode["baseEntityVersion"] = queuedVersion - 1;
             var json = PersonalCloudK0Codec.Canonicalize(jsonNode.ToJsonString());
             var insert = connection.CreateCommand();
-            insert.CommandText = "INSERT INTO personal_cloud_outbox(local_sequence,mutation_id,product,instance_id,device_id,device_sequence,operation,entity_id,canonical_json,canonical_hash,created_at) VALUES(@l,@m,'tasks',@i,@d,@q,@o,@e,@j,@h,@a)";
+            insert.CommandText = "INSERT INTO personal_cloud_outbox(local_sequence,mutation_id,product,instance_id,device_id,device_sequence,operation,entity_id,canonical_json,canonical_hash,created_at,deferred_label_seed) VALUES(@l,@m,'tasks',@i,@d,@q,@o,@e,@j,@h,@a,@seed)";
             insert.Parameters.AddWithValue("@l", row.Local); insert.Parameters.AddWithValue("@m", newId); insert.Parameters.AddWithValue("@i", instanceId); insert.Parameters.AddWithValue("@d", deviceId);
             insert.Parameters.AddWithValue("@q", next); insert.Parameters.AddWithValue("@o", row.Operation); insert.Parameters.AddWithValue("@e", row.Entity);
             insert.Parameters.AddWithValue("@j", json); insert.Parameters.AddWithValue("@h", PersonalCloudK0Codec.ComputeCanonicalHash(json)); insert.Parameters.AddWithValue("@a", row.Created);
+            insert.Parameters.AddWithValue("@seed", row.LabelSeed);
             await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             var indirect = connection.CreateCommand(); indirect.CommandText = "UPDATE personal_cloud_workspace_indirect_versions SET mutation_id=@n WHERE mutation_id=@m";
             indirect.Parameters.AddWithValue("@n", newId); indirect.Parameters.AddWithValue("@m", row.Id); await indirect.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

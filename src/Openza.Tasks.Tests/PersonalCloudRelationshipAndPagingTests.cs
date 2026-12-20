@@ -39,7 +39,12 @@ public sealed class PersonalCloudRelationshipAndPagingTests : IDisposable
         Directory.CreateDirectory(_directory);var store=new SqliteTaskStore(Path.Combine(_directory,"source.db"));await store.InitializeAsync();
         await store.CreateTaskWithPersonalCloudIntentAsync(new TaskItem{Id="child",SpaceId=SpaceIds.Default,Title="Child"},Instance,Device);
         await store.MutateTaskRelationshipWithPersonalCloudIntentAsync("child","task.setProject","project1","Launch",1,Instance,Device);
+        await store.SetTaskLabelsAsync("child", [new LabelItem { Id = "scoped", Name = "Scoped", SpaceId = SpaceIds.Default }]);
         await store.MutateTaskRelationshipWithPersonalCloudIntentAsync("child","task.move","space2","Personal",2,Instance,Device);
+        Assert.Empty(await store.GetLabelScopeRemovalsAsync("scoped", SpaceIds.Default));
+        var collision = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() =>
+            store.MutateTaskRelationshipWithPersonalCloudIntentAsync("child","task.addLabel","label_conflict","SCOPED",3,Instance,Device));
+        Assert.Equal("version_conflict", collision.Code);
         await store.MutateTaskRelationshipWithPersonalCloudIntentAsync("child","task.addLabel","label1","Focus",3,Instance,Device);
         await store.MutateTaskRelationshipWithPersonalCloudIntentAsync("child","task.removeLabel","label1",null,4,Instance,Device);
         await store.CreateTaskWithPersonalCloudIntentAsync(new TaskItem{Id="parent",SpaceId="space2",Title="Parent"},Instance,Device);

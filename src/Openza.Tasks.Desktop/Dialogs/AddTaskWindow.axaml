@@ -64,7 +64,6 @@
                 <TextBlock Text="Labels" />
                 <AutoCompleteBox
                     AutomationProperties.Name="Labels" x:Name="LabelsBox"
-                    ItemsSource="{Binding LabelSuggestions}"
                     MaxDropDownHeight="240"
                     MinimumPrefixLength="0"
                     PlaceholderText="Add label"

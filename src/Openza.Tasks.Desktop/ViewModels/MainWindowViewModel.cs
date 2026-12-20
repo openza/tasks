@@ -1491,7 +1491,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             var tasks = await _store.GetTasksAsync(TaskQuery.ForMarkdownExport(_currentSpaceId));
             var projects = await _store.GetProjectsAsync(_currentSpaceId, includeArchived: true);
-            var labels = await _store.GetLabelsAsync();
+            var labels = await GetVisibleLabelsAsync(_currentSpaceId ?? _defaultSpaceId);
             await File.WriteAllTextAsync(path, MarkdownExporter.Export(tasks, projects, labels));
             StatusMessage = $"Exported {tasks.Count} tasks";
         });
@@ -2481,7 +2481,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 Completed = status == TaskItemStatus.Completed,
                 Priority = Math.Clamp(draft.PriorityIndex + 1, 1, 4),
                 PlannedOn = draft.PlannedDate is { } plannedDate ? DateOnly.FromDateTime(plannedDate.LocalDateTime) : null,
-                Labels = ParseLabels(draft.LabelsText).Select(label => label.Name).ToArray(),
+                Labels = SplitLabelNames(draft.LabelsText),
             });
             StatusMessage = "Task added";
             await RefreshAsyncCore(draft.OpenAfterCreate ? task.Id : null);
@@ -2617,8 +2617,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var selectedId = SelectedTask?.Task.Id;
         await RunBusyAsync(async () =>
         {
-            await _taskService.MoveTaskToSpaceAsync(item.Task.Id, spaceId);
-            StatusMessage = "Task moved";
+            await MoveTaskWithLabelNoticeAsync(item.Task, spaceId);
             await RefreshAsyncCore(string.Equals(selectedId, item.Task.Id, StringComparison.Ordinal) ? null : selectedId);
         });
     }
@@ -2731,6 +2730,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     TaskFieldCapabilities.IsProviderLinked(selectedTask)
             ? DetailTitle
             : DetailTitle.Trim();
+        var labelNames = DetailLabels == string.Join(", ", DetailLabelItems)
+            ? (IEnumerable<string>)DetailLabelItems
+            : SplitLabelNames(DetailLabels);
         return new TaskDetailDraft(
             taskId,
             title,
@@ -2740,9 +2742,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             DetailProject?.ProjectId,
             DetailDate is null ? null : DateOnly.FromDateTime(DetailDate.Value.LocalDateTime),
             DetailDeadline is null ? null : DateOnly.FromDateTime(DetailDeadline.Value.LocalDateTime),
-            DetailLabels == string.Join(", ", DetailLabelItems)
-                ? ResolveLabels(DetailLabelItems, SelectedTask?.Task.Labels)
-                : ParseLabels(DetailLabels),
+            ResolveLabels(labelNames, selectedTask?.SpaceId ?? _defaultSpaceId, selectedTask?.Labels),
             _sourceDateMismatchAcknowledgementKey,
             _detailEditVersion,
             DetailReminder,
@@ -2777,13 +2777,38 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        var taskId = SelectedTask.Task.Id;
+        var task = SelectedTask.Task;
         await RunBusyAsync(async () =>
         {
-            await _taskService.MoveTaskToSpaceAsync(taskId, targetSpace.SpaceId!);
-            StatusMessage = $"Task moved to {targetSpace.Title}";
+            await MoveTaskWithLabelNoticeAsync(task, targetSpace.SpaceId!);
             await RefreshAsyncCore();
         });
+    }
+
+    private async Task MoveTaskWithLabelNoticeAsync(TaskItem task, string targetSpaceId)
+    {
+        var spaces = await _store.GetSpacesAsync(includeArchived: true);
+        var current = await _store.GetTaskAsync(task.Id) ?? task;
+        var removed = current.Labels.Count(label => !label.IsVisibleIn(targetSpaceId));
+        await _taskService.MoveTaskToSpaceAsync(task.Id, targetSpaceId);
+        var target = spaces.FirstOrDefault(space => space.Id == targetSpaceId)?.Name ?? targetSpaceId;
+        var source = spaces.FirstOrDefault(space => space.Id == current.SpaceId)?.Name ?? current.SpaceId;
+        StatusMessage = removed == 0 ? $"Moved to {target}" :
+            $"Moved to {target} · removed {removed} {source} {(removed == 1 ? "label" : "labels")}";
+    }
+
+    internal async Task<IReadOnlyList<LabelItem>> GetVisibleLabelsAsync(string spaceId) =>
+        (await _store.GetLabelsAsync()).Where(label => label.IsVisibleIn(spaceId)).ToArray();
+
+    internal Task<IReadOnlyList<SpaceItem>> GetLabelSpacesAsync() => _store.GetSpacesAsync();
+    internal Task<IReadOnlyList<LabelItem>> GetSettingsLabelsAsync() => _store.GetLabelsAsync();
+
+    internal async Task<(LabelItem Label, IReadOnlyList<LabelScopeRemoval> Removals)> ChangeLabelScopeAsync(
+        string labelId, string? spaceId, bool force)
+    {
+        var result = await _taskService.ChangeLabelScopeAsync(labelId, spaceId, force);
+        if (force || result.Removals.Count == 0) await RefreshAsyncCore();
+        return result;
     }
 
     public async Task SelectTaskAsync(TaskListItemViewModel task)
@@ -2882,7 +2907,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var editVersionBeforeReads = _detailEditVersion;
         _taskSelectionState.DisplayedContext = context;
         ApplyTaskViewPreferencesForCurrentContext();
-        var labels = await Task.Run(() => _store.GetLabelsAsync());
+        var allLabels = await Task.Run(() => _store.GetLabelsAsync());
+        var labels = allLabels.Where(label => _currentSpaceId is null || label.IsVisibleIn(_currentSpaceId)).ToArray();
         if (context != CurrentTaskViewContext) return false;
         await ClearStaleLabelFilterAsync(labels);
         if (context != CurrentTaskViewContext) return false;
@@ -2946,7 +2972,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _projects.Clear();
         _projects.AddRange(projects);
         _labels.Clear();
-        _labels.AddRange(labels);
+        _labels.AddRange(allLabels);
         var projectNames = projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
 
         CalendarDay.SetDayTasks(snapshot.AllSpaceTasks
@@ -2961,13 +2987,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 task,
                 projectNames.GetValueOrDefault(task.ProjectId ?? string.Empty),
                 TaskListKind.Today)), _currentSpaceId);
-
-        ReconcileItems(LabelSuggestions, labels
-                     .Select(label => label.Name)
-                     .Where(name => !string.IsNullOrWhiteSpace(name))
-                     .Distinct(StringComparer.CurrentCultureIgnoreCase)
-                     .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase),
-            name => name, (existing, _) => existing);
 
         ReconcileItems(ProjectOptions, projects.Where(project => !project.IsArchived)
                 .Select(project => new ProjectOptionViewModel(project)).Prepend(new ProjectOptionViewModel(null)),
@@ -3552,8 +3571,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    public IReadOnlyList<string> GetAddTaskLabelSuggestions() =>
+        GetLabelSuggestions(_currentSpaceId ?? _defaultSpaceId).ToArray();
+
+    private IEnumerable<string> GetLabelSuggestions(string spaceId) => _labels
+        .Where(label => label.IsVisibleIn(spaceId))
+        .Select(label => label.Name)
+        .Where(name => !string.IsNullOrWhiteSpace(name))
+        .Distinct(StringComparer.CurrentCultureIgnoreCase)
+        .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase);
+
     private void LoadDetails(TaskItem? task)
     {
+        ReconcileItems(LabelSuggestions, GetLabelSuggestions(task?.SpaceId ?? _currentSpaceId ?? _defaultSpaceId),
+            name => name, (existing, _) => existing);
         _detailWorkflowDraftPreservesCompletion = false;
         _sourceDateMismatchAcknowledgementKey = TaskSourceDateChoice.ReadAcknowledgement(task?.LocalMetadataJson);
         DetailTitle = task?.Title ?? string.Empty;
@@ -3739,21 +3770,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _ => "Capture first. Organize when it helps.",
     };
 
-    private IReadOnlyList<LabelItem> ParseLabels(string labelsText)
-        => ResolveLabels(labelsText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+    private static string[] SplitLabelNames(string labelsText) =>
+        labelsText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    private IReadOnlyList<LabelItem> ResolveLabels(IEnumerable<string> labelNames, IReadOnlyList<LabelItem>? existingLabels = null)
+    private IReadOnlyList<LabelItem> ResolveLabels(IEnumerable<string> labelNames, string spaceId, IReadOnlyList<LabelItem>? existingLabels)
     {
         return labelNames
             .Distinct(StringComparer.CurrentCultureIgnoreCase)
             .Select(name => existingLabels?.FirstOrDefault(label =>
                     string.Equals(label.Name, name, StringComparison.CurrentCultureIgnoreCase))
                 ?? _labels.FirstOrDefault(label =>
-                    string.Equals(label.Name, name, StringComparison.CurrentCultureIgnoreCase))
+                    label.IsVisibleIn(spaceId) && string.Equals(label.Name, name, StringComparison.CurrentCultureIgnoreCase))
                 ?? new LabelItem
                 {
                     Id = $"label_{Guid.NewGuid():N}",
                     IntegrationId = IntegrationIds.Local,
+                    SpaceId = spaceId,
                     Name = name,
                     CreatedAt = DateTimeOffset.UtcNow,
                 })

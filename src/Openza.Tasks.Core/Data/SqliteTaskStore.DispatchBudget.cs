@@ -9,7 +9,7 @@ public sealed partial class SqliteTaskStore
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var count = connection.CreateCommand();
-        count.CommandText = "SELECT COUNT(*) FROM personal_cloud_workspace_indirect_versions WHERE instance_id=@i AND mutation_id=@m";
+        count.CommandText = "SELECT COUNT(*) FROM personal_cloud_workspace_indirect_versions WHERE instance_id=@i AND mutation_id=@m AND entity_version>0";
         count.Parameters.AddWithValue("@i", entry.InstanceId);
         count.Parameters.AddWithValue("@m", entry.MutationId);
         var indirect = Convert.ToInt64(await count.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));

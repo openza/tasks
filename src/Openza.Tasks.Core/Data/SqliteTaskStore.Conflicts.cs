@@ -53,11 +53,11 @@ public sealed partial class SqliteTaskStore
         CancellationToken cancellationToken, string? expectedMutationId = null, string? rejectionCode = null)
     {
         var command = connection.CreateCommand();
-        command.CommandText = "SELECT local_sequence,mutation_id,entity_id,device_sequence,canonical_json,created_at,operation FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL AND device_sequence>=@q ORDER BY device_sequence";
+        command.CommandText = "SELECT local_sequence,mutation_id,entity_id,device_sequence,canonical_json,created_at,operation,deferred_label_seed FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL AND device_sequence>=@q ORDER BY device_sequence";
         command.Parameters.AddWithValue("@i", instanceId); command.Parameters.AddWithValue("@d", deviceId); command.Parameters.AddWithValue("@q", sequence);
-        var tail = new List<(long Local, string Id, string Entity, long Sequence, string Json, long CreatedAt, string Operation)>();
+        var tail = new List<(long Local, string Id, string Entity, long Sequence, string Json, long CreatedAt, string Operation, long LabelSeed)>();
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) tail.Add((reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetInt64(3), reader.GetString(4), reader.GetInt64(5), reader.GetString(6)));
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) tail.Add((reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetInt64(3), reader.GetString(4), reader.GetInt64(5), reader.GetString(6), reader.GetInt64(7)));
         if (tail.Count == 0 || tail[0].Entity != entityId || tail[0].Sequence != sequence ||
             expectedMutationId is not null && tail[0].Id != expectedMutationId)
             throw new PersonalCloudK0ContractException("version_conflict", "The pending queue changed; sync again before resolving conflicts.");
@@ -99,8 +99,8 @@ public sealed partial class SqliteTaskStore
             var node = JsonNode.Parse(row.Json)!.AsObject(); var id = $"mutation_{Guid.NewGuid():N}";
             node["mutationId"] = id; node["deviceSequence"] = next++;
             var json = PersonalCloudK0Codec.Canonicalize(node.ToJsonString());
-            await WorkspaceExecuteAsync(connection, "INSERT INTO personal_cloud_outbox(local_sequence,mutation_id,product,instance_id,device_id,device_sequence,operation,entity_id,canonical_json,canonical_hash,created_at) VALUES(@l,@m,'tasks',@i,@d,@q,@o,@e,@j,@h,@a)", cancellationToken,
-                ("@l", row.Local), ("@m", id), ("@i", instanceId), ("@d", deviceId), ("@q", next - 1), ("@o", node["operation"]!.GetValue<string>()), ("@e", row.Entity), ("@j", json), ("@h", PersonalCloudK0Codec.ComputeCanonicalHash(json)), ("@a", row.CreatedAt)).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, "INSERT INTO personal_cloud_outbox(local_sequence,mutation_id,product,instance_id,device_id,device_sequence,operation,entity_id,canonical_json,canonical_hash,created_at,deferred_label_seed) VALUES(@l,@m,'tasks',@i,@d,@q,@o,@e,@j,@h,@a,@seed)", cancellationToken,
+                ("@l", row.Local), ("@m", id), ("@i", instanceId), ("@d", deviceId), ("@q", next - 1), ("@o", node["operation"]!.GetValue<string>()), ("@e", row.Entity), ("@j", json), ("@h", PersonalCloudK0Codec.ComputeCanonicalHash(json)), ("@a", row.CreatedAt), ("@seed", row.LabelSeed)).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "UPDATE personal_cloud_workspace_indirect_versions SET mutation_id=@n WHERE mutation_id=@m", cancellationToken, ("@n", id), ("@m", row.Id)).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "UPDATE personal_cloud_provider_attempts SET result_mutation_id=@n WHERE result_mutation_id=@m", cancellationToken, ("@n", id), ("@m", row.Id)).ConfigureAwait(false);
         }

@@ -249,6 +249,7 @@ public sealed class PersonalCloudK3PullTests : IDisposable
                 schema.CommandText = "SELECT sql FROM sqlite_master WHERE type='table' AND name=@table";
                 schema.Parameters.AddWithValue("@table", table);
                 var oldSchema = ((string)(await schema.ExecuteScalarAsync())!)
+                    .Replace($"CREATE TABLE \"{table}\"", $"CREATE TABLE {table}", StringComparison.Ordinal)
                     .Replace($"CREATE TABLE {table}", $"CREATE TABLE {table}_v8", StringComparison.Ordinal)
                     .Replace("entity_id TEXT NOT NULL,", "entity_id TEXT NOT NULL REFERENCES tasks(id),", StringComparison.Ordinal);
                 var rebuild = fixture.CreateCommand();

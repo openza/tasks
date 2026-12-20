@@ -8,6 +8,9 @@ namespace Openza.Tasks.Core.PersonalCloud;
 
 public sealed record PersonalCloudSyncResult(int PushedMutations, int PulledChanges, long Checkpoint)
 {
+    public const string LabelSpacesUpgradeCode = "label_spaces_upgrade_required";
+    public const string LabelSpacesUpgradeMessage = "Some label changes wait for a Personal Cloud update";
+
     public int TaskConflictCount { get; init; }
     public string? BlockedCode { get; init; }
     public bool CanContinueOtherWork { get; init; }
@@ -35,7 +38,8 @@ public sealed partial class PersonalCloudSyncClient(
         _batchCapabilityKnown = false;
         _catchupReportRejected = false;
         await DiscoverCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
-        var pending = await store.GetPendingPersonalCloudOutboxAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);
+        var (pending, labelsDeferred) = await store.PreparePersonalCloudLabelQueueAsync(connection.InstanceId, connection.DeviceId,
+            _supportsLabelSpaces, cancellationToken).ConfigureAwait(false);
         var prefix = await SelectBudgetPrefixAsync(pending, cancellationToken).ConfigureAwait(false);
         var access = await identity.IssueAccessTokenAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(access.InstanceId, connection.InstanceId, StringComparison.Ordinal) ||
@@ -55,7 +59,7 @@ public sealed partial class PersonalCloudSyncClient(
         if (!catchupUploadReady && prefix.Items.Count > 0)
             blockedCode = "catchup_status_unavailable";
         else if (prefix.Items.Count > 0)
-            (pushed, blockedCode) = await PushBudgetedPendingAsync(prefix, access.AccessToken, cancellationToken).ConfigureAwait(false);
+            (pushed, blockedCode, labelsDeferred) = await PushBudgetedPendingAsync(prefix, access.AccessToken, labelsDeferred, cancellationToken).ConfigureAwait(false);
         else if (prefix.PauseAfter && PersonalCloudDispatchHttp.PolicyFor(http) is { } pausedDispatch)
             blockedCode = (await pausedDispatch.GetStatusAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false)).Code;
         reportCounts?.Invoke(pushed, 0);
@@ -66,7 +70,7 @@ public sealed partial class PersonalCloudSyncClient(
             blockedCode = "upgrade_required";
 
         if (progress is not null) await progress(PersonalCloudInitialSyncPhase.Downloading, cancellationToken).ConfigureAwait(false);
-        if (_supportsWorkspace && blockedCode is null && !await store.HasPersonalCloudWorkspaceBaselineAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) &&
+        if (_supportsWorkspace && !labelsDeferred && blockedCode is null && !await store.HasPersonalCloudWorkspaceBaselineAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) &&
             (await store.GetPendingPersonalCloudOutboxAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)).Count == 0 &&
             (await store.GetPersonalCloudTaskConflictsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false)).Count == 0 &&
             !await store.HasDeferredProviderCommandCancellationsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) &&
@@ -85,6 +89,7 @@ public sealed partial class PersonalCloudSyncClient(
             var path = $"/sync/changes?after={checkpoint.ToString(CultureInfo.InvariantCulture)}&limit={ChangePageLimit}";
             if (_supportsWorkspace) path += "&workspace=1";
             if (_supportsWorkspacePaging) path += "&paged=1";
+            if (_supportsLabelSpaces) path += "&labelSpaces=1";
             using var request = CreateAuthorizedRequest(HttpMethod.Get, path, access.AccessToken);
             string pageJson;
             try { pageJson = await SendForJsonAsync(request, cancellationToken).ConfigureAwait(false); }
@@ -152,6 +157,11 @@ public sealed partial class PersonalCloudSyncClient(
         var conflicts = await store.GetPersonalCloudTaskConflictsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
         if (await store.GetDeferredPersonalCloudChangeCountAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) > 0)
             blockedCode ??= "pending_changes";
+        if (labelsDeferred && blockedCode is null)
+        {
+            blockedCode = PersonalCloudSyncResult.LabelSpacesUpgradeCode;
+            canContinueOtherWork = true;
+        }
         if (blockedCode == "fanout_bound_exceeded" && PersonalCloudDispatchHttp.PolicyFor(http) is { } retryPolicy)
             await retryPolicy.RecordFailureAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false);
         await ReportCatchupStatusAsync(cancellationToken).ConfigureAwait(false);

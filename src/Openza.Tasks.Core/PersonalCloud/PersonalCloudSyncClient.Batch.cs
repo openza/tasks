@@ -10,6 +10,7 @@ public sealed partial class PersonalCloudSyncClient
     internal bool HasCurrentCapabilities => _batchCapabilityKnown;
     private PersonalCloudMutationBatchCapability? _batchCapability;
     private bool _supportsWorkspace;
+    private bool _supportsLabelSpaces;
     private bool _supportsProviderScopes;
     private bool _supportsFanoutBudget;
     private bool _supportsProviderObservedReopen;
@@ -52,6 +53,7 @@ public sealed partial class PersonalCloudSyncClient
                 return (pushed, null, true);
             }
             if (!_supportsWorkspace && IsWorkspaceOperation(pending[pushed].Operation)) return (pushed, "upgrade_required", false);
+            if (!_supportsLabelSpaces && pending[pushed].Operation == "label.put") return (pushed, "upgrade_required", false);
             if (!_supportsProviderScopes && IsScopedProviderOperation(pending[pushed])) return (pushed, "upgrade_required", false);
             var batch = BuildBatch(pending, pushed);
             if (batch is { } value)
@@ -159,9 +161,9 @@ public sealed partial class PersonalCloudSyncClient
         return (pushed, null, false);
     }
 
-    private async Task<(int Pushed, string? Blocked)> PushBudgetedPendingAsync(
+    private async Task<(int Pushed, string? Blocked, bool LabelsDeferred)> PushBudgetedPendingAsync(
         (IReadOnlyList<PersonalCloudK1OutboxEntry> Items, bool PauseAfter, long? OversizedUnits) prefix,
-        string accessToken, CancellationToken cancellationToken)
+        string accessToken, bool labelsDeferred, CancellationToken cancellationToken)
     {
         var pushed = 0;
         string? deferredBlocked = null;
@@ -174,16 +176,19 @@ public sealed partial class PersonalCloudSyncClient
             if (!result.Parked)
             {
                 if (result.Blocked is null && items.Length == prefix.Items.Count && prefix.PauseAfter && PersonalCloudDispatchHttp.PolicyFor(http) is { } dispatch)
-                    return (pushed, deferredBlocked ?? (await dispatch.PauseBudgetAsync(connection.ServiceOrigin, prefix.OversizedUnits, cancellationToken).ConfigureAwait(false)).Code);
-                return (pushed, result.Blocked ?? deferredBlocked);
+                    return (pushed, deferredBlocked ?? (await dispatch.PauseBudgetAsync(connection.ServiceOrigin, prefix.OversizedUnits, cancellationToken).ConfigureAwait(false)).Code, labelsDeferred);
+                return (pushed, result.Blocked ?? deferredBlocked, labelsDeferred);
             }
 
             // Only the validated accepted prefix was acknowledged. Re-read the
             // rewritten suffix before sending anything at the rejected sequence.
-            var pending = await store.GetPendingPersonalCloudOutboxAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);
+            var snapshot = await store.PreparePersonalCloudLabelQueueAsync(connection.InstanceId, connection.DeviceId,
+                _supportsLabelSpaces, cancellationToken).ConfigureAwait(false);
+            labelsDeferred |= snapshot.Deferred;
+            var pending = snapshot.Pending;
             prefix = await SelectBudgetPrefixAsync(pending, cancellationToken).ConfigureAwait(false);
         }
-        return (pushed, deferredBlocked);
+        return (pushed, deferredBlocked, labelsDeferred);
     }
 
     internal async Task DiscoverCapabilitiesAsync(CancellationToken cancellationToken)
@@ -194,6 +199,7 @@ public sealed partial class PersonalCloudSyncClient
         _supportsProviderScopes = catalogProtocol == 2;
         _batchCapability = null;
         _supportsWorkspacePaging = false;
+        _supportsLabelSpaces = false;
         _supportsFanoutBudget = false;
         _supportsCatchupStatus = false;
         _supportsProviderObservedReopen = false;
@@ -208,6 +214,7 @@ public sealed partial class PersonalCloudSyncClient
                 throw new PersonalCloudK0ContractException("health_mismatch", "Personal Cloud no longer supports the previously negotiated workspace capabilities. Pending edits are preserved.");
             _batchCapability = health.MutationBatch;
             _supportsWorkspace = health.SupportsWorkspace;
+            _supportsLabelSpaces = health.SupportsLabelSpaces;
             _supportsProviderScopes = health.ProviderCatalogProtocolVersion == 2;
             _supportsWorkspacePaging = health.SupportsWorkspacePaging;
             _supportsFanoutBudget = health.SupportsFanoutBudget;
@@ -234,7 +241,7 @@ public sealed partial class PersonalCloudSyncClient
         _batchCapabilityKnown = true;
     }
 
-    private static bool IsWorkspaceOperation(string operation) => operation is "space.put" or "project.put" or "project.delete" or "task.createRich" or "task.patch" or "task.moveTree" || operation.StartsWith("provider.", StringComparison.Ordinal);
+    private static bool IsWorkspaceOperation(string operation) => operation is "space.put" or "project.put" or "project.delete" or "label.put" or "task.createRich" or "task.patch" or "task.moveTree" || operation.StartsWith("provider.", StringComparison.Ordinal);
 
     private string ProviderObservedReopenCapabilityKey() =>
         $"{(_supportsProviderObservedReopen ? "supported" : "unsupported")}:{_cloudArtifactVersion ?? "unknown"}";
@@ -261,6 +268,7 @@ public sealed partial class PersonalCloudSyncClient
         for (var index = start; index < pending.Count && items.Count < capability.MaxMutations; index++)
         {
             if (!_supportsWorkspace && IsWorkspaceOperation(pending[index].Operation)) break;
+            if (!_supportsLabelSpaces && pending[index].Operation == "label.put") break;
             if (pending[index].Operation is PersonalCloudK0Protocol.ProviderObservedReopenOperation or
                 PersonalCloudK0Protocol.ExternalCommandCancelOperation or PersonalCloudK0Protocol.TaskHistoricalCompletionImportOperation) break;
             if (items.Count > 0 && PersonalCloudMutationCost.IsFanout(pending[index].Operation)) break;

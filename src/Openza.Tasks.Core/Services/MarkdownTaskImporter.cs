@@ -14,6 +14,9 @@ public static class MarkdownTaskImporter
         var workspace = cloudStore is not null && await cloudStore.SupportsPersonalCloudWorkspaceAsync(cloud!.InstanceId);
         var projects = (await store.GetProjectsAsync(spaceId, includeArchived: true)).ToList();
         var labels = (await store.GetLabelsAsync()).ToList();
+        if (store is SqliteTaskStore)
+            labels.AddRange(await store.GetProviderLabelsAsync(IntegrationIds.Todoist));
+        labels.RemoveAll(label => !label.IsVisibleIn(spaceId));
         foreach (var parsed in tasks)
         {
             ProjectItem? project = null;
@@ -34,18 +37,18 @@ public static class MarkdownTaskImporter
             var taskLabels = new List<LabelItem>();
             foreach (var imported in parsed.Labels)
             {
-                if (store is SqliteTaskStore sqliteStore)
-                {
-                    taskLabels.Add(await sqliteStore.ResolveAndUpsertLabelAsync(new LabelItem
-                    {
-                        Id = $"local_{Guid.NewGuid():N}", Name = imported.Name, Color = imported.Color,
-                    }));
-                    continue;
-                }
                 var label = labels.FirstOrDefault(item => string.Equals(item.Name, imported.Name, StringComparison.OrdinalIgnoreCase));
+                if (label is null && store is SqliteTaskStore sqliteStore)
+                {
+                    label = await sqliteStore.ResolveAndUpsertLabelAsync(new LabelItem
+                    {
+                        Id = $"local_{Guid.NewGuid():N}", Name = imported.Name, Color = imported.Color, SpaceId = spaceId,
+                    });
+                    labels.Add(label);
+                }
                 if (label is null)
                 {
-                    label = new LabelItem { Id = $"local_{Guid.NewGuid():N}", Name = imported.Name, Color = imported.Color };
+                    label = new LabelItem { Id = $"local_{Guid.NewGuid():N}", Name = imported.Name, Color = imported.Color, SpaceId = spaceId };
                     await store.UpsertLabelAsync(label);
                     labels.Add(label);
                 }

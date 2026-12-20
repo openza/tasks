@@ -24,7 +24,7 @@ openza search <query>
 openza task list|show|add|update|complete|reopen|delete
 openza space list|create|rename|archive
 openza project list|create|rename|update|delete
-openza label list|create|rename|delete
+openza label list|create|update|rename|delete
 openza restore-point create|list|restore
 openza sync status --provider todoist --direction push --scope pending
 openza sync run --provider todoist --direction push --scope pending --yes
@@ -79,6 +79,8 @@ Exit codes are `0` success, `1` unexpected failure, `2` invalid arguments, `3` m
 
 Every leaf command that accepts `--format tsv` writes a header even when there are no result rows. The first column is always `schema_version`, and every v1 record contains `1` in that column. Consumers should select a parser by that value and field names rather than relying on display text.
 
+Additive columns may be appended to a v1 header and its rows without changing the version. Readers should ignore columns they do not recognize. The label commands append `space_id` after their existing columns; an empty value means All spaces.
+
 TSV v1 uses reversible backslash escaping for every string field. Decode fields from left to right after splitting on literal tab characters:
 
 - `\\` represents one backslash.
@@ -88,7 +90,7 @@ TSV v1 uses reversible backslash escaping for every string field. Decode fields 
 
 The encoder always escapes backslashes first, so the sequences are unambiguous. The `labels` field is a JSON array of label-name strings before TSV escaping; decode TSV escaping and then parse that field as JSON. This preserves commas and other punctuation inside individual label names. Text and JSON formats do not use the TSV escaping rules.
 
-The stable v1 columns are:
+The current v1 columns are:
 
 | Command | Columns after `schema_version` |
 | --- | --- |
@@ -98,11 +100,12 @@ The stable v1 columns are:
 | `task show` | `id`, `title`, `space_id`, `project_id`, `status`, `completed`, `priority`, `planned_on`, `deadline_on`, `notes`, `labels`, `revision` |
 | `task add`, `task update`, `task complete`, `task reopen` | same as `task show` |
 | `task delete` | `deleted`, `id` |
-| `space list`, `project list`, `label list` | `id`, `name`, `detail` |
+| `space list`, `project list` | `id`, `name`, `detail` |
+| `label list` | `id`, `name`, `detail`, `space_id` |
 | `space create`, `space rename`, `space archive` | `id`, `name`, `color`, `icon`, `sort_order`, `is_archived` |
 | `project create`, `project rename`, `project update` | `id`, `space_id`, `name`, `description`, `color`, `icon`, `status`, `is_archived`, `is_favorite` |
 | `project delete`, `label delete` | `deleted`, `id` |
-| `label create`, `label rename` | `id`, `name`, `color`, `description` |
+| `label create`, `label update`, `label rename` | `id`, `name`, `color`, `description`, `space_id` |
 | `restore-point create`, `restore-point list` | `file_name`, `created_at`, `size_bytes`, `reason`, `note`, `task_count`, `project_count`, `space_count`, `integrity_status` |
 | `restore-point restore` | `restored`, `file_name` |
 | `sync status` | `provider`, `direction`, `scope`, `configured`, `active`, `credential_available`, `pending_completions`, `pending_reopens`, `pending_date_updates`, `total_pending`, `last_full_sync_at` |
@@ -299,13 +302,22 @@ other project fields remains restricted to local projects. `project delete ID
 tasks to Inbox. Create/rename/update results contain `id`, `spaceId`, `name`,
 `description`, `color`, `icon`, `status`, `isArchived`, and `isFavorite`.
 
-`label create NAME` accepts optional `--color` and `--description`; a
-case-insensitive existing name is returned unchanged. `label rename ID NAME`
+`label list --space SPACE` lists labels visible in that Space, including
+All-spaces labels. Without a flag it uses the default Space; use `--all` to
+list labels in every Space. `label create NAME` accepts `--space SPACE` or
+`--all-spaces` (the default), plus optional `--color` and `--description`.
+Label names are case-insensitive within a Space. Task add and update resolve
+label names in the task’s destination Space and create new names in that Space.
+
+`label update ID --space SPACE` and `label update ID --all-spaces` change a
+label’s scope. If the new scope removes the label from tasks in other Spaces,
+the command lists the counts and exits 5 unless you pass `--force`.
+Label output uses `spaceId` in JSON and `space_id` in TSV; All spaces is
+represented by JSON `null` or an empty TSV field. `label rename ID NAME`
 renames a local label. `label delete ID --yes` deletes a local label and removes
 it from its tasks. Both operations are refused for provider-owned labels and
-while Personal Cloud is connected because cloud label mutations are not yet
-supported; local-only setups continue to support them. Create/rename results contain `id`, `name`, `color`, and
-`description`. Delete results for projects and labels contain `deleted` and
+while Personal Cloud is connected; local-only setups continue to support them.
+Delete results for projects and labels contain `deleted` and
 `id`. All delete subcommands and `space archive` require `--yes`; without it
 they exit 5 and make no requested change.
 

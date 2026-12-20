@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -8,6 +9,7 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using System.ComponentModel;
+using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.Services;
@@ -862,6 +864,7 @@ public sealed partial class MainWindow : Window
         UpdateWorkspaceNavigation();
         _connectedPaneOpen = false;
         ViewModel.LoadRestorePoints();
+        await RefreshLabelsAsync();
         var refreshBackups = ViewModel.RefreshCloudBackupsAsync();
         var preferences = _preferencesStore.Load();
         ShellThemePicker.SelectedIndex = preferences.Theme switch
@@ -1323,7 +1326,8 @@ public sealed partial class MainWindow : Window
         }
 
         e.Handled = true;
-        var dialog = new LabelPickerWindow(ViewModel.LabelSuggestions, item.Task.Labels.Select(label => label.Name));
+        var visible = await ViewModel.GetVisibleLabelsAsync(item.Task.SpaceId);
+        var dialog = new LabelPickerWindow(visible.Select(label => label.Name).Distinct(StringComparer.CurrentCultureIgnoreCase), item.Task.Labels.Select(label => label.Name));
         var labels = await dialog.ShowDialog<string?>(this);
         if (labels is not null)
         {
@@ -2154,6 +2158,7 @@ public sealed partial class MainWindow : Window
     {
         await ViewModel.CreateSpaceAsync(ShellNewSpaceBox.Text ?? string.Empty);
         ShellNewSpaceBox.Clear();
+        await RefreshLabelsAsync();
     }
 
     private async void OnRenameSpaceFromShellClicked(object? sender, RoutedEventArgs e)
@@ -2168,6 +2173,7 @@ public sealed partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(name))
         {
             await ViewModel.RenameSpaceAsync(item, name);
+            await RefreshLabelsAsync();
         }
     }
 
@@ -2184,6 +2190,62 @@ public sealed partial class MainWindow : Window
         if (await dialog.ShowDialog<bool>(this))
         {
             await ViewModel.ArchiveSpaceAsync(item);
+            await RefreshLabelsAsync();
         }
     }
+
+    private async Task RefreshLabelsAsync()
+    {
+        var labels = await ViewModel.GetSettingsLabelsAsync();
+        var spaces = await ViewModel.GetLabelSpacesAsync();
+        LabelScopeList.Children.Clear();
+        if (labels.Count == 0)
+            LabelScopeList.Children.Add(new TextBlock { Text = "No labels yet." });
+        foreach (var label in labels)
+        {
+            var picker = new ComboBox { MinWidth = 150 };
+            AutomationProperties.SetName(picker, $"Space for {label.Name}");
+            picker.Items.Add(new ComboBoxItem { Content = "All spaces" });
+            foreach (var space in spaces)
+                picker.Items.Add(new ComboBoxItem { Content = space.Name, Tag = space.Id });
+            picker.SelectedItem = picker.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string?)item.Tag == label.SpaceId);
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8 };
+            row.Children.Add(new TextBlock { Text = label.Name, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
+            Grid.SetColumn(picker, 1);
+            row.Children.Add(picker);
+            var save = new Button { Content = "Apply" };
+            AutomationProperties.SetName(save, $"Apply space for {label.Name}");
+            Grid.SetColumn(save, 2);
+            row.Children.Add(save);
+            save.Click += async (_, _) =>
+            {
+                if (picker.SelectedItem is not ComboBoxItem item) return;
+                LabelScopeList.IsEnabled = false;
+                LabelScopeNotice.Text = "";
+                try
+                {
+                    var target = (string?)item.Tag;
+                    var (current, removals) = await ViewModel.ChangeLabelScopeAsync(label.Id, target, false);
+                    if (removals.Count != 0)
+                    {
+                        var dialog = new ConfirmWindow("Change label space?",
+                            TaskApplicationService.DescribeLabelScopeRemovals(current, removals), "Change space", showCancel: true);
+                        if (!await dialog.ShowDialog<bool>(this)) return;
+                        await ViewModel.ChangeLabelScopeAsync(label.Id, target, true);
+                    }
+                    await RefreshLabelsAsync();
+                }
+                catch (Exception error)
+                {
+                    LabelScopeNotice.Text = error.Message;
+                }
+                finally
+                {
+                    LabelScopeList.IsEnabled = true;
+                }
+            };
+            LabelScopeList.Children.Add(row);
+        }
+    }
+
 }

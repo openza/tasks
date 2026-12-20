@@ -145,23 +145,63 @@ public sealed partial class TaskApplicationService
             await Store.DeleteProjectAsync(projectId, moveTasksToInbox: true, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<LabelItem> CreateLabelAsync(string name, string? color = null, string? description = null, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<LabelItem>> ListVisibleLabelsAsync(string? space, CancellationToken cancellationToken = default)
     {
+        var target = await ResolveSpaceAsync(space, cancellationToken).ConfigureAwait(false);
+        return (await Store.GetLabelsAsync(cancellationToken).ConfigureAwait(false))
+            .Where(label => label.IsVisibleIn(target.Id)).ToArray();
+    }
+
+    public async Task<LabelItem> CreateLabelAsync(string name, string? color = null, string? description = null,
+        CancellationToken cancellationToken = default, string? space = null)
+    {
+        using var lease = AcquirePersonalCloudAuthoringLease();
         name = RequireName(name, "label");
+        var spaceId = space is null ? null : (await ResolveSpaceAsync(space, cancellationToken).ConfigureAwait(false)).Id;
         var labels = await Store.GetLabelsAsync(cancellationToken).ConfigureAwait(false);
-        var existing = labels.FirstOrDefault(label => string.Equals(label.Name, name, StringComparison.CurrentCultureIgnoreCase));
+        var existing = labels.FirstOrDefault(label => (label.SpaceId is null || label.SpaceId == spaceId) &&
+            string.Equals(label.Name, name, StringComparison.OrdinalIgnoreCase));
         if (existing is not null) return existing;
+        if (spaceId is null && labels.Any(label => string.Equals(label.Name, name, StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("A space already has a label with that name.", nameof(name));
         var label = new LabelItem
         {
             Id = $"label_{Guid.NewGuid():N}",
             Name = name,
+            SpaceId = spaceId,
             Color = WorkspaceColorValidation.Normalize(color, "#808080", nameof(color)),
             Description = NullIfEmpty(description),
             CreatedAt = DateTimeOffset.UtcNow,
         };
+        if (Store is SqliteTaskStore sqlite)
+        {
+            var saved = await sqlite.ResolveAndUpsertLabelAsync(label, cancellationToken).ConfigureAwait(false);
+            if (spaceId is null && saved.SpaceId is not null)
+                throw new ArgumentException("A space already has a label with that name.", nameof(name));
+            if (saved.SpaceId is not null && PersonalCloudTarget() is { } cloud)
+                await sqlite.QueueScopedLabelAsync(saved, cloud, cancellationToken).ConfigureAwait(false);
+            return saved;
+        }
         await Store.UpsertLabelAsync(label, cancellationToken).ConfigureAwait(false);
-        return (await Store.GetLabelsAsync(cancellationToken).ConfigureAwait(false)).First(item => item.Id == label.Id);
+        return label;
     }
+
+    public async Task<(LabelItem Label, IReadOnlyList<LabelScopeRemoval> Removals)> ChangeLabelScopeAsync(
+        string labelId, string? space, bool force = false, CancellationToken cancellationToken = default)
+    {
+        using var lease = AcquirePersonalCloudAuthoringLease();
+        var label = await RequireLabelByIdAsync(labelId, cancellationToken).ConfigureAwait(false);
+        if (label.IntegrationId != IntegrationIds.Local || Store is not SqliteTaskStore sqlite)
+            throw new OperationRestrictedException("Only local labels can change space.");
+        var spaceId = space is null ? null : (await ResolveSpaceAsync(space, cancellationToken).ConfigureAwait(false)).Id;
+        if (label.SpaceId == spaceId) return (label, []);
+        var changed = label with { SpaceId = spaceId };
+        var removals = await sqlite.ChangeLabelScopeAsync(changed, force, cancellationToken, PersonalCloudTarget()).ConfigureAwait(false);
+        return (removals.Count == 0 ? changed : label, removals);
+    }
+
+    public static string DescribeLabelScopeRemovals(LabelItem label, IReadOnlyList<LabelScopeRemoval> removals) =>
+        string.Join(" · ", removals.Select(item => $"Removes '{label.Name}' from {item.Count} {(item.Count == 1 ? "task" : "tasks")} in {item.SpaceName}"));
 
     public async Task<LabelItem> RenameLabelAsync(string labelId, string name, CancellationToken cancellationToken = default)
     {
@@ -172,8 +212,10 @@ public sealed partial class TaskApplicationService
             throw new OperationRestrictedException("Provider-owned labels cannot be renamed locally.");
         if (PersonalCloudTarget() is not null)
             throw new OperationRestrictedException("Label rename is not synchronized to Personal Cloud yet; disconnect Personal Cloud before renaming labels.");
+        if (string.Equals(label.Name, name, StringComparison.Ordinal)) return label;
         if ((await Store.GetLabelsAsync(cancellationToken).ConfigureAwait(false)).Any(item =>
-            item.Id != labelId && string.Equals(item.Name, name, StringComparison.CurrentCultureIgnoreCase)))
+            item.Id != labelId && (label.SpaceId is null || item.IsVisibleIn(label.SpaceId)) &&
+            string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException("A label with that name already exists.", nameof(name));
         var renamed = label with { Name = name };
         await Store.UpsertLabelAsync(renamed, cancellationToken).ConfigureAwait(false);

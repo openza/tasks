@@ -253,6 +253,7 @@ public sealed partial class SqliteTaskStore
                 Title = descriptor.Title, SourceTitle = descriptor.Title, SourceMetadataJson = PersonalCloudK0Codec.Serialize(descriptor),
             };
             adoptedId = task.Id;
+            task = await AttachTodoistSourceLabelsAsync(connection, source, task, cancellationToken).ConfigureAwait(false);
             await UpsertTaskCoreAsync(connection, task, cancellationToken).ConfigureAwait(false);
             await SetTaskLabelsCoreAsync(connection, task.Id, task.Labels, cancellationToken).ConfigureAwait(false);
             task = await ApplyMicrosoftCategoriesAsync(connection, source, task, cancellationToken, creatingCloudTask: true).ConfigureAwait(false);

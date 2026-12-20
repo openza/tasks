@@ -11,7 +11,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore(string databasePath, bool readOnly = false, TimeProvider? timeProvider = null) : ITaskStore
 {
-    public const int CurrentSchemaVersion = 20;
+    public const int CurrentSchemaVersion = 22;
     public const int MinimumReadOnlySchemaVersion = 5;
 
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
@@ -217,9 +217,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
-        command.CommandText = """
+        var scopeColumn = await LabelScopeColumnAsync(connection, cancellationToken).ConfigureAwait(false);
+        command.CommandText = $"""
             SELECT id, external_id, integration_id, provider_connection_id, name, color, description, sort_order,
-                   is_favorite, provider_metadata, created_at
+                   is_favorite, provider_metadata, created_at, {scopeColumn}
             FROM labels
             WHERE integration_id = 'openza_tasks'
             ORDER BY sort_order, name
@@ -239,9 +240,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
-        command.CommandText = """
+        var scopeColumn = await LabelScopeColumnAsync(connection, cancellationToken).ConfigureAwait(false);
+        command.CommandText = $"""
             SELECT id, external_id, integration_id, provider_connection_id, name, color, description, sort_order,
-                   is_favorite, provider_metadata, created_at
+                   is_favorite, provider_metadata, created_at, {scopeColumn}
             FROM labels
             WHERE id = @id
             """;
@@ -279,9 +281,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
-        command.CommandText = """
+        var scopeColumn = await LabelScopeColumnAsync(connection, cancellationToken).ConfigureAwait(false);
+        command.CommandText = $"""
             SELECT id, external_id, integration_id, provider_connection_id, name, color, description, sort_order,
-                   is_favorite, provider_metadata, created_at
+                   is_favorite, provider_metadata, created_at, {scopeColumn}
             FROM labels
             WHERE integration_id = @integration_id
             ORDER BY sort_order, name
@@ -736,6 +739,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         var targetSpaceId = parentContext?.SpaceId ??
             await ResolveTaskCreationSpaceIdAsync(connection, requestedSpaceId, cancellationToken).ConfigureAwait(false);
         var task = CreateTaskFromSource(source, targetSpaceId, now, parentContext);
+        task = await AttachTodoistSourceLabelsAsync(connection, source, task, cancellationToken).ConfigureAwait(false);
         if (destination is not null)
         {
             task = task with { ProjectId = destination.ProjectId };
@@ -1207,6 +1211,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadPendingPersonalCloudOutboxAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<PersonalCloudK1OutboxEntry>> ReadPendingPersonalCloudOutboxAsync(
+        SqliteConnection connection, string instanceId, string deviceId, CancellationToken cancellationToken)
+    {
         var command = connection.CreateCommand();
         command.CommandText = """
             SELECT local_sequence, mutation_id, product, instance_id, device_id, device_sequence, operation,
@@ -1216,6 +1226,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
               AND instance_id = @instance_id
               AND device_id = @device_id
               AND acknowledged_at IS NULL
+              AND device_sequence IS NOT NULL
             ORDER BY device_sequence, local_sequence
             """;
         command.Parameters.AddWithValue("@instance_id", instanceId);
@@ -1427,7 +1438,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         string MutationId() => $"mutation_{Guid.NewGuid():N}";
         string Timestamp() => DateTimeOffset.UtcNow.ToUniversalTime().ToString(
             "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
-        object Relationship(string operation, TaskItem task, long version, object payload) => new
+        object Envelope(string operation, string entityId, long? version, object payload) => new
         {
             protocolVersion = 1,
             product = PersonalCloudK0Protocol.TasksProduct,
@@ -1436,11 +1447,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             mutationId = MutationId(),
             deviceSequence = sequence,
             operation,
-            entityId = task.Id,
+            entityId,
             baseEntityVersion = version,
             payload,
             clientCreatedAt = Timestamp(),
         };
+        object Relationship(string operation, TaskItem task, long version, object payload) => Envelope(operation, task.Id, version, payload);
 
         foreach (var task in tasks)
         {
@@ -1471,6 +1483,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             var version = versions[task.Id];
             await AppendAsync("task.move", task.Id, Relationship("task.move", task, version, new { space = new { id = task.SpaceId, name } })).ConfigureAwait(false);
             versions[task.Id] = checked(version + 1);
+        }
+
+        foreach (var label in tasks.SelectMany(task => task.Labels).Where(label => label.SpaceId is not null).DistinctBy(label => label.Id))
+        {
+            if (await WorkspaceVersionAsync(connection, instanceId, "labels", label.Id, cancellationToken).ConfigureAwait(false) is null)
+                await AppendAsync("label.put", label.Id, Envelope("label.put", label.Id, null,
+                    new { label = new { name = label.Name, spaceId = label.SpaceId, allowRemoval = false } })).ConfigureAwait(false);
         }
 
         foreach (var task in tasks)
@@ -2645,8 +2664,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         if(!allowed.Contains(operation,StringComparer.Ordinal)) throw new PersonalCloudK0ContractException("invalid_request","The relationship operation is unsupported.");
         if((operation is "task.move" or "task.addLabel" or "task.removeLabel") && string.IsNullOrWhiteSpace(relatedId)) throw new PersonalCloudK0ContractException("invalid_request","A related entity ID is required.");
         if(((operation=="task.setProject" && relatedId is not null) || operation is "task.move" or "task.addLabel") && string.IsNullOrWhiteSpace(relatedName)) throw new PersonalCloudK0ContractException("invalid_request","A related entity name is required.");
-        var read=connection.CreateCommand();read.CommandText="SELECT space_id,integration_id FROM tasks WHERE id=@id";read.Parameters.AddWithValue("@id",taskId);
-        string spaceId,integration;await using(var reader=await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false)){if(!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))throw new PersonalCloudK0ContractException("entity_not_found","The task does not exist.");spaceId=reader.GetString(0);integration=reader.GetString(1);}
+        var read=connection.CreateCommand();read.CommandText="SELECT space_id,integration_id,project_id,parent_id FROM tasks WHERE id=@id";read.Parameters.AddWithValue("@id",taskId);
+        string spaceId,integration;string? oldProject,oldParent;await using(var reader=await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false)){if(!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))throw new PersonalCloudK0ContractException("entity_not_found","The task does not exist.");spaceId=reader.GetString(0);integration=reader.GetString(1);oldProject=GetNullableString(reader,2);oldParent=GetNullableString(reader,3);}
         if(integration!=IntegrationIds.Local)throw new PersonalCloudK0ContractException("invalid_request","Only a local Openza task can be changed here.");
         var init=connection.CreateCommand();init.CommandText="INSERT OR IGNORE INTO personal_cloud_device_state(instance_id,device_id,next_device_sequence) VALUES(@i,@d,1)";init.Parameters.AddWithValue("@i",instanceId);init.Parameters.AddWithValue("@d",deviceId);await init.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         var seqCommand=connection.CreateCommand();seqCommand.CommandText="SELECT next_device_sequence FROM personal_cloud_device_state WHERE instance_id=@i AND device_id=@d";seqCommand.Parameters.AddWithValue("@i",instanceId);seqCommand.Parameters.AddWithValue("@d",deviceId);var sequence=Convert.ToInt64(await seqCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
@@ -2654,10 +2673,44 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         object payload;
         if(operation=="task.setProject") {if(relatedId is not null){command.CommandText="INSERT INTO projects(id,space_id,integration_id,name,created_at) VALUES(@r,@s,'openza_tasks',@n,@now) ON CONFLICT(id) DO UPDATE SET name=excluded.name";command.Parameters.AddWithValue("@r",relatedId);command.Parameters.AddWithValue("@s",spaceId);command.Parameters.AddWithValue("@n",relatedName!);command.Parameters.AddWithValue("@now",now.ToUnixTimeMilliseconds());await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);}command=connection.CreateCommand();command.CommandText="UPDATE tasks SET project_id=@r,revision=revision+1 WHERE id=@id";command.Parameters.AddWithValue("@r",(object?)relatedId??DBNull.Value);payload=relatedId is null?new Dictionary<string,object?>{{"project",null}}:new{project=new{id=relatedId,name=relatedName}};}
         else if(operation=="task.move") {command.CommandText="INSERT INTO spaces(id,name,created_at) VALUES(@r,@n,@now) ON CONFLICT(id) DO UPDATE SET name=excluded.name";command.Parameters.AddWithValue("@r",relatedId!);command.Parameters.AddWithValue("@n",relatedName!);command.Parameters.AddWithValue("@now",now.ToUnixTimeMilliseconds());await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);command=connection.CreateCommand();command.CommandText="UPDATE tasks SET space_id=@r,project_id=NULL,parent_id=NULL,revision=revision+1 WHERE id=@id";command.Parameters.AddWithValue("@r",relatedId!);payload=new{space=new{id=relatedId,name=relatedName}};}
-        else if(operation=="task.addLabel") {command.CommandText="INSERT INTO labels(id,integration_id,name,created_at) VALUES(@r,'openza_tasks',@n,@now) ON CONFLICT(id) DO UPDATE SET name=excluded.name";command.Parameters.AddWithValue("@r",relatedId!);command.Parameters.AddWithValue("@n",relatedName!);command.Parameters.AddWithValue("@now",now.ToUnixTimeMilliseconds());await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);command=connection.CreateCommand();command.CommandText="INSERT INTO task_labels(task_id,label_id) VALUES(@id,@r)";command.Parameters.AddWithValue("@r",relatedId!);payload=new{label=new{id=relatedId,name=relatedName}};}
+        else if(operation=="task.addLabel")
+        {
+            var label = new LabelItem { Id = relatedId!, Name = relatedName! };
+            var reference = connection.CreateCommand();
+            reference.CommandText = "SELECT name,space_id FROM labels WHERE id=@id";
+            reference.Parameters.AddWithValue("@id", label.Id);
+            string? storedName = null;
+            await using (var reader = await reference.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    label = label with { SpaceId = GetNullableString(reader, 1) };
+                    if (!label.IsVisibleIn(spaceId))
+                        throw new PersonalCloudK0ContractException("invalid_request", "The label is outside the task Space.");
+                    storedName = reader.GetString(0);
+                }
+            }
+            if (storedName is null)
+            {
+                if (await FindLabelIdByNameAsync(connection, label, cancellationToken).ConfigureAwait(false) is not null)
+                    throw new PersonalCloudK0ContractException("version_conflict", "The label reference conflicts with the current workspace.");
+                await UpsertLabelCoreAsync(connection, label, cancellationToken).ConfigureAwait(false);
+            }
+            else if (label.SpaceId is not null &&
+                await AppendLabelScopeAsync(connection, label with { Name = storedName }, instanceId, deviceId, false,
+                    cancellationToken, onlyIfUnknown: true).ConfigureAwait(false) is { } labelIntent)
+            {
+                sequence = checked(labelIntent.DeviceSequence + 1);
+            }
+            command.CommandText = "INSERT INTO task_labels(task_id,label_id) VALUES(@id,@r)";
+            command.Parameters.AddWithValue("@r", label.Id);
+            payload = new { label = new { id = label.Id, name = storedName ?? label.Name } };
+        }
         else if(operation=="task.removeLabel") {command.CommandText="DELETE FROM task_labels WHERE task_id=@id AND label_id=@r";command.Parameters.AddWithValue("@r",relatedId!);payload=new{labelId=relatedId};}
         else {if(relatedId==taskId)throw new PersonalCloudK0ContractException("invalid_request","A task cannot parent itself.");if(relatedId is not null){var parent=connection.CreateCommand();parent.CommandText="SELECT COUNT(*) FROM tasks WHERE id=@p AND space_id=@s";parent.Parameters.AddWithValue("@p",relatedId);parent.Parameters.AddWithValue("@s",spaceId);if(Convert.ToInt64(await parent.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!=1)throw new PersonalCloudK0ContractException("parent_not_found","The parent must be in the same Space.");}command.CommandText="UPDATE tasks SET parent_id=@r,revision=revision+1 WHERE id=@id";command.Parameters.AddWithValue("@r",(object?)relatedId??DBNull.Value);payload=new{parentId=relatedId};}
         command.Parameters.AddWithValue("@id",taskId);if(await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false)!=1)throw new PersonalCloudK0ContractException("invalid_request","The relationship did not change.");
+        if(operation=="task.move")
+            await RemoveOutOfScopeTaskLabelsAsync(connection, taskId, relatedId!, cancellationToken).ConfigureAwait(false);
         if(operation is "task.addLabel" or "task.removeLabel")
         {
             var revision=connection.CreateCommand();revision.CommandText="UPDATE tasks SET revision=revision+1,updated_at=@now WHERE id=@id";revision.Parameters.AddWithValue("@now",now.ToUnixTimeMilliseconds());revision.Parameters.AddWithValue("@id",taskId);await revision.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -2670,6 +2723,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
           """;outbox.Parameters.AddWithValue("@m",mutationId);outbox.Parameters.AddWithValue("@i",instanceId);outbox.Parameters.AddWithValue("@d",deviceId);outbox.Parameters.AddWithValue("@q",sequence);outbox.Parameters.AddWithValue("@o",operation);outbox.Parameters.AddWithValue("@e",taskId);outbox.Parameters.AddWithValue("@j",json);outbox.Parameters.AddWithValue("@h",hash);outbox.Parameters.AddWithValue("@a",now.ToUnixTimeMilliseconds());var localSequence=Convert.ToInt64(await outbox.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
         var advance=connection.CreateCommand();advance.CommandText="UPDATE personal_cloud_device_state SET next_device_sequence=@next WHERE instance_id=@i AND device_id=@d AND next_device_sequence=@q";advance.Parameters.AddWithValue("@next",sequence+1);advance.Parameters.AddWithValue("@i",instanceId);advance.Parameters.AddWithValue("@d",deviceId);advance.Parameters.AddWithValue("@q",sequence);if(await advance.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false)!=1)throw new InvalidOperationException("The device sequence could not advance.");
         await ParkNewTaskMutationAsync(connection, instanceId, deviceId, mutationId, cancellationToken).ConfigureAwait(false);
+        if (operation == "task.move")
+            await SaveTaskMoveDependenciesAsync(connection, instanceId, mutationId, [spaceId, oldProject, oldParent], cancellationToken).ConfigureAwait(false);
         return new PersonalCloudK1OutboxEntry{LocalSequence=localSequence,MutationId=mutationId,Product="tasks",InstanceId=instanceId,DeviceId=deviceId,DeviceSequence=sequence,Operation=operation,EntityId=taskId,CanonicalJson=json,CanonicalHash=hash,CreatedAt=now};
     }
 
@@ -2739,12 +2794,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     indirectVersions.Add((task.Id, taskVersion));
             var entry = await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.moveTree", root.Id,
                 baseEntityVersions[root.Id], new { spaceId = targetSpaceId, fields = new { } }, cancellationToken).ConfigureAwait(false);
+            await SaveTaskMoveDependenciesAsync(connection, instanceId, entry.MutationId,
+                movedTasks.SelectMany(task => new[] { task.SpaceId, task.ProjectId, task.ParentId }), cancellationToken).ConfigureAwait(false);
             foreach (var item in indirectVersions)
                 await SaveIndirectWorkspaceVersionAsync(connection, instanceId, "tasks", item.Id, entry.MutationId, item.Version, cancellationToken).ConfigureAwait(false);
             await ParkNewTaskMutationAsync(connection, instanceId, deviceId, entry.MutationId, cancellationToken).ConfigureAwait(false);
             foreach (var task in movedTasks)
                 await UpsertTaskCoreAsync(connection, task with { SpaceId = targetSpaceId, ProjectId = null,
                     ParentId = task.Id == root.Id ? null : task.ParentId, UpdatedAt = DateTimeOffset.UtcNow, Revision = task.Revision + 1 }, cancellationToken).ConfigureAwait(false);
+            await RemoveOutOfScopeTaskTreeLabelsAsync(connection, root.Id, targetSpaceId, cancellationToken).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, """
                 WITH RECURSIVE moved(id) AS(SELECT @id UNION ALL SELECT t.id FROM tasks t JOIN moved m ON t.parent_id=m.id)
                 UPDATE provider_source_items SET suggested_space_id=@s WHERE adopted_task_id IN(SELECT id FROM moved)
@@ -2825,6 +2883,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         {
             var version = baseEntityVersions[task.Id];
             await AppendAsync("task.move", task, version, new { space = new { id = targetSpaceId, name = targetSpaceName } }).ConfigureAwait(false);
+            await SaveTaskMoveDependenciesAsync(connection, instanceId, entries[^1].MutationId,
+                [task.SpaceId, task.ProjectId, task.ParentId], cancellationToken).ConfigureAwait(false);
             if (!string.Equals(task.Id, root.Id, StringComparison.Ordinal) && task.ParentId is { } parentId)
                 await AppendAsync("task.setParent", task, checked(version + 1), new { parentId }).ConfigureAwait(false);
         }
@@ -2850,6 +2910,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         updateTasks.Parameters.AddWithValue("@updated_at", ToDbDate(now));
         if (await updateTasks.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != movedTasks.Count)
             throw new InvalidOperationException("The complete task hierarchy could not be moved.");
+        await RemoveOutOfScopeTaskTreeLabelsAsync(connection, taskId, targetSpaceId, cancellationToken).ConfigureAwait(false);
 
         var updateSources = connection.CreateCommand();
         updateSources.CommandText = """
@@ -3137,7 +3198,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             "task.setProject" or "task.move" or "task.addLabel" or "task.removeLabel" or "task.setParent" =>
                 checked(JsonDocument.Parse(canonicalJson).RootElement.GetProperty("baseEntityVersion").GetInt64() + 1),
             "source.refreshSnapshot" or "externalCommand.confirm" or "externalCommand.reject" or "externalCommand.cancel" => 0L,
-            "space.put" or "project.put" or "project.delete" or "task.patch" or "task.moveTree" or
+            "space.put" or "project.put" or "project.delete" or "label.put" or "task.patch" or "task.moveTree" or
             "provider.scope.put" or "provider.catalog.put" or "provider.intent.request" or "provider.intent.start" or "provider.intent.resolve" =>
                 WorkspaceMutationVersion(canonicalJson),
             _ => throw new PersonalCloudK0ContractException("invalid_request", "The local outbox operation is unsupported."),
@@ -3791,6 +3852,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             command.Parameters.AddWithValue("@id",space.GetProperty("id").GetString()!);command.Parameters.AddWithValue("@name",space.GetProperty("name").GetString()!);command.Parameters.AddWithValue("@now",now);await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             command=connection.CreateCommand();command.CommandText="UPDATE tasks SET space_id=@space,project_id=NULL,parent_id=NULL,updated_at=@now,revision=revision+1 WHERE id=@id";
             command.Parameters.AddWithValue("@space",task.GetProperty("spaceId").GetString()!);command.Parameters.AddWithValue("@now",now);command.Parameters.AddWithValue("@id",change.EntityId);await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await RemoveOutOfScopeTaskLabelsAsync(connection, change.EntityId, space.GetProperty("id").GetString()!, cancellationToken).ConfigureAwait(false);
         }
         else if(change.Operation=="task.labelAdded")
         {
@@ -3937,6 +3999,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         moveDescendants.Parameters.AddWithValue("@space_id", task.SpaceId);
         moveDescendants.Parameters.AddWithValue("@updated_at", ToDbValue(task.UpdatedAt));
         await moveDescendants.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await RemoveOutOfScopeTaskTreeLabelsAsync(connection, task.Id, task.SpaceId, cancellationToken).ConfigureAwait(false);
 
         if (completion is not null)
             await QueueCompletionCoreAsync(connection, completion, cancellationToken).ConfigureAwait(false);
@@ -4029,6 +4092,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         updateCommand.Parameters.AddWithValue("@updated_at", ToDbDate(DateTimeOffset.UtcNow));
         await updateCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
+        await RemoveOutOfScopeTaskTreeLabelsAsync(connection, taskId, targetSpaceId, cancellationToken).ConfigureAwait(false);
         var sourceCommand = connection.CreateCommand();
         sourceCommand.CommandText = """
             WITH RECURSIVE moved_tasks(id) AS (
@@ -4089,7 +4153,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     public async Task UpsertLabelAsync(LabelItem label, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         await ResolveAndUpsertLabelCoreAsync(connection, label, cancellationToken, preserveExistingId: false).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task DeleteLabelAsync(string labelId, CancellationToken cancellationToken = default)
@@ -4197,7 +4263,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, external_id, integration_id, provider_connection_id, name, color, description, sort_order,
-                   is_favorite, provider_metadata, created_at
+                   is_favorite, provider_metadata, created_at, space_id
             FROM labels WHERE id = @id
             """;
         command.Parameters.AddWithValue("@id", id);
@@ -5389,7 +5455,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             }
         }
 
-        var existingId = await FindLabelIdByNameAsync(connection, label.Name, cancellationToken).ConfigureAwait(false);
+        var existingId = await FindLabelIdByNameAsync(connection, label, cancellationToken).ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(existingId) && !string.Equals(existingId, label.Id, StringComparison.Ordinal))
         {
             return existingId;
@@ -5399,13 +5465,25 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         return label.Id;
     }
 
-    private static async Task<string?> FindLabelIdByNameAsync(SqliteConnection connection, string name, CancellationToken cancellationToken)
+    private static async Task<string?> FindLabelIdByNameAsync(SqliteConnection connection, LabelItem label, CancellationToken cancellationToken)
     {
         var command = connection.CreateCommand();
-        command.CommandText = "SELECT id FROM labels WHERE lower(name) = lower(@name) LIMIT 1";
-        command.Parameters.AddWithValue("@name", name.Trim());
-        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        return result as string;
+        command.CommandText = """
+            SELECT id, name FROM labels
+            WHERE id <> @id AND integration_id = @integration
+                AND (@scope IS NULL OR space_id IS NULL OR space_id = @scope)
+            ORDER BY id
+            """;
+        command.Parameters.AddWithValue("@id", label.Id);
+        command.Parameters.AddWithValue("@integration", label.IntegrationId);
+        command.Parameters.AddWithValue("@scope", ToDbValue(label.SpaceId));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (string.Equals(reader.GetString(1).Trim(), label.Name.Trim(), StringComparison.OrdinalIgnoreCase))
+                return reader.GetString(0);
+        }
+        return null;
     }
 
     private static async Task UpsertLabelCoreAsync(SqliteConnection connection, LabelItem label, CancellationToken cancellationToken)
@@ -5413,13 +5491,14 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO labels (id, external_id, integration_id, provider_connection_id, name, color, description, sort_order,
-                                is_favorite, provider_metadata, created_at)
+                                is_favorite, provider_metadata, created_at, space_id)
             VALUES (@id, @external_id, @integration_id, @provider_connection_id, @name, @color, @description, @sort_order,
-                    @is_favorite, @provider_metadata, @created_at)
+                    @is_favorite, @provider_metadata, @created_at, @space_id)
             ON CONFLICT(id) DO UPDATE SET
                 external_id = excluded.external_id,
                 integration_id = excluded.integration_id,
                 provider_connection_id = excluded.provider_connection_id,
+                space_id = excluded.space_id,
                 name = excluded.name,
                 color = excluded.color,
                 description = excluded.description,
@@ -5438,6 +5517,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         command.Parameters.AddWithValue("@is_favorite", label.IsFavorite ? 1 : 0);
         command.Parameters.AddWithValue("@provider_metadata", ToDbValue(label.ProviderMetadataJson));
         command.Parameters.AddWithValue("@created_at", ToDbDate(label.CreatedAt));
+        command.Parameters.AddWithValue("@space_id", ToDbValue(label.SpaceId));
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -5517,7 +5597,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         IsFavorite = reader.GetInt32(8) != 0,
         ProviderMetadataJson = GetNullableString(reader, 9),
         CreatedAt = ReadDate(reader, 10) ?? DateTimeOffset.UtcNow,
+        SpaceId = GetNullableString(reader, 11),
     };
+
+    private async Task<string> LabelScopeColumnAsync(SqliteConnection connection, CancellationToken cancellationToken) =>
+        !IsReadOnly || (await GetColumnNamesAsync(connection, "labels", cancellationToken).ConfigureAwait(false)).Contains("space_id")
+            ? "space_id" : "NULL";
 
     private async Task<ConnectionLease> OpenConnectionAsync(CancellationToken cancellationToken)
     {
@@ -5632,6 +5717,24 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0020_personal_cloud_history_cleanup.sql")
                 ?? throw new InvalidOperationException("The Personal Cloud history cleanup migration script is missing.");
+            using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (!(await GetColumnNamesAsync(connection, "labels", cancellationToken).ConfigureAwait(false)).Contains("space_id"))
+        {
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0021_label_spaces.sql")
+                ?? throw new InvalidOperationException("The label spaces migration script is missing.");
+            using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (!(await GetColumnNamesAsync(connection, "personal_cloud_outbox", cancellationToken).ConfigureAwait(false)).Contains("deferred_label_seed"))
+        {
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0022_deferred_label_mutations.sql")
+                ?? throw new InvalidOperationException("The deferred label mutations migration script is missing.");
             using var reader = new StreamReader(source);
             await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);

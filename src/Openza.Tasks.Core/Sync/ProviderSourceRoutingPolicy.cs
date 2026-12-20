@@ -209,7 +209,7 @@ public sealed class ProviderSourceRoutingPolicy
         }
     }
 
-    private static IReadOnlyList<string> ReadSourceLabels(string? snapshotJson)
+    internal static IReadOnlyList<string> ReadSourceLabels(string? snapshotJson)
     {
         if (string.IsNullOrWhiteSpace(snapshotJson))
         {

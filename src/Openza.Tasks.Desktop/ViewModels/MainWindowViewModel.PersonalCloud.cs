@@ -13,13 +13,16 @@ public sealed partial class MainWindowViewModel
     private static string TaskConflictSummary(int count, bool canSync = true) => $"{count} task(s) have conflicting edits. Choose a version in Settings → Personal Cloud → Sync conflicts." + (canSync ? " Other changes can still sync." : "");
     private string? _personalCloudBlockedCode;
     private string CurrentTaskConflictSummary(int count) =>
+        _personalCloudBlockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode
+            ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage + ". " + TaskConflictSummary(count) :
         _personalCloudBlockedCode is { } code ? $"Personal Cloud sync blocked ({code}). " + TaskConflictSummary(count, false) :
         _initialSyncProgress is { IsComplete: false } progress ? progress.Summary + " " + TaskConflictSummary(count, false) : TaskConflictSummary(count);
     private static string CloudSyncSummary(PersonalCloudSyncResult result, string success)
     {
-        var summary = result.BlockedCode is { } code ? $"Personal Cloud sync blocked ({code}). Pending edits are preserved." :
+        var summary = result.BlockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage :
+            result.BlockedCode is { } code ? $"Personal Cloud sync blocked ({code}). Pending edits are preserved." :
             result.InitialSyncProgress is { IsComplete: false } progress ? progress.Summary : success;
-        return result.TaskConflictCount > 0 ? summary + " " + TaskConflictSummary(result.TaskConflictCount, result.BlockedCode is null && result.InitialSyncProgress is not { IsComplete: false }) : summary;
+        return result.TaskConflictCount > 0 ? summary + " " + TaskConflictSummary(result.TaskConflictCount, (result.BlockedCode is null || result.CanContinueOtherWork) && result.InitialSyncProgress is not { IsComplete: false }) : summary;
     }
     private bool _isResolvingPersonalCloudTaskConflict;
     public bool CanResolvePersonalCloudTaskConflicts => !_isResolvingPersonalCloudTaskConflict;
@@ -193,6 +196,7 @@ public sealed partial class MainWindowViewModel
     }
     private async Task RefreshPersonalCloudSyncResultAsync(PersonalCloudSyncResult? result)
     {
+        var labelsWereDeferred = _personalCloudBlockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode;
         if (result is not null)
         {
             _personalCloudBlockedCode = result.BlockedCode;
@@ -205,7 +209,11 @@ public sealed partial class MainWindowViewModel
             PersonalCloudSummaryText = CloudSyncSummary(result, string.Empty);
         }
         else if (result is not null && PersonalCloudStatusText == "Sync blocked")
+        {
             PersonalCloudStatusText = "Connected";
+            if (labelsWereDeferred && !HasPersonalCloudTaskConflicts && _initialSyncProgress is not { IsComplete: false })
+                PersonalCloudSummaryText = "This desktop is paired. Sync can continue.";
+        }
     }
     public System.Collections.ObjectModel.ObservableCollection<Openza.Tasks.Core.Data.PersonalCloudProviderRequestStatus> ProviderRequests { get; } = [];
     public System.Collections.ObjectModel.ObservableCollection<FailedProviderWrite> FailedProviderWrites { get; } = [];

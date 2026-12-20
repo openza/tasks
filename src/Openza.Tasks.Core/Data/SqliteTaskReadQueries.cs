@@ -207,16 +207,19 @@ internal static class SqliteTaskReadQueries
 
     private static async Task<Dictionary<string, IReadOnlyList<LabelItem>>> ReadLabelsByTaskAsync(SqliteConnection connection, CancellationToken cancellationToken, string? filterTaskId)
     {
+        var scoped = (await SqliteReadValues.GetColumnNamesAsync(connection, "labels", cancellationToken).ConfigureAwait(false)).Contains("space_id");
         var command = connection.CreateCommand();
-        command.CommandText = """
+        command.CommandText = $"""
             SELECT tl.task_id, l.id, l.external_id, l.integration_id, l.provider_connection_id, l.name, l.color, l.description,
-                   l.sort_order, l.is_favorite, l.provider_metadata, l.created_at
+                   l.sort_order, l.is_favorite, l.provider_metadata, l.created_at, {(scoped ? "l.space_id" : "NULL")}
             FROM task_labels tl
             INNER JOIN labels l ON l.id = tl.label_id
+            INNER JOIN tasks t ON t.id = tl.task_id
+            WHERE {(scoped ? "(l.space_id IS NULL OR l.space_id = t.space_id)" : "1")}
             """;
         if (filterTaskId is not null)
         {
-            command.CommandText += " WHERE tl.task_id = @task_id";
+            command.CommandText += " AND tl.task_id = @task_id";
             command.Parameters.AddWithValue("@task_id", filterTaskId);
         }
         command.CommandText += " ORDER BY l.sort_order, l.name";
@@ -245,6 +248,7 @@ internal static class SqliteTaskReadQueries
                 IsFavorite = reader.GetInt32(9) != 0,
                 ProviderMetadataJson = GetNullableString(reader, 10),
                 CreatedAt = ReadDate(reader, 11) ?? DateTimeOffset.UtcNow,
+                SpaceId = GetNullableString(reader, 12),
             });
         }
 

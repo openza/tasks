@@ -507,7 +507,8 @@ public sealed partial class CliContractTests
             var lines = result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
             Assert.NotEmpty(lines);
             Assert.All(lines, line => Assert.DoesNotContain("id  ", line, StringComparison.Ordinal));
-            AssertTsvSchema(await RunAsync(command, "list", "--format", "tsv"), "id", "name", "detail");
+            AssertTsvSchema(await RunAsync(command, "list", "--format", "tsv"),
+                command == "label" ? ["id", "name", "detail", "space_id"] : ["id", "name", "detail"]);
         }
         var jsonList = await RunAsync("label", "list", "--format", "json");
         AssertSuccess(jsonList);
@@ -527,7 +528,7 @@ public sealed partial class CliContractTests
         AssertSeparateTextFields(createdProject.Stdout, ["id", "space", "name", "description", "color", "icon", "status", "archived", "favorite"]);
         var createdLabel = await RunAsync("label", "create", "Synthetic created label");
         AssertSuccess(createdLabel);
-        AssertSeparateTextFields(createdLabel.Stdout, ["id", "name", "color", "description"]);
+        AssertSeparateTextFields(createdLabel.Stdout, ["id", "name", "color", "description", "space"]);
         var createdLabelId = createdLabel.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)[0][4..];
         var deletedLabel = await RunAsync("label", "delete", createdLabelId, "--yes");
         AssertSuccess(deletedLabel);
