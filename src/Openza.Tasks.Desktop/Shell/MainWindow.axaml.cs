@@ -1317,6 +1317,7 @@ public sealed partial class MainWindow : Window
         if (DataContext is not MainWindowViewModel) return;
         var count = ActiveTaskListSelectionCount;
         TaskSelectionBar.IsVisible = count >= 2;
+        TaskBulkActionsButton.IsVisible = !ViewModel.IsRecentlyDeletedView;
         TaskSelectionCount.Text = count >= 2 ? $"{count} selected" : null;
         UpdateWorkbenchLayout();
     }
@@ -2015,7 +2016,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new GlobalSearchWindow(ViewModel.SearchGloballyAsync);
+        var dialog = new GlobalSearchWindow(ViewModel.SearchGloballyAsync, ShowTaskBulkActionsAsync);
         var result = await dialog.ShowDialog<GlobalSearchResult?>(this);
         if (result is null)
         {

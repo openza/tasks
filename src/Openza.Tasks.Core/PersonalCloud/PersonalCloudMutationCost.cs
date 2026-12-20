@@ -32,6 +32,8 @@ internal static class PersonalCloudMutationCost
         if (operation.GetString() == "label.put" && hasPayload && payload.TryGetProperty("label", out var label) &&
             label.ValueKind == JsonValueKind.Object && label.TryGetProperty("allowRemoval", out var removal) && removal.ValueKind == JsonValueKind.False)
             cost = 50;
+        if (operation.GetString() == "task.patch" && hasPayload && payload.TryGetProperty("labelIds", out _))
+            cost += 2560;
         if (operation.GetString() == "task.createRich")
         {
             if (!hasPayload || !payload.TryGetProperty("task", out var task) || task.ValueKind != JsonValueKind.Object ||

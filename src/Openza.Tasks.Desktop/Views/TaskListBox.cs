@@ -20,8 +20,10 @@ public sealed class TaskListBox : ListBox
 
     protected override Type StyleKeyOverride => typeof(ListBox);
 
-    public int SelectedTaskCount => Selection.SelectedItems
-        .Select(TaskIdentity).OfType<string>().Distinct(StringComparer.Ordinal).Count();
+    public IReadOnlyList<string> SelectedTaskIds => Selection.SelectedItems
+        .Select(TaskIdentity).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+
+    public int SelectedTaskCount => SelectedTaskIds.Count;
 
     public event EventHandler? SelectionCleared;
 

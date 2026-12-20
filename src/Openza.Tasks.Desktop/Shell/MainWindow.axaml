@@ -564,7 +564,10 @@
                         </Grid>
                         <views:CalendarDayView x:Name="CalendarDayView" Grid.Row="1" Grid.RowSpan="2" Margin="28,20,22,12" DataContext="{Binding CalendarDay}" IsVisible="{Binding $parent[Window].DataContext.IsCalendarTimelineView}" />
                         <Border x:Name="TaskSelectionBar" Grid.Row="3" Margin="28,0,22,12" Padding="12,8" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="{DynamicResource OpenzaControlCornerRadius}" IsVisible="False">
-                            <TextBlock x:Name="TaskSelectionCount" AutomationProperties.LiveSetting="Polite" />
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <TextBlock x:Name="TaskSelectionCount" AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center" />
+                                <Button x:Name="TaskBulkActionsButton" Content="Actions" Click="OnTaskBulkActionsClicked" />
+                            </StackPanel>
                         </Border>
                     </Grid>
 
@@ -1170,7 +1173,7 @@
                     <ProgressBar Width="72" Height="4" VerticalAlignment="Center" IsIndeterminate="{Binding IsSyncPhaseRunning}" IsVisible="{Binding IsSyncPhaseRunning}"/>
                     <TextBlock Grid.Column="1" FontSize="12" Text="{Binding SyncNotice}" TextWrapping="Wrap"/>
                 </Grid>
-                <Grid x:Name="TaskStatusRow" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="10" IsVisible="False">
+                <Grid x:Name="TaskStatusRow" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="10" IsVisible="False">
                     <ProgressBar Width="72" Height="4" VerticalAlignment="Center" IsIndeterminate="{Binding IsTaskActionBusy}" IsVisible="{Binding IsTaskActionBusy}"/>
                     <ic:FluentIcon Grid.Column="1" Icon="Warning" FontSize="17" VerticalAlignment="Center" IsVisible="{Binding IsStatusMessagePersistent}" />
                     <ScrollViewer Grid.Column="2" MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -1182,6 +1185,7 @@
                         <Button Classes="quiet" Content="Open" Click="OnOpenMovedProjectClicked" />
                     </StackPanel>
                     <Button x:Name="UndoTaskDeleteButton" Grid.Column="5" Classes="quiet" Content="Undo" Click="OnUndoTaskDeleteClicked" IsVisible="False" />
+                    <Button Grid.Column="6" Classes="quiet" Content="Undo" Click="OnUndoTaskBulkActionClicked" IsVisible="{Binding CanUndoTaskBulkAction}" />
                 </Grid>
                 </StackPanel>
             </Border>

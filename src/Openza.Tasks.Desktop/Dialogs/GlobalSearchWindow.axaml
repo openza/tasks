@@ -74,7 +74,10 @@
             <Button x:Name="OpenResultButton" Grid.Column="2" Classes="accent" IsEnabled="False" Click="OnOpenClicked" Content="Open selected" />
         </Grid>
         <Border x:Name="SearchSelectionBar" Grid.Row="5" Padding="12,8" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="{DynamicResource OpenzaControlCornerRadius}" IsVisible="False">
-            <TextBlock x:Name="SearchSelectionCount" AutomationProperties.LiveSetting="Polite" />
+            <StackPanel Orientation="Horizontal" Spacing="12">
+                <TextBlock x:Name="SearchSelectionCount" AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center" />
+                <Button x:Name="SearchBulkActionsButton" Content="Actions" Click="OnBulkActionsClicked" IsVisible="False" />
+            </StackPanel>
         </Border>
     </Grid>
 </Window>

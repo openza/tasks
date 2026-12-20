@@ -186,6 +186,7 @@ public sealed partial class SqliteTaskStore
                     continue;
                 }
                 if (operation is not ("task.patch" or "task.updateOpenzaFields")) { supported = false; operations.Add(operation); continue; }
+                if (operation == "task.patch" && IsBulkTaskPatch(row.Json)) { supported = false; operations.Add(operation); continue; }
                 var patch = (operation == "task.patch" ? mutation["payload"]!["fields"]! : mutation["payload"]!).AsObject();
                 foreach (var field in patch) fields[field.Key] = field.Value?.DeepClone();
                 foreach (var (day, exact) in new[] { ("plannedOn", "plannedAt"), ("deadlineOn", "deadlineAt") })

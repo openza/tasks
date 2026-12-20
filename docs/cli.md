@@ -245,6 +245,17 @@ task. JSON uses `title`,
 `subtaskCount` for previews and `deletedSubtaskCount` for completed deletions;
 the TSV v1 `deleted`, `id` columns remain frozen.
 
+`task update`, `task complete`, `task reopen`, and `task delete` accept multiple
+IDs. Multi-ID results are in input order, and the first failed result determines
+the exit code. If an operation includes descendants, a selected descendant is
+covered by its selected ancestor rather than edited twice. `--revision` is
+single-ID only; multi-ID deletion requires `--yes` unless previewing.
+
+Multi-ID JSON returns an array of results with `id`, `exitCode`, `code`,
+`message`, `coveredBy`, `title`, and `subtaskCount`. TSV columns are
+`id`, `exit_code`, `code`, `message`, `covered_by`, `title`, and
+`subtask_count`. Single-ID output is unchanged.
+
 `task list --view deleted` lists tasks in Recently deleted. `task restore ID`
 restores the task and the subtasks deleted with it within 30 days and reports
 the ID and number of restored tasks. If their original project is gone, the

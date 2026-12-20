@@ -68,6 +68,10 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
             var taskTrash = body.Capabilities is { ValueKind: JsonValueKind.Object } capabilities && capabilities.TryGetProperty("taskTrash", out trash);
             if (taskTrash && (!workspace || body.SchemaVersion < 31 || !ExactCapability(trash, "protocolVersion") || !Integer(trash, "protocolVersion", 1)))
                 throw new PersonalCloudK0ContractException("health_mismatch", "Invalid Recently deleted capability.");
+            JsonElement bulk = default;
+            var bulkTaskEdits = body.Capabilities is { ValueKind: JsonValueKind.Object } bulkFeatures && bulkFeatures.TryGetProperty("bulkTaskEdits", out bulk);
+            if (bulkTaskEdits && (!workspace || !ExactCapability(bulk, "protocolVersion") || !Integer(bulk, "protocolVersion", 1)))
+                throw new PersonalCloudK0ContractException("health_mismatch", "Invalid bulk task edits capability.");
             var catalogProtocol = ParseProviderCatalog(body.Capabilities);
             var catalog = catalogProtocol > 0;
             var paging = ParseWorkspacePaging(body.Capabilities);
@@ -85,6 +89,7 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
                 SupportsLabelSpaces = labelSpaces,
                 SupportsProjectMove = projectMove,
                 SupportsTaskTrash = taskTrash,
+                SupportsBulkTaskEdits = bulkTaskEdits,
                 SupportsFanoutBudget = ParseFanoutBudget(body.Capabilities),
                 SupportsCatchupStatus = ParseCatchupStatus(body.Capabilities),
                 SupportsProviderObservedReopen = providerObservedReopen,
@@ -224,6 +229,7 @@ public sealed record PersonalCloudHealth(string ArtifactVersion, int SchemaVersi
     public bool SupportsLabelSpaces { get; init; }
     public bool SupportsProjectMove { get; init; }
     public bool SupportsTaskTrash { get; init; }
+    public bool SupportsBulkTaskEdits { get; init; }
     public bool SupportsProviderCatalog { get; init; }
     public int ProviderCatalogProtocolVersion { get; init; }
     public bool SupportsWorkspacePaging { get; init; }

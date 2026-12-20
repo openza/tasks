@@ -592,6 +592,43 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
     }
 
     [Fact]
+    public async Task Compound_bulk_edit_stays_pending_on_old_cloud_and_preserves_later_edits_on_undo()
+    {
+        var store = Store();
+        await store.InitializeAsync();
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(1, [Space()], [Project()], [TaskRecord()]));
+        var connection = new PersonalCloudConnectionProfile
+        {
+            ServiceOrigin = new Uri("https://synthetic.invalid"), InstanceId = Instance, DeviceId = Device,
+            ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow,
+        };
+        var service = new Openza.Tasks.Application.Tasks.TaskApplicationService(store, () => connection);
+        var before = (await store.GetTaskAsync("task_test"))!;
+        var result = await service.EditTasksAsync([before.Id], new()
+        {
+            TaskId = before.Id,
+            Priority = Openza.Tasks.Application.Tasks.OptionalValue<int>.Set(before.Priority == 1 ? 2 : 1),
+            Labels = Openza.Tasks.Application.Tasks.OptionalValue<IReadOnlyList<string>>.Set(["Bulk label"]),
+        });
+        Assert.Null(Assert.Single(result.Items).Error);
+        var entry = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), item => item.EntityId == before.Id);
+        Assert.Equal("task.patch", entry.Operation);
+        using var json = JsonDocument.Parse(entry.CanonicalJson);
+        Assert.Equal(2585L, PersonalCloudMutationCost.Estimate(json.RootElement));
+        var parked = await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, true, true, default, true);
+        Assert.True(parked.Deferred);
+        Assert.DoesNotContain(parked.Pending, item => item.EntityId == before.Id);
+        Assert.True(await store.HasDeferredBulkTaskEditsAsync(Instance, Device, default));
+        var ready = await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, true, true, default, true, true);
+        Assert.False(ready.Deferred);
+        Assert.Equal(entry.MutationId, Assert.Single(ready.Pending, item => item.EntityId == before.Id).MutationId);
+        await service.UpdateTaskAsync(new() { TaskId = before.Id, Notes = Openza.Tasks.Application.Tasks.OptionalValue<string?>.Set("Later edit") });
+        Assert.NotNull(Assert.Single(await service.UndoTasksAsync(result.Undo)).Error);
+        Assert.Equal("Later edit", (await store.GetTaskAsync(before.Id))!.Notes);
+    }
+
+    [Fact]
     public async Task Connected_schedule_edit_queues_a_patch_of_the_interval_and_recalculated_duration()
     {
         var store = Store(); await store.InitializeAsync(); await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);

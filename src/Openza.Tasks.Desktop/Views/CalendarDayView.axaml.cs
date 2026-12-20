@@ -109,6 +109,7 @@ public sealed partial class CalendarDayView : UserControl
     }
 
     public int SelectedTaskCount => TodayTaskList.SelectedTaskCount;
+    public IReadOnlyList<string> SelectedTaskIds => TodayTaskList.SelectedTaskIds;
 
     public void ResetTaskSelection() => TodayTaskList.ResetTaskSelection();
 

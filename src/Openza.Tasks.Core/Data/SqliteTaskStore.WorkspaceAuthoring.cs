@@ -202,23 +202,38 @@ public sealed partial class SqliteTaskStore
     }
 
     public async Task<PersonalCloudK1OutboxEntry> PatchTaskWithPersonalCloudIntentAsync(string taskId, IReadOnlyDictionary<string, object?> fields,
-        long expectedRevision, string instanceId, string deviceId, CancellationToken cancellationToken = default)
+        long expectedRevision, string instanceId, string deviceId, CancellationToken cancellationToken = default,
+        IReadOnlyList<LabelItem>? labels = null, bool setParent = false, string? parentId = null)
     {
         var allowed = new HashSet<string>("title notes workflowStatus priority plannedOn plannedAt deadlineOn deadlineAt scheduledStart scheduledEnd durationMinutes recurrenceRule projectId".Split(' '), StringComparer.Ordinal);
-        if (fields.Count == 0 || fields.Keys.Any(k => !allowed.Contains(k))) throw PersonalCloudWorkspaceCodec.Invalid();
+        var extended = labels is not null || setParent;
+        if ((fields.Count == 0 && !extended) || fields.Keys.Any(k => !allowed.Contains(k)) || labels is { Count: > 128 }) throw PersonalCloudWorkspaceCodec.Invalid();
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         if (!await WorkspaceEnabledAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)) throw new PersonalCloudK0ContractException("upgrade_required", "Workspace field edits require schema 23.");
         var original = (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false)).SingleOrDefault(t => t.Id == taskId)
             ?? throw new PersonalCloudK0ContractException("entity_not_found", "The task does not exist.");
         if (original.Revision != expectedRevision) throw new PersonalCloudK0ContractException("version_conflict", "The task changed after it was loaded.");
+        if (labels is not null && original.Labels.Count > 128)
+            throw new PersonalCloudK0ContractException("invalid_request", "Bulk label edits support up to 128 labels per task.");
         if (fields.ContainsKey("title") && original.SourceIntegrationId is not null)
             throw new PersonalCloudK0ContractException("invalid_transition",
                 $"{IntegrationIds.DisplayName(original.SourceIntegrationId!)} owns this task's title; Openza does not provide a local title override.");
         var version = await ReadPersonalCloudEntityVersionAsync(connection, instanceId, taskId, cancellationToken).ConfigureAwait(false)
             ?? throw new PersonalCloudK0ContractException("entity_not_found", "Publish the task before editing its workspace fields.");
         using var document = JsonDocument.Parse(PersonalCloudK0Codec.Serialize(fields)); var json = document.RootElement;
-        var updated = ApplyTaskPatch(original, json);
+        var updated = ApplyTaskPatch(original, json) with { ParentId = setParent ? parentId : original.ParentId };
+        if (labels is not null)
+        {
+            var resolved = new List<LabelItem>();
+            foreach (var label in labels)
+            {
+                var stored = await ResolveAndUpsertLabelAsync(label, cancellationToken).ConfigureAwait(false);
+                await AppendLabelScopeAsync(connection, stored, instanceId, deviceId, false, cancellationToken, onlyIfUnknown: true).ConfigureAwait(false);
+                resolved.Add(stored);
+            }
+            updated = updated with { Labels = resolved.DistinctBy(label => label.Id).ToArray() };
+        }
         if (fields.ContainsKey("plannedOn") && fields.ContainsKey("plannedAt") && WText(json, "plannedOn") is not null && WText(json, "plannedAt") is not null ||
             fields.ContainsKey("deadlineOn") && fields.ContainsKey("deadlineAt") && WText(json, "deadlineOn") is not null && WText(json, "deadlineAt") is not null)
             throw PersonalCloudWorkspaceCodec.Invalid();
@@ -242,7 +257,14 @@ public sealed partial class SqliteTaskStore
         }
         if (fields.TryGetValue("workflowStatus", out var requestedStatus) && requestedStatus is not ("none" or "inbox" or "next" or "waiting" or "someday")) throw PersonalCloudWorkspaceCodec.Invalid();
         await UpsertTaskCoreAsync(connection, updated with { UpdatedAt = DateTimeOffset.UtcNow, Revision = updated.Revision + 1 }, cancellationToken).ConfigureAwait(false);
-        var entry = await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.patch", taskId, version, new { fields }, cancellationToken).ConfigureAwait(false);
+        var payload = new Dictionary<string, object?> { ["fields"] = fields };
+        if (labels is not null)
+        {
+            await SetTaskLabelsCoreAsync(connection, taskId, updated.Labels, cancellationToken).ConfigureAwait(false);
+            payload["labelIds"] = updated.Labels.Select(label => label.Id).ToArray();
+        }
+        if (setParent) payload["parentId"] = parentId;
+        var entry = await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.patch", taskId, version, payload, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return entry;
     }
