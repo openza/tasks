@@ -241,6 +241,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         new("Someday", TaskListKind.Someday, Icon.ClockAlarm),
         new("Projects", TaskListKind.Open, Icon.Folder),
         new("Completed", TaskListKind.Completed, Icon.CheckmarkCircle),
+        new("Recently deleted", TaskListKind.Deleted, Icon.Delete),
     ];
 
     public ObservableCollection<ProjectNavigationItemViewModel> ProjectItems { get; } = [];
@@ -318,6 +319,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsCalendarListView));
                 OnPropertyChanged(nameof(SelectedProjectPaneRow));
                 OnPropertyChanged(nameof(IsNoProjectView));
+                OnPropertyChanged(nameof(IsRecentlyDeletedView));
                 OnPropertyChanged(nameof(SelectedSidebarNavigation));
             }
         }
@@ -396,6 +398,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TaskListKind.Someday => "No someday tasks",
         TaskListKind.NoProject => "No open tasks without a project",
         TaskListKind.Completed => "No completed tasks yet",
+        TaskListKind.Deleted => "No recently deleted tasks",
         _ => "Nothing here",
     };
     public string EmptyStateMessage => HasActiveListFilters
@@ -412,6 +415,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TaskListKind.Someday => "Ideas you may want later will appear here.",
         TaskListKind.NoProject => "Open tasks without a project will appear here.",
         TaskListKind.Completed => "Completed tasks will appear here.",
+        TaskListKind.Deleted => "Deleted tasks can be restored for 30 days.",
         _ => "Create a task to start filling this list.",
     };
     public string EmptyStateActionText => HasActiveListFilters ? "Clear filters" : "Add task";
@@ -2630,10 +2634,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(async () =>
         {
             await _taskService.DeleteTaskFromSnapshotAsync(item.Task);
+            TaskDeletionUndoId = item.Task.Id;
             StatusMessage = "Task deleted";
             await RefreshAsyncCore(string.Equals(selectedId, item.Task.Id, StringComparison.Ordinal) ? null : selectedId);
         }, rethrow: true, reportError: false);
     }
+
+    public bool IsRecentlyDeletedView => SelectedNavigation?.Kind == TaskListKind.Deleted && SelectedProject is null;
+    public string? TaskDeletionUndoId { get; private set; }
+
+    public Task<TaskDeletionPreview> PreviewTaskDeletionAsync(TaskItem task) =>
+        _taskService.GetTaskDeletionPreviewAsync(task.Id, task.Revision);
+
+    public Task ChangeRecentlyDeletedAsync(string? taskId, bool permanently) => RunBusyAsync(async () =>
+    {
+        await _taskService.ChangeRecentlyDeletedAsync(taskId, permanently);
+        TaskDeletionUndoId = null;
+        StatusMessage = permanently ? "Permanently deleted" : "Task restored";
+        await RefreshAsyncCore();
+    }, rethrow: true, reportError: false);
 
     private Task UpdateTaskFromRowAsync(TaskListItemViewModel item, UpdateTaskRequest request, string statusMessage) =>
         UpdateTaskFromRowAsync(() => item.Task, request, statusMessage);
@@ -2760,6 +2779,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(async () =>
         {
             await _taskService.DeleteTaskFromSnapshotAsync(task);
+            TaskDeletionUndoId = task.Id;
             StatusMessage = "Task deleted";
             var selectedId = SelectedTask?.Task.Id;
             await RefreshAsyncCore(selectedId == task.Id ? null : selectedId);
@@ -2979,7 +2999,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var projectNames = projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
             var subtaskProgress = BuildSubtaskProgress(snapshot.AllSpaceTasks);
             var matchingSubtasks = BuildMatchingSubtaskText(snapshot.VisibleTasks, query.SearchText);
-            var visibleRows = snapshot.VisibleTasks.Where(task => query.Kind == TaskListKind.NoProject ||
+            var visibleRows = snapshot.VisibleTasks.Where(task => query.Kind is TaskListKind.NoProject or TaskListKind.Deleted ||
                     string.IsNullOrWhiteSpace(task.ParentId) || task.Id == projectJumpTaskId)
                 .Select(task => new TaskListItemViewModel(
                     task,
@@ -3806,6 +3826,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TaskListKind.Open => "All open tasks in this space.",
         TaskListKind.NoProject => "Open tasks without a project.",
         TaskListKind.Completed => "A record of finished work.",
+        TaskListKind.Deleted => "Restore tasks or delete them permanently.",
         _ => "Capture first. Organize when it helps.",
     };
 

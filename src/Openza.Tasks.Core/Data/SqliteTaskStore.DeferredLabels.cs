@@ -36,7 +36,7 @@ public sealed partial class SqliteTaskStore
 
     internal async Task<(IReadOnlyList<PersonalCloudK1OutboxEntry> Pending, bool Deferred)> PreparePersonalCloudLabelQueueAsync(
         string instanceId, string deviceId, bool supportsLabelSpaces, bool supportsProjectMove,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool supportsTaskTrash = false)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -48,7 +48,7 @@ public sealed partial class SqliteTaskStore
             WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
               AND EXISTS(SELECT 1 FROM personal_cloud_outbox
                   WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
-                    AND (operation IN ('label.put','project.move') OR device_sequence IS NULL))
+                    AND (operation IN ('label.put','project.move','task.restore','task.purge') OR device_sequence IS NULL))
             ORDER BY local_sequence
             """;
         command.Parameters.AddWithValue("@i", instanceId);
@@ -66,7 +66,7 @@ public sealed partial class SqliteTaskStore
             return (ready, deferred);
         }
 
-        if (pending.Count == 0 || supportsLabelSpaces && supportsProjectMove && pending.All(row => row.Sequence is not null))
+        if (pending.Count == 0 || supportsLabelSpaces && supportsProjectMove && supportsTaskTrash && pending.All(row => row.Sequence is not null))
             return await SnapshotAsync(false).ConfigureAwait(false);
         var dependencies = await ReadLabelQueueDependenciesAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
         var heldEntities = new HashSet<string>(StringComparer.Ordinal);
@@ -78,7 +78,8 @@ public sealed partial class SqliteTaskStore
             entities.Add(row.EntityId);
             AddLabelQueuePayloadDependencies(row, entities);
             var defer = row.Sequence is null || row.Operation == "label.put" && !supportsLabelSpaces ||
-                row.Operation == "project.move" && !supportsProjectMove || entities.Overlaps(heldEntities);
+                row.Operation == "project.move" && !supportsProjectMove ||
+                !supportsTaskTrash && row.Operation is ("task.restore" or "task.purge") || entities.Overlaps(heldEntities);
             if (!defer) continue;
             held.Add(row);
             heldEntities.UnionWith(entities);
@@ -117,7 +118,8 @@ public sealed partial class SqliteTaskStore
         }
 
         var blocked = held.Any(row => row.Operation == "label.put" && !supportsLabelSpaces ||
-            row.Operation == "project.move" && !supportsProjectMove);
+            row.Operation == "project.move" && !supportsProjectMove ||
+            !supportsTaskTrash && row.Operation is ("task.restore" or "task.purge"));
         if (!blocked && (hadDeferred || newlyHeld.Length != 0))
         {
             foreach (var row in held)

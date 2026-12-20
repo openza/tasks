@@ -307,6 +307,8 @@ public sealed partial class MainWindow : Window
             nameof(MainWindowViewModel.IsStatusMessagePersistent))
         {
             TaskStatusRow.IsVisible = ViewModel.IsTaskActionBusy || !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
+            UndoTaskDeleteButton.IsVisible = !ViewModel.IsTaskActionBusy &&
+                ViewModel.StatusMessage == "Task deleted" && ViewModel.TaskDeletionUndoId is not null;
             UpdateStatusOverlay();
             _statusHideTimer.Stop();
             if (!ViewModel.IsTaskActionBusy && !ViewModel.IsStatusMessagePersistent && !string.IsNullOrWhiteSpace(ViewModel.StatusMessage))
@@ -389,7 +391,7 @@ public sealed partial class MainWindow : Window
 
         var showProjects = TaskWorkspace.IsVisible &&
             (ViewModel.SelectedProject is not null || ViewModel.SelectedSidebarNavigation?.Kind == TaskListKind.Open);
-        var showDetails = TaskWorkspace.IsVisible && ViewModel.HasSelectedTask && !_connectedPaneOpen;
+        var showDetails = TaskWorkspace.IsVisible && ViewModel.HasSelectedTask && !_connectedPaneOpen && !ViewModel.IsRecentlyDeletedView;
         var narrow = width < 900;
         if (narrow && _showProjectJumpList)
             showDetails = false;
@@ -1284,7 +1286,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnTaskEntrySelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (!_changingTaskSelection && sender is ListBox { SelectedItem: TaskListEntryViewModel { Task: { } task } })
+        if (!ViewModel.IsRecentlyDeletedView && !_changingTaskSelection && sender is ListBox { SelectedItem: TaskListEntryViewModel { Task: { } task } })
         {
             await SelectTaskAfterSavingAsync(task);
         }
@@ -1301,7 +1303,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnTaskRowTapped(object? sender, TappedEventArgs e)
     {
-        if (IsInteractiveElement(e.Source) ||
+        if (ViewModel.IsRecentlyDeletedView || IsInteractiveElement(e.Source) ||
             sender is not Border { DataContext: TaskListEntryViewModel { Task: { } task } entry })
         {
             return;
@@ -1437,33 +1439,59 @@ public sealed partial class MainWindow : Window
         }
 
         e.Handled = true;
-        var dialog = new ConfirmWindow(
-            "Delete task?",
-            $"Delete “{item.Title}” from Openza? Tasks still linked to a provider must be deleted there first.");
-        if (await dialog.ShowDialog<bool>(this))
+        await ConfirmAndDeleteTaskAsync(item.Task, () => ViewModel.DeleteTaskFromRowAsync(item));
+    }
+
+    private async Task ConfirmAndDeleteTaskAsync(TaskItem task, Func<Task> delete)
+    {
+        try
         {
-            try
-            {
-                await ViewModel.DeleteTaskFromRowAsync(item);
-            }
-            catch (ProviderLinkedTaskDeleteException exception)
-            {
-                var alert = new ConfirmWindow(
-                    "Task is linked",
-                    exception.Message,
-                    "Close",
-                    showCancel: false);
-                await alert.ShowDialog<bool>(this);
-            }
-            catch (Exception exception)
-            {
-                var alert = new ConfirmWindow(
-                    "Could not delete task",
-                    exception.Message,
-                    "Close",
-                    showCancel: false);
-                await alert.ShowDialog<bool>(this);
-            }
+            var preview = await ViewModel.PreviewTaskDeletionAsync(task);
+            if (preview.SubtaskCount > 0 && !await new ConfirmWindow("Delete tasks?",
+                $"Delete “{task.Title}” and its {preview.SubtaskCount} subtask(s)?").ShowDialog<bool>(this))
+                return;
+            await delete();
+        }
+        catch (Exception exception)
+        {
+            var title = exception is ProviderLinkedTaskDeleteException ? "Task is linked" : "Could not delete task";
+            await new ConfirmWindow(title, exception.Message, "Close", showCancel: false).ShowDialog<bool>(this);
+        }
+    }
+
+    private async void OnRestoreDeletedTaskClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: TaskListEntryViewModel { Task.Task.Id: var id } })
+            await ChangeTrashAsync(id, permanently: false);
+    }
+
+    private async void OnPurgeDeletedTaskClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: TaskListEntryViewModel { Task.Task.Id: var id } })
+            await ChangeTrashAsync(id, permanently: true);
+    }
+
+    private async void OnEmptyRecentlyDeletedClicked(object? sender, RoutedEventArgs e) =>
+        await ChangeTrashAsync(null, permanently: true);
+
+    private async void OnUndoTaskDeleteClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.TaskDeletionUndoId is { } id)
+            await ChangeTrashAsync(id, permanently: false);
+    }
+
+    private async Task ChangeTrashAsync(string? id, bool permanently)
+    {
+        if (permanently && !await new ConfirmWindow(id is null ? "Empty Recently deleted?" : "Delete permanently?",
+            "This cannot be undone.").ShowDialog<bool>(this))
+            return;
+        try
+        {
+            await ViewModel.ChangeRecentlyDeletedAsync(id, permanently);
+        }
+        catch (Exception exception)
+        {
+            await new ConfirmWindow("Could not change Recently deleted", exception.Message, "Close", showCancel: false).ShowDialog<bool>(this);
         }
     }
 
@@ -1834,34 +1862,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new ConfirmWindow(
-            "Delete task?",
-            $"Delete “{task.Title}” from Openza? Tasks still linked to a provider must be deleted there first.");
-        if (await dialog.ShowDialog<bool>(this))
-        {
-            try
-            {
-                await ViewModel.DeleteSelectedAsync(task);
-            }
-            catch (ProviderLinkedTaskDeleteException exception)
-            {
-                var alert = new ConfirmWindow(
-                    "Task is linked",
-                    exception.Message,
-                    "Close",
-                    showCancel: false);
-                await alert.ShowDialog<bool>(this);
-            }
-            catch (Exception exception)
-            {
-                var alert = new ConfirmWindow(
-                    "Could not delete task",
-                    exception.Message,
-                    "Close",
-                    showCancel: false);
-                await alert.ShowDialog<bool>(this);
-            }
-        }
+        await ConfirmAndDeleteTaskAsync(task, () => ViewModel.DeleteSelectedAsync(task));
     }
 
     private async void OnWindowKeyDown(object? sender, KeyEventArgs e)

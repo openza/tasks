@@ -458,6 +458,14 @@ public sealed partial class CliContractTests
         Assert.Null(await store.GetTaskAsync(child.Id));
         Assert.Null(await store.GetTaskAsync(grandchild.Id));
 
+        var trash = await RunAsync("task", "list", "--view", "deleted", "--format", "json");
+        AssertSuccess(trash);
+        using var trashJson = JsonDocument.Parse(trash.Stdout);
+        Assert.Equal(3, trashJson.RootElement.GetProperty("data").GetArrayLength());
+        AssertSuccess(await RunAsync("task", "restore", parent.Id));
+        Assert.Equal(parent.Id, (await store.GetTaskAsync(child.Id))!.ParentId);
+        Assert.Equal(child.Id, (await store.GetTaskAsync(grandchild.Id))!.ParentId);
+
         var textDeletedTask = new TaskItem { Id = "task_delete_text_id", Title = "Synthetic text deletion" };
         await store.UpsertTaskAsync(textDeletedTask);
         var textDeleted = await RunAsync("task", "delete", textDeletedTask.Id, "--yes");

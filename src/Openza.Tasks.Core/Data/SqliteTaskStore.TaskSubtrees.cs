@@ -9,6 +9,13 @@ public sealed partial class SqliteTaskStore
     public async Task<bool> TryDeleteTaskSubtreeAsync(
         string rootTaskId,
         IReadOnlyList<TaskItem> expectedTasks,
+        CancellationToken cancellationToken = default) =>
+        await ChangeTaskSubtreeDeletionAsync(rootTaskId, expectedTasks, permanently: true, cancellationToken).ConfigureAwait(false);
+
+    public async Task<bool> ChangeTaskSubtreeDeletionAsync(
+        string rootTaskId,
+        IReadOnlyList<TaskItem> expectedTasks,
+        bool permanently,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -23,6 +30,7 @@ public sealed partial class SqliteTaskStore
         foreach (var task in subtree)
             await EnsureTaskCanBeDeletedAsync(connection, task, cancellationToken).ConfigureAwait(false);
 
+        var deletedAt = _timeProvider.GetUtcNow();
         foreach (var task in subtree)
         {
             var linkCommand = connection.CreateCommand();
@@ -46,9 +54,18 @@ public sealed partial class SqliteTaskStore
 
             await ClearPendingProviderWritesForDeletedTaskAsync(connection, task.Id, cancellationToken).ConfigureAwait(false);
             var deleteCommand = connection.CreateCommand();
-            deleteCommand.CommandText = "DELETE FROM tasks WHERE id = @task_id";
+            deleteCommand.CommandText = permanently ? "DELETE FROM tasks WHERE id = @task_id" : """
+                INSERT INTO recently_deleted_tasks(task_id,root_id,deleted_at,project_id)
+                  SELECT id,@root,@at,project_id FROM tasks WHERE id=@task_id;
+                UPDATE tasks SET project_id=NULL,revision=revision+1 WHERE id=@task_id;
+                """;
             deleteCommand.Parameters.AddWithValue("@task_id", task.Id);
-            if (await deleteCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+            if (!permanently)
+            {
+                deleteCommand.Parameters.AddWithValue("@root", rootTaskId);
+                deleteCommand.Parameters.AddWithValue("@at", deletedAt.ToUnixTimeMilliseconds());
+            }
+            if (await deleteCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != (permanently ? 1 : 2))
             {
                 await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
                 return false;
@@ -85,7 +102,8 @@ public sealed partial class SqliteTaskStore
         foreach (var task in subtree)
         {
             entries.Add(await CreateTaskDeleteIntentCoreAsync(connection, task.Id, deletedAt, baseEntityVersions[task.Id],
-                instanceId, deviceId, cancellationToken).ConfigureAwait(false));
+                instanceId, deviceId, cancellationToken, restorable: true).ConfigureAwait(false));
+            await RecordRecentlyDeletedSubtreeAsync(connection, task.Id, rootTaskId, deletedAt, cancellationToken).ConfigureAwait(false);
         }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return entries;

@@ -146,6 +146,7 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.DoesNotContain(await reopened.GetPendingPersonalCloudOutboxAsync(Instance, Device), entry => entry.EntityId == task.Id);
         await actions.DeleteTaskAsync(task.Id);
         Assert.Null(await reopened.GetTaskAsync(task.Id));
+        await actions.ChangeRecentlyDeletedAsync(task.Id, permanently: true);
         Assert.False(await reopened.IsPersonalCloudTaskRecoveryCopyAsync(Instance, task.Id));
     }
 

@@ -422,7 +422,7 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task DeleteTaskAsync_keeps_existing_single_task_behavior_for_desktop()
+    public async Task DeleteTaskAsync_moves_the_subtree_to_recently_deleted_and_restores_it()
     {
         var (store, service) = await CreateAsync();
         var parent = new TaskItem { Id = "desktop_single_delete_parent", Title = "Synthetic parent" };
@@ -434,7 +434,13 @@ public sealed class TaskApplicationServiceTests : IDisposable
         await service.DeleteTaskAsync(parent.Id, storedParent.Revision);
 
         Assert.Null(await store.GetTaskAsync(parent.Id));
-        Assert.NotNull(await store.GetTaskAsync(child.Id));
+        Assert.Null(await store.GetTaskAsync(child.Id));
+        Assert.Equal(0, (await store.GetTaskCountsAsync()).All);
+        var deleted = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted, IncludeSubtasks = true });
+        Assert.Equal(2, deleted.Count);
+        Assert.Equal(2, await service.ChangeRecentlyDeletedAsync(child.Id, permanently: false));
+        Assert.NotNull(await store.GetTaskAsync(parent.Id));
+        Assert.Equal(parent.Id, (await store.GetTaskAsync(child.Id))!.ParentId);
     }
 
     [Fact]

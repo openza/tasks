@@ -286,6 +286,7 @@
                             </StackPanel>
                             <TextBlock Grid.Row="1" Classes="metadata" Margin="2,4,0,0" Text="{Binding PageSubtitle}" />
                             <WrapPanel x:Name="TaskHeaderCommands" Grid.Column="1" Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Center" ItemSpacing="4" LineSpacing="4">
+                                <Button Classes="list-command" Content="Empty" IsVisible="{Binding IsRecentlyDeletedView}" Click="OnEmptyRecentlyDeletedClicked" />
                                 <Border Padding="3" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="8" IsVisible="{Binding IsCalendarView}">
                                     <StackPanel Orientation="Horizontal">
                                         <StackPanel.Styles>
@@ -477,7 +478,7 @@
                                             </Button>
                                             <Border Classes="task-row" MinHeight="60" Padding="10,10" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,0,0,1" CornerRadius="{DynamicResource OpenzaRowCornerRadius}" IsVisible="{Binding IsTask}" Tapped="OnTaskRowTapped">
                                                 <Grid ColumnDefinitions="24,*,Auto" ColumnSpacing="12">
-                                                    <CheckBox Width="24" Height="32" VerticalAlignment="Center" AutomationProperties.Name="{Binding Task.Title, StringFormat='Complete {0}'}" IsChecked="{Binding Task.IsCompleted, Mode=OneWay}" Click="OnTaskCompletionClicked" />
+                                                    <CheckBox Width="24" Height="32" VerticalAlignment="Center" IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}" AutomationProperties.Name="{Binding Task.Title, StringFormat='Complete {0}'}" IsChecked="{Binding Task.IsCompleted, Mode=OneWay}" Click="OnTaskCompletionClicked" />
                                                     <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
                                                         <SelectableTextBlock Classes="task-title" FontSize="14" FontWeight="Medium" MaxLines="3" Text="{Binding Task.Title}" TextTrimming="CharacterEllipsis" />
                                                         <DockPanel IsVisible="{Binding Task.ShowRowMetadataPanel}">
@@ -493,7 +494,11 @@
                                                         <Border Classes="priority-chip" HorizontalAlignment="Right" Padding="9,4" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="4" IsVisible="{Binding Task.HasPriority}">
                                                             <TextBlock Classes="metadata" Foreground="{DynamicResource OpenzaChipForegroundBrush}" Text="{Binding Task.PriorityText}" />
                                                         </Border>
-                                                        <StackPanel Width="260" Classes="quick-actions" Orientation="Horizontal" Spacing="4">
+                                                        <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding $parent[Window].DataContext.IsRecentlyDeletedView}">
+                                                            <Button Content="Restore" Click="OnRestoreDeletedTaskClicked" />
+                                                            <Button Content="Delete permanently" Click="OnPurgeDeletedTaskClicked" />
+                                                        </StackPanel>
+                                                        <StackPanel Width="260" Classes="quick-actions" Orientation="Horizontal" Spacing="4" IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}">
                                                             <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change date for {0}'}" ToolTip.Tip="Change date" IsEnabled="{Binding Task.CanEditDate}">
                                                                 <Button.Flyout>
                                                                     <Flyout Placement="Bottom" Opened="OnRowDateFlyoutOpened">
@@ -553,7 +558,7 @@
                                 <ic:FluentIcon HorizontalAlignment="Center" Icon="CheckmarkCircle" FontSize="38" Foreground="{DynamicResource OpenzaTextTertiaryBrush}" />
                                 <TextBlock HorizontalAlignment="Center" FontSize="24" FontWeight="SemiBold" Text="{Binding EmptyStateTitle}" />
                                 <TextBlock MaxWidth="460" HorizontalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding EmptyStateMessage}" TextAlignment="Center" TextWrapping="Wrap" />
-                                <Button HorizontalAlignment="Center" Margin="0,6,0,0" Click="OnEmptyStateActionClicked" Content="{Binding EmptyStateActionText}" />
+                                <Button HorizontalAlignment="Center" Margin="0,6,0,0" IsVisible="{Binding !IsRecentlyDeletedView}" Click="OnEmptyStateActionClicked" Content="{Binding EmptyStateActionText}" />
                             </StackPanel>
                         </Grid>
                         <views:CalendarDayView x:Name="CalendarDayView" Grid.Row="1" Grid.RowSpan="2" Margin="28,20,22,12" DataContext="{Binding CalendarDay}" IsVisible="{Binding $parent[Window].DataContext.IsCalendarTimelineView}" />
@@ -1161,17 +1166,18 @@
                     <ProgressBar Width="72" Height="4" VerticalAlignment="Center" IsIndeterminate="{Binding IsSyncPhaseRunning}" IsVisible="{Binding IsSyncPhaseRunning}"/>
                     <TextBlock Grid.Column="1" FontSize="12" Text="{Binding SyncNotice}" TextWrapping="Wrap"/>
                 </Grid>
-                <Grid x:Name="TaskStatusRow" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="10" IsVisible="False">
+                <Grid x:Name="TaskStatusRow" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="10" IsVisible="False">
                     <ProgressBar Width="72" Height="4" VerticalAlignment="Center" IsIndeterminate="{Binding IsTaskActionBusy}" IsVisible="{Binding IsTaskActionBusy}"/>
                     <ic:FluentIcon Grid.Column="1" Icon="Warning" FontSize="17" VerticalAlignment="Center" IsVisible="{Binding IsStatusMessagePersistent}" />
                     <ScrollViewer Grid.Column="2" MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <SelectableTextBlock VerticalAlignment="Center" FontSize="12" Text="{Binding StatusMessage}" TextWrapping="Wrap"/>
+                        <SelectableTextBlock VerticalAlignment="Center" FontSize="12" AutomationProperties.LiveSetting="Polite" Text="{Binding StatusMessage}" TextWrapping="Wrap"/>
                     </ScrollViewer>
                     <Button x:Name="DismissStatusButton" Grid.Column="3" Width="36" Height="36" Padding="0" Classes="quiet" AutomationProperties.Name="Dismiss notification" Click="OnDismissStatusClicked" IsVisible="{Binding IsStatusMessagePersistent}" ToolTip.Tip="Dismiss"><ic:FluentIcon Icon="DismissCircle" FontSize="15" /></Button>
                     <StackPanel Grid.Column="4" Orientation="Horizontal" IsVisible="{Binding CanOpenMovedProject}">
                         <TextBlock Text="·" VerticalAlignment="Center" />
                         <Button Classes="quiet" Content="Open" Click="OnOpenMovedProjectClicked" />
                     </StackPanel>
+                    <Button x:Name="UndoTaskDeleteButton" Grid.Column="5" Classes="quiet" Content="Undo" Click="OnUndoTaskDeleteClicked" IsVisible="False" />
                 </Grid>
                 </StackPanel>
             </Border>

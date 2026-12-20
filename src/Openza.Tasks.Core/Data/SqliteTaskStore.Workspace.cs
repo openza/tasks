@@ -178,7 +178,8 @@ public sealed partial class SqliteTaskStore
     }
 
     private async Task ApplyWorkspacePayloadAsync(SqliteConnection connection, string instanceId, JsonElement payload, CancellationToken cancellationToken,
-        IReadOnlyDictionary<string, TaskItem>? priorTasks = null, bool applyStoredTask = false, JsonElement? bootstrapLabels = null, bool applyStoredMetadata = false)
+        IReadOnlyDictionary<string, TaskItem>? priorTasks = null, bool applyStoredTask = false, JsonElement? bootstrapLabels = null, bool applyStoredMetadata = false,
+        IReadOnlySet<string>? restorableIds = null)
     {
         // Store every complete server record atomically. While delivery is pending, domain
         // rows retain their optimistic overlay; its exact outbox envelope remains authoritative.
@@ -241,7 +242,7 @@ public sealed partial class SqliteTaskStore
                     VALUES(@i,'tasks',@e,@v,@d,NULL) ON CONFLICT(instance_id,product,entity_id) DO UPDATE SET
                       entity_version=excluded.entity_version,deleted_at=excluded.deleted_at
                     """, cancellationToken, ("@i", instanceId), ("@e", id), ("@v", version), ("@d", WDate(item, "deletedAt"))).ConfigureAwait(false);
-                continue;
+                if (restorableIds?.Contains(id) != true) continue;
             }
             var sourceJson = item.GetProperty("source");
             var source = sourceJson.ValueKind == JsonValueKind.Null ? null : PersonalCloudK0Codec.Deserialize<K0SafeSourceDescriptor>(sourceJson.GetRawText());
@@ -315,8 +316,9 @@ public sealed partial class SqliteTaskStore
     private static Task AddIncomingWorkspaceTasksAsync(SqliteConnection connection, JsonElement snapshot, CancellationToken cancellationToken) =>
         WorkspaceExecuteAsync(connection, """
             INSERT INTO incoming_workspace_tasks(id) SELECT json_extract(value,'$.id') FROM json_each(@tasks)
-              WHERE json_extract(value,'$.deletedAt') IS NULL
-            """, cancellationToken, ("@tasks", snapshot.GetProperty("tasks").GetRawText()));
+              WHERE json_extract(value,'$.deletedAt') IS NULL OR json_extract(value,'$.id') IN (
+                SELECT json_extract(value,'$.entityId') FROM json_each(@tombstones) WHERE json_extract(value,'$.restorable')=1)
+            """, cancellationToken, ("@tasks", snapshot.GetProperty("tasks").GetRawText()), ("@tombstones", snapshot.GetProperty("tombstones").GetRawText()));
 
     private static async Task PrepareWorkspaceBootstrapReplacementAsync(SqliteConnection connection, string instanceId, CancellationToken cancellationToken)
     {
@@ -358,14 +360,20 @@ public sealed partial class SqliteTaskStore
             """, cancellationToken, ("@i", instanceId), ("@now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())).ConfigureAwait(false);
     }
 
+    private static IEnumerable<string> WorkspaceRestorableIds(JsonElement snapshot) =>
+        snapshot.GetProperty("tombstones").EnumerateArray()
+            .Where(item => item.TryGetProperty("restorable", out var restorable) && restorable.ValueKind == JsonValueKind.True)
+            .Select(item => WText(item, "entityId")!);
+
     private async Task ApplyWorkspaceBootstrapSnapshotAsync(SqliteConnection connection, string instanceId, JsonElement snapshot, CancellationToken cancellationToken,
-        IReadOnlyDictionary<string, TaskItem>? priorTasks = null)
+        IReadOnlyDictionary<string, TaskItem>? priorTasks = null, IReadOnlySet<string>? restorableIds = null)
     {
         // Apply label metadata after Space references and before attaching labels to tasks.
         var payloadJson = "{" + string.Join(',', new[] { "spaces", "projects", "tasks", "scopes", "catalog", "intents", "routes" }.Select(k => $"\"{k}\":{(snapshot.TryGetProperty(k, out var a) ? a.GetRawText() : "[]")}")) + "}";
         using var payload = JsonDocument.Parse(payloadJson);
+        restorableIds ??= WorkspaceRestorableIds(snapshot).ToHashSet(StringComparer.Ordinal);
         await ApplyWorkspacePayloadAsync(connection, instanceId, payload.RootElement, cancellationToken, priorTasks,
-            bootstrapLabels: snapshot.GetProperty("labels")).ConfigureAwait(false);
+            bootstrapLabels: snapshot.GetProperty("labels"), restorableIds: restorableIds).ConfigureAwait(false);
         foreach (var element in snapshot.GetProperty("tombstones").EnumerateArray())
         {
             var tombstone = PersonalCloudK0Codec.Deserialize<PersonalCloudBootstrapTombstone>(element.GetRawText());
@@ -380,6 +388,9 @@ public sealed partial class SqliteTaskStore
                 ("@d", ParseProtocolTimestamp(tombstone.DeletedAt).ToUnixTimeMilliseconds()),
                 ("@p", tombstone.PurgeAfter is null ? null : ParseProtocolTimestamp(tombstone.PurgeAfter).ToUnixTimeMilliseconds())).ConfigureAwait(false);
             await UpsertPersonalCloudEntityVersionAsync(connection, instanceId, tombstone.EntityId, tombstone.EntityVersion, cancellationToken).ConfigureAwait(false);
+            if (tombstone.Restorable)
+                await RecordRecentlyDeletedSubtreeAsync(connection, tombstone.EntityId, tombstone.EntityId,
+                    ParseProtocolTimestamp(tombstone.DeletedAt), cancellationToken).ConfigureAwait(false);
         }
         // Legacy external commands are still bridge requests, not workspace intents.
         foreach (var element in snapshot.GetProperty("externalCommands").EnumerateArray())

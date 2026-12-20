@@ -12,6 +12,7 @@ public sealed partial class PersonalCloudSyncClient
     private bool _supportsWorkspace;
     private bool _supportsLabelSpaces;
     private bool _supportsProjectMove;
+    private bool _supportsTaskTrash;
     private bool _supportsProviderScopes;
     private bool _supportsFanoutBudget;
     private bool _supportsProviderObservedReopen;
@@ -185,7 +186,7 @@ public sealed partial class PersonalCloudSyncClient
             // Only the validated accepted prefix was acknowledged. Re-read the
             // rewritten suffix before sending anything at the rejected sequence.
             var snapshot = await store.PreparePersonalCloudLabelQueueAsync(connection.InstanceId, connection.DeviceId,
-                _supportsLabelSpaces, _supportsProjectMove, cancellationToken).ConfigureAwait(false);
+                _supportsLabelSpaces, _supportsProjectMove, cancellationToken, _supportsTaskTrash).ConfigureAwait(false);
             labelsDeferred |= snapshot.Deferred;
             var pending = snapshot.Pending;
             prefix = await SelectBudgetPrefixAsync(pending, cancellationToken).ConfigureAwait(false);
@@ -203,6 +204,7 @@ public sealed partial class PersonalCloudSyncClient
         _supportsWorkspacePaging = false;
         _supportsLabelSpaces = false;
         _supportsProjectMove = false;
+        _supportsTaskTrash = false;
         _supportsFanoutBudget = false;
         _supportsCatchupStatus = false;
         _supportsProviderObservedReopen = false;
@@ -219,6 +221,7 @@ public sealed partial class PersonalCloudSyncClient
             _supportsWorkspace = health.SupportsWorkspace;
             _supportsLabelSpaces = health.SupportsLabelSpaces;
             _supportsProjectMove = health.SupportsProjectMove;
+            _supportsTaskTrash = health.SupportsTaskTrash;
             _supportsProviderScopes = health.ProviderCatalogProtocolVersion == 2;
             _supportsWorkspacePaging = health.SupportsWorkspacePaging;
             _supportsFanoutBudget = health.SupportsFanoutBudget;
@@ -245,7 +248,7 @@ public sealed partial class PersonalCloudSyncClient
         _batchCapabilityKnown = true;
     }
 
-    private static bool IsWorkspaceOperation(string operation) => operation is "space.put" or "project.put" or "project.delete" or "project.move" or "label.put" or "task.createRich" or "task.patch" or "task.moveTree" || operation.StartsWith("provider.", StringComparison.Ordinal);
+    private static bool IsWorkspaceOperation(string operation) => operation is "space.put" or "project.put" or "project.delete" or "project.move" or "label.put" or "task.createRich" or "task.patch" or "task.moveTree" or "task.restore" or "task.purge" || operation.StartsWith("provider.", StringComparison.Ordinal);
 
     private string ProviderObservedReopenCapabilityKey() =>
         $"{(_supportsProviderObservedReopen ? "supported" : "unsupported")}:{_cloudArtifactVersion ?? "unknown"}";

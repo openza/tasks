@@ -154,7 +154,7 @@ public sealed partial class TaskApplicationService(
         }, cancellationToken);
 
     public Task<TaskDeletionPreview> DeleteTaskFromSnapshotAsync(TaskItem snapshot, CancellationToken cancellationToken = default) =>
-        WriteFromSnapshotAsync(snapshot, current => DeleteTaskWithSummaryAsync(current.Id, current.Revision, cancellationToken), cancellationToken);
+        WriteFromSnapshotAsync(snapshot, current => DeleteTaskSubtreeWithSummaryAsync(current.Id, current.Revision, cancellationToken), cancellationToken);
 
     private async Task<T> WriteFromSnapshotAsync<T>(TaskItem snapshot, Func<TaskItem, Task<T>> write, CancellationToken cancellationToken)
     {
@@ -629,31 +629,11 @@ public sealed partial class TaskApplicationService(
 
     public async Task DeleteTaskAsync(string id, long? expectedRevision = null, CancellationToken cancellationToken = default)
     {
-        _ = await DeleteTaskWithSummaryAsync(id, expectedRevision, cancellationToken).ConfigureAwait(false);
+        _ = await DeleteTaskSubtreeWithSummaryAsync(id, expectedRevision, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<TaskDeletionPreview> DeleteTaskWithSummaryAsync(string id, long? expectedRevision = null, CancellationToken cancellationToken = default)
-    {
-        using var connectionLease = AcquirePersonalCloudAuthoringLease();
-        var plan = await PrepareTaskDeletionAsync(id, expectedRevision, cancellationToken).ConfigureAwait(false);
-        var original = plan.Task;
-        if (PersonalCloudTarget() is { } target && Store is SqliteTaskStore sqliteStore &&
-            !await sqliteStore.IsPersonalCloudTaskRecoveryCopyAsync(target.InstanceId, original.Id, cancellationToken).ConfigureAwait(false))
-        {
-            var entityVersion = await ResolvePersonalCloudEntityVersionAsync(
-                sqliteStore, target, original.Id, cancellationToken).ConfigureAwait(false);
-            await sqliteStore.DeleteTaskWithPersonalCloudIntentAsync(
-                original.Id, DateTimeOffset.UtcNow, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
-            return plan.Preview;
-        }
-        if (!await Store.TryDeleteTaskAsync(id, expectedRevision ?? original.Revision, cancellationToken).ConfigureAwait(false))
-        {
-            throw new TaskConflictException(id);
-        }
-        return plan.Preview;
-    }
-
-    public async Task<TaskDeletionPreview> DeleteTaskSubtreeWithSummaryAsync(string id, long? expectedRevision = null, CancellationToken cancellationToken = default)
+    public async Task<TaskDeletionPreview> DeleteTaskSubtreeWithSummaryAsync(string id, long? expectedRevision = null, CancellationToken cancellationToken = default,
+        bool permanently = false)
     {
         using var connectionLease = AcquirePersonalCloudAuthoringLease();
         var plan = await PrepareTaskSubtreeDeletionAsync(id, expectedRevision, cancellationToken).ConfigureAwait(false);
@@ -670,46 +650,32 @@ public sealed partial class TaskApplicationService(
             {
                 await sqliteStore.DeleteTaskSubtreeWithPersonalCloudIntentAsync(
                     id, plan.Tasks, entityVersions, DateTimeOffset.UtcNow, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
+                if (permanently)
+                    await sqliteStore.ChangeRecentlyDeletedAsync(id, true, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
             }
             catch (PersonalCloudK0ContractException exception) when (exception.Code == "version_conflict")
             {
                 throw new TaskConflictException(id);
             }
         }
-        else if (!await Store.TryDeleteTaskSubtreeAsync(id, plan.Tasks, cancellationToken).ConfigureAwait(false))
+        else if (Store is SqliteTaskStore local
+            ? !await local.ChangeTaskSubtreeDeletionAsync(id, plan.Tasks, permanently, cancellationToken).ConfigureAwait(false)
+            : !await Store.TryDeleteTaskSubtreeAsync(id, plan.Tasks, cancellationToken).ConfigureAwait(false))
         {
             throw new TaskConflictException(id);
         }
         return plan.Preview;
     }
 
-    private async Task<TaskDeletionPlan> PrepareTaskDeletionAsync(string id, long? expectedRevision, CancellationToken cancellationToken)
+    public async Task<int> ChangeRecentlyDeletedAsync(string? id, bool permanently, CancellationToken cancellationToken = default)
     {
-        var task = await RequireTaskAsync(id, cancellationToken).ConfigureAwait(false);
-        if (expectedRevision is not null && expectedRevision.Value != task.Revision)
-            throw new TaskConflictException(id);
-
-        await ValidateTaskDeletionAllowedAsync(task, cancellationToken).ConfigureAwait(false);
-        var tasks = await Store.GetTasksAsync(new TaskQuery
-        {
-            Kind = TaskListKind.All,
-            IncludeSubtasks = true,
-        }, cancellationToken).ConfigureAwait(false);
-        var children = tasks
-            .Where(candidate => !string.IsNullOrWhiteSpace(candidate.ParentId))
-            .GroupBy(candidate => candidate.ParentId!, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.Select(candidate => candidate.Id).ToArray(), StringComparer.Ordinal);
-        var descendants = new HashSet<string>(StringComparer.Ordinal);
-        var pending = new Stack<string>();
-        pending.Push(task.Id);
-        while (pending.TryPop(out var parentId))
-        {
-            if (!children.TryGetValue(parentId, out var childIds)) continue;
-            foreach (var childId in childIds)
-                if (descendants.Add(childId)) pending.Push(childId);
-        }
-
-        return new TaskDeletionPlan(task, new TaskDeletionPreview(task.Id, task.Title, task.Revision, descendants.Count));
+        using var connectionLease = AcquirePersonalCloudAuthoringLease();
+        if (Store is not SqliteTaskStore sqlite) throw new NotSupportedException("Recently deleted requires the Tasks database.");
+        var target = PersonalCloudTarget();
+        var count = await sqlite.ChangeRecentlyDeletedAsync(id, permanently, target?.InstanceId, target?.DeviceId, cancellationToken).ConfigureAwait(false);
+        if (id is not null && count == 0)
+            throw new KeyNotFoundException($"Task '{id}' is not in Recently deleted.");
+        return count;
     }
 
     private async Task<TaskSubtreeDeletionPlan> PrepareTaskSubtreeDeletionAsync(string id, long? expectedRevision, CancellationToken cancellationToken)
@@ -780,7 +746,6 @@ public sealed partial class TaskApplicationService(
             throw new ProviderLinkedTaskDeleteException(task.Id, adoptedSource.IntegrationId);
     }
 
-    private sealed record TaskDeletionPlan(TaskItem Task, TaskDeletionPreview Preview);
     private sealed record TaskSubtreeDeletionPlan(TaskItem Task, IReadOnlyList<TaskItem> Tasks, TaskDeletionPreview Preview);
 
     private async Task<TaskItem> RequireTaskAsync(string id, CancellationToken cancellationToken) =>

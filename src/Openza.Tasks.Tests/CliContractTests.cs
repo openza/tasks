@@ -1491,7 +1491,7 @@ public sealed partial class CliContractTests : IDisposable
         Assert.Empty(parser.Stdout);
         Assert.Contains("Unrecognized", parser.Stderr);
 
-        var confirmation = await RunAsync("task", "delete", created.Id);
+        var confirmation = await RunAsync("task", "delete", created.Id, "--permanent");
         Assert.Equal(5, confirmation.ExitCode);
         Assert.Empty(confirmation.Stdout);
         Assert.Contains("--yes", confirmation.Stderr);
