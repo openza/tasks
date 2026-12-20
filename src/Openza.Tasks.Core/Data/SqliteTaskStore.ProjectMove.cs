@@ -23,7 +23,7 @@ public sealed partial class SqliteTaskStore
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = ((SqliteConnection)connection).BeginTransaction(deferred: true);
         return (await ReadProjectMovePlanAsync(connection, projectId, spaceId, name, cancellationToken).ConfigureAwait(false)).Preview;
     }
 

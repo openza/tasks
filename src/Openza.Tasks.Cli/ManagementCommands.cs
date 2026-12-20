@@ -201,7 +201,7 @@ internal static partial class OpenzaCli
             var project = await context.Service.UpdateProjectAsync(request, cancellationToken);
             WriteProject(context.Output, project);
             return Success;
-        }, cancellationToken));
+        }, cancellationToken, readOnlyOverride: parseResult.GetValue(dryRun)));
         return command;
     }
 

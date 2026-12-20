@@ -11,6 +11,14 @@ namespace Openza.Tasks.Tests;
 public sealed partial class CliContractTests
 {
     [Fact]
+    public async Task Project_move_dry_run_does_not_create_a_database()
+    {
+        var result = await RunAsync("project", "update", "project_missing", "--space", "Work", "--dry-run");
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.False(File.Exists(Path.Combine(_directory, "openza-tasks.db")));
+    }
+
+    [Fact]
     public async Task Project_cli_previews_move_counts_and_creates_restore_point_only_when_moving()
     {
         var store = await CreateStoreAsync();
