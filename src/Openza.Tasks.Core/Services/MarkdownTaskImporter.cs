@@ -42,13 +42,13 @@ public static class MarkdownTaskImporter
                 {
                     label = await sqliteStore.ResolveAndUpsertLabelAsync(new LabelItem
                     {
-                        Id = $"local_{Guid.NewGuid():N}", Name = imported.Name, Color = imported.Color,
+                        Id = $"local_{Guid.NewGuid():N}", Name = imported.Name, Color = imported.Color, SpaceId = spaceId,
                     });
                     labels.Add(label);
                 }
                 if (label is null)
                 {
-                    label = new LabelItem { Id = $"local_{Guid.NewGuid():N}", Name = imported.Name, Color = imported.Color };
+                    label = new LabelItem { Id = $"local_{Guid.NewGuid():N}", Name = imported.Name, Color = imported.Color, SpaceId = spaceId };
                     await store.UpsertLabelAsync(label);
                     labels.Add(label);
                 }

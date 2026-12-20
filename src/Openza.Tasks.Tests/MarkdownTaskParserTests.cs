@@ -73,6 +73,8 @@ public sealed class MarkdownTaskParserTests
                 ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow,
             };
             if (workspace) await store.SavePersonalCloudWorkspaceCapabilitiesAsync(cloud.InstanceId, true, true);
+            await store.UpsertSpaceAsync(new SpaceItem { Id = "space_other", Name = "Other" });
+            await store.UpsertLabelAsync(new LabelItem { Id = "other_focus", Name = "Focus", SpaceId = "space_other" });
             var existing = new LabelItem { Id = "existing_work", Name = "Work", IntegrationId = integrationId, ExternalId = "work" };
             await store.UpsertLabelAsync(existing);
             await MarkdownTaskImporter.ImportAsync(store,
@@ -81,9 +83,10 @@ public sealed class MarkdownTaskParserTests
                 SpaceIds.Default, cloud);
 
             var labels = await store.GetLabelsAsync();
-            Assert.Equal(integrationId == IntegrationIds.Local ? 2 : 1, labels.Count);
+            Assert.Equal(integrationId == IntegrationIds.Local ? 3 : 2, labels.Count);
             Assert.Equal(existing.Id, Assert.Single(await store.GetProviderLabelsAsync(integrationId), label => label.Name == "Work").Id);
-            var focus = Assert.Single(labels, label => label.Name == "Focus");
+            var focus = Assert.Single(labels, label => label.Name == "Focus" && label.SpaceId == SpaceIds.Default);
+            Assert.Contains(labels, label => label.Id == "other_focus" && label.SpaceId == "space_other");
             var tasks = await store.GetTasksAsync(TaskQuery.ForMarkdownExport(SpaceIds.Default));
             Assert.Equal(2, tasks.Count);
             Assert.All(tasks, task => Assert.Equal(new[] { existing.Id, focus.Id }.Order(), task.Labels.Select(label => label.Id).Order()));
@@ -274,14 +277,16 @@ public sealed class MarkdownTaskParserTests
             Assert.Equal(Assert.Single(await store.GetProjectsAsync()).Id, imported.ProjectId);
             Assert.Equal("Legacy label", Assert.Single(imported.Labels).Name);
             var entries = await store.GetPendingPersonalCloudOutboxAsync(cloud.InstanceId, cloud.DeviceId);
-            Assert.All(entries, entry => Assert.Equal(imported.Id, entry.EntityId));
+            var labelIntent = Assert.Single(entries, entry => entry.Operation == "label.put");
+            Assert.Equal(Assert.Single(imported.Labels).Id, labelIntent.EntityId);
+            Assert.All(entries.Where(entry => entry != labelIntent), entry => Assert.Equal(imported.Id, entry.EntityId));
             var creation = Assert.Single(entries, entry => entry.Operation == "task.create");
             using var json = JsonDocument.Parse(creation.CanonicalJson);
             var task = json.RootElement.GetProperty("payload").GetProperty("task");
             Assert.Equal("open", task.GetProperty("completionState").GetString());
             Assert.Equal("inbox", task.GetProperty("workflowStatus").GetString());
             Assert.Single(entries, entry => entry.Operation == "task.setProject");
-            Assert.Single(entries, entry => entry.Operation == "task.addLabel");
+            Assert.True(Assert.Single(entries, entry => entry.Operation == "task.addLabel").DeviceSequence > labelIntent.DeviceSequence);
             foreach (var field in new[] { "notes", "priority", "plannedOn", "deadlineOn" }.Concat(status == TaskWorkflowStatus.Inbox ? [] : new[] { "workflowStatus" }))
             {
                 Assert.Single(entries, entry =>
