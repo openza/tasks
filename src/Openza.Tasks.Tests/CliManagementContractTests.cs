@@ -43,16 +43,33 @@ public sealed partial class CliContractTests
         var space = new SpaceItem { Id = "space_parked_project", Name = "Work" };
         var project = new ProjectItem { Id = "project_parked", Name = "Garden" };
         await store.UpsertSpaceAsync(space);
-        await store.SavePersonalCloudWorkspaceCapabilitiesAsync("instance_parked", true, false);
-        await store.UpsertProjectWithPersonalCloudIntentAsync(project, "instance_parked", "device_parked");
-        var pending = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync("instance_parked", "device_parked"));
+        const string instanceId = "instance_00000000000000000000000000000017";
+        const string deviceId = "device_00000000000000000000000000000017";
+        var connectionStore = new JsonPersonalCloudConnectionStore(Path.Combine(_directory, "personal-cloud-connection.json"));
+        await connectionStore.SaveAsync(new PersonalCloudConnectionProfile
+        {
+            ServiceOrigin = new Uri("https://openza-personal-test.workers.dev/"),
+            InstanceId = instanceId,
+            DeviceId = deviceId,
+            ArtifactVersion = "1.2.3",
+            ConnectedAt = DateTimeOffset.UtcNow,
+        });
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(instanceId, true, false);
+        await store.UpsertProjectWithPersonalCloudIntentAsync(project, instanceId, deviceId);
+        var pending = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(instanceId, deviceId));
         Assert.True(await store.ParkPersonalCloudTaskConflictAsync(pending));
 
-        var result = await RunAsync(["project", "update", project.Id, "--space", space.Id, "--format", "json", .. (dryRun ? new[] { "--dry-run" } : [])]);
+        string[] command = ["project", "update", project.Id, "--space", space.Id, "--format", "json", .. (dryRun ? new[] { "--dry-run" } : [])];
+        var result = await RunAsync(command);
         AssertCliError(result, 4, "version_conflict");
         using var error = JsonDocument.Parse(result.Stderr);
         Assert.Equal("Resolve this project's sync conflict first", error.RootElement.GetProperty("error").GetProperty("message").GetString());
         Assert.Equal(SpaceIds.Default, (await store.GetProjectAsync(project.Id))!.SpaceId);
+
+        await connectionStore.ClearAsync();
+        AssertSuccess(await RunAsync(command));
+        Assert.Equal(dryRun ? SpaceIds.Default : space.Id, (await store.GetProjectAsync(project.Id))!.SpaceId);
+        Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(instanceId));
     }
 
     [Theory]

@@ -13,7 +13,7 @@ public sealed partial class TaskApplicationService
         if (string.IsNullOrWhiteSpace(targetSpace))
             throw new ArgumentException("A non-blank target Space is required.", nameof(targetSpace));
         var target = await ResolveSpaceAsync(targetSpace, cancellationToken).ConfigureAwait(false);
-        return await ProjectMoveStore().PreviewProjectMoveAsync(projectId, target.Id, name, cancellationToken).ConfigureAwait(false);
+        return await ProjectMoveStore().PreviewProjectMoveAsync(projectId, target.Id, name, cancellationToken, PersonalCloudTarget()).ConfigureAwait(false);
     }
 
     public async Task<ProjectMovePreview> MoveProjectAsync(string projectId, string targetSpace, string? name, BackupService backup,
