@@ -440,6 +440,27 @@ public sealed class SqliteTaskStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task MoveProject_skips_a_child_already_in_another_space()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        foreach (var id in new[] { "space_project_source", "space_project_target" })
+            await store.UpsertSpaceAsync(new SpaceItem { Id = id, Name = id });
+        var project = new ProjectItem { Id = "project_cross_space", Name = "Trees", SpaceId = "space_project_source" };
+        await store.UpsertProjectAsync(project);
+        var parent = new TaskItem { Id = "task_cross_parent", Title = "Parent", SpaceId = project.SpaceId, ProjectId = project.Id };
+        var child = new TaskItem { Id = "task_cross_child", Title = "Child", ParentId = parent.Id };
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(child);
+
+        Assert.Equal(1, (await store.PreviewProjectMoveAsync(project.Id, "space_project_target")).TaskCount);
+        await store.MoveProjectAsync(project.Id, "space_project_target", null, null);
+        Assert.Equal("space_project_target", (await store.GetTaskAsync(parent.Id))!.SpaceId);
+        var untouched = (await store.GetTaskAsync(child.Id))!;
+        Assert.Equal((SpaceIds.Default, parent.Id), (untouched.SpaceId, untouched.ParentId));
+    }
+
+    [Fact]
     public async Task MoveProject_preserves_provider_tree_when_only_a_subtask_is_assigned()
     {
         var store = CreateStore();

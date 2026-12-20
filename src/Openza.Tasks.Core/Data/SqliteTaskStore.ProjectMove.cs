@@ -128,16 +128,17 @@ public sealed partial class SqliteTaskStore
         if (name.Length == 0 || System.Text.Encoding.UTF8.GetByteCount(name) > 512)
             throw new ArgumentException("Enter a project name of up to 512 UTF-8 bytes.");
 
-        var children = projects.ToLookup(p => p.ParentId, StringComparer.Ordinal);
+        var children = projects.Where(p => p.SpaceId == root.SpaceId).ToLookup(p => p.ParentId, StringComparer.Ordinal);
         var movedProjects = new List<ProjectItem> { root };
         var projectIds = new HashSet<string>(StringComparer.Ordinal) { root.Id };
         for (var i = 0; i < movedProjects.Count; i++)
             foreach (var child in children[movedProjects[i].Id])
                 if (projectIds.Add(child.Id)) movedProjects.Add(child);
         var allTasks = await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false);
-        var tasksById = allTasks.ToDictionary(t => t.Id, StringComparer.Ordinal);
-        var taskChildren = allTasks.ToLookup(t => t.ParentId, StringComparer.Ordinal);
-        var movedTasks = allTasks.Where(t => t.ProjectId is { } project && projectIds.Contains(project)).ToList();
+        var sourceTasks = allTasks.Where(t => t.SpaceId == root.SpaceId).ToArray();
+        var tasksById = sourceTasks.ToDictionary(t => t.Id, StringComparer.Ordinal);
+        var taskChildren = sourceTasks.ToLookup(t => t.ParentId, StringComparer.Ordinal);
+        var movedTasks = sourceTasks.Where(t => t.ProjectId is { } project && projectIds.Contains(project)).ToList();
         var taskIds = movedTasks.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
         for (var i = 0; i < movedTasks.Count; i++)
             if (movedTasks[i].ParentId is { } parent && tasksById.TryGetValue(parent, out var parentTask) && taskIds.Add(parent))
@@ -145,9 +146,6 @@ public sealed partial class SqliteTaskStore
         for (var i = 0; i < movedTasks.Count; i++)
             foreach (var child in taskChildren[movedTasks[i].Id])
                 if (taskIds.Add(child.Id)) movedTasks.Add(child);
-        if (movedProjects.Any(p => p.SpaceId != root.SpaceId) || movedTasks.Any(t => t.SpaceId != root.SpaceId))
-            throw new PersonalCloudK0ContractException("version_conflict", "This project has a relationship across Spaces.");
-
         var targetNames = projects.Where(p => p.SpaceId == spaceId).Select(p => p.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var clashes = movedProjects.Select(p => p.Id == projectId ? name : p.Name).Where(n => targetNames.Contains(n.Trim())).ToArray();
         var outsideLabels = allTasks.Where(t => !taskIds.Contains(t.Id)).SelectMany(t => t.Labels)
