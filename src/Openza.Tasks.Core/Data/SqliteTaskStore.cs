@@ -2666,7 +2666,32 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         object payload;
         if(operation=="task.setProject") {if(relatedId is not null){command.CommandText="INSERT INTO projects(id,space_id,integration_id,name,created_at) VALUES(@r,@s,'openza_tasks',@n,@now) ON CONFLICT(id) DO UPDATE SET name=excluded.name";command.Parameters.AddWithValue("@r",relatedId);command.Parameters.AddWithValue("@s",spaceId);command.Parameters.AddWithValue("@n",relatedName!);command.Parameters.AddWithValue("@now",now.ToUnixTimeMilliseconds());await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);}command=connection.CreateCommand();command.CommandText="UPDATE tasks SET project_id=@r,revision=revision+1 WHERE id=@id";command.Parameters.AddWithValue("@r",(object?)relatedId??DBNull.Value);payload=relatedId is null?new Dictionary<string,object?>{{"project",null}}:new{project=new{id=relatedId,name=relatedName}};}
         else if(operation=="task.move") {command.CommandText="INSERT INTO spaces(id,name,created_at) VALUES(@r,@n,@now) ON CONFLICT(id) DO UPDATE SET name=excluded.name";command.Parameters.AddWithValue("@r",relatedId!);command.Parameters.AddWithValue("@n",relatedName!);command.Parameters.AddWithValue("@now",now.ToUnixTimeMilliseconds());await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);command=connection.CreateCommand();command.CommandText="UPDATE tasks SET space_id=@r,project_id=NULL,parent_id=NULL,revision=revision+1 WHERE id=@id";command.Parameters.AddWithValue("@r",relatedId!);payload=new{space=new{id=relatedId,name=relatedName}};}
-        else if(operation=="task.addLabel") {command.CommandText="INSERT INTO labels(id,integration_id,name,created_at) VALUES(@r,'openza_tasks',@n,@now) ON CONFLICT(id) DO UPDATE SET name=excluded.name";command.Parameters.AddWithValue("@r",relatedId!);command.Parameters.AddWithValue("@n",relatedName!);command.Parameters.AddWithValue("@now",now.ToUnixTimeMilliseconds());await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);command=connection.CreateCommand();command.CommandText="INSERT INTO task_labels(task_id,label_id) VALUES(@id,@r)";command.Parameters.AddWithValue("@r",relatedId!);payload=new{label=new{id=relatedId,name=relatedName}};}
+        else if(operation=="task.addLabel")
+        {
+            var label = new LabelItem { Id = relatedId!, Name = relatedName! };
+            var reference = connection.CreateCommand();
+            reference.CommandText = "SELECT name,space_id FROM labels WHERE id=@id";
+            reference.Parameters.AddWithValue("@id", label.Id);
+            string? storedName = null;
+            await using (var reader = await reference.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    if (!reader.IsDBNull(1) && reader.GetString(1) != spaceId)
+                        throw new PersonalCloudK0ContractException("invalid_request", "The label is outside the task Space.");
+                    storedName = reader.GetString(0);
+                }
+            }
+            if (storedName is null)
+            {
+                if (await FindLabelIdByNameAsync(connection, label, cancellationToken).ConfigureAwait(false) is not null)
+                    throw new PersonalCloudK0ContractException("version_conflict", "The label reference conflicts with the current workspace.");
+                await UpsertLabelCoreAsync(connection, label, cancellationToken).ConfigureAwait(false);
+            }
+            command.CommandText = "INSERT INTO task_labels(task_id,label_id) VALUES(@id,@r)";
+            command.Parameters.AddWithValue("@r", label.Id);
+            payload = new { label = new { id = label.Id, name = storedName ?? label.Name } };
+        }
         else if(operation=="task.removeLabel") {command.CommandText="DELETE FROM task_labels WHERE task_id=@id AND label_id=@r";command.Parameters.AddWithValue("@r",relatedId!);payload=new{labelId=relatedId};}
         else {if(relatedId==taskId)throw new PersonalCloudK0ContractException("invalid_request","A task cannot parent itself.");if(relatedId is not null){var parent=connection.CreateCommand();parent.CommandText="SELECT COUNT(*) FROM tasks WHERE id=@p AND space_id=@s";parent.Parameters.AddWithValue("@p",relatedId);parent.Parameters.AddWithValue("@s",spaceId);if(Convert.ToInt64(await parent.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!=1)throw new PersonalCloudK0ContractException("parent_not_found","The parent must be in the same Space.");}command.CommandText="UPDATE tasks SET parent_id=@r,revision=revision+1 WHERE id=@id";command.Parameters.AddWithValue("@r",(object?)relatedId??DBNull.Value);payload=new{parentId=relatedId};}
         command.Parameters.AddWithValue("@id",taskId);if(await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false)!=1)throw new PersonalCloudK0ContractException("invalid_request","The relationship did not change.");
