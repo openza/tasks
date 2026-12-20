@@ -11,7 +11,7 @@
     Title="Search Openza Tasks"
     WindowStartupLocation="CenterOwner"
     Opened="OnOpened">
-    <Grid Margin="24" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" RowSpacing="14">
+    <Grid Margin="24" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" RowSpacing="14">
         <StackPanel Spacing="4">
             <TextBlock Classes="dialog-title" Text="Search" />
             <TextBlock x:Name="ScopeDescription" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" TextWrapping="Wrap" />
@@ -77,6 +77,12 @@
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                 <TextBlock x:Name="SearchSelectionCount" AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center" />
                 <views:TaskBulkActionBar x:Name="SearchBulkActions" Grid.Column="1" ActionRequested="OnBulkActionRequested" IsVisible="False" />
+            </Grid>
+        </Border>
+        <Border x:Name="SearchBulkStatus" Grid.Row="6" Padding="12,8" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="{DynamicResource OpenzaControlCornerRadius}" IsVisible="False">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock x:Name="SearchBulkStatusText" AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <Button x:Name="SearchBulkUndo" Grid.Column="1" Classes="quiet" Content="Undo" Click="OnBulkUndoClicked" />
             </Grid>
         </Border>
     </Grid>

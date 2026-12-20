@@ -4,12 +4,15 @@ using Avalonia.Interactivity;
 using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Desktop.Dialogs;
+using Openza.Tasks.Desktop.ViewModels;
 using Openza.Tasks.Desktop.Views;
 
 namespace Openza.Tasks.Desktop.Shell;
 
 public sealed partial class MainWindow
 {
+    private bool _globalSearchOpen;
+
     private async void OnTaskBulkActionRequested(object? sender, TaskBulkAction action) =>
         await RunTaskBulkActionAsync(this, ViewModel.IsCalendarTimelineView
             ? CalendarDayView.SelectedTaskIds : TaskList.SelectedTaskIds, action);
@@ -87,16 +90,21 @@ public sealed partial class MainWindow
     }
 
     private async void OnUndoTaskBulkActionClicked(object? sender, RoutedEventArgs e)
+        => await UndoTaskBulkActionAsync(this);
+
+    private async Task UndoTaskBulkActionAsync(Window owner)
     {
-        try { await ShowBulkResultAsync(this, await ViewModel.UndoTaskBulkActionAsync(), undo: true); }
+        try { await ShowBulkResultAsync(owner, await ViewModel.UndoTaskBulkActionAsync(), undo: true); }
         catch (Exception error)
         {
-            await new ConfirmWindow("Could not undo bulk action", error.Message, "Close", false).ShowDialog<bool>(this);
+            await new ConfirmWindow("Could not undo bulk action", error.Message, "Close", false).ShowDialog<bool>(owner);
         }
     }
 
-    private static Task ShowBulkResultAsync(Window owner, IReadOnlyList<TaskBulkItemResult> results, bool undo)
+    private Task ShowBulkResultAsync(Window owner, IReadOnlyList<TaskBulkItemResult> results, bool undo)
     {
+        if (owner is GlobalSearchWindow search)
+            search.ShowBulkStatus(MainWindowViewModel.BulkSummary(results), ViewModel.CanUndoTaskBulkAction);
         var failures = results.Where(item => item.Error is not null).ToArray();
         return failures.Length == 0 ? Task.CompletedTask :
             new ConfirmWindow(undo ? "Bulk Undo results" : "Bulk action results",

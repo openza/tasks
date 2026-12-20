@@ -68,6 +68,35 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Global_search_bulk_undo_works_without_closing_the_dialog() => Run(async context =>
+    {
+        var window = context.Window;
+        window.KeyPressQwerty(PhysicalKey.K, RawInputModifiers.Control);
+        await Until(() => window.OwnedWindows.OfType<GlobalSearchWindow>().Any());
+        var dialog = window.OwnedWindows.OfType<GlobalSearchWindow>().Single();
+        dialog.FindControl<TextBox>("SearchBox")!.Text = "Control test";
+        var list = dialog.FindControl<TaskListBox>("TaskResultsList")!;
+        await Until(() => list.ItemCount >= 2);
+        var results = list.Items.Cast<GlobalSearchResult>().Take(2).ToArray();
+        await ClickSelectionTarget(dialog, () => (ListBoxItem)list.ContainerFromItem(results[0])!);
+        await ClickSelectionTarget(dialog, () => (ListBoxItem)list.ContainerFromItem(results[1])!, RawInputModifiers.Control);
+        Click(dialog.FindControl<TaskBulkActionBar>("SearchBulkActions")!, "Complete");
+        var undo = dialog.FindControl<Button>("SearchBulkUndo")!;
+        var status = dialog.FindControl<Border>("SearchBulkStatus")!;
+        await Until(() => status.IsVisible && undo.IsVisible);
+        Assert.Equal("2 changed, 0 skipped", dialog.FindControl<TextBlock>("SearchBulkStatusText")!.Text);
+        Assert.False(window.FindControl<Border>("StatusOverlay")!.IsVisible);
+        Assert.True(undo.Focus());
+        dialog.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        await Until(() => !undo.IsVisible);
+        foreach (var result in results)
+            Assert.False((await context.Store.GetTaskAsync(result.Id))!.IsCompleted);
+        Assert.True(dialog.IsVisible);
+        Assert.False(context.Vm.CanUndoTaskBulkAction);
+        dialog.Close();
+    });
+
+    [Fact]
     public Task Multi_select_search_results_extends_and_shrinks_with_arrows_and_disables_open() => Run(async context =>
     {
         var results = Enumerable.Range(1, 4).Select(i => new GlobalSearchResult { Id = $"task-{i}", Title = $"Task {i}" }).ToArray();

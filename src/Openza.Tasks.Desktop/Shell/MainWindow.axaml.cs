@@ -388,7 +388,8 @@ public sealed partial class MainWindow : Window
         if (!ViewModel.IsSyncPhaseRunning) ViewModel.ClearSyncNotice();
     }
 
-    private void UpdateStatusOverlay() => StatusOverlay.IsVisible = TaskStatusRow.IsVisible || SyncNoticeRow.IsVisible;
+    private void UpdateStatusOverlay() =>
+        StatusOverlay.IsVisible = !_globalSearchOpen && (TaskStatusRow.IsVisible || SyncNoticeRow.IsVisible);
 
     private void OnCalendarClockTick(object? sender, EventArgs e) => ViewModel.RefreshCalendarTime();
 
@@ -2016,8 +2017,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new GlobalSearchWindow(ViewModel.SearchGloballyAsync, RunTaskBulkActionAsync);
-        var result = await dialog.ShowDialog<GlobalSearchResult?>(this);
+        var dialog = new GlobalSearchWindow(ViewModel.SearchGloballyAsync, RunTaskBulkActionAsync, UndoTaskBulkActionAsync);
+        GlobalSearchResult? result;
+        _globalSearchOpen = true;
+        UpdateStatusOverlay();
+        try { result = await dialog.ShowDialog<GlobalSearchResult?>(this); }
+        finally
+        {
+            _globalSearchOpen = false;
+            UpdateStatusOverlay();
+        }
         if (result is null)
         {
             return;

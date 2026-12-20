@@ -42,7 +42,7 @@ public sealed partial class MainWindowViewModel
         return results;
     }
 
-    private static string BulkSummary(IReadOnlyList<TaskBulkItemResult> items)
+    internal static string BulkSummary(IReadOnlyList<TaskBulkItemResult> items)
     {
         var changed = items.Count(item => item.Error is null);
         return $"{changed} changed, {items.Count - changed} skipped";

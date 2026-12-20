@@ -12,6 +12,7 @@ public sealed partial class GlobalSearchWindow : Window
 {
     private readonly Func<string, bool, bool, Task<IReadOnlyList<GlobalSearchResult>>> _search;
     private readonly Func<Window, IReadOnlyList<string>, TaskBulkAction, Task>? _bulkAction;
+    private readonly Func<Window, Task>? _bulkUndo;
     private bool _ready;
     private int _searchGeneration;
 
@@ -21,10 +22,12 @@ public sealed partial class GlobalSearchWindow : Window
     }
 
     public GlobalSearchWindow(Func<string, bool, bool, Task<IReadOnlyList<GlobalSearchResult>>> search,
-        Func<Window, IReadOnlyList<string>, TaskBulkAction, Task>? bulkAction = null)
+        Func<Window, IReadOnlyList<string>, TaskBulkAction, Task>? bulkAction = null,
+        Func<Window, Task>? bulkUndo = null)
     {
         _search = search;
         _bulkAction = bulkAction;
+        _bulkUndo = bulkUndo;
         InitializeComponent();
         SearchBulkActions.IsVisible = bulkAction is not null;
         TaskResultsList.ItemsSource = TaskResults;
@@ -41,6 +44,25 @@ public sealed partial class GlobalSearchWindow : Window
         if (_bulkAction is null || TaskResultsList.SelectedTaskIds is not { Count: >= 2 } ids) return;
         await _bulkAction(this, ids, action);
         await SearchAsync();
+    }
+
+    internal void ShowBulkStatus(string message, bool canUndo)
+    {
+        SearchBulkStatusText.Text = message;
+        SearchBulkUndo.IsVisible = canUndo && _bulkUndo is not null;
+        SearchBulkStatus.IsVisible = true;
+    }
+
+    private async void OnBulkUndoClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_bulkUndo is null) return;
+        SearchBulkUndo.IsEnabled = false;
+        try
+        {
+            await _bulkUndo(this);
+            await SearchAsync();
+        }
+        finally { SearchBulkUndo.IsEnabled = true; }
     }
 
     private ObservableCollection<GlobalSearchResult> TaskResults { get; } = [];
