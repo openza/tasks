@@ -555,6 +555,11 @@ public sealed partial class SqliteTaskStore
                 record![field.Key] = field.Value?.DeepClone(); differing[field.Key] = field.Value?.DeepClone();
             }
         if (record is not null) records.Insert(0, record);
+        if (!keepDesktop)
+            await WorkspaceExecuteAsync(connection, """
+                DELETE FROM recently_deleted_tasks WHERE task_id IN(SELECT value FROM json_each(@ids))
+                  AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE instance_id=@i AND entity_id=task_id)
+                """, cancellationToken, ("@i", instanceId), ("@ids", ids)).ConfigureAwait(false);
         foreach (var cloudTask in records)
             if (cloudTask["id"]?.GetValue<string>() is { } taskId && providerOwnedTitles.TryGetValue(taskId, out var providerTitle))
                 cloudTask["title"] = providerTitle;

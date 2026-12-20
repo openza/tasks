@@ -1482,12 +1482,15 @@ public sealed partial class MainWindow : Window
 
     private async Task ChangeTrashAsync(string? id, bool permanently)
     {
+        var visibleIds = id is null && permanently
+            ? ViewModel.TaskEntries.Where(entry => entry.IsTask).Select(entry => entry.Task!.Task.Id).ToArray()
+            : null;
         if (permanently && !await new ConfirmWindow(id is null ? "Empty Recently deleted?" : "Delete permanently?",
             "This cannot be undone.").ShowDialog<bool>(this))
             return;
         try
         {
-            await ViewModel.ChangeRecentlyDeletedAsync(id, permanently);
+            await ViewModel.ChangeRecentlyDeletedAsync(id, permanently, visibleIds);
         }
         catch (Exception exception)
         {

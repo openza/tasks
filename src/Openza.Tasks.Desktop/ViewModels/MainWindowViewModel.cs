@@ -2646,9 +2646,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public Task<TaskDeletionPreview> PreviewTaskDeletionAsync(TaskItem task) =>
         _taskService.GetTaskDeletionPreviewAsync(task.Id, task.Revision);
 
-    public Task ChangeRecentlyDeletedAsync(string? taskId, bool permanently) => RunBusyAsync(async () =>
+    public Task ChangeRecentlyDeletedAsync(string? taskId, bool permanently, IReadOnlyList<string>? visibleIds = null) => RunBusyAsync(async () =>
     {
-        await _taskService.ChangeRecentlyDeletedAsync(taskId, permanently);
+        await _taskService.ChangeRecentlyDeletedAsync(taskId, permanently, visibleIds: visibleIds);
         TaskDeletionUndoId = null;
         StatusMessage = permanently ? "Permanently deleted" : "Task restored";
         await RefreshAsyncCore();
@@ -2990,6 +2990,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 _ => TaskRepeatScope.Include,
             },
             LabelId = _restoredLabelFilterId,
+            IncludeSubtasks = IsRecentlyDeletedView,
         };
         var projectJumpTaskId = _projectJump?.TaskId;
         var (snapshot, projects, visibleRows, subtaskProgress, matchingSubtasks) = await Task.Run(async () =>

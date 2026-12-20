@@ -471,6 +471,48 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Recently_deleted_purge_changes_only_the_requested_rows(bool emptyView)
+    {
+        var (store, service) = await CreateAsync();
+        var parent = new TaskItem { Id = "purge_parent", Title = "Parent" };
+        var child = new TaskItem { Id = "purge_child", Title = "Child", ParentId = parent.Id };
+        var sibling = new TaskItem { Id = "purge_sibling", Title = "Sibling", ParentId = parent.Id };
+        foreach (var task in new[] { parent, child, sibling })
+            await store.UpsertTaskAsync(task);
+        await service.DeleteTaskAsync(parent.Id);
+        Assert.Equal(1, await service.ChangeRecentlyDeletedAsync(emptyView ? null : child.Id, permanently: true,
+            visibleIds: emptyView ? [child.Id] : null));
+        Assert.Equal(new[] { parent.Id, sibling.Id }, (await store.GetTasksAsync(new TaskQuery
+            { Kind = TaskListKind.Deleted, IncludeSubtasks = true })).Select(t => t.Id).Order());
+    }
+
+    [Fact]
+    public async Task Recently_deleted_group_keeps_subtasks_with_the_restored_parent_when_projects_diverge()
+    {
+        var (store, service) = await CreateAsync();
+        var target = new SpaceItem { Id = "space_restore_target", Name = "Target" };
+        await store.UpsertSpaceAsync(target);
+        var project = new ProjectItem { Id = "restore_project", Name = "Moving project" };
+        var other = new ProjectItem { Id = "restore_other", Name = "Unmoved project" };
+        await store.UpsertProjectAsync(project);
+        await store.UpsertProjectAsync(other);
+        var parent = new TaskItem { Id = "restore_parent", Title = "Parent", ProjectId = project.Id };
+        var child = new TaskItem { Id = "restore_child", Title = "Child", ParentId = parent.Id, ProjectId = other.Id };
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(child);
+        await service.DeleteTaskAsync(parent.Id);
+        await store.MoveProjectAsync(project.Id, target.Id, null, null);
+
+        Assert.Equal(2, await service.ChangeRecentlyDeletedAsync(parent.Id, permanently: false));
+        var linked = (await store.GetTaskAsync(child.Id))!;
+        Assert.Equal(target.Id, linked.SpaceId);
+        Assert.Equal(parent.Id, linked.ParentId);
+        Assert.Null(linked.ProjectId);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Recently_deleted_parent_restores_its_live_subtree_without_crossing_spaces(bool archived)

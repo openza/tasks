@@ -434,7 +434,11 @@ public sealed partial class SqliteTaskStore
     private static Task DetachPersonalCloudOrphansAsync(SqliteConnection connection, string instanceId, bool includeMissing, CancellationToken cancellationToken) =>
         WorkspaceExecuteAsync(connection, """
             UPDATE tasks SET parent_id=NULL, revision=revision+1
-            WHERE integration_id='openza_tasks' AND parent_id IS NOT NULL AND (
+            WHERE integration_id='openza_tasks' AND parent_id IS NOT NULL
+              AND NOT EXISTS(
+                  SELECT 1 FROM recently_deleted_tasks child JOIN recently_deleted_tasks parent ON parent.task_id=tasks.parent_id
+                  WHERE child.task_id=tasks.id AND child.deleted_at=parent.deleted_at)
+              AND (
                 parent_id IN (
                     SELECT t.entity_id FROM personal_cloud_tombstones t
                     WHERE t.product='tasks' AND (

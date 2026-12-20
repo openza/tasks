@@ -248,6 +248,31 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
     }
 
     [Fact]
+    public async Task Remote_subtree_deletion_preserves_the_group_across_change_pages()
+    {
+        var store = Store(); await store.InitializeAsync();
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(1, [Space()], [Project()],
+            [TaskRecord(), With(TaskRecord("child"), ("parentId", "task_test"))]));
+        var stamp = PersonalCloudK0Mapper.FormatTimestamp(DateTimeOffset.UtcNow);
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, DeletedPage(2, "child"));
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, DeletedPage(3, "task_test"));
+
+        Assert.Equal(2, await store.ChangeRecentlyDeletedAsync("task_test", permanently: false, Instance, Device));
+        Assert.Equal("task_test", (await store.GetTaskAsync("child"))!.ParentId);
+
+        string DeletedPage(int seq, string id) => PersonalCloudK0Codec.Serialize(new
+        {
+            protocolVersion = 1, product = "tasks", nextCheckpoint = seq,
+            changes = new[] { new
+            {
+                protocolVersion = 1, product = "tasks", changeSeq = seq, mutationId = $"mutation_delete_{seq}",
+                operation = "task.deleted", entityKind = "task", entityId = id, entityVersion = 2, serverAcceptedAt = stamp,
+                payload = new { task = new { id, deletedAt = stamp }, restorable = true },
+            } },
+        });
+    }
+
+    [Fact]
     public async Task Complete_workspace_applies_metadata_and_checkpoint_in_one_transaction()
     {
         var store = Store(); await store.InitializeAsync();

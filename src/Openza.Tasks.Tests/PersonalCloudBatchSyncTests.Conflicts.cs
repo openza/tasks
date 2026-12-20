@@ -11,6 +11,21 @@ namespace Openza.Tasks.Tests;
 
 public sealed partial class PersonalCloudBatchSyncTests
 {
+    [Fact]
+    public async Task Keeping_the_cloud_version_after_a_delete_conflict_unhides_the_task()
+    {
+        var (store, _) = await ConflictStoreAsync();
+        var task = (await store.GetTaskAsync("task_test"))!;
+        var delete = Assert.Single(await store.DeleteTaskSubtreeWithPersonalCloudIntentAsync(task.Id, [task],
+            new Dictionary<string, long> { [task.Id] = 1 }, DateTimeOffset.UtcNow, Instance, Device));
+        Assert.True(await store.ParkPersonalCloudTaskConflictAsync(delete));
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, PersonalCloudWorkspaceTests.Page(2, tasks: [CloudTask()]));
+        Assert.Null(await store.GetTaskAsync(task.Id));
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, task.Id, keepDesktop: false);
+        Assert.Equal("Cloud title", (await store.GetTaskAsync(task.Id))!.Title);
+        Assert.Empty(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted }));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
 using Openza.Tasks.Core.Models;
 
 namespace Openza.Tasks.Core.Data;
@@ -31,7 +32,8 @@ public sealed partial class SqliteTaskStore
     }
 
     public async Task<int> ChangeRecentlyDeletedAsync(string? taskId, bool permanently, string? instanceId = null,
-        string? deviceId = null, CancellationToken cancellationToken = default)
+        string? deviceId = null, CancellationToken cancellationToken = default,
+        IReadOnlyList<string>? visibleIds = null, bool purgeSubtree = false)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -47,21 +49,26 @@ public sealed partial class SqliteTaskStore
                 JOIN recently_deleted_tasks other ON other.task_id=b.id
                 JOIN recently_deleted_tasks current ON current.task_id=f.id AND current.deleted_at=other.deleted_at
             )
-            SELECT trash.task_id,trash.project_id,t.entity_version,a.parent_id FROM recently_deleted_tasks trash
+            SELECT trash.task_id,trash.project_id,t.entity_version,a.parent_id,trash.deleted_at FROM recently_deleted_tasks trash
             JOIN tasks a ON a.id=trash.task_id
             LEFT JOIN personal_cloud_tombstones t ON t.instance_id=@instance AND t.product='tasks' AND t.entity_id=trash.task_id
             WHERE trash.deleted_at>@cutoff
-              AND (@id IS NULL OR task_id IN (SELECT id FROM family))
+              AND (@visible IS NULL OR task_id IN (SELECT value FROM json_each(@visible)))
+              AND (@id IS NULL OR (@permanent=0 AND task_id IN (SELECT id FROM family))
+                    OR task_id=@id OR (@purgeSubtree=1 AND trash.root_id=@id))
             """;
         command.Parameters.AddWithValue("@cutoff", RecentlyDeletedCutoff.ToUnixTimeMilliseconds());
         command.Parameters.AddWithValue("@id", (object?)taskId ?? DBNull.Value);
         command.Parameters.AddWithValue("@instance", (object?)instanceId ?? DBNull.Value);
-        var entries = new List<(string Id, string? ProjectId, long? Version, string? ParentId)>();
+        command.Parameters.AddWithValue("@visible", visibleIds is null ? DBNull.Value : JsonSerializer.Serialize(visibleIds));
+        command.Parameters.AddWithValue("@permanent", permanently);
+        command.Parameters.AddWithValue("@purgeSubtree", purgeSubtree);
+        var entries = new List<(string Id, string? ProjectId, long? Version, string? ParentId, long DeletedAt)>();
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 entries.Add((reader.GetString(0), GetNullableString(reader, 1), reader.IsDBNull(2) ? null : reader.GetInt64(2),
-                    GetNullableString(reader, 3)));
+                    GetNullableString(reader, 3), reader.GetInt64(4)));
         }
         var parents = entries.ToDictionary(entry => entry.Id, entry => entry.ParentId, StringComparer.Ordinal);
         int Depth(string id)
@@ -71,7 +78,8 @@ public sealed partial class SqliteTaskStore
                 id = parent;
             return seen.Count;
         }
-        foreach (var (id, projectId, version, _) in permanently ? entries : entries.OrderBy(entry => Depth(entry.Id)).AsEnumerable())
+        var deletedAtById = entries.ToDictionary(entry => entry.Id, entry => entry.DeletedAt, StringComparer.Ordinal);
+        foreach (var (id, projectId, version, parentId, deletedAt) in permanently ? entries : entries.OrderBy(entry => Depth(entry.Id)).AsEnumerable())
         {
             string? mutationId = null;
             if (version is { } cloudVersion && instanceId is not null && deviceId is not null)
@@ -93,15 +101,23 @@ public sealed partial class SqliteTaskStore
                 WITH active_projects AS (
                     SELECT p.id,p.space_id FROM projects p JOIN spaces s ON s.id=p.space_id
                     WHERE p.is_archived=0 AND p.status<>'archived' AND s.is_archived=0
+                ), live_parent AS (
+                    SELECT p.space_id FROM tasks p JOIN spaces s ON s.id=p.space_id
+                    WHERE p.id=(SELECT parent_id FROM tasks WHERE id=@id) AND s.is_archived=0
+                      AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=p.id)
+                      AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE entity_id=p.id)
+                ), destination AS (
+                    SELECT COALESCE((SELECT space_id FROM live_parent WHERE @sameDeletion),
+                        (SELECT space_id FROM active_projects WHERE id=@project),
+                        (SELECT space_id FROM live_parent),
+                        (SELECT s.id FROM spaces s JOIN tasks t ON t.space_id=s.id WHERE t.id=@id AND s.is_archived=0),
+                        (SELECT s.id FROM spaces s WHERE s.id='space_default' AND s.is_archived=0),
+                        (SELECT MIN(s.id) FROM spaces s WHERE s.is_archived=0)) AS space_id
                 )
                 UPDATE tasks SET
-                  space_id=COALESCE((SELECT p.space_id FROM active_projects p WHERE p.id=@project),
-                    (SELECT p.space_id FROM tasks p JOIN spaces s ON s.id=p.space_id WHERE p.id=tasks.parent_id
-                       AND s.is_archived=0 AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=p.id)
-                       AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE entity_id=p.id)),
-                    (SELECT s.id FROM spaces s WHERE s.id=tasks.space_id AND s.is_archived=0),
-                    (SELECT MIN(s.id) FROM spaces s WHERE s.is_archived=0),space_id),
-                  project_id=(SELECT p.id FROM active_projects p WHERE p.id=@project),
+                  space_id=COALESCE((SELECT space_id FROM destination),space_id),
+                  project_id=(SELECT p.id FROM active_projects p WHERE p.id=@project
+                      AND p.space_id=(SELECT space_id FROM destination)),
                   workflow_status=CASE WHEN @project IS NOT NULL AND NOT EXISTS
                     (SELECT 1 FROM active_projects p WHERE p.id=@project)
                     THEN 'inbox' ELSE workflow_status END,
@@ -114,7 +130,8 @@ public sealed partial class SqliteTaskStore
                 DELETE FROM task_labels WHERE task_id=@id AND label_id IN(
                     SELECT l.id FROM labels l JOIN tasks t ON t.id=@id WHERE l.space_id<>t.space_id);
                 DELETE FROM recently_deleted_tasks WHERE task_id=@id;
-                """, cancellationToken, ("@id", id), ("@project", projectId)).ConfigureAwait(false);
+                """, cancellationToken, ("@id", id), ("@project", projectId),
+                ("@sameDeletion", parentId is not null && deletedAtById.TryGetValue(parentId, out var parentDeletedAt) && parentDeletedAt == deletedAt)).ConfigureAwait(false);
             var move = connection.CreateCommand();
             move.CommandText = """
                 WITH RECURSIVE tree(id) AS (
