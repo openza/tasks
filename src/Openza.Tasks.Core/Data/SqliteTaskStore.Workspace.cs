@@ -101,9 +101,9 @@ public sealed partial class SqliteTaskStore
               AND acknowledged_at IS NULL AND operation NOT IN('source.refreshSnapshot','externalCommand.confirm','externalCommand.reject','externalCommand.cancel'))
               OR EXISTS(SELECT 1 FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id=@e)
               OR EXISTS(SELECT 1 FROM personal_cloud_workspace_indirect_versions v JOIN personal_cloud_outbox o ON o.mutation_id=v.mutation_id
-                WHERE v.instance_id=@i AND v.entity_id=@e AND o.acknowledged_at IS NULL)
+                WHERE v.instance_id=@i AND v.entity_id=@e AND v.kind<>'label_dependency' AND o.acknowledged_at IS NULL)
               OR EXISTS(SELECT 1 FROM personal_cloud_workspace_indirect_versions v JOIN personal_cloud_task_conflicts c ON c.mutation_id=v.mutation_id
-                WHERE v.instance_id=@i AND v.entity_id=@e)
+                WHERE v.instance_id=@i AND v.entity_id=@e AND v.kind<>'label_dependency')
             """;
         command.Parameters.AddWithValue("@i", instanceId); command.Parameters.AddWithValue("@e", id);
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;

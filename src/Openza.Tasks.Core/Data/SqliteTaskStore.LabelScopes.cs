@@ -48,19 +48,30 @@ public sealed partial class SqliteTaskStore
         var removals = await ReadLabelScopeRemovalsAsync(connection, label.Id, label.SpaceId, cancellationToken).ConfigureAwait(false);
         if (!force && removals.Count != 0)
             return removals;
-        var affectedTaskIds = new List<string>();
-        if (label.SpaceId is not null && removals.Count != 0)
+        if (cloud is not null)
         {
-            if (cloud is not null)
+            var entry = (await AppendLabelScopeAsync(connection, label, cloud.InstanceId, cloud.DeviceId, force, cancellationToken).ConfigureAwait(false))!;
+            await WorkspaceExecuteAsync(connection, """
+                INSERT INTO personal_cloud_workspace_indirect_versions(instance_id,kind,entity_id,mutation_id,entity_version)
+                SELECT @i,'label_dependency',task_id,@m,0 FROM task_labels WHERE label_id=@id
+                """, cancellationToken, ("@i", cloud.InstanceId), ("@m", entry.MutationId), ("@id", label.Id)).ConfigureAwait(false);
+            if (label.SpaceId is not null && removals.Count != 0)
             {
                 var command = connection.CreateCommand();
                 command.CommandText = "SELECT task_id FROM task_labels JOIN tasks ON tasks.id=task_id WHERE label_id=@id AND space_id<>@space";
                 command.Parameters.AddWithValue("@id", label.Id);
                 command.Parameters.AddWithValue("@space", label.SpaceId);
-                await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                    affectedTaskIds.Add(reader.GetString(0));
+                var affectedTaskIds = new List<string>();
+                await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+                    while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                        affectedTaskIds.Add(reader.GetString(0));
+                foreach (var taskId in affectedTaskIds)
+                    if (await ReadPersonalCloudEntityVersionAsync(connection, cloud.InstanceId, taskId, cancellationToken).ConfigureAwait(false) is { } version)
+                        await SaveIndirectWorkspaceVersionAsync(connection, cloud.InstanceId, "tasks", taskId, entry.MutationId, version, cancellationToken).ConfigureAwait(false);
             }
+        }
+        if (label.SpaceId is not null && removals.Count != 0)
+        {
             await WorkspaceExecuteAsync(connection, """
                 UPDATE tasks SET revision=revision+1,updated_at=@now
                 WHERE space_id<>@space AND id IN(SELECT task_id FROM task_labels WHERE label_id=@id);
@@ -68,13 +79,6 @@ public sealed partial class SqliteTaskStore
                 """, cancellationToken, ("@now", ToDbDate(DateTimeOffset.UtcNow)), ("@space", label.SpaceId), ("@id", label.Id)).ConfigureAwait(false);
         }
         await UpsertLabelCoreAsync(connection, label, cancellationToken).ConfigureAwait(false);
-        if (cloud is not null)
-        {
-            var entry = await AppendLabelScopeAsync(connection, label, cloud.InstanceId, cloud.DeviceId, force, cancellationToken).ConfigureAwait(false);
-            foreach (var taskId in affectedTaskIds)
-                if (await ReadPersonalCloudEntityVersionAsync(connection, cloud.InstanceId, taskId, cancellationToken).ConfigureAwait(false) is { } version)
-                    await SaveIndirectWorkspaceVersionAsync(connection, cloud.InstanceId, "tasks", taskId, entry!.MutationId, version, cancellationToken).ConfigureAwait(false);
-        }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return [];
     }

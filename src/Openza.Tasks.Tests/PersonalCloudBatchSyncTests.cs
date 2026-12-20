@@ -125,6 +125,93 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task Label_scope_edit_queued_after_deferral_replays_after_the_older_edit()
+    {
+        var (store, _, _) = await CreateAsync(0);
+        var label = new LabelItem { Id = "label_scope_order", Name = "Ordered", SpaceId = SpaceIds.Default };
+        await store.ChangeLabelScopeAsync(label, false, cloud: LabelQueueProfile());
+        var first = Assert.Single((await store.GetPendingPersonalCloudOutboxAsync(Instance, Device)));
+
+        var old = await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, false, default);
+        Assert.True(old.Deferred);
+        Assert.Empty(old.Pending);
+        await store.ChangeLabelScopeAsync(label with { SpaceId = null }, false, cloud: LabelQueueProfile());
+        var newer = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+
+        var upgraded = await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, true, default);
+        Assert.False(upgraded.Deferred);
+        Assert.Equal([first.MutationId, newer.MutationId], upgraded.Pending.Select(m => m.MutationId));
+        Assert.Equal([1L, 2L], upgraded.Pending.Select(m => m.DeviceSequence));
+    }
+
+    [Fact]
+    public async Task Deferred_parent_project_delete_keeps_child_updates_in_order()
+    {
+        var (store, _, _) = await CreateAsync(0);
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, false);
+        var parent = new ProjectItem { Id = "project_parent", Name = "Parent" };
+        var child = new ProjectItem { Id = "project_child", Name = "Child", ParentId = parent.Id };
+        await store.UpsertProjectWithPersonalCloudIntentAsync(parent, Instance, Device);
+        await store.UpsertProjectWithPersonalCloudIntentAsync(child, Instance, Device);
+        var label = new LabelItem { Id = "label_project_dependency", Name = "Focus", SpaceId = SpaceIds.Default };
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(
+            new TaskItem { Id = "task_project_dependency", Title = "Held", SpaceId = SpaceIds.Default, ProjectId = parent.Id, Labels = [label] },
+            Instance, Device);
+        await store.DeleteProjectWithPersonalCloudIntentAsync(parent.Id, Instance, Device);
+        await store.UpsertProjectWithPersonalCloudIntentAsync(child with { ParentId = null, Name = "Renamed" }, Instance, Device);
+        var unrelated = new ProjectItem { Id = "project_unrelated", Name = "Unrelated" };
+        await store.UpsertProjectWithPersonalCloudIntentAsync(unrelated, Instance, Device);
+
+        var old = await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, false, default);
+        Assert.Equal([parent.Id, child.Id, unrelated.Id], old.Pending.Select(m => m.EntityId));
+        var upgraded = await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, true, default);
+        Assert.Equal(["label.put", "task.createRich", "project.delete", "project.put"], upgraded.Pending.Skip(3).Select(m => m.Operation));
+        Assert.Equal([1L, 2L, 3L, 4L, 5L, 6L, 7L], upgraded.Pending.Select(m => m.DeviceSequence));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Task_move_waits_for_label_scope_even_after_the_local_link_is_removed(bool tree)
+    {
+        var (store, client, _) = await CreateAsync(1);
+        var taskId = "local_batch_00000000";
+        var label = new LabelItem { Id = "label_move_dependency", Name = "Focus", SpaceId = SpaceIds.Default };
+        var target = new SpaceItem { Id = "space_move_dependency", Name = "Destination" };
+        await store.UpsertSpaceAsync(target);
+        await store.MutateTaskRelationshipWithPersonalCloudIntentAsync(
+            taskId, "task.addLabel", label.Id, label.Name, 1, Instance, Device);
+        Assert.Equal(2, (await client.SyncAsync()).PushedMutations);
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, tree, false);
+        await store.ChangeLabelScopeAsync(label, false, cloud: LabelQueueProfile());
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM personal_cloud_outbox WHERE operation='task.addLabel'";
+            await command.ExecuteNonQueryAsync();
+        }
+        if (tree)
+            await store.MoveTaskTreeToSpaceWithPersonalCloudIntentAsync(taskId, target.Id, target.Name,
+                new Dictionary<string, long> { [taskId] = 2 }, Instance, Device);
+        else
+            await store.MutateTaskRelationshipWithPersonalCloudIntentAsync(taskId, "task.move", target.Id, target.Name, 2, Instance, Device);
+        Assert.Empty((await store.GetTaskAsync(taskId))!.Labels);
+
+        var old = await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, false, default);
+        Assert.True(old.Deferred);
+        Assert.Empty(old.Pending);
+        var upgraded = await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, true, default);
+        Assert.Equal(["label.put", tree ? "task.moveTree" : "task.move"], upgraded.Pending.Select(m => m.Operation));
+    }
+
+    private static PersonalCloudConnectionProfile LabelQueueProfile() => new()
+    {
+        ServiceOrigin = new Uri("https://synthetic.example.test/"), InstanceId = Instance, DeviceId = Device,
+        ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow,
+    };
+
+    [Fact]
     public async Task Ordered_batches_acknowledge_exact_intents_and_keep_the_existing_hundred_change_pass()
     {
         var (store, client, handler) = await CreateAsync(103);

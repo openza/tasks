@@ -41,25 +41,20 @@ public sealed partial class SqliteTaskStore
 
         if (pending.Count == 0 || supportsLabelSpaces && pending.All(row => row.Sequence is not null))
             return await SnapshotAsync(false).ConfigureAwait(false);
-        var affectedTasks = await ReadConflictIndirectTasksAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
-        var heldLabels = new HashSet<string>(StringComparer.Ordinal);
-        var heldTasks = new HashSet<string>(StringComparer.Ordinal);
+        var dependencies = await ReadLabelQueueDependenciesAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
+        var heldEntities = new HashSet<string>(StringComparer.Ordinal);
         var held = new List<LabelQueueEntry>();
         var hadDeferred = pending.Any(row => row.Sequence is null);
         foreach (var row in pending)
         {
-            var indirect = affectedTasks.GetValueOrDefault(row.Id);
-            var isTaskWrite = row.Operation.StartsWith("task.", StringComparison.Ordinal) ||
-                row.Operation is "source.refreshSnapshot" or "externalCommand.confirm" or "externalCommand.reject" or "externalCommand.cancel";
+            var entities = dependencies.GetValueOrDefault(row.Id) ?? new HashSet<string>(StringComparer.Ordinal);
+            entities.Add(row.EntityId);
+            AddLabelQueuePayloadDependencies(row, entities);
             var defer = row.Sequence is null || row.Operation == "label.put" && !supportsLabelSpaces ||
-                (isTaskWrite && heldTasks.Contains(row.EntityId)) ||
-                (indirect?.Overlaps(heldTasks) ?? false) ||
-                ReferencesHeldLabelOrParent(row, heldLabels, heldTasks);
+                entities.Overlaps(heldEntities);
             if (!defer) continue;
             held.Add(row);
-            if (row.Operation == "label.put") heldLabels.Add(row.EntityId);
-            if (isTaskWrite) heldTasks.Add(row.EntityId);
-            if (indirect is not null) heldTasks.UnionWith(indirect);
+            heldEntities.UnionWith(entities);
         }
         if (held.Count == 0) return await SnapshotAsync(false).ConfigureAwait(false);
 
@@ -97,7 +92,7 @@ public sealed partial class SqliteTaskStore
         if (supportsLabelSpaces && hadDeferred)
         {
             foreach (var row in held)
-                await ResequenceLabelQueueEntryAsync(connection, row, next++, cancellationToken).ConfigureAwait(false);
+                await ResequenceLabelQueueEntryAsync(connection, row with { Sequence = null }, next++, cancellationToken).ConfigureAwait(false);
         }
         await WorkspaceExecuteAsync(connection,
             "UPDATE personal_cloud_device_state SET next_device_sequence=@q WHERE instance_id=@i AND device_id=@d",
@@ -105,21 +100,74 @@ public sealed partial class SqliteTaskStore
         return await SnapshotAsync(!supportsLabelSpaces).ConfigureAwait(false);
     }
 
-    private static bool ReferencesHeldLabelOrParent(LabelQueueEntry row, HashSet<string> labels, HashSet<string> tasks)
+    private static async Task<Dictionary<string, HashSet<string>>> ReadLabelQueueDependenciesAsync(
+        SqliteConnection connection, string instanceId, string deviceId, CancellationToken cancellationToken)
     {
-        if (row.Operation is not ("task.addLabel" or "task.removeLabel" or "task.createRich" or "task.setParent"))
-            return false;
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH pending AS (
+                SELECT mutation_id,operation,entity_id FROM personal_cloud_outbox
+                WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL
+            )
+            SELECT p.mutation_id,v.entity_id FROM pending p
+                JOIN personal_cloud_workspace_indirect_versions v ON v.instance_id=@i AND v.mutation_id=p.mutation_id
+            UNION ALL
+            SELECT p.mutation_id,l.task_id FROM pending p JOIN task_labels l ON l.label_id=p.entity_id
+                WHERE p.operation='label.put'
+            UNION ALL
+            SELECT p.mutation_id,r.entity_id FROM personal_cloud_workspace_records r
+                JOIN json_each(r.canonical_json,'$.labels') l
+                JOIN pending p ON p.entity_id=json_extract(l.value,'$.id') AND p.operation='label.put'
+                WHERE r.instance_id=@i AND r.kind='tasks'
+            UNION ALL
+            SELECT p.mutation_id,h.entity_id FROM pending p JOIN personal_cloud_outbox h
+              ON h.instance_id=@i AND h.device_id=@d AND h.operation='task.addLabel'
+                AND json_extract(h.canonical_json,'$.payload.label.id')=p.entity_id
+              WHERE p.operation='label.put'
+                AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox n
+                  WHERE n.instance_id=@i AND n.entity_id=h.entity_id AND n.local_sequence>h.local_sequence
+                    AND n.operation='task.removeLabel' AND json_extract(n.canonical_json,'$.payload.labelId')=p.entity_id)
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@d", deviceId);
+        var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var id = reader.GetString(0);
+            if (!result.TryGetValue(id, out var entities))
+                result[id] = entities = new(StringComparer.Ordinal);
+            entities.Add(reader.GetString(1));
+        }
+        return result;
+    }
+
+    private static void AddLabelQueuePayloadDependencies(LabelQueueEntry row, HashSet<string> entities)
+    {
+        if (row.Operation is not ("task.addLabel" or "task.removeLabel" or "task.createRich" or "task.setParent" or
+            "task.setProject" or "task.patch" or "project.put"))
+            return;
         using var document = JsonDocument.Parse(row.Json);
         var payload = document.RootElement.GetProperty("payload");
-        return row.Operation switch
+        void Add(JsonElement value, string key)
         {
-            "task.addLabel" => labels.Contains(payload.GetProperty("label").GetProperty("id").GetString()!),
-            "task.removeLabel" => labels.Contains(payload.GetProperty("labelId").GetString()!),
-            "task.createRich" => payload.GetProperty("task").GetProperty("labels").EnumerateArray()
-                .Any(label => labels.Contains(label.GetProperty("id").GetString()!)),
-            "task.setParent" => payload.GetProperty("parentId").GetString() is { } parent && tasks.Contains(parent),
-            _ => false,
-        };
+            if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var id) && id.ValueKind == JsonValueKind.String)
+                entities.Add(id.GetString()!);
+        }
+        switch (row.Operation)
+        {
+            case "task.addLabel": Add(payload.GetProperty("label"), "id"); break;
+            case "task.removeLabel": Add(payload, "labelId"); break;
+            case "task.setParent": Add(payload, "parentId"); break;
+            case "task.setProject": Add(payload.GetProperty("project"), "id"); break;
+            case "task.patch": Add(payload.GetProperty("fields"), "projectId"); break;
+            case "project.put": Add(payload.GetProperty("project"), "parentId"); break;
+            case "task.createRich":
+                var task = payload.GetProperty("task");
+                Add(task, "projectId");
+                foreach (var label in task.GetProperty("labels").EnumerateArray()) Add(label, "id");
+                break;
+        }
     }
 
     private static Task ResequenceLabelQueueEntryAsync(SqliteConnection connection, LabelQueueEntry entry, long sequence,
