@@ -21,7 +21,7 @@ public sealed partial class TaskApplicationService
                     throw new OperationRestrictedException($"Subtask “{linkedChild.Title}” is linked to a provider.");
             }
             await EditBulkTaskAsync(task, edit, cancellationToken);
-            var inverses = new List<UpdateTaskRequest>();
+            var inverses = new List<TaskBulkEditUndo>();
             foreach (var before in tree)
             {
                 var after = await RequireTaskAsync(before.Id, cancellationToken);
@@ -52,7 +52,9 @@ public sealed partial class TaskApplicationService
             if (linkedChild is not null)
                 throw new OperationRestrictedException($"Subtask “{linkedChild.Title}” is linked to a provider.");
             await DeleteTaskSubtreeWithSummaryAsync(task.Id, task.Revision, cancellationToken);
-            undo.Add(new TaskBulkUndo(task.Id, task.Title, [], task.Id));
+            var deleted = await ReadBulkTrashAsync(cancellationToken);
+            undo.Add(new TaskBulkUndo(task.Id, task.Title, [],
+                tree.ToDictionary(before => before.Id, before => deleted[before.Id])));
         }, cancellationToken);
         return new TaskBulkResult(results, undo);
     }
@@ -68,22 +70,26 @@ public sealed partial class TaskApplicationService
             {
                 await BulkTransactionAsync(async () =>
                 {
-                    if (item.DeletedId is not null)
+                    if (item.DeletedTasks is { } deletedTasks)
                     {
-                        await ChangeRecentlyDeletedAsync(item.DeletedId, false, cancellationToken);
+                        var deleted = await ReadBulkTrashAsync(cancellationToken);
+                        foreach (var (id, revision) in deletedTasks)
+                            if (!deleted.TryGetValue(id, out var currentRevision) || currentRevision != revision)
+                                throw new TaskConflictException(id);
+                        await ChangeRecentlyDeletedAsync(item.Id, false, cancellationToken);
                         return;
                     }
 
-                    foreach (var edit in item.Edits)
+                    foreach (var (edit, _, _) in item.Edits)
                     {
                         var task = await Store.GetTaskAsync(edit.TaskId, cancellationToken);
                         if (task?.Revision != edit.ExpectedRevision)
                             throw new TaskConflictException(edit.TaskId);
                     }
-                    foreach (var edit in item.Edits)
+                    foreach (var (edit, plannedAt, deadlineAt) in item.Edits)
                     {
                         var current = await RequireTaskAsync(edit.TaskId, cancellationToken);
-                        await EditBulkTaskAsync(current, edit, cancellationToken);
+                        await EditBulkTaskAsync(current, edit, cancellationToken, plannedAt, deadlineAt);
                     }
                 }, cancellationToken);
                 results.Add(new TaskBulkItemResult(item.Id, item.Title));
@@ -174,7 +180,12 @@ public sealed partial class TaskApplicationService
             await action();
     }
 
-    private async Task EditBulkTaskAsync(TaskItem task, UpdateTaskRequest edit, CancellationToken cancellationToken)
+    private async Task<Dictionary<string, long>> ReadBulkTrashAsync(CancellationToken cancellationToken) =>
+        (await ListTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted, IncludeSubtasks = true }, cancellationToken))
+        .ToDictionary(task => task.Id, task => task.Revision, StringComparer.Ordinal);
+
+    private async Task EditBulkTaskAsync(TaskItem task, UpdateTaskRequest edit, CancellationToken cancellationToken,
+        DateTimeOffset? plannedAt = null, DateTimeOffset? deadlineAt = null)
     {
         using var lease = AcquirePersonalCloudAuthoringLease();
         edit = edit with { TaskId = task.Id, ExpectedRevision = task.Revision };
@@ -182,7 +193,16 @@ public sealed partial class TaskApplicationService
             TaskFieldCapabilities.IsProviderLinked(task) || edit.Space.IsSpecified || edit.Completed.IsSpecified ||
             await sqlite.IsPersonalCloudTaskRecoveryCopyAsync(cloud.InstanceId, task.Id, cancellationToken))
         {
-            await UpdateTaskAsync(edit, cancellationToken);
+            var updated = await UpdateTaskAsync(edit, cancellationToken);
+            if (plannedAt is not null || deadlineAt is not null)
+            {
+                if (!await Store.TryUpsertTaskWithPendingUpdatesAsync(updated with
+                {
+                    PlannedAt = plannedAt ?? updated.PlannedAt,
+                    DeadlineAt = deadlineAt ?? updated.DeadlineAt,
+                }, updated.Revision, null, null, cancellationToken: cancellationToken))
+                    throw new TaskConflictException(task.Id);
+            }
             return;
         }
 
@@ -196,10 +216,16 @@ public sealed partial class TaskApplicationService
         if (edit.Notes.IsSpecified && task.Notes != NullIfEmpty(edit.Notes.Value)) fields["notes"] = NullIfEmpty(edit.Notes.Value);
         if (edit.Status.IsSpecified && task.WorkflowStatus != edit.Status.Value) fields["workflowStatus"] = edit.Status.Value.ToStorageValue();
         if (edit.Priority.IsSpecified && task.Priority != edit.Priority.Value) fields["priority"] = ValidatePriority(edit.Priority.Value);
-        if (edit.PlannedOn.IsSpecified && (task.PlannedOn != edit.PlannedOn.Value || task.PlannedAt is not null))
-            fields["plannedOn"] = edit.PlannedOn.Value?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-        if (edit.DeadlineOn.IsSpecified && (task.DeadlineOn != edit.DeadlineOn.Value || task.DeadlineAt is not null))
-            fields["deadlineOn"] = edit.DeadlineOn.Value?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        if (edit.PlannedOn.IsSpecified && (task.PlannedOn != edit.PlannedOn.Value || task.PlannedAt != plannedAt))
+        {
+            fields["plannedOn"] = plannedAt is null ? edit.PlannedOn.Value?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : null;
+            fields["plannedAt"] = CloudMoment(plannedAt);
+        }
+        if (edit.DeadlineOn.IsSpecified && (task.DeadlineOn != edit.DeadlineOn.Value || task.DeadlineAt != deadlineAt))
+        {
+            fields["deadlineOn"] = deadlineAt is null ? edit.DeadlineOn.Value?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : null;
+            fields["deadlineAt"] = CloudMoment(deadlineAt);
+        }
         if (edit.Project.IsSpecified)
         {
             var project = await ResolveProjectAsync(edit.Project.Value, task.SpaceId, cancellationToken);
@@ -213,7 +239,8 @@ public sealed partial class TaskApplicationService
         var (start, end, duration) = ResolveSchedule(edit, task);
         foreach (var field in ScheduleCloudFields(task, start, end, duration)) fields.Add(field.Key, field.Value);
         if (fields.Count == 0 && labels is null && parent == task.ParentId && !edit.ReminderAt.IsSpecified) return;
-        if (labels is null && parent == task.ParentId && fields.Count <= 1)
+        if (labels is null && parent == task.ParentId && plannedAt is null && deadlineAt is null &&
+            fields.Keys.Count(key => key is not ("plannedAt" or "deadlineAt")) <= 1)
         {
             await UpdateTaskAsync(edit, cancellationToken);
             return;
@@ -230,7 +257,7 @@ public sealed partial class TaskApplicationService
         TaskConflictException or OperationRestrictedException or ReferenceResolutionException or
         PersonalCloudK0ContractException or ProviderLinkedTaskDeleteException;
 
-    private static UpdateTaskRequest? InvertBulkEdit(TaskItem before, TaskItem after)
+    private static TaskBulkEditUndo? InvertBulkEdit(TaskItem before, TaskItem after)
     {
         var labelsChanged = !before.Labels.Select(label => label.Id).ToHashSet(StringComparer.Ordinal)
             .SetEquals(after.Labels.Select(label => label.Id));
@@ -243,11 +270,15 @@ public sealed partial class TaskApplicationService
             Status = Reverse(before.WorkflowStatus, after.WorkflowStatus),
             Completed = Reverse(before.IsCompleted, after.IsCompleted),
             Priority = Reverse(before.Priority, after.Priority),
-            PlannedOn = Reverse(before.PlannedOn, after.PlannedOn),
-            DeadlineOn = Reverse(before.DeadlineOn, after.DeadlineOn),
+            PlannedOn = (before.PlannedOn, before.PlannedAt) != (after.PlannedOn, after.PlannedAt)
+                ? OptionalValue<DateOnly?>.Set(before.PlannedOn) : default,
+            DeadlineOn = (before.DeadlineOn, before.DeadlineAt) != (after.DeadlineOn, after.DeadlineAt)
+                ? OptionalValue<DateOnly?>.Set(before.DeadlineOn) : default,
             Labels = labelsChanged ? OptionalValue<IReadOnlyList<string>>.Set(before.Labels.Select(label => label.Id).ToArray()) : default,
         };
-        return HasCloudFieldEdits(prior) ? prior : null;
+        return HasCloudFieldEdits(prior) ? new TaskBulkEditUndo(prior,
+            prior.PlannedOn.IsSpecified ? before.PlannedAt : null,
+            prior.DeadlineOn.IsSpecified ? before.DeadlineAt : null) : null;
 
         static OptionalValue<T> Reverse<T>(T before, T after) =>
             EqualityComparer<T>.Default.Equals(before, after) ? default : OptionalValue<T>.Set(before);
@@ -255,5 +286,6 @@ public sealed partial class TaskApplicationService
 }
 
 public sealed record TaskBulkItemResult(string Id, string Title, string? Error = null);
-public sealed record TaskBulkUndo(string Id, string Title, IReadOnlyList<UpdateTaskRequest> Edits, string? DeletedId);
+public sealed record TaskBulkEditUndo(UpdateTaskRequest Edit, DateTimeOffset? PlannedAt, DateTimeOffset? DeadlineAt);
+public sealed record TaskBulkUndo(string Id, string Title, IReadOnlyList<TaskBulkEditUndo> Edits, IReadOnlyDictionary<string, long>? DeletedTasks);
 public sealed record TaskBulkResult(IReadOnlyList<TaskBulkItemResult> Items, IReadOnlyList<TaskBulkUndo> Undo);

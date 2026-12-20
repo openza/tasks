@@ -559,6 +559,52 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Bulk_date_undo_restores_original_exact_dates()
+    {
+        var (store, service) = await CreateAsync();
+        var original = new TaskItem
+        {
+            Id = "bulk_exact_date",
+            Title = "Synthetic task",
+            PlannedAt = DateTimeOffset.Parse("2026-08-01T17:00:00Z"),
+            DeadlineAt = DateTimeOffset.Parse("2026-08-02T18:00:00Z"),
+        };
+        await store.UpsertTaskAsync(original);
+        var result = await service.EditTasksAsync([original.Id], new UpdateTaskRequest
+        {
+            TaskId = original.Id,
+            PlannedOn = OptionalValue<DateOnly?>.Set(new DateOnly(2026, 8, 3)),
+            DeadlineOn = OptionalValue<DateOnly?>.Set(null),
+        });
+        Assert.Null(Assert.Single(result.Items).Error);
+        Assert.Null((await store.GetTaskAsync(original.Id))!.PlannedAt);
+        Assert.Null(Assert.Single(await service.UndoTasksAsync(result.Undo)).Error);
+        var restored = (await store.GetTaskAsync(original.Id))!;
+        Assert.Equal(original.PlannedAt, restored.PlannedAt);
+        Assert.Equal(original.DeadlineAt, restored.DeadlineAt);
+    }
+
+    [Fact]
+    public async Task Bulk_delete_undo_does_not_restore_a_later_deletion_of_the_same_subtree()
+    {
+        var (store, service) = await CreateAsync();
+        var parent = new TaskItem { Id = "bulk_deleted_parent", Title = "Synthetic parent" };
+        var child = new TaskItem { Id = "bulk_deleted_child", Title = "Synthetic child", ParentId = parent.Id };
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(child);
+
+        var deletion = await service.DeleteTasksAsync([parent.Id, child.Id]);
+        Assert.Null(Assert.Single(deletion.Items).Error);
+        Assert.Null(Assert.Single(await service.UndoTasksAsync(deletion.Undo)).Error);
+        Assert.Equal(parent.Id, (await store.GetTaskAsync(child.Id))!.ParentId);
+
+        Assert.Null(Assert.Single((await service.DeleteTasksAsync([parent.Id])).Items).Error);
+        Assert.NotNull(Assert.Single(await service.UndoTasksAsync(deletion.Undo)).Error);
+        Assert.Null(await store.GetTaskAsync(parent.Id));
+        Assert.Null(await store.GetTaskAsync(child.Id));
+    }
+
+    [Fact]
     public async Task TryDeleteTaskSubtreeAsync_refuses_stale_descendant_revision_without_partial_deletion()
     {
         var (store, _) = await CreateAsync();
