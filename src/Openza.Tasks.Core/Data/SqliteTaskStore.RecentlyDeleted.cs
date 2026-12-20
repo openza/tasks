@@ -73,33 +73,78 @@ public sealed partial class SqliteTaskStore
         }
         foreach (var (id, projectId, version, _) in permanently ? entries : entries.OrderBy(entry => Depth(entry.Id)).AsEnumerable())
         {
+            string? mutationId = null;
             if (version is { } cloudVersion && instanceId is not null && deviceId is not null)
             {
-                await AppendWorkspaceMutationAsync(connection, instanceId, deviceId,
+                var entry = await AppendWorkspaceMutationAsync(connection, instanceId, deviceId,
                     permanently ? "task.purge" : "task.restore", id, cloudVersion, new { }, cancellationToken).ConfigureAwait(false);
+                mutationId = entry.MutationId;
                 if (!permanently)
                     await WorkspaceExecuteAsync(connection, """
                         DELETE FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks' AND entity_id=@id;
                         """, cancellationToken, ("@i", instanceId), ("@id", id)).ConfigureAwait(false);
             }
-            await WorkspaceExecuteAsync(connection, permanently ? "DELETE FROM tasks WHERE id=@id" : """
+            if (permanently)
+            {
+                await WorkspaceExecuteAsync(connection, "DELETE FROM tasks WHERE id=@id", cancellationToken, ("@id", id)).ConfigureAwait(false);
+                continue;
+            }
+            await WorkspaceExecuteAsync(connection, """
+                WITH active_projects AS (
+                    SELECT p.id,p.space_id FROM projects p JOIN spaces s ON s.id=p.space_id
+                    WHERE p.is_archived=0 AND p.status<>'archived' AND s.is_archived=0
+                )
                 UPDATE tasks SET
-                  space_id=COALESCE((SELECT p.space_id FROM projects p WHERE p.id=@project),
-                    (SELECT p.space_id FROM tasks p WHERE p.id=tasks.parent_id
-                       AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=p.id)),space_id),
-                  project_id=(SELECT p.id FROM projects p WHERE p.id=@project),
+                  space_id=COALESCE((SELECT p.space_id FROM active_projects p WHERE p.id=@project),
+                    (SELECT p.space_id FROM tasks p JOIN spaces s ON s.id=p.space_id WHERE p.id=tasks.parent_id
+                       AND s.is_archived=0 AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=p.id)
+                       AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE entity_id=p.id)),
+                    (SELECT s.id FROM spaces s WHERE s.id=tasks.space_id AND s.is_archived=0),
+                    (SELECT MIN(s.id) FROM spaces s WHERE s.is_archived=0),space_id),
+                  project_id=(SELECT p.id FROM active_projects p WHERE p.id=@project),
                   workflow_status=CASE WHEN @project IS NOT NULL AND NOT EXISTS
-                    (SELECT 1 FROM projects p WHERE p.id=@project)
+                    (SELECT 1 FROM active_projects p WHERE p.id=@project)
                     THEN 'inbox' ELSE workflow_status END,
                   revision=revision+1
                 WHERE id=@id;
                 UPDATE tasks SET parent_id=NULL WHERE id=@id AND EXISTS(
                     SELECT 1 FROM tasks p WHERE p.id=tasks.parent_id AND p.space_id<>tasks.space_id
-                      AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=p.id));
+                      AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=p.id)
+                      AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE entity_id=p.id));
                 DELETE FROM task_labels WHERE task_id=@id AND label_id IN(
                     SELECT l.id FROM labels l JOIN tasks t ON t.id=@id WHERE l.space_id<>t.space_id);
                 DELETE FROM recently_deleted_tasks WHERE task_id=@id;
                 """, cancellationToken, ("@id", id), ("@project", projectId)).ConfigureAwait(false);
+            var move = connection.CreateCommand();
+            move.CommandText = """
+                WITH RECURSIVE tree(id) AS (
+                    SELECT @id UNION SELECT t.id FROM tasks t JOIN tree p ON t.parent_id=p.id
+                    WHERE NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=t.id)
+                      AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE entity_id=t.id)
+                ), target(space_id) AS (SELECT space_id FROM tasks WHERE id=@id)
+                UPDATE tasks SET space_id=(SELECT space_id FROM target),
+                    project_id=CASE WHEN EXISTS(SELECT 1 FROM projects p WHERE p.id=tasks.project_id
+                        AND p.is_archived=0 AND p.status<>'archived' AND p.space_id=(SELECT space_id FROM target))
+                        THEN project_id ELSE NULL END,
+                    revision=revision+1
+                WHERE id IN(SELECT id FROM tree) AND id<>@id AND space_id<>(SELECT space_id FROM target)
+                RETURNING id
+                """;
+            move.Parameters.AddWithValue("@id", id);
+            var moved = new List<string>();
+            await using (var reader = await move.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    moved.Add(reader.GetString(0));
+            foreach (var childId in moved)
+            {
+                await WorkspaceExecuteAsync(connection, """
+                    DELETE FROM task_labels WHERE task_id=@id AND label_id IN(
+                        SELECT l.id FROM labels l JOIN tasks t ON t.id=@id WHERE l.space_id<>t.space_id)
+                    """, cancellationToken, ("@id", childId)).ConfigureAwait(false);
+                if (instanceId is not null && mutationId is not null &&
+                    await ReadPersonalCloudEntityVersionAsync(connection, instanceId, childId, cancellationToken).ConfigureAwait(false) is { } childVersion)
+                    await SaveIndirectWorkspaceVersionAsync(connection, instanceId, "tasks", childId, mutationId, childVersion, cancellationToken).ConfigureAwait(false);
+            }
         }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return entries.Count;

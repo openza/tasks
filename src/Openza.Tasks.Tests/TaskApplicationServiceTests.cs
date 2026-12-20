@@ -470,6 +470,35 @@ public sealed class TaskApplicationServiceTests : IDisposable
         Assert.Equal(parent.Id, (await store.GetTaskAsync(child.Id))!.ParentId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Recently_deleted_parent_restores_its_live_subtree_without_crossing_spaces(bool archived)
+    {
+        var (store, service) = await CreateAsync();
+        var target = new SpaceItem { Id = "space_restore_target", Name = "Target" };
+        await store.UpsertSpaceAsync(target);
+        var project = new ProjectItem { Id = "restore_project", Name = "Restore project" };
+        await store.UpsertProjectAsync(project);
+        var parent = new TaskItem { Id = "restore_parent", Title = "Parent", ProjectId = project.Id, WorkflowStatus = TaskWorkflowStatus.Next };
+        await store.UpsertTaskAsync(parent);
+        await service.DeleteTaskAsync(parent.Id);
+        await store.MoveProjectAsync(project.Id, target.Id, null, null);
+        if (archived)
+            await store.UpsertSpaceAsync(target with { IsArchived = true });
+        var child = new TaskItem { Id = "restore_child", Title = "Child", ParentId = parent.Id };
+        await store.UpsertTaskAsync(child);
+
+        Assert.Equal(1, await service.ChangeRecentlyDeletedAsync(parent.Id, permanently: false));
+        var restored = (await store.GetTaskAsync(parent.Id))!;
+        var linked = (await store.GetTaskAsync(child.Id))!;
+        Assert.Equal(archived ? parent.SpaceId : target.Id, restored.SpaceId);
+        Assert.Equal(archived ? null : project.Id, restored.ProjectId);
+        Assert.Equal(archived ? TaskWorkflowStatus.Inbox : TaskWorkflowStatus.Next, restored.WorkflowStatus);
+        Assert.Equal(restored.SpaceId, linked.SpaceId);
+        Assert.Equal(parent.Id, linked.ParentId);
+    }
+
     [Fact]
     public async Task TryDeleteTaskSubtreeAsync_refuses_stale_descendant_revision_without_partial_deletion()
     {
