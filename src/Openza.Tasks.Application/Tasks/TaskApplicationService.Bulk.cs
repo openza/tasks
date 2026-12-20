@@ -237,10 +237,12 @@ public sealed partial class TaskApplicationService
         if (labels is not null && labels.Select(label => label.Id).ToHashSet(StringComparer.Ordinal).SetEquals(task.Labels.Select(label => label.Id)))
             labels = null;
         var (start, end, duration) = ResolveSchedule(edit, task);
-        foreach (var field in ScheduleCloudFields(task, start, end, duration)) fields.Add(field.Key, field.Value);
+        var scheduleFields = ScheduleCloudFields(task, start, end, duration);
+        foreach (var field in scheduleFields) fields.Add(field.Key, field.Value);
         if (fields.Count == 0 && labels is null && parent == task.ParentId && !edit.ReminderAt.IsSpecified) return;
         if (labels is null && parent == task.ParentId && plannedAt is null && deadlineAt is null &&
-            fields.Keys.Count(key => key is not ("plannedAt" or "deadlineAt")) <= 1)
+            (fields.Keys.Count(key => key is not ("plannedAt" or "deadlineAt")) <= 1 ||
+             scheduleFields.Count == 0 && !await sqlite.SupportsPersonalCloudWorkspaceAsync(cloud.InstanceId, cancellationToken)))
         {
             await UpdateTaskAsync(edit, cancellationToken);
             return;

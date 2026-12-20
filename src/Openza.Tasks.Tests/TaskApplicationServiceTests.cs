@@ -559,6 +559,39 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Bulk_notes_and_priority_use_legacy_mutations_when_cloud_has_no_workspace()
+    {
+        var (store, _) = await CreateAsync();
+        var cloud = new PersonalCloudConnectionProfile
+        {
+            InstanceId = "instance_bulk_legacy",
+            DeviceId = "device_bulk_legacy",
+            ServiceOrigin = new Uri("https://synthetic.invalid"),
+            ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow,
+        };
+        var service = new TaskApplicationService(store, () => cloud);
+        var first = await service.CreateTaskAsync(new CreateTaskRequest { Title = "First" });
+        var second = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Second" });
+        var result = await service.EditTasksAsync([first.Id, second.Id], new UpdateTaskRequest
+        {
+            TaskId = first.Id,
+            Notes = OptionalValue<string?>.Set("Bulk notes"),
+            Priority = OptionalValue<int>.Set(1),
+        });
+
+        Assert.All(result.Items, item => Assert.Null(item.Error));
+        foreach (var id in new[] { first.Id, second.Id })
+        {
+            var task = (await store.GetTaskAsync(id))!;
+            Assert.Equal("Bulk notes", task.Notes);
+            Assert.Equal(1, task.Priority);
+        }
+        Assert.DoesNotContain(await store.GetPendingPersonalCloudOutboxAsync(cloud.InstanceId, cloud.DeviceId),
+            entry => entry.Operation == "task.patch");
+    }
+
+    [Fact]
     public async Task Bulk_date_undo_restores_original_exact_dates()
     {
         var (store, service) = await CreateAsync();
