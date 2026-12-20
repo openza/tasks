@@ -218,27 +218,7 @@ public sealed partial class SqliteTaskStore
         var version = await ReadPersonalCloudEntityVersionAsync(connection, instanceId, taskId, cancellationToken).ConfigureAwait(false)
             ?? throw new PersonalCloudK0ContractException("entity_not_found", "Publish the task before editing its workspace fields.");
         using var document = JsonDocument.Parse(PersonalCloudK0Codec.Serialize(fields)); var json = document.RootElement;
-        var updated = original;
-        foreach (var field in json.EnumerateObject())
-        {
-            updated = field.Name switch
-            {
-                "title" => updated with { Title = WText(json, field.Name)! },
-                "notes" => updated with { Notes = WText(json, field.Name) },
-                "workflowStatus" => updated with { WorkflowStatus = TaskStatusExtensions.WorkflowFromStorageValue(WText(json, field.Name)) },
-                "priority" => updated with { Priority = field.Value.GetInt32() },
-                "plannedOn" => updated with { PlannedOn = WDay(json, field.Name), PlannedAt = fields.ContainsKey("plannedAt") ? WMoment(json, "plannedAt") : null },
-                "plannedAt" => updated with { PlannedAt = WMoment(json, field.Name), PlannedOn = fields.ContainsKey("plannedOn") ? WDay(json, "plannedOn") : null },
-                "deadlineOn" => updated with { DeadlineOn = WDay(json, field.Name), DeadlineAt = fields.ContainsKey("deadlineAt") ? WMoment(json, "deadlineAt") : null },
-                "deadlineAt" => updated with { DeadlineAt = WMoment(json, field.Name), DeadlineOn = fields.ContainsKey("deadlineOn") ? WDay(json, "deadlineOn") : null },
-                "scheduledStart" => updated with { ScheduledStart = WMoment(json, field.Name) },
-                "scheduledEnd" => updated with { ScheduledEnd = WMoment(json, field.Name) },
-                "durationMinutes" => updated with { DurationMinutes = field.Value.ValueKind == JsonValueKind.Null ? null : field.Value.GetInt32() },
-                "recurrenceRule" => updated with { RecurrenceRule = WText(json, field.Name) },
-                "projectId" => updated with { ProjectId = WText(json, field.Name) },
-                _ => throw PersonalCloudWorkspaceCodec.Invalid(),
-            };
-        }
+        var updated = ApplyTaskPatch(original, json);
         if (fields.ContainsKey("plannedOn") && fields.ContainsKey("plannedAt") && WText(json, "plannedOn") is not null && WText(json, "plannedAt") is not null ||
             fields.ContainsKey("deadlineOn") && fields.ContainsKey("deadlineAt") && WText(json, "deadlineOn") is not null && WText(json, "deadlineAt") is not null)
             throw PersonalCloudWorkspaceCodec.Invalid();
@@ -265,6 +245,29 @@ public sealed partial class SqliteTaskStore
         var entry = await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.patch", taskId, version, new { fields }, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return entry;
+    }
+
+    private static TaskItem ApplyTaskPatch(TaskItem task, JsonElement fields)
+    {
+        foreach (var field in fields.EnumerateObject())
+            task = field.Name switch
+            {
+                "title" => task with { Title = WText(fields, field.Name)! },
+                "notes" => task with { Notes = WText(fields, field.Name) },
+                "workflowStatus" => task with { WorkflowStatus = TaskStatusExtensions.WorkflowFromStorageValue(WText(fields, field.Name)) },
+                "priority" => task with { Priority = field.Value.GetInt32() },
+                "plannedOn" => task with { PlannedOn = WDay(fields, field.Name), PlannedAt = fields.TryGetProperty("plannedAt", out _) ? WMoment(fields, "plannedAt") : null },
+                "plannedAt" => task with { PlannedAt = WMoment(fields, field.Name), PlannedOn = fields.TryGetProperty("plannedOn", out _) ? WDay(fields, "plannedOn") : null },
+                "deadlineOn" => task with { DeadlineOn = WDay(fields, field.Name), DeadlineAt = fields.TryGetProperty("deadlineAt", out _) ? WMoment(fields, "deadlineAt") : null },
+                "deadlineAt" => task with { DeadlineAt = WMoment(fields, field.Name), DeadlineOn = fields.TryGetProperty("deadlineOn", out _) ? WDay(fields, "deadlineOn") : null },
+                "scheduledStart" => task with { ScheduledStart = WMoment(fields, field.Name) },
+                "scheduledEnd" => task with { ScheduledEnd = WMoment(fields, field.Name) },
+                "durationMinutes" => task with { DurationMinutes = field.Value.ValueKind == JsonValueKind.Null ? null : field.Value.GetInt32() },
+                "recurrenceRule" => task with { RecurrenceRule = WText(fields, field.Name) },
+                "projectId" => task with { ProjectId = WText(fields, field.Name) },
+                _ => throw PersonalCloudWorkspaceCodec.Invalid(),
+            };
+        return task;
     }
 
     private static async Task AppendRichTaskAsync(SqliteConnection connection, TaskItem task, string instanceId, string deviceId, K0SafeSourceDescriptor? source, CancellationToken cancellationToken)

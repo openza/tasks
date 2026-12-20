@@ -46,7 +46,7 @@ public sealed partial class SqliteTaskStore
     }
 
     private async Task<ProjectMovePreview> MoveProjectCoreAsync(SqliteConnection connection, string projectId, string spaceId, string? name,
-        string? instanceId, string? deviceId, CancellationToken cancellationToken)
+        string? instanceId, string? deviceId, CancellationToken cancellationToken, long? originalVersion = null)
     {
         var plan = await ReadProjectMovePlanAsync(connection, projectId, spaceId, name, cancellationToken).ConfigureAwait(false);
         if (plan.Preview.BlockedTasks.Count != 0)
@@ -60,7 +60,7 @@ public sealed partial class SqliteTaskStore
         var taskIds = plan.Tasks.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
         if (instanceId is not null)
         {
-            var version = await WorkspaceVersionAsync(connection, instanceId, "projects", projectId, cancellationToken).ConfigureAwait(false)
+            var version = originalVersion ?? await WorkspaceVersionAsync(connection, instanceId, "projects", projectId, cancellationToken).ConfigureAwait(false)
                 ?? throw new PersonalCloudK0ContractException("pending_intents", "Publish this project before moving it.");
             var entry = await AppendWorkspaceMutationAsync(connection, instanceId, deviceId!, "project.move", projectId, version,
                 new { spaceId, name = plan.Preview.ProjectName, labels = plan.Labels.Select(l => new { id = l.Source.Id, targetId = l.TargetId }) },

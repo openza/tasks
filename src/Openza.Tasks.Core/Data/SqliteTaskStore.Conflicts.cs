@@ -561,9 +561,21 @@ public sealed partial class SqliteTaskStore
         foreach (var project in records["projects"].Where(p => WText(p, "deletedAt") is null))
             await MoveMicrosoftToDoProjectDestinationsAsync(connection, [WText(project, "id")!], WText(project, "spaceId")!, cancellationToken).ConfigureAwait(false);
 
+        var restoredTasks = records["tasks"].Where(t => WText(t, "deletedAt") is null).Select(t => WText(t, "id")!).ToHashSet(StringComparer.Ordinal);
+        foreach (var mutation in held.Where(m => (string?)m["operation"] == "task.patch"))
+        {
+            var id = (string)mutation["entityId"]!;
+            if (!restoredTasks.Contains(id) || rejectedEntities.Contains(("tasks", id))) continue;
+            var task = (await SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken, id).ConfigureAwait(false)).SingleOrDefault();
+            if (task is not null)
+                await UpsertTaskCoreAsync(connection, ApplyTaskPatch(task, JsonSerializer.SerializeToElement(mutation["payload"]!["fields"])),
+                    cancellationToken, retainReminder: true).ConfigureAwait(false);
+        }
         var taskIds = held.Where(m => ((string)m["operation"]!).StartsWith("task.", StringComparison.Ordinal))
             .Select(m => (string)m["entityId"]!).Concat(restore.Where(e => e.Kind == "tasks").Select(e => e.Id));
-        await NormalizeHeldTasksAsync(connection, taskIds, cancellationToken).ConfigureAwait(false);
+        var normalized = await NormalizeHeldTasksAsync(connection, taskIds, cancellationToken).ConfigureAwait(false);
+        var restoredProjectSpaces = records["projects"].Where(p => WText(p, "deletedAt") is null)
+            .ToDictionary(p => WText(p, "id")!, p => WText(p, "spaceId")!, StringComparer.Ordinal);
         foreach (var mutation in held)
         {
             var id = (string)mutation["entityId"]!;
@@ -574,6 +586,8 @@ public sealed partial class SqliteTaskStore
             {
                 var target = (string)mutation["payload"]!["spaceId"]!;
                 var name = (string?)mutation["payload"]!["name"];
+                var projects = await ReadProjectsAsync(connection, null, true, cancellationToken).ConfigureAwait(false);
+                if (projects.Any(p => p.Id == id && p.SpaceId == target)) continue;
                 var plan = await ReadProjectMovePlanAsync(connection, id, target, name, cancellationToken).ConfigureAwait(false);
                 var original = moveEntities[oldId];
                 if (plan.Projects.Any(p => !original.Contains(("projects", p.Id))) ||
@@ -587,7 +601,8 @@ public sealed partial class SqliteTaskStore
                         ("@q", head), ("@j", PersonalCloudK0Codec.Canonicalize(mutation.ToJsonString()))).ConfigureAwait(false);
                     continue;
                 }
-                await MoveProjectCoreAsync(connection, id, target, name, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
+                await MoveProjectCoreAsync(connection, id, target, name, instanceId, deviceId, cancellationToken,
+                    originalVersion: (long?)mutation["baseEntityVersion"]).ConfigureAwait(false);
                 continue;
             }
             if (rejectedEntities.Contains((kind, id)))
@@ -596,15 +611,19 @@ public sealed partial class SqliteTaskStore
                     cancellationToken, ("@m", oldId)).ConfigureAwait(false);
                 continue;
             }
-            await RegenerateHeldMutationAsync(connection, instanceId, deviceId, mutation, cancellationToken).ConfigureAwait(false);
+            await RegenerateHeldMutationAsync(connection, instanceId, deviceId, mutation,
+                kind == "tasks" ? normalized.GetValueOrDefault(id) : null, restoredProjectSpaces, cancellationToken).ConfigureAwait(false);
         }
         await DetachPersonalCloudOrphansAsync(connection, instanceId, includeMissing: false, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task NormalizeHeldTasksAsync(SqliteConnection connection, IEnumerable<string> ids, CancellationToken cancellationToken)
+    private sealed record HeldTaskNormalization(TaskItem Before, string SpaceId, string? ProjectId, IReadOnlySet<string> DetachedLabels);
+
+    private async Task<Dictionary<string, HeldTaskNormalization>> NormalizeHeldTasksAsync(SqliteConnection connection, IEnumerable<string> ids, CancellationToken cancellationToken)
     {
         var tasks = (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false)).ToDictionary(t => t.Id, StringComparer.Ordinal);
         var projects = (await ReadProjectsAsync(connection, null, true, cancellationToken).ConfigureAwait(false)).ToDictionary(p => p.Id, StringComparer.Ordinal);
+        var normalized = new Dictionary<string, HeldTaskNormalization>(StringComparer.Ordinal);
         foreach (var id in ids.Distinct(StringComparer.Ordinal))
         {
             if (!tasks.TryGetValue(id, out var task)) continue;
@@ -615,66 +634,52 @@ public sealed partial class SqliteTaskStore
             var space = root.ProjectId is { } project && projects.TryGetValue(project, out var assigned) ? assigned.SpaceId : root.SpaceId;
             var projectId = task.ProjectId is { } assignment && projects.TryGetValue(assignment, out var taskProject) && taskProject.SpaceId == space
                 ? assignment : null;
+            var detached = task.Labels.Where(l => !l.IsVisibleIn(space)).Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
+            if (task.SpaceId == space && task.ProjectId == projectId && detached.Count == 0) continue;
+            normalized.Add(id, new(task, space, projectId, detached));
             await WorkspaceExecuteAsync(connection, """
                 UPDATE tasks SET space_id=@s,project_id=@p,revision=revision+1
                 WHERE id=@e AND (space_id<>@s OR project_id IS NOT @p);
                 DELETE FROM task_labels WHERE task_id=@e AND label_id IN(SELECT id FROM labels WHERE space_id<>@s);
                 """, cancellationToken, ("@s", space), ("@p", projectId), ("@e", id)).ConfigureAwait(false);
         }
+        return normalized;
     }
 
     private async Task RegenerateHeldMutationAsync(SqliteConnection connection, string instanceId, string deviceId,
-        JsonObject mutation, CancellationToken cancellationToken)
+        JsonObject mutation, HeldTaskNormalization? normalized, IReadOnlyDictionary<string, string> restoredProjectSpaces,
+        CancellationToken cancellationToken)
     {
         var id = (string)mutation["entityId"]!;
         var oldId = (string)mutation["mutationId"]!;
         var operation = (string)mutation["operation"]!;
-        var kind = ConflictRecordKind(operation);
-        var oldPayload = mutation["payload"]!;
-        object payload = oldPayload;
-        if (operation is "task.createRich" or "task.setParent" or "task.setProject" or "task.patch" or "task.addLabel" or "task.removeLabel")
+        var payload = mutation["payload"]!.AsObject();
+        if (operation == "task.createRich" && payload["task"] is JsonObject create &&
+            (string?)create["projectId"] is { } project && restoredProjectSpaces.TryGetValue(project, out var projectSpace) &&
+            normalized is null && (string?)create["spaceId"] != projectSpace)
+            create["projectId"] = null;
+        if (normalized is { } changes)
         {
-            var task = (await SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken, id).ConfigureAwait(false)).SingleOrDefault();
-            if (task is not null)
+            var before = changes.Before;
+            if (operation == "task.createRich")
             {
-                if (operation == "task.createRich")
-                    payload = oldPayload["source"] is { } source
-                        ? new { task = JsonSerializer.SerializeToElement(RichTaskPayload(task)).GetProperty("task"), source }
-                        : RichTaskPayload(task);
-                else if (operation == "task.setParent")
-                    payload = new { parentId = task.ParentId };
-                else if (operation == "task.setProject")
-                {
-                    var project = (await ReadProjectsAsync(connection, null, true, cancellationToken).ConfigureAwait(false)).FirstOrDefault(p => p.Id == task.ProjectId);
-                    payload = new { project = project is null ? null : new { id = project.Id, name = project.Name } };
-                }
-                else if (operation == "task.patch")
-                {
-                    var fields = oldPayload["fields"]!.DeepClone().AsObject();
-                    var current = JsonSerializer.SerializeToNode(RichTaskPayload(task))!["task"]!;
-                    foreach (var key in fields.Select(field => field.Key).ToArray())
-                        if (current.AsObject().ContainsKey(key)) fields[key] = current[key]?.DeepClone();
-                    payload = new { fields };
-                }
-                else if (operation == "task.addLabel" && !task.Labels.Any(label => label.Id == (string?)oldPayload["label"]?["id"]))
-                    return;
+                var task = payload["task"]!.AsObject();
+                if (before.SpaceId != changes.SpaceId && (string?)task["spaceId"] == before.SpaceId) task["spaceId"] = changes.SpaceId;
+                if (before.ProjectId != changes.ProjectId && (string?)task["projectId"] == before.ProjectId) task["projectId"] = changes.ProjectId;
+                var labels = task["labels"]!.AsArray();
+                for (var i = labels.Count - 1; i >= 0; i--)
+                    if (changes.DetachedLabels.Contains((string)labels[i]!["id"]!)) labels.RemoveAt(i);
             }
+            else if (operation == "task.setProject" && before.ProjectId != changes.ProjectId &&
+                (string?)payload["project"]?["id"] == before.ProjectId)
+                payload["project"] = null;
+            else if (operation == "task.patch" && before.ProjectId != changes.ProjectId &&
+                payload["fields"]!.AsObject().ContainsKey("projectId") && (string?)payload["fields"]!["projectId"] == before.ProjectId)
+                payload["fields"]!["projectId"] = changes.ProjectId;
+            else if (operation == "task.addLabel" && changes.DetachedLabels.Contains((string)payload["label"]!["id"]!))
+                return;
         }
-        else if (operation == "project.put")
-        {
-            var project = (await ReadProjectsAsync(connection, null, true, cancellationToken).ConfigureAwait(false)).FirstOrDefault(p => p.Id == id);
-            if (project is not null) payload = ProjectPayload(project, (string?)oldPayload["project"]?["createdAt"]);
-        }
-        else if (operation == "label.put")
-        {
-            var label = (await ReadLabelsAsync(connection, cancellationToken).ConfigureAwait(false)).FirstOrDefault(l => l.Id == id);
-            if (label is not null) payload = new { label = new { name = label.Name, spaceId = label.SpaceId, allowRemoval = (bool)oldPayload["label"]!["allowRemoval"]! } };
-        }
-        var oldVersion = (long?)mutation["baseEntityVersion"];
-        var version = oldVersion is null ? null : (kind == "tasks" && operation.StartsWith("task.", StringComparison.Ordinal)
-            ? await ReadPersonalCloudEntityVersionAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false)
-            : await WorkspaceVersionAsync(connection, instanceId, kind, id, cancellationToken).ConfigureAwait(false)) ?? oldVersion;
-        var entry = await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, operation, id, version, payload, cancellationToken).ConfigureAwait(false);
+        var entry = await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, operation, id, (long?)mutation["baseEntityVersion"], payload, cancellationToken).ConfigureAwait(false);
         await WorkspaceExecuteAsync(connection, """
             UPDATE personal_cloud_workspace_indirect_versions SET mutation_id=@n WHERE mutation_id=@m;
             UPDATE personal_cloud_provider_attempts SET result_mutation_id=@n WHERE result_mutation_id=@m;
