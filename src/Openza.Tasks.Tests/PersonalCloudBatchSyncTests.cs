@@ -258,6 +258,53 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task Stale_project_move_parks_dependent_edits_and_uploads_unrelated_work()
+    {
+        var (store, client, handler) = await CreateAsync(0);
+        handler.SchemaVersion = 30;
+        handler.CapabilityOverride = """{"workspace":{"protocolVersion":1,"path":"/v1/tasks/mutations","schemaVersion":30},"labelSpaces":{"protocolVersion":1},"projectMove":{"protocolVersion":1}}""";
+        handler.StrictSequencing = true;
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, false);
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, PersonalCloudWorkspaceTests.Page(1,
+            spaces: [PersonalCloudWorkspaceTests.Space(), PersonalCloudWorkspaceTests.Space("space_conflict_target", name: "Work")],
+            projects: [PersonalCloudWorkspaceTests.Project()], tasks: [PersonalCloudWorkspaceTests.TaskRecord()]));
+        var project = (await store.GetProjectAsync("project_test"))!;
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = "UPDATE personal_cloud_workspace_capabilities SET hydrated=1";
+            await command.ExecuteNonQueryAsync();
+        }
+        await store.MoveProjectAsync(project.Id, "space_conflict_target", null, LabelQueueProfile());
+        await store.UpsertProjectWithPersonalCloudIntentAsync(project with { Name = "Rename after move", SpaceId = "space_conflict_target" }, Instance, Device);
+        await store.CreateTaskWithPersonalCloudIntentAsync(new TaskItem { Id = "task_conflict_independent", Title = "Independent" }, Instance, Device);
+        handler.ConflictEntity = project.Id;
+        handler.ConflictOperation = "project.move";
+        handler.CurrentCheckpoint = 2;
+        var renamed = JsonSerializer.SerializeToNode(PersonalCloudWorkspaceTests.Project(2))!.AsObject();
+        renamed["name"] = "Cloud rename";
+        handler.ChangePageJson = PersonalCloudWorkspaceTests.Page(2, projects: [renamed]);
+
+        var sync = await client.SyncAsync();
+        Assert.Null(sync.BlockedCode);
+        Assert.Equal(1, sync.PushedMutations);
+        Assert.Equal(1, sync.TaskConflictCount);
+        Assert.Contains("task_conflict_independent", Assert.Single(handler.Envelopes));
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        var conflict = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.False(conflict.CanKeepDesktop);
+        Assert.Contains("Move project: Cloud rename", conflict.Title);
+        Assert.Equal("space_conflict_target", (await store.GetProjectAsync(project.Id))!.SpaceId);
+
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, project.Id, false, expectedRevision: conflict.RevisionToken);
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        var restored = (await store.GetProjectAsync(project.Id))!;
+        Assert.Equal(("Cloud rename", "space_test"), (restored.Name, restored.SpaceId));
+        Assert.Equal("space_test", (await store.GetTaskAsync("task_test"))!.SpaceId);
+    }
+
+    [Fact]
     public async Task Old_cloud_defers_one_project_move_and_uploads_unrelated_writes_before_upgrade()
     {
         var (store, client, handler) = await CreateAsync(0);

@@ -178,13 +178,13 @@ public sealed partial class SqliteTaskStore
     }
 
     private async Task ApplyWorkspacePayloadAsync(SqliteConnection connection, string instanceId, JsonElement payload, CancellationToken cancellationToken,
-        IReadOnlyDictionary<string, TaskItem>? priorTasks = null, bool applyStoredTask = false, JsonElement? bootstrapLabels = null)
+        IReadOnlyDictionary<string, TaskItem>? priorTasks = null, bool applyStoredTask = false, JsonElement? bootstrapLabels = null, bool applyStoredMetadata = false)
     {
         // Store every complete server record atomically. While delivery is pending, domain
         // rows retain their optimistic overlay; its exact outbox envelope remains authoritative.
         foreach (var item in payload.GetProperty("spaces").EnumerateArray())
         {
-            if (!await SaveWorkspaceRecordAsync(connection, instanceId, "spaces", item, cancellationToken).ConfigureAwait(false)) continue;
+            if (!applyStoredMetadata && !await SaveWorkspaceRecordAsync(connection, instanceId, "spaces", item, cancellationToken).ConfigureAwait(false)) continue;
             if (await HasPendingWorkspaceOverlayAsync(connection, instanceId, WText(item, "id")!, cancellationToken).ConfigureAwait(false)) continue;
             await WorkspaceExecuteAsync(connection, """
                 INSERT INTO spaces(id,name,color,icon,sort_order,is_archived,created_at,updated_at) VALUES(@id,@n,@c,@ic,@o,@a,@cr,@u)
@@ -198,11 +198,11 @@ public sealed partial class SqliteTaskStore
         if (bootstrapLabels is not null || payload.TryGetProperty("labels", out _))
         {
             foreach (var label in (bootstrapLabels ?? payload.GetProperty("labels")).EnumerateArray())
-                await ApplyWorkspaceLabelAsync(connection, instanceId, label, cancellationToken).ConfigureAwait(false);
+                await ApplyWorkspaceLabelAsync(connection, instanceId, label, cancellationToken, applyStoredMetadata).ConfigureAwait(false);
         }
         foreach (var item in payload.GetProperty("projects").EnumerateArray())
         {
-            if (!await SaveWorkspaceRecordAsync(connection, instanceId, "projects", item, cancellationToken).ConfigureAwait(false)) continue;
+            if (!applyStoredMetadata && !await SaveWorkspaceRecordAsync(connection, instanceId, "projects", item, cancellationToken).ConfigureAwait(false)) continue;
             if (await HasPendingWorkspaceOverlayAsync(connection, instanceId, WText(item, "id")!, cancellationToken).ConfigureAwait(false)) continue;
             if (WText(item, "deletedAt") is not null)
             {
@@ -389,11 +389,11 @@ public sealed partial class SqliteTaskStore
         }
     }
 
-    private static async Task ApplyWorkspaceLabelAsync(SqliteConnection connection, string instanceId, JsonElement label, CancellationToken cancellationToken)
+    private static async Task ApplyWorkspaceLabelAsync(SqliteConnection connection, string instanceId, JsonElement label, CancellationToken cancellationToken, bool applyStored = false)
     {
         var id = WText(label, "id")!;
         var scoped = label.TryGetProperty("spaceId", out _);
-        if (scoped && label.GetProperty("entityVersion").GetInt64() > 0)
+        if (!applyStored && scoped && label.GetProperty("entityVersion").GetInt64() > 0)
             if (!await SaveWorkspaceRecordAsync(connection, instanceId, "labels", label, cancellationToken).ConfigureAwait(false)) return;
         if (await HasPendingWorkspaceOverlayAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false)) return;
         if (WText(label, "deletedAt") is not null)
