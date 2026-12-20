@@ -262,6 +262,8 @@ public sealed partial class SqliteTaskStore
             recurrenceRule = task.RecurrenceRule, notes = task.Notes, completedAt = MomentString(task.CompletedAt), createdAt = MomentString(task.CreatedAt),
             entityVersion = 1, deletedAt = (string?)null, labels = task.Labels.Select(l => new { id = l.Id, name = l.Name }), source, sourceOwnerDeviceId = source is null ? null : deviceId }));
         PersonalCloudWorkspaceCodec.ValidateRecord("tasks", validation.RootElement);
+        foreach (var label in task.Labels.Where(label => label.SpaceId is not null))
+            await AppendLabelScopeAsync(connection, label, instanceId, deviceId, false, cancellationToken, onlyIfUnknown: true).ConfigureAwait(false);
         var payload = RichTaskPayload(task);
         if (source is not null)
         {

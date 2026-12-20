@@ -38,8 +38,10 @@ public static class PersonalCloudWorkspaceCodec
 
     public static void ValidatePayload(JsonElement payload)
     {
-        Keys(payload, payload.TryGetProperty("scopes", out _) ? "spaces projects tasks scopes catalog intents routes" : "spaces projects tasks catalog intents routes");
+        Keys(payload, "spaces projects tasks catalog intents routes" + (payload.TryGetProperty("scopes", out _) ? " scopes" : "") +
+            (payload.TryGetProperty("labels", out _) ? " labels" : ""));
         ValidateArrays(payload);
+        if (payload.TryGetProperty("labels", out var labels)) ValidateLabelRecords(labels, legacyAllowed: false);
     }
 
     public static (long Checkpoint, JsonElement Snapshot) ParseBootstrap(string json)
@@ -55,7 +57,28 @@ public static class PersonalCloudWorkspaceCodec
         ValidateArrays(snapshot);
         foreach (var name in new[] { "labels", "taskLabels", "tombstones", "sourceDescriptors", "externalCommands" })
             if (snapshot.GetProperty(name).ValueKind != JsonValueKind.Array) throw Invalid();
+        ValidateLabelRecords(snapshot.GetProperty("labels"), legacyAllowed: true);
         return (root.GetProperty("checkpoint").GetInt64(), snapshot.Clone());
+    }
+
+    private static void ValidateLabelRecords(JsonElement labels, bool legacyAllowed)
+    {
+        if (labels.ValueKind != JsonValueKind.Array) throw Invalid();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var label in labels.EnumerateArray())
+        {
+            var scoped = label.TryGetProperty("spaceId", out _);
+            if (!scoped && !legacyAllowed) throw Invalid();
+            Keys(label, scoped ? "id name deletedAt spaceId entityVersion" : "id name deletedAt");
+            var id = Text(label, "id")!;
+            PersonalCloudK0Codec.ValidateIdentifier(id, "label.id");
+            if (!ids.Add(id)) throw Invalid();
+            Bounded(label, "name", 512);
+            if (Text(label, "deletedAt") is { } deleted) PersonalCloudK0Codec.ValidateTimestamp(deleted, "label.deletedAt");
+            if (!scoped) continue;
+            if (Text(label, "spaceId") is { } space) PersonalCloudK0Codec.ValidateIdentifier(space, "label.spaceId");
+            if (!label.GetProperty("entityVersion").TryGetInt64(out var version) || version < 0 || !legacyAllowed && version == 0) throw Invalid();
+        }
     }
 
     internal static (long Checkpoint, JsonElement Snapshot, bool HasMore, string? NextCursor) ParseBootstrapPage(string json)

@@ -267,6 +267,51 @@ public sealed class SqliteTaskStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task LabelScopes_preserve_legacy_duplicates_and_remove_only_incompatible_links()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var global = new LabelItem { Id = "legacy_global", Name = "Legacy" };
+        await store.UpsertLabelAsync(global);
+        await using (var db = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await db.OpenAsync();
+            var command = db.CreateCommand();
+            command.CommandText = """
+                ALTER TABLE labels DROP COLUMN space_id;
+                """;
+            await using var drop = db.CreateCommand();
+            drop.CommandText = "DROP INDEX idx_labels_space_id";
+            await drop.ExecuteNonQueryAsync();
+            await command.ExecuteNonQueryAsync();
+            command.CommandText = "INSERT INTO labels(id,integration_id,name,created_at) VALUES('legacy_duplicate','openza_tasks','LEGACY',0); PRAGMA user_version=20";
+            await command.ExecuteNonQueryAsync();
+        }
+        await new SqliteTaskStore(store.DatabasePath).InitializeAsync();
+        Assert.All(await store.GetLabelsAsync(), label => Assert.Null(label.SpaceId));
+        Assert.Equal(new[] { "legacy_duplicate", "legacy_global" }, (await store.GetLabelsAsync()).Select(label => label.Id).Order());
+
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_work", Name = "Work" });
+        var work = new LabelItem { Id = "label_work", Name = "Focus", SpaceId = "space_work" };
+        var personal = work with { Id = "label_personal", Name = "FOCUS", SpaceId = SpaceIds.Default };
+        await store.UpsertLabelAsync(work);
+        await store.UpsertLabelAsync(personal);
+        await store.UpsertTaskAsync(new TaskItem { Id = "task_work", Title = "Work", SpaceId = "space_work", Labels = [global, work] });
+        await store.UpsertTaskAsync(new TaskItem { Id = "task_personal", Title = "Personal", Labels = [personal] });
+        await store.MoveTaskToSpaceAsync("task_work", SpaceIds.Default);
+        Assert.Equal(global.Id, Assert.Single((await store.GetTaskAsync("task_work"))!.Labels).Id);
+
+        var changed = new LabelItem { Id = "label_shared", Name = "Shared" };
+        await store.UpsertLabelAsync(changed);
+        await store.SetTaskLabelsAsync("task_work", [global, changed]);
+        var workOnly = changed with { SpaceId = "space_work" };
+        Assert.Equal(1, Assert.Single(await store.ChangeLabelScopeAsync(workOnly, false)).Count);
+        Assert.Contains((await store.GetTaskAsync("task_work"))!.Labels, label => label.Id == changed.Id);
+        Assert.Empty(await store.ChangeLabelScopeAsync(workOnly, true));
+        Assert.Equal(global.Id, Assert.Single((await store.GetTaskAsync("task_work"))!.Labels).Id);
+    }
+
+    [Fact]
     public async Task MoveTaskToSpace_moves_parent_with_subtask_tree()
     {
         var store = CreateStore();

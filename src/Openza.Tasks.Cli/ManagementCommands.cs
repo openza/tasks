@@ -200,9 +200,27 @@ internal static partial class OpenzaCli
 
     private static Command BuildLabelManagementCommand(Option<string> format)
     {
-        var command = BuildReferenceListCommand("label", "List and manage labels.", format,
-            async (service, ct) => (await service.ListLabelsAsync(ct)).Select(label => new ReferenceRow(label.Id, label.Name, label.Color)).ToList());
+        var command = new Command("label", "List and manage labels.");
+        var list = new Command("list", "List labels visible in a space.");
+        var space = new Option<string?>("--space");
+        var all = new Option<bool>("--all");
+        list.Options.Add(space);
+        list.Options.Add(all);
+        list.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
+        {
+            var target = parseResult.GetValue(space);
+            var listAll = parseResult.GetValue(all);
+            if (listAll && target is not null) throw new ArgumentException("Use either --space or --all.");
+            var labels = listAll ? await context.Service.ListLabelsAsync(cancellationToken)
+                : await context.Service.ListVisibleLabelsAsync(target, cancellationToken);
+            var rows = labels.Select(label => new[] { label.Id, label.Name, label.Color, label.SpaceId ?? "" });
+            context.Output.Write(labels.Select(label => new { label.Id, label.Name, Detail = label.Color, label.SpaceId }),
+                rows, ["id", "name", "detail", "space_id"], rows);
+            return Success;
+        }, cancellationToken, readOnlyOverride: true));
+        command.Subcommands.Add(list);
         command.Subcommands.Add(BuildLabelCreateCommand(format));
+        command.Subcommands.Add(BuildLabelUpdateCommand(format));
         command.Subcommands.Add(BuildLabelRenameCommand(format));
         command.Subcommands.Add(BuildLabelDeleteCommand(format));
         return command;
@@ -213,13 +231,48 @@ internal static partial class OpenzaCli
         var name = new Argument<string>("name");
         var color = new Option<string?>("--color") { Description = "Color as #RRGGBB hex or a standard named color (for example, red)." };
         var description = new Option<string?>("--description");
+        var space = new Option<string?>("--space");
+        var allSpaces = new Option<bool>("--all-spaces");
         var command = new Command("create", "Create a label; an existing case-insensitive name is returned unchanged.");
         command.Arguments.Add(name);
         command.Options.Add(color);
         command.Options.Add(description);
+        command.Options.Add(space);
+        command.Options.Add(allSpaces);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
-            var label = await context.Service.CreateLabelAsync(parseResult.GetValue(name)!, parseResult.GetValue(color), parseResult.GetValue(description), cancellationToken);
+            var target = parseResult.GetValue(space);
+            if (target is not null && parseResult.GetValue(allSpaces)) throw new ArgumentException("Use either --space or --all-spaces.");
+            var label = await context.Service.CreateLabelAsync(parseResult.GetValue(name)!, parseResult.GetValue(color), parseResult.GetValue(description), cancellationToken, target);
+            WriteLabel(context.Output, label);
+            return Success;
+        }, cancellationToken));
+        return command;
+    }
+
+    private static Command BuildLabelUpdateCommand(Option<string> format)
+    {
+        var id = new Argument<string>("id");
+        var space = new Option<string?>("--space");
+        var allSpaces = new Option<bool>("--all-spaces");
+        var force = new Option<bool>("--force");
+        var command = new Command("update", "Change the space where a label is visible.");
+        command.Arguments.Add(id);
+        command.Options.Add(space);
+        command.Options.Add(allSpaces);
+        command.Options.Add(force);
+        command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
+        {
+            var target = parseResult.GetValue(space);
+            if ((target is not null) == parseResult.GetValue(allSpaces)) throw new ArgumentException("Specify either --space or --all-spaces.");
+            var (label, removals) = await context.Service.ChangeLabelScopeAsync(parseResult.GetValue(id)!, target,
+                parseResult.GetValue(force), cancellationToken);
+            if (removals.Count != 0)
+            {
+                context.Output.WriteError(ConfirmationRequired, "confirmation_required",
+                    TaskApplicationService.DescribeLabelScopeRemovals(label, removals) + ". Use --force to continue.");
+                return ConfirmationRequired;
+            }
             WriteLabel(context.Output, label);
             return Success;
         }, cancellationToken));
@@ -364,9 +417,9 @@ internal static partial class OpenzaCli
 
     private static void WriteLabel(CliOutput output, LabelItem label)
     {
-        var data = new { label.Id, label.Name, label.Color, label.Description };
-        output.Write(data, [["id  " + label.Id], ["name  " + label.Name], ["color  " + label.Color], ["description  " + (label.Description ?? "")]],
-            ["id", "name", "color", "description"], [[label.Id, label.Name, label.Color, label.Description ?? ""]]);
+        var data = new { label.Id, label.Name, label.Color, label.Description, label.SpaceId };
+        output.Write(data, [["id  " + label.Id], ["name  " + label.Name], ["color  " + label.Color], ["description  " + (label.Description ?? "")], ["space  " + (label.SpaceId ?? "All spaces")]],
+            ["id", "name", "color", "description", "space_id"], [[label.Id, label.Name, label.Color, label.Description ?? "", label.SpaceId ?? ""]]);
     }
 
     private static void WriteDeleted(CliOutput output, string id) =>

@@ -76,7 +76,8 @@ public sealed partial class SqliteTaskStore
         var cloudResolved = false;
         var localLabels = new List<LabelItem>();
         var read = connection.CreateCommand();
-        read.CommandText = "SELECT id,external_id,integration_id,provider_connection_id,name,color,description,sort_order,is_favorite,provider_metadata,created_at FROM labels WHERE integration_id='openza_tasks'";
+        read.CommandText = "SELECT id,external_id,integration_id,provider_connection_id,name,color,description,sort_order,is_favorite,provider_metadata,created_at,space_id FROM labels WHERE integration_id='openza_tasks' AND (space_id IS NULL OR space_id=@space)";
+        read.Parameters.AddWithValue("@space", task.SpaceId);
         await using (var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) localLabels.Add(ReadLabel(reader));
 
@@ -89,7 +90,7 @@ public sealed partial class SqliteTaskStore
             var isNew = label is null;
             if (label is null)
             {
-                label = new LabelItem { Id = $"label_{Guid.NewGuid():N}", Name = name,
+                label = new LabelItem { Id = $"label_{Guid.NewGuid():N}", Name = name, SpaceId = task.SpaceId,
                     Color = category.TryGetProperty("color", out var color) ? color.GetString() ?? "#0078D4" : "#0078D4" };
             }
             if (labels.Any(item => item.Id == label.Id)) continue;
@@ -118,6 +119,8 @@ public sealed partial class SqliteTaskStore
             labels.Add(label);
             if (cloud is not null && version is not null)
             {
+                if (label.SpaceId is not null)
+                    await AppendLabelScopeAsync(connection, label, cloud.InstanceId, cloud.DeviceId, false, cancellationToken, onlyIfUnknown: true).ConfigureAwait(false);
                 await MutateTaskRelationshipWithPersonalCloudIntentCoreAsync(connection, task.Id, "task.addLabel", label.Id,
                     label.Name, version.Value, cloud.InstanceId, cloud.DeviceId, cancellationToken).ConfigureAwait(false);
                 version = await ReadPersonalCloudEntityVersionAsync(connection, cloud.InstanceId, task.Id, cancellationToken).ConfigureAwait(false);

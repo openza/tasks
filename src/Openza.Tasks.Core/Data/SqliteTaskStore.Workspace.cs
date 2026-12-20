@@ -178,7 +178,7 @@ public sealed partial class SqliteTaskStore
     }
 
     private async Task ApplyWorkspacePayloadAsync(SqliteConnection connection, string instanceId, JsonElement payload, CancellationToken cancellationToken,
-        IReadOnlyDictionary<string, TaskItem>? priorTasks = null, bool applyStoredTask = false)
+        IReadOnlyDictionary<string, TaskItem>? priorTasks = null, bool applyStoredTask = false, JsonElement? bootstrapLabels = null)
     {
         // Store every complete server record atomically. While delivery is pending, domain
         // rows retain their optimistic overlay; its exact outbox envelope remains authoritative.
@@ -194,6 +194,11 @@ public sealed partial class SqliteTaskStore
                 ("@ic", WText(item, "icon")), ("@o", item.GetProperty("sortOrder").GetInt32()),
                 ("@a", WText(item, "deletedAt") is not null || item.GetProperty("isArchived").GetBoolean() ? 1 : 0),
                 ("@cr", WDate(item, "createdAt")), ("@u", WDate(item, "updatedAt"))).ConfigureAwait(false);
+        }
+        if (bootstrapLabels is not null || payload.TryGetProperty("labels", out _))
+        {
+            foreach (var label in (bootstrapLabels ?? payload.GetProperty("labels")).EnumerateArray())
+                await ApplyWorkspaceLabelAsync(connection, instanceId, label, cancellationToken).ConfigureAwait(false);
         }
         foreach (var item in payload.GetProperty("projects").EnumerateArray())
         {
@@ -355,10 +360,11 @@ public sealed partial class SqliteTaskStore
     private async Task ApplyWorkspaceBootstrapSnapshotAsync(SqliteConnection connection, string instanceId, JsonElement snapshot, CancellationToken cancellationToken,
         IReadOnlyDictionary<string, TaskItem>? priorTasks = null)
     {
-        // Embedded complete tasks own labels/source. Compatibility mirrors cannot undo clears.
+        // Apply label metadata after Space references and before attaching labels to tasks.
         var payloadJson = "{" + string.Join(',', new[] { "spaces", "projects", "tasks", "scopes", "catalog", "intents", "routes" }.Select(k => $"\"{k}\":{(snapshot.TryGetProperty(k, out var a) ? a.GetRawText() : "[]")}")) + "}";
         using var payload = JsonDocument.Parse(payloadJson);
-        await ApplyWorkspacePayloadAsync(connection, instanceId, payload.RootElement, cancellationToken, priorTasks).ConfigureAwait(false);
+        await ApplyWorkspacePayloadAsync(connection, instanceId, payload.RootElement, cancellationToken, priorTasks,
+            bootstrapLabels: snapshot.GetProperty("labels")).ConfigureAwait(false);
         foreach (var element in snapshot.GetProperty("tombstones").EnumerateArray())
         {
             var tombstone = PersonalCloudK0Codec.Deserialize<PersonalCloudBootstrapTombstone>(element.GetRawText());
@@ -374,19 +380,31 @@ public sealed partial class SqliteTaskStore
                 ("@p", tombstone.PurgeAfter is null ? null : ParseProtocolTimestamp(tombstone.PurgeAfter).ToUnixTimeMilliseconds())).ConfigureAwait(false);
             await UpsertPersonalCloudEntityVersionAsync(connection, instanceId, tombstone.EntityId, tombstone.EntityVersion, cancellationToken).ConfigureAwait(false);
         }
-        foreach (var element in snapshot.GetProperty("labels").EnumerateArray())
-        {
-            var label = PersonalCloudK0Codec.Deserialize<PersonalCloudBootstrapLabel>(element.GetRawText());
-            if (label.DeletedAt is null)
-                await WorkspaceExecuteAsync(connection, "INSERT INTO labels(id,integration_id,name,created_at) VALUES(@id,'openza_tasks',@n,@a) ON CONFLICT(id) DO UPDATE SET name=excluded.name", cancellationToken,
-                    ("@id", label.Id), ("@n", label.Name), ("@a", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())).ConfigureAwait(false);
-        }
         // Legacy external commands are still bridge requests, not workspace intents.
         foreach (var element in snapshot.GetProperty("externalCommands").EnumerateArray())
         {
             var command = PersonalCloudK0Codec.Deserialize<PersonalCloudBootstrapExternalCommand>(element.GetRawText());
             await SaveBridgeCommandAsync(connection, instanceId, command.TaskId, command.RequestedChangeSeq, command.Command, command.State, command.ErrorCode, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private static async Task ApplyWorkspaceLabelAsync(SqliteConnection connection, string instanceId, JsonElement label, CancellationToken cancellationToken)
+    {
+        var id = WText(label, "id")!;
+        if (WText(label, "deletedAt") is not null) return;
+        var scoped = label.TryGetProperty("spaceId", out _);
+        if (scoped && label.GetProperty("entityVersion").GetInt64() > 0)
+            await SaveWorkspaceRecordAsync(connection, instanceId, "labels", label, cancellationToken).ConfigureAwait(false);
+        if (await HasPendingWorkspaceOverlayAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false)) return;
+        await WorkspaceExecuteAsync(connection, """
+            INSERT INTO labels(id,integration_id,name,created_at,space_id) VALUES(@id,'openza_tasks',@name,@at,@space)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name,space_id=CASE WHEN @scoped=1 THEN excluded.space_id ELSE labels.space_id END
+            """, cancellationToken, ("@id", id), ("@name", WText(label, "name")), ("@at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
+            ("@space", scoped ? WText(label, "spaceId") : null), ("@scoped", scoped ? 1 : 0)).ConfigureAwait(false);
+        if (scoped && WText(label, "spaceId") is { } space)
+            await WorkspaceExecuteAsync(connection, """
+                DELETE FROM task_labels WHERE label_id=@id AND task_id IN(SELECT id FROM tasks WHERE space_id<>@space)
+                """, cancellationToken, ("@id", id), ("@space", space)).ConfigureAwait(false);
     }
 
     private static async Task FinishWorkspaceBootstrapAsync(SqliteConnection connection, string instanceId, string deviceId, long checkpoint, CancellationToken cancellationToken)

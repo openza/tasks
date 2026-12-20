@@ -10,7 +10,7 @@
     "space.put":50,"project.put":50,"provider.scope.put":50,"provider.catalog.put":50,
     "provider.intent.request":50,"provider.intent.start":50,"provider.intent.resolve":50,
     "externalCommand.confirm":50,"externalCommand.reject":50,"externalCommand.cancel":50,
-    "project.delete":45000,"task.moveTree":45000
+    "project.delete":45000,"task.moveTree":45000,"label.put":45000
   },
   "richCreationPerLabel":10,
   "creationWithSource":16,

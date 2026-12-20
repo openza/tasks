@@ -92,7 +92,7 @@ public sealed class PersonalCloudDispatchCostEmissionTests : IDisposable
                 if (code == OpCodes.Ldstr)
                 {
                     var text = method.Module.ResolveString(BitConverter.ToInt32(bytes, offset));
-                    if (Regex.IsMatch(text, @"^(task|space|project|provider|source|externalCommand)(\.[A-Za-z]+)+$")) names.Add(text);
+                    if (Regex.IsMatch(text, @"^(task|space|project|label|provider|source|externalCommand)(\.[A-Za-z]+)+$")) names.Add(text);
                 }
                 offset += code.OperandType switch {
                     OperandType.InlineNone => 0,
@@ -111,7 +111,7 @@ public sealed class PersonalCloudDispatchCostEmissionTests : IDisposable
 
     [Theory]
     [InlineData("fanout-budget-v1.json", "a696ad137ba19a235d8ed22e256ec9f792a2d245f622b23906003ead0aee1971")]
-    [InlineData("dispatch-budget-v1.json", "e8fdd5c930a61bd65fd8b77654ea11aa5d242592b1f61d74656c4e1029086190")]
+    [InlineData("dispatch-budget-v1.json", "34716072ddc85e319b3a71489fd3ebd54176c265be3877400f930f69d5531656")]
     [InlineData("catchup-status-v1.json", "a7e244e35417fd86f13667a6492ce728db86a497f8aaeb57c7f2a80f79573d2c")]
     public void Paired_companion_cost_fixtures_are_exact(string name, string expected)
     {

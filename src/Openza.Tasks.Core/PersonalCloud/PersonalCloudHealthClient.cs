@@ -56,6 +56,10 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
             RequireSupportedDesktop(body.Capabilities);
             var batch = ParseMutationBatch(body.Capabilities);
             var workspace = ParseWorkspace(body.Capabilities, body.SchemaVersion);
+            JsonElement labels = default;
+            var labelSpaces = body.Capabilities is { ValueKind: JsonValueKind.Object } caps && caps.TryGetProperty("labelSpaces", out labels);
+            if (labelSpaces && (!workspace || body.SchemaVersion < 29 || !ExactCapability(labels, "protocolVersion") || !Integer(labels, "protocolVersion", 1)))
+                throw new PersonalCloudK0ContractException("health_mismatch", "Invalid label spaces capability.");
             var catalogProtocol = ParseProviderCatalog(body.Capabilities);
             var catalog = catalogProtocol > 0;
             var paging = ParseWorkspacePaging(body.Capabilities);
@@ -70,6 +74,7 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
             {
                 MutationBatch = batch, SupportsWorkspace = workspace, SupportsProviderCatalog = catalog, ProviderCatalogProtocolVersion = catalogProtocol,
                 SupportsWorkspacePaging = paging,
+                SupportsLabelSpaces = labelSpaces,
                 SupportsFanoutBudget = ParseFanoutBudget(body.Capabilities),
                 SupportsCatchupStatus = ParseCatchupStatus(body.Capabilities),
                 SupportsProviderObservedReopen = providerObservedReopen,
@@ -206,6 +211,7 @@ public sealed record PersonalCloudHealth(string ArtifactVersion, int SchemaVersi
 {
     public PersonalCloudMutationBatchCapability? MutationBatch { get; init; }
     public bool SupportsWorkspace { get; init; }
+    public bool SupportsLabelSpaces { get; init; }
     public bool SupportsProviderCatalog { get; init; }
     public int ProviderCatalogProtocolVersion { get; init; }
     public bool SupportsWorkspacePaging { get; init; }

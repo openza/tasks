@@ -78,7 +78,7 @@ public sealed partial class TaskApplicationService(
             DurationMinutes = durationMinutes,
             CreatedAt = now,
             UpdatedAt = now,
-            Labels = await ResolveLabelsAsync(request.Labels, cancellationToken).ConfigureAwait(false),
+            Labels = await ResolveLabelsAsync(request.Labels, space.Id, cancellationToken).ConfigureAwait(false),
         };
         if (PersonalCloudTarget() is { } target && Store is SqliteTaskStore sqliteStore)
         {
@@ -275,8 +275,8 @@ public sealed partial class TaskApplicationService(
         var (scheduledStart, scheduledEnd, durationMinutes) = ResolveSchedule(request, original);
         var notes = request.Notes.IsSpecified ? NullIfEmpty(request.Notes.Value) : original.Notes;
         var labels = request.Labels.IsSpecified
-            ? await ResolveLabelsAsync(request.Labels.Value ?? [], cancellationToken).ConfigureAwait(false)
-            : original.Labels;
+            ? await ResolveLabelsAsync(request.Labels.Value ?? [], targetSpaceId, cancellationToken).ConfigureAwait(false)
+            : original.Labels.Where(label => label.IsVisibleIn(targetSpaceId)).ToArray();
         var targetCompletionState = request.Completed.IsSpecified
             ? request.Completed.Value ? TaskCompletionState.Completed : TaskCompletionState.Open
             : original.CompletionState;
@@ -368,9 +368,10 @@ public sealed partial class TaskApplicationService(
             }
             if (request.Labels.IsSpecified)
             {
-                var originalLabelIds = original.Labels.Select(label => label.Id).ToHashSet(StringComparer.Ordinal);
+                var priorLabels = original.Labels.Where(label => label.IsVisibleIn(targetSpaceId)).ToArray();
+                var originalLabelIds = priorLabels.Select(label => label.Id).ToHashSet(StringComparer.Ordinal);
                 var targetLabelIds = labels.Select(label => label.Id).ToHashSet(StringComparer.Ordinal);
-                foreach (var removed in original.Labels.Where(label => !targetLabelIds.Contains(label.Id)))
+                foreach (var removed in priorLabels.Where(label => !targetLabelIds.Contains(label.Id)))
                 {
                     await sqliteStore.MutateTaskRelationshipWithPersonalCloudIntentAsync(
                         original.Id, "task.removeLabel", removed.Id, null, entityVersion,
@@ -380,6 +381,11 @@ public sealed partial class TaskApplicationService(
                 }
                 foreach (var added in labels.Where(label => !originalLabelIds.Contains(label.Id)))
                 {
+                    if (added.SpaceId is not null)
+                    {
+                        await sqliteStore.ResolveAndUpsertLabelAsync(added, cancellationToken).ConfigureAwait(false);
+                        await sqliteStore.QueueScopedLabelAsync(added, target, cancellationToken).ConfigureAwait(false);
+                    }
                     await sqliteStore.MutateTaskRelationshipWithPersonalCloudIntentAsync(
                         original.Id, "task.addLabel", added.Id, added.Name, entityVersion,
                         target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
@@ -932,11 +938,11 @@ public sealed partial class TaskApplicationService(
         return Resolve(value, projects, item => item.Id, item => item.Name, "project");
     }
 
-    private async Task<IReadOnlyList<LabelItem>> ResolveLabelsAsync(IReadOnlyList<string> values, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<LabelItem>> ResolveLabelsAsync(IReadOnlyList<string> values, string spaceId, CancellationToken cancellationToken)
     {
-        var existing = await Store.GetLabelsAsync(cancellationToken).ConfigureAwait(false);
+        var existing = (await Store.GetLabelsAsync(cancellationToken).ConfigureAwait(false)).Where(label => label.IsVisibleIn(spaceId)).ToArray();
         var labels = new List<LabelItem>();
-        foreach (var value in values.Select(value => value.Trim()).Where(value => value.Length > 0).Distinct(StringComparer.CurrentCultureIgnoreCase))
+        foreach (var value in values.Select(value => value.Trim()).Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var exactId = existing.FirstOrDefault(label => string.Equals(label.Id, value, StringComparison.Ordinal));
             if (exactId is not null)
@@ -946,7 +952,7 @@ public sealed partial class TaskApplicationService(
             }
 
             var nameMatches = existing
-                .Where(label => string.Equals(label.Name, value, StringComparison.CurrentCultureIgnoreCase))
+                .Where(label => string.Equals(label.Name, value, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             if (nameMatches.Count > 1)
             {
@@ -956,7 +962,7 @@ public sealed partial class TaskApplicationService(
             // A value that is neither an existing id nor name intentionally creates a local label.
             labels.Add(nameMatches.Count == 1
                 ? nameMatches[0]
-                : new LabelItem { Id = $"label_{Guid.NewGuid():N}", Name = value, IntegrationId = IntegrationIds.Local });
+                : new LabelItem { Id = $"label_{Guid.NewGuid():N}", Name = value, IntegrationId = IntegrationIds.Local, SpaceId = spaceId });
         }
         return labels;
     }

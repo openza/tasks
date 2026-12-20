@@ -19,7 +19,7 @@ internal static class PersonalCloudMutationCost
         ["space.put"] = 50, ["project.put"] = 50, ["provider.scope.put"] = 50, ["provider.catalog.put"] = 50,
         ["provider.intent.request"] = 50, ["provider.intent.start"] = 50, ["provider.intent.resolve"] = 50,
         ["externalCommand.confirm"] = 50, ["externalCommand.reject"] = 50, ["externalCommand.cancel"] = 50,
-        ["project.delete"] = DailyWriteCredits, ["task.moveTree"] = DailyWriteCredits,
+        ["project.delete"] = DailyWriteCredits, ["task.moveTree"] = DailyWriteCredits, ["label.put"] = DailyWriteCredits,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     internal static long Estimate(JsonElement mutation)
@@ -28,6 +28,9 @@ internal static class PersonalCloudMutationCost
             operation.ValueKind != JsonValueKind.String || !Weights.TryGetValue(operation.GetString()!, out var weight)) return UnknownOperationCredits;
         long cost = weight;
         var hasPayload = mutation.TryGetProperty("payload", out var payload) && payload.ValueKind == JsonValueKind.Object;
+        if (operation.GetString() == "label.put" && hasPayload && payload.TryGetProperty("label", out var label) &&
+            label.ValueKind == JsonValueKind.Object && label.TryGetProperty("allowRemoval", out var removal) && removal.ValueKind == JsonValueKind.False)
+            cost = 50;
         if (operation.GetString() == "task.createRich")
         {
             if (!hasPayload || !payload.TryGetProperty("task", out var task) || task.ValueKind != JsonValueKind.Object ||

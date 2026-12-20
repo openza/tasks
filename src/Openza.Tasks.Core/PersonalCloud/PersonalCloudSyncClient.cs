@@ -85,6 +85,7 @@ public sealed partial class PersonalCloudSyncClient(
             var path = $"/sync/changes?after={checkpoint.ToString(CultureInfo.InvariantCulture)}&limit={ChangePageLimit}";
             if (_supportsWorkspace) path += "&workspace=1";
             if (_supportsWorkspacePaging) path += "&paged=1";
+            if (_supportsLabelSpaces) path += "&labelSpaces=1";
             using var request = CreateAuthorizedRequest(HttpMethod.Get, path, access.AccessToken);
             string pageJson;
             try { pageJson = await SendForJsonAsync(request, cancellationToken).ConfigureAwait(false); }

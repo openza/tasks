@@ -465,7 +465,10 @@ internal static partial class OpenzaCli
             var selectedSpace = ResolveReference(parseResult.GetValue(space), await context.Service.ListSpacesAsync(cancellationToken), x => x.Id, x => x.Name, "space");
             var spaceId = selectedSpace?.Id;
             var selectedProject = ResolveReference(parseResult.GetValue(project), await context.Service.ListProjectsAsync(spaceId, cancellationToken), x => x.Id, x => x.Name, "project");
-            var selectedLabel = ResolveReference(parseResult.GetValue(label), await context.Service.ListLabelsAsync(cancellationToken), x => x.Id, x => x.Name, "label");
+            var labelSpaceId = selectedProject?.SpaceId ?? spaceId;
+            var selectedLabel = ResolveReference(parseResult.GetValue(label), labelSpaceId is null
+                ? await context.Service.ListLabelsAsync(cancellationToken)
+                : await context.Service.ListVisibleLabelsAsync(labelSpaceId, cancellationToken), x => x.Id, x => x.Name, "label");
             var kind = ParseView(parseResult.GetValue(view));
             var includeNestedTasks = kind == TaskListKind.NoProject || parseResult.GetValue(includeSubtasks);
             var tasks = await context.Service.ListTasksAsync(new TaskQuery
@@ -474,7 +477,7 @@ internal static partial class OpenzaCli
                 SpaceId = spaceId,
                 ProjectId = selectedProject?.Id,
                 LabelId = selectedLabel?.Id,
-                LabelName = selectedLabel?.Name,
+                LabelName = selectedLabel is { SpaceId: null } ? selectedLabel.Name : null,
                 SearchText = parseResult.GetValue(search),
                 SortMode = sortValue is null ? TaskSortMode.PriorityThenDate : TaskSortMode.CreatedNewest,
                 SortDirection = sortValue is null
