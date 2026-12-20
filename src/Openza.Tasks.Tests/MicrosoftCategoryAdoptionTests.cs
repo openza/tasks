@@ -150,7 +150,7 @@ public sealed partial class MicrosoftCategoryAdoptionTests : IDisposable
         var refreshed = (await store.GetTaskAsync(task.Id))!;
         Assert.Equal("Mine", Assert.Single(refreshed.Labels).Name);
         Assert.True(Applied(refreshed));
-        Assert.Equal(before + 4, (await store.GetPendingPersonalCloudOutboxAsync(Instance, Device)).Count);
+        Assert.Equal(before + added.Length + userIntents.Length, (await store.GetPendingPersonalCloudOutboxAsync(Instance, Device)).Count);
     }
 
     [Theory]
