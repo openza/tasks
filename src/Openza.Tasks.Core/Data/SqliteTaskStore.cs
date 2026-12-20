@@ -2670,6 +2670,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         else if(operation=="task.removeLabel") {command.CommandText="DELETE FROM task_labels WHERE task_id=@id AND label_id=@r";command.Parameters.AddWithValue("@r",relatedId!);payload=new{labelId=relatedId};}
         else {if(relatedId==taskId)throw new PersonalCloudK0ContractException("invalid_request","A task cannot parent itself.");if(relatedId is not null){var parent=connection.CreateCommand();parent.CommandText="SELECT COUNT(*) FROM tasks WHERE id=@p AND space_id=@s";parent.Parameters.AddWithValue("@p",relatedId);parent.Parameters.AddWithValue("@s",spaceId);if(Convert.ToInt64(await parent.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!=1)throw new PersonalCloudK0ContractException("parent_not_found","The parent must be in the same Space.");}command.CommandText="UPDATE tasks SET parent_id=@r,revision=revision+1 WHERE id=@id";command.Parameters.AddWithValue("@r",(object?)relatedId??DBNull.Value);payload=new{parentId=relatedId};}
         command.Parameters.AddWithValue("@id",taskId);if(await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false)!=1)throw new PersonalCloudK0ContractException("invalid_request","The relationship did not change.");
+        if(operation=="task.move")
+            await RemoveOutOfScopeTaskLabelsAsync(connection, taskId, relatedId!, cancellationToken).ConfigureAwait(false);
         if(operation is "task.addLabel" or "task.removeLabel")
         {
             var revision=connection.CreateCommand();revision.CommandText="UPDATE tasks SET revision=revision+1,updated_at=@now WHERE id=@id";revision.Parameters.AddWithValue("@now",now.ToUnixTimeMilliseconds());revision.Parameters.AddWithValue("@id",taskId);await revision.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -3805,6 +3807,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             command.Parameters.AddWithValue("@id",space.GetProperty("id").GetString()!);command.Parameters.AddWithValue("@name",space.GetProperty("name").GetString()!);command.Parameters.AddWithValue("@now",now);await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             command=connection.CreateCommand();command.CommandText="UPDATE tasks SET space_id=@space,project_id=NULL,parent_id=NULL,updated_at=@now,revision=revision+1 WHERE id=@id";
             command.Parameters.AddWithValue("@space",task.GetProperty("spaceId").GetString()!);command.Parameters.AddWithValue("@now",now);command.Parameters.AddWithValue("@id",change.EntityId);await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            await RemoveOutOfScopeTaskLabelsAsync(connection, change.EntityId, space.GetProperty("id").GetString()!, cancellationToken).ConfigureAwait(false);
         }
         else if(change.Operation=="task.labelAdded")
         {

@@ -100,6 +100,13 @@ public sealed partial class SqliteTaskStore
         return removals;
     }
 
+    private static Task RemoveOutOfScopeTaskLabelsAsync(
+        SqliteConnection connection, string taskId, string spaceId, CancellationToken cancellationToken) =>
+        WorkspaceExecuteAsync(connection, """
+            DELETE FROM task_labels WHERE task_id=@id
+                AND label_id IN(SELECT id FROM labels WHERE space_id<>@space)
+            """, cancellationToken, ("@id", taskId), ("@space", spaceId));
+
     private static Task RemoveOutOfScopeTaskTreeLabelsAsync(
         SqliteConnection connection, string taskId, string spaceId, CancellationToken cancellationToken) =>
         WorkspaceExecuteAsync(connection, """

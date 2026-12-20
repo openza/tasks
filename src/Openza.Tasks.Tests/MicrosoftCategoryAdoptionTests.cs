@@ -129,9 +129,9 @@ public sealed partial class MicrosoftCategoryAdoptionTests : IDisposable
         Assert.Equal(new[] { "Mine", "Planning", "Release" }, backfilled.Labels.Select(label => label.Name).Order().ToArray());
         Assert.True(Applied(backfilled));
         var added = (await store.GetPendingPersonalCloudOutboxAsync(Instance, Device)).Skip(before).ToArray();
-        Assert.Equal(2, added.Length);
-        Assert.All(added, entry => Assert.Equal("task.addLabel", entry.Operation));
-        Assert.Equal(new[] { version, version + 1 }, added.Select(BaseVersion));
+        Assert.Equal(new[] { "label.put", "task.addLabel", "label.put", "task.addLabel" }, added.Select(entry => entry.Operation));
+        Assert.All(backfilled.Labels.Where(label => label.Name != "Mine"), label => Assert.Equal(task.SpaceId, label.SpaceId));
+        Assert.Equal(new[] { version, version + 1 }, added.Where(entry => entry.Operation == "task.addLabel").Select(BaseVersion));
         Assert.Equal(version + 2, await store.GetPersonalCloudEntityVersionAsync(Instance, task.Id));
 
         var service = new TaskApplicationService(store, store.PersonalCloudConnection);
@@ -140,7 +140,7 @@ public sealed partial class MicrosoftCategoryAdoptionTests : IDisposable
             TaskId = task.Id, ExpectedRevision = backfilled.Revision,
             Labels = OptionalValue<IReadOnlyList<string>>.Set(["user_label"]),
         });
-        var userIntents = (await store.GetPendingPersonalCloudOutboxAsync(Instance, Device)).Skip(before + 2).ToArray();
+        var userIntents = (await store.GetPendingPersonalCloudOutboxAsync(Instance, Device)).Skip(before + added.Length).ToArray();
         Assert.Equal(2, userIntents.Length);
         Assert.All(userIntents, entry => Assert.Equal("task.removeLabel", entry.Operation));
         Assert.Equal(new[] { version + 2, version + 3 }, userIntents.Select(BaseVersion));
@@ -307,7 +307,9 @@ public sealed partial class MicrosoftCategoryAdoptionTests : IDisposable
         await AcknowledgeCategoryOutboxAsync(store);
         await store.UpsertProviderSourceItemAsync(Source("Release"));
         await store.ApplyPendingMicrosoftCategoriesAfterPullAsync(store.PersonalCloudConnection!()!);
-        var intent = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        var intents = await store.GetPendingPersonalCloudOutboxAsync(Instance, Device);
+        Assert.Equal(new[] { "label.put", "task.addLabel" }, intents.Select(entry => entry.Operation));
+        var intent = intents[1];
         Assert.Equal("task.addLabel", intent.Operation);
         using var json = JsonDocument.Parse(intent.CanonicalJson);
         var payload = json.RootElement.GetProperty("payload");

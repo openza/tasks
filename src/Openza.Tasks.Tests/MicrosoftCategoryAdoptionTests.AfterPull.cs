@@ -37,7 +37,9 @@ public sealed partial class MicrosoftCategoryAdoptionTests
         Assert.True(Applied(updated));
         Assert.Equal("Remote notes", updated.Notes);
         Assert.Equal("Release", Assert.Single(updated.Labels).Name);
-        var intent = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        var intents = await store.GetPendingPersonalCloudOutboxAsync(Instance, Device);
+        Assert.Equal(new[] { "label.put", "task.addLabel" }, intents.Select(entry => entry.Operation));
+        var intent = intents[1];
         Assert.Equal("task.addLabel", intent.Operation);
         Assert.Equal(2, BaseVersion(intent));
         Assert.Equal(0, await store.ApplyPendingMicrosoftCategoriesAfterPullAsync(CategoryCloud()));

@@ -1130,12 +1130,13 @@ public sealed class DesktopTaskCreationTests : IDisposable
 
         await viewModel.SetTaskProjectFromRowAsync(row, "row-project");
         await viewModel.SetTaskLabelsFromRowAsync(row, "Work, Urgent");
+        Assert.Equal(new[] { "Urgent", "Work" }, (await store.GetTaskAsync("row-more"))!.Labels.Select(label => label.Name).Order());
         await viewModel.MoveTaskFromRowAsync(row, "other-space");
 
         var task = (await store.GetTaskAsync("row-more"))!;
         Assert.Equal("other-space", task.SpaceId);
         Assert.Null(task.ProjectId);
-        Assert.Equal(new[] { "Urgent", "Work" }, task.Labels.Select(label => label.Name).Order());
+        Assert.Empty(task.Labels);
         Assert.Null(viewModel.SelectedTask);
     }
 
