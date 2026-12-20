@@ -592,6 +592,31 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Bulk_planned_date_undo_queues_the_original_exact_time_for_Todoist()
+    {
+        var (store, service) = await CreateAsync();
+        var task = new TaskItem
+        {
+            Id = "bulk_todoist_date",
+            Title = "Synthetic Todoist task",
+            SourceIntegrationId = IntegrationIds.Todoist,
+            SourceExternalId = "synthetic_due_source",
+            SourceProviderTaskId = "synthetic_due_task",
+            PlannedAt = DateTimeOffset.Parse("2026-08-01T17:00:00Z"),
+        };
+        await store.UpsertTaskAsync(task);
+        var result = await service.EditTasksAsync([task.Id], new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            PlannedOn = OptionalValue<DateOnly?>.Set(new DateOnly(2026, 8, 3)),
+        });
+        Assert.Null(Assert.Single(result.Items).Error);
+        Assert.Null(Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist)).PlannedAt);
+        Assert.Null(Assert.Single(await service.UndoTasksAsync(result.Undo)).Error);
+        Assert.Equal(task.PlannedAt, Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist)).PlannedAt);
+    }
+
+    [Fact]
     public async Task Bulk_date_undo_restores_original_exact_dates()
     {
         var (store, service) = await CreateAsync();

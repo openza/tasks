@@ -193,16 +193,7 @@ public sealed partial class TaskApplicationService
             TaskFieldCapabilities.IsProviderLinked(task) || edit.Space.IsSpecified || edit.Completed.IsSpecified ||
             await sqlite.IsPersonalCloudTaskRecoveryCopyAsync(cloud.InstanceId, task.Id, cancellationToken))
         {
-            var updated = await UpdateTaskAsync(edit, cancellationToken);
-            if (plannedAt is not null || deadlineAt is not null)
-            {
-                if (!await Store.TryUpsertTaskWithPendingUpdatesAsync(updated with
-                {
-                    PlannedAt = plannedAt ?? updated.PlannedAt,
-                    DeadlineAt = deadlineAt ?? updated.DeadlineAt,
-                }, updated.Revision, null, null, cancellationToken: cancellationToken))
-                    throw new TaskConflictException(task.Id);
-            }
+            await UpdateTaskAsync(edit, cancellationToken, plannedAt, deadlineAt);
             return;
         }
 

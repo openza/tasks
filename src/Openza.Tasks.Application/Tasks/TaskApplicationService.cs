@@ -180,7 +180,11 @@ public sealed partial class TaskApplicationService(
         }
     }
 
-    public async Task<TaskItem> UpdateTaskAsync(UpdateTaskRequest request, CancellationToken cancellationToken = default)
+    public Task<TaskItem> UpdateTaskAsync(UpdateTaskRequest request, CancellationToken cancellationToken = default) =>
+        UpdateTaskAsync(request, cancellationToken, null, null);
+
+    private async Task<TaskItem> UpdateTaskAsync(UpdateTaskRequest request, CancellationToken cancellationToken,
+        DateTimeOffset? plannedAt, DateTimeOffset? deadlineAt)
     {
         using var connectionLease = AcquirePersonalCloudAuthoringLease();
         var original = await RequireTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false);
@@ -220,14 +224,14 @@ public sealed partial class TaskApplicationService(
                 var current = await RequireTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false);
                 if (current.Revision != original.Revision)
                     throw new TaskConflictException(original.Id);
-                return await UpdateTaskCoreAsync(request, original, target, cancellationToken).ConfigureAwait(false);
+                return await UpdateTaskCoreAsync(request, original, target, cancellationToken, plannedAt, deadlineAt).ConfigureAwait(false);
             }, cancellationToken, immediate: request.ParentId.IsSpecified).ConfigureAwait(false);
         }
-        return await UpdateTaskCoreAsync(request, original, target, cancellationToken).ConfigureAwait(false);
+        return await UpdateTaskCoreAsync(request, original, target, cancellationToken, plannedAt, deadlineAt).ConfigureAwait(false);
     }
 
     private async Task<TaskItem> UpdateTaskCoreAsync(UpdateTaskRequest request, TaskItem original,
-        PersonalCloudConnectionProfile? cloudTarget, CancellationToken cancellationToken)
+        PersonalCloudConnectionProfile? cloudTarget, CancellationToken cancellationToken, DateTimeOffset? plannedAt, DateTimeOffset? deadlineAt)
     {
         var reminderAt = request.ReminderAt.IsSpecified ? ReminderValues.Validate(request.ReminderAt.Value) : original.ReminderAt;
         var expectedRevision = request.ExpectedRevision ?? original.Revision;
@@ -434,10 +438,14 @@ public sealed partial class TaskApplicationService(
                     changed = true;
                 }
             }
-            if (request.PlannedOn.IsSpecified && (original.PlannedOn != plannedOn || original.PlannedAt is not null))
+            if (request.PlannedOn.IsSpecified && (original.PlannedOn != plannedOn || original.PlannedAt != plannedAt))
             {
-                await sqliteStore.UpdateTaskPlannedOnWithPersonalCloudIntentAsync(
-                    original.Id, plannedOn, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
+                if (plannedAt is { } exact)
+                    await sqliteStore.UpdateTaskPlannedAtWithPersonalCloudIntentAsync(
+                        original.Id, exact, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
+                else
+                    await sqliteStore.UpdateTaskPlannedOnWithPersonalCloudIntentAsync(
+                        original.Id, plannedOn, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
                 entityVersion = checked(entityVersion + 1);
                 changed = true;
             }
@@ -497,7 +505,7 @@ public sealed partial class TaskApplicationService(
             Priority = request.Priority.IsSpecified ? ValidatePriority(request.Priority.Value) : original.Priority,
             PlannedOn = plannedOn,
             PlannedAt = request.PlannedOn.IsSpecified
-                ? ProviderWriteBackPlanner.PreserveExactTime(plannedOn, original.PlannedOn, original.PlannedAt)
+                ? plannedAt ?? ProviderWriteBackPlanner.PreserveExactTime(plannedOn, original.PlannedOn, original.PlannedAt)
                 : original.PlannedAt,
             ReminderAt = reminderAt,
             ScheduledStart = scheduledStart,
@@ -505,7 +513,7 @@ public sealed partial class TaskApplicationService(
             DurationMinutes = durationMinutes,
             DeadlineOn = deadlineOn,
             DeadlineAt = request.DeadlineOn.IsSpecified
-                ? ProviderWriteBackPlanner.PreserveExactTime(deadlineOn, original.DeadlineOn, original.DeadlineAt)
+                ? deadlineAt ?? ProviderWriteBackPlanner.PreserveExactTime(deadlineOn, original.DeadlineOn, original.DeadlineAt)
                 : original.DeadlineAt,
             Labels = labels,
             LocalMetadataJson = request.LocalMetadataJson.IsSpecified ? request.LocalMetadataJson.Value : original.LocalMetadataJson,
