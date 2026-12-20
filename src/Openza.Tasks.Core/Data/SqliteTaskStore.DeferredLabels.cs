@@ -9,6 +9,14 @@ public sealed partial class SqliteTaskStore
 {
     private sealed record LabelQueueEntry(string Id, string Operation, string EntityId, long? Sequence, string Json);
 
+    private static Task SaveTaskMoveDependenciesAsync(SqliteConnection connection, string instanceId,
+        string mutationId, IEnumerable<string?> references, CancellationToken cancellationToken) =>
+        WorkspaceExecuteAsync(connection, """
+            INSERT INTO personal_cloud_workspace_indirect_versions(instance_id,kind,entity_id,mutation_id,entity_version)
+            SELECT @i,'move_dependency',value,@m,0 FROM json_each(@ids)
+            """, cancellationToken, ("@i", instanceId), ("@m", mutationId),
+            ("@ids", JsonSerializer.Serialize(references.OfType<string>().Distinct(StringComparer.Ordinal))));
+
     internal async Task<(IReadOnlyList<PersonalCloudK1OutboxEntry> Pending, bool Deferred)> PreparePersonalCloudLabelQueueAsync(
         string instanceId, string deviceId, bool supportsLabelSpaces,
         CancellationToken cancellationToken)
@@ -127,6 +135,13 @@ public sealed partial class SqliteTaskStore
                 AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox n
                   WHERE n.instance_id=@i AND n.entity_id=h.entity_id AND n.local_sequence>h.local_sequence
                     AND n.operation='task.removeLabel' AND json_extract(n.canonical_json,'$.payload.labelId')=p.entity_id)
+            UNION ALL
+            SELECT p.mutation_id,reference.value FROM pending p
+                JOIN personal_cloud_workspace_records r ON r.instance_id=@i AND r.kind='tasks' AND r.entity_id=p.entity_id
+                JOIN json_each(r.canonical_json) reference ON reference.key IN ('projectId','parentId','spaceId') AND reference.type='text'
+                WHERE p.operation IN ('task.move','task.moveTree') AND NOT EXISTS(
+                    SELECT 1 FROM personal_cloud_workspace_indirect_versions v
+                    WHERE v.instance_id=@i AND v.mutation_id=p.mutation_id AND v.kind='move_dependency')
             """;
         command.Parameters.AddWithValue("@i", instanceId);
         command.Parameters.AddWithValue("@d", deviceId);

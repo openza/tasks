@@ -2664,8 +2664,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         if(!allowed.Contains(operation,StringComparer.Ordinal)) throw new PersonalCloudK0ContractException("invalid_request","The relationship operation is unsupported.");
         if((operation is "task.move" or "task.addLabel" or "task.removeLabel") && string.IsNullOrWhiteSpace(relatedId)) throw new PersonalCloudK0ContractException("invalid_request","A related entity ID is required.");
         if(((operation=="task.setProject" && relatedId is not null) || operation is "task.move" or "task.addLabel") && string.IsNullOrWhiteSpace(relatedName)) throw new PersonalCloudK0ContractException("invalid_request","A related entity name is required.");
-        var read=connection.CreateCommand();read.CommandText="SELECT space_id,integration_id FROM tasks WHERE id=@id";read.Parameters.AddWithValue("@id",taskId);
-        string spaceId,integration;await using(var reader=await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false)){if(!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))throw new PersonalCloudK0ContractException("entity_not_found","The task does not exist.");spaceId=reader.GetString(0);integration=reader.GetString(1);}
+        var read=connection.CreateCommand();read.CommandText="SELECT space_id,integration_id,project_id,parent_id FROM tasks WHERE id=@id";read.Parameters.AddWithValue("@id",taskId);
+        string spaceId,integration;string? oldProject,oldParent;await using(var reader=await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false)){if(!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))throw new PersonalCloudK0ContractException("entity_not_found","The task does not exist.");spaceId=reader.GetString(0);integration=reader.GetString(1);oldProject=GetNullableString(reader,2);oldParent=GetNullableString(reader,3);}
         if(integration!=IntegrationIds.Local)throw new PersonalCloudK0ContractException("invalid_request","Only a local Openza task can be changed here.");
         var init=connection.CreateCommand();init.CommandText="INSERT OR IGNORE INTO personal_cloud_device_state(instance_id,device_id,next_device_sequence) VALUES(@i,@d,1)";init.Parameters.AddWithValue("@i",instanceId);init.Parameters.AddWithValue("@d",deviceId);await init.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         var seqCommand=connection.CreateCommand();seqCommand.CommandText="SELECT next_device_sequence FROM personal_cloud_device_state WHERE instance_id=@i AND device_id=@d";seqCommand.Parameters.AddWithValue("@i",instanceId);seqCommand.Parameters.AddWithValue("@d",deviceId);var sequence=Convert.ToInt64(await seqCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
@@ -2723,6 +2723,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
           """;outbox.Parameters.AddWithValue("@m",mutationId);outbox.Parameters.AddWithValue("@i",instanceId);outbox.Parameters.AddWithValue("@d",deviceId);outbox.Parameters.AddWithValue("@q",sequence);outbox.Parameters.AddWithValue("@o",operation);outbox.Parameters.AddWithValue("@e",taskId);outbox.Parameters.AddWithValue("@j",json);outbox.Parameters.AddWithValue("@h",hash);outbox.Parameters.AddWithValue("@a",now.ToUnixTimeMilliseconds());var localSequence=Convert.ToInt64(await outbox.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
         var advance=connection.CreateCommand();advance.CommandText="UPDATE personal_cloud_device_state SET next_device_sequence=@next WHERE instance_id=@i AND device_id=@d AND next_device_sequence=@q";advance.Parameters.AddWithValue("@next",sequence+1);advance.Parameters.AddWithValue("@i",instanceId);advance.Parameters.AddWithValue("@d",deviceId);advance.Parameters.AddWithValue("@q",sequence);if(await advance.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false)!=1)throw new InvalidOperationException("The device sequence could not advance.");
         await ParkNewTaskMutationAsync(connection, instanceId, deviceId, mutationId, cancellationToken).ConfigureAwait(false);
+        if (operation == "task.move")
+            await SaveTaskMoveDependenciesAsync(connection, instanceId, mutationId, [spaceId, oldProject, oldParent], cancellationToken).ConfigureAwait(false);
         return new PersonalCloudK1OutboxEntry{LocalSequence=localSequence,MutationId=mutationId,Product="tasks",InstanceId=instanceId,DeviceId=deviceId,DeviceSequence=sequence,Operation=operation,EntityId=taskId,CanonicalJson=json,CanonicalHash=hash,CreatedAt=now};
     }
 
@@ -2792,6 +2794,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     indirectVersions.Add((task.Id, taskVersion));
             var entry = await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.moveTree", root.Id,
                 baseEntityVersions[root.Id], new { spaceId = targetSpaceId, fields = new { } }, cancellationToken).ConfigureAwait(false);
+            await SaveTaskMoveDependenciesAsync(connection, instanceId, entry.MutationId,
+                movedTasks.SelectMany(task => new[] { task.SpaceId, task.ProjectId, task.ParentId }), cancellationToken).ConfigureAwait(false);
             foreach (var item in indirectVersions)
                 await SaveIndirectWorkspaceVersionAsync(connection, instanceId, "tasks", item.Id, entry.MutationId, item.Version, cancellationToken).ConfigureAwait(false);
             await ParkNewTaskMutationAsync(connection, instanceId, deviceId, entry.MutationId, cancellationToken).ConfigureAwait(false);
@@ -2879,6 +2883,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         {
             var version = baseEntityVersions[task.Id];
             await AppendAsync("task.move", task, version, new { space = new { id = targetSpaceId, name = targetSpaceName } }).ConfigureAwait(false);
+            await SaveTaskMoveDependenciesAsync(connection, instanceId, entries[^1].MutationId,
+                [task.SpaceId, task.ProjectId, task.ParentId], cancellationToken).ConfigureAwait(false);
             if (!string.Equals(task.Id, root.Id, StringComparison.Ordinal) && task.ParentId is { } parentId)
                 await AppendAsync("task.setParent", task, checked(version + 1), new { parentId }).ConfigureAwait(false);
         }

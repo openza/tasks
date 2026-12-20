@@ -205,6 +205,58 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
         Assert.Equal(["label.put", tree ? "task.moveTree" : "task.move"], upgraded.Pending.Select(m => m.Operation));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deferred_task_move_holds_edits_to_its_old_project_parent_and_space(bool tree)
+    {
+        var (store, client, handler) = await CreateAsync(0);
+        handler.SchemaVersion = 23;
+        handler.CapabilityOverride = """{"workspace":{"protocolVersion":1,"path":"/v1/tasks/mutations","schemaVersion":23}}""";
+        var source = new SpaceItem { Id = "space_move_source", Name = "Source" };
+        var target = new SpaceItem { Id = "space_move_target", Name = "Target" };
+        var project = new ProjectItem { Id = "project_move_source", SpaceId = source.Id, Name = "Project" };
+        const string parent = "task_move_source_parent";
+        const string task = "task_move_source_child";
+        var label = new LabelItem { Id = "label_move_source", Name = "Focus", SpaceId = source.Id };
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, false);
+        await store.UpsertSpaceWithPersonalCloudIntentAsync(source, Instance, Device);
+        await store.UpsertSpaceWithPersonalCloudIntentAsync(target, Instance, Device);
+        await store.UpsertProjectWithPersonalCloudIntentAsync(project, Instance, Device);
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(new TaskItem { Id = parent, Title = "Parent", SpaceId = source.Id }, Instance, Device);
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(
+            new TaskItem { Id = task, Title = "Child", SpaceId = source.Id, ProjectId = project.Id, ParentId = parent, Labels = [label with { SpaceId = null }] },
+            Instance, Device);
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = "UPDATE personal_cloud_workspace_capabilities SET hydrated=1";
+            await command.ExecuteNonQueryAsync();
+        }
+        Assert.Equal(6, (await client.SyncAsync()).PushedMutations);
+        var taskVersion = (await store.GetPersonalCloudEntityVersionAsync(Instance, task))!.Value;
+        await store.ChangeLabelScopeAsync(label, false, cloud: LabelQueueProfile());
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, tree, false);
+        if (tree)
+            await store.MoveTaskTreeToSpaceWithPersonalCloudIntentAsync(task, target.Id, target.Name,
+                new Dictionary<string, long> { [task] = taskVersion }, Instance, Device);
+        else
+            await store.MutateTaskRelationshipWithPersonalCloudIntentAsync(task, "task.move", target.Id, target.Name, taskVersion, Instance, Device);
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, false);
+        await store.DeleteProjectWithPersonalCloudIntentAsync(project.Id, Instance, Device);
+        await store.UpdateTaskTitleWithPersonalCloudIntentAsync(parent, "New parent title", 1, Instance, Device);
+        await store.UpsertSpaceWithPersonalCloudIntentAsync(source with { Name = "Renamed source" }, Instance, Device);
+        await store.CreateTaskWithPersonalCloudIntentAsync(new TaskItem { Id = "task_move_unrelated", Title = "Independent", SpaceId = SpaceIds.Default }, Instance, Device);
+
+        var old = await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, false, default);
+        Assert.Equal("task_move_unrelated", Assert.Single(old.Pending).EntityId);
+        var upgraded = await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, true, default);
+        Assert.Equal([label.Id, task, project.Id, parent, source.Id], upgraded.Pending.Skip(1).Select(m => m.EntityId));
+        Assert.Equal(["label.put", tree ? "task.moveTree" : "task.move", "project.delete", PersonalCloudK0Protocol.UpdateOpenzaFieldsOperation, "space.put"],
+            upgraded.Pending.Skip(1).Select(m => m.Operation));
+    }
+
     private static PersonalCloudConnectionProfile LabelQueueProfile() => new()
     {
         ServiceOrigin = new Uri("https://synthetic.example.test/"), InstanceId = Instance, DeviceId = Device,

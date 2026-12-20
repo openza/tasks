@@ -28,7 +28,7 @@ public sealed partial class SqliteTaskStore
               AND NOT EXISTS(SELECT 1 FROM personal_cloud_deferred_changes c
                 WHERE c.instance_id=o.instance_id AND c.entity_id=o.entity_id)
               AND NOT EXISTS(SELECT 1 FROM personal_cloud_workspace_indirect_versions v
-                WHERE v.instance_id=o.instance_id AND v.mutation_id=o.mutation_id AND v.kind<>'label_dependency' AND NOT EXISTS(
+                WHERE v.instance_id=o.instance_id AND v.mutation_id=o.mutation_id AND v.entity_version>0 AND NOT EXISTS(
                   SELECT 1 FROM personal_cloud_workspace_records r
                   WHERE r.instance_id=v.instance_id AND r.kind=v.kind AND r.entity_id=v.entity_id
                     AND r.entity_version>=v.entity_version))
