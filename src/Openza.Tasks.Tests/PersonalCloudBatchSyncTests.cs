@@ -313,12 +313,14 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
     [InlineData("second-move")]
     [InlineData("create")]
     [InlineData("scoped-label")]
+    [InlineData("detached-scoped-label")]
     [InlineData("subtask")]
     [InlineData("unassigned")]
     [InlineData("parent-move")]
     [InlineData("merge")]
     [InlineData("return-move")]
     [InlineData("stale-rename")]
+    [InlineData("stale-rename-keep-desktop")]
     [InlineData("schedule-edit")]
     [InlineData("space-create-order")]
     [InlineData("subtask-base-version")]
@@ -363,7 +365,7 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
                 new { id = "label_second", name = "Shared", spaceId = "space_other", entityVersion = 1, deletedAt = (string?)null },
             ] : null));
         var destinationLabel = new LabelItem { Id = "label_destination", Name = "Destination", SpaceId = target };
-        if (scenario == "scoped-label")
+        if (scenario is "scoped-label" or "detached-scoped-label")
             await store.UpsertLabelAsync(destinationLabel);
         await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
         {
@@ -381,6 +383,7 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
                 await store.MoveProjectAsync(project, "space_test", null, LabelQueueProfile());
                 break;
             case "stale-rename":
+            case "stale-rename-keep-desktop":
                 var desktop = (await store.GetProjectAsync(otherProject))! with { Name = "Desktop rename" };
                 await store.UpsertProjectWithPersonalCloudIntentAsync(desktop, Instance, Device);
                 original = (await store.GetPendingPersonalCloudOutboxAsync(Instance, Device))[1];
@@ -417,14 +420,17 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
                 break;
             case "create":
             case "scoped-label":
+            case "detached-scoped-label":
             case "subtask":
             case "unassigned":
                 await store.CreateRichTaskWithPersonalCloudIntentAsync(new TaskItem
                 {
                     Id = newTask, Title = "Created after move", SpaceId = target, ProjectId = scenario == "subtask" ? null : project,
                     ParentId = scenario == "subtask" ? "task_test" : null,
-                    Labels = scenario == "scoped-label" ? [destinationLabel] : [],
+                    Labels = scenario is "scoped-label" or "detached-scoped-label" ? [destinationLabel] : [],
                 }, Instance, Device);
+                if (scenario == "detached-scoped-label")
+                    await store.SetTaskLabelsAsync(newTask, []);
                 if (scenario == "create")
                     await store.UpdateTaskTitleWithPersonalCloudIntentAsync(newTask, "Edited after creation", 1, Instance, Device);
                 if (scenario == "unassigned")
@@ -433,7 +439,8 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
         }
         handler.ConflictEntity = project;
         handler.ConflictOperation = "project.move";
-        handler.CurrentCheckpoint = scenario == "stale-rename" ? 2 : 1;
+        var staleRename = scenario is "stale-rename" or "stale-rename-keep-desktop";
+        handler.CurrentCheckpoint = staleRename ? 2 : 1;
         var result = await client.SyncAsync();
         Assert.Equal(PersonalCloudSyncResult.ProjectMoveConflictCode, result.BlockedCode);
         Assert.Equal(0, result.PushedMutations);
@@ -455,8 +462,27 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
             using var after = JsonDocument.Parse(replayed.CanonicalJson);
             Assert.Equal(before.RootElement.GetProperty("baseEntityVersion").GetInt64(), after.RootElement.GetProperty("baseEntityVersion").GetInt64());
             Assert.Equal(before.RootElement.GetProperty("payload").GetRawText(), after.RootElement.GetProperty("payload").GetRawText());
-            if (scenario == "stale-rename")
+            if (staleRename)
+            {
                 Assert.Equal("Desktop rename", (await store.GetProjectAsync(otherProject))!.Name);
+                handler.ConflictEntity = otherProject;
+                handler.ConflictOperation = "project.put";
+                var renameResult = await client.SyncAsync();
+                Assert.Null(renameResult.BlockedCode);
+                Assert.Equal(1, renameResult.TaskConflictCount);
+                Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+                var rename = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+                Assert.False(rename.IsProjectMove);
+                Assert.True(rename.CanKeepDesktop);
+                Assert.Contains(rename.Fields, field => field.Name == "name" &&
+                    field.DesktopValue == "Desktop rename" && field.CloudValue == "Cloud rename");
+                var keepDesktop = scenario == "stale-rename-keep-desktop";
+                await store.ResolvePersonalCloudTaskConflictAsync(Instance, otherProject, keepDesktop, expectedRevision: rename.RevisionToken);
+                Assert.Equal(keepDesktop ? "Desktop rename" : "Cloud rename", (await store.GetProjectAsync(otherProject))!.Name);
+                Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+                handler.ConflictEntity = null;
+                Assert.Equal(keepDesktop ? 1 : 0, (await client.SyncAsync()).PushedMutations);
+            }
             else
                 Assert.Equal(75, (await store.GetTaskAsync("task_other"))!.DurationMinutes);
             if (scenario == "subtask-base-version")
@@ -491,7 +517,7 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
             }
             Assert.Equal(1, (await client.SyncAsync()).PushedMutations);
         }
-        if (scenario is "scoped-label" or "subtask" or "unassigned")
+        if (scenario is "scoped-label" or "detached-scoped-label" or "subtask" or "unassigned")
         {
             var local = (await store.GetTaskAsync(newTask))!;
             var expectedSpace = scenario == "unassigned" ? target : "space_test";
