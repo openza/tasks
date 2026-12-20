@@ -788,7 +788,9 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         await UntilAsync(async () => await context.Store.GetTaskAsync("task-0") is null);
         Assert.Empty(context.Window.OwnedWindows.OfType<ConfirmWindow>());
         await Until(() => context.Vm.TaskDeletionUndoId == "task-0");
-        Click(context.Window, "Undo");
+        var undo = context.Window.FindControl<Button>("UndoTaskDeleteButton")!;
+        await Until(() => undo.IsVisible);
+        undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await UntilAsync(async () => await context.Store.GetTaskAsync("task-0") is not null);
     });
 
