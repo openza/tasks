@@ -10,7 +10,7 @@
     "space.put":50,"project.put":50,"provider.scope.put":50,"provider.catalog.put":50,
     "provider.intent.request":50,"provider.intent.start":50,"provider.intent.resolve":50,
     "externalCommand.confirm":50,"externalCommand.reject":50,"externalCommand.cancel":50,
-    "project.delete":45000,"task.moveTree":45000,"label.put":45000
+    "project.delete":45000,"project.move":45000,"task.moveTree":45000,"label.put":45000
   },
   "richCreationPerLabel":10,
   "creationWithSource":16,
@@ -29,6 +29,7 @@
     {"operation":"task.createHistoricalCompletion","payload":{"completedAt":"2026-11-27T12:00:00.000Z"},"credits":50},
     {"operation":"externalCommand.cancel","payload":{"requestedChangeSeq":1},"credits":50},
     {"operation":"project.delete","payload":{},"credits":45000},
+    {"operation":"project.move","payload":{},"credits":45000},
     {"operation":"task.moveTree","payload":{},"credits":45000},
     {"operation":"future.operation","payload":{},"credits":45001}
   ]

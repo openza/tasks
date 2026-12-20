@@ -257,6 +257,50 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
             upgraded.Pending.Skip(1).Select(m => m.Operation));
     }
 
+    [Fact]
+    public async Task Old_cloud_defers_one_project_move_and_uploads_unrelated_writes_before_upgrade()
+    {
+        var (store, client, handler) = await CreateAsync(0);
+        const string workspace = "\"workspace\":{\"protocolVersion\":1,\"path\":\"/v1/tasks/mutations\",\"schemaVersion\":";
+        const string labelSpaces = ",\"labelSpaces\":{\"protocolVersion\":1}";
+        handler.SchemaVersion = 29;
+        handler.CapabilityOverride = "{" + workspace + "29}" + labelSpaces + "}";
+        handler.StrictSequencing = true;
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, false);
+        var project = new ProjectItem { Id = "project_move_deferred", Name = "Garden" };
+        var target = new SpaceItem { Id = "space_move_deferred", Name = "Work" };
+        await store.UpsertSpaceWithPersonalCloudIntentAsync(target, Instance, Device);
+        await store.UpsertProjectWithPersonalCloudIntentAsync(project, Instance, Device);
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = "UPDATE personal_cloud_workspace_capabilities SET hydrated=1";
+            await command.ExecuteNonQueryAsync();
+        }
+        Assert.Equal(2, (await client.SyncAsync()).PushedMutations);
+        await store.MoveProjectAsync(project.Id, target.Id, null, LabelQueueProfile());
+        await store.UpsertProjectWithPersonalCloudIntentAsync(project with { Name = "New name", SpaceId = target.Id }, Instance, Device);
+        await store.CreateTaskWithPersonalCloudIntentAsync(new TaskItem { Id = "task_move_independent", Title = "Independent" }, Instance, Device);
+
+        var old = await client.SyncAsync();
+        Assert.Equal(PersonalCloudSyncResult.ProjectMoveUpgradeCode, old.BlockedCode);
+        Assert.True(old.CanContinueOtherWork);
+        Assert.Equal(1, old.PushedMutations);
+        Assert.DoesNotContain(handler.Envelopes.Skip(2), envelope => envelope.Contains(project.Id, StringComparison.Ordinal));
+
+        handler.SchemaVersion = 30;
+        handler.CapabilityOverride = "{" + workspace + "30}" + labelSpaces + ",\"projectMove\":{\"protocolVersion\":1}}";
+        var upgraded = await (await CreateClientAsync(store, handler)).SyncAsync();
+        Assert.Equal(2, upgraded.PushedMutations);
+        var operations = handler.Envelopes.Skip(3).Select(envelope =>
+        {
+            using var document = JsonDocument.Parse(envelope);
+            return document.RootElement.GetProperty("operation").GetString();
+        });
+        Assert.Equal(["project.move", "project.put"], operations);
+    }
+
     private static PersonalCloudConnectionProfile LabelQueueProfile() => new()
     {
         ServiceOrigin = new Uri("https://synthetic.example.test/"), InstanceId = Instance, DeviceId = Device,

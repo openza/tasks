@@ -15,11 +15,14 @@ public sealed partial class MainWindowViewModel
     private string CurrentTaskConflictSummary(int count) =>
         _personalCloudBlockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode
             ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage + ". " + TaskConflictSummary(count) :
+        _personalCloudBlockedCode == PersonalCloudSyncResult.ProjectMoveUpgradeCode
+            ? PersonalCloudSyncResult.ProjectMoveUpgradeMessage + ". " + TaskConflictSummary(count) :
         _personalCloudBlockedCode is { } code ? $"Personal Cloud sync blocked ({code}). " + TaskConflictSummary(count, false) :
         _initialSyncProgress is { IsComplete: false } progress ? progress.Summary + " " + TaskConflictSummary(count, false) : TaskConflictSummary(count);
     private static string CloudSyncSummary(PersonalCloudSyncResult result, string success)
     {
         var summary = result.BlockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage :
+            result.BlockedCode == PersonalCloudSyncResult.ProjectMoveUpgradeCode ? PersonalCloudSyncResult.ProjectMoveUpgradeMessage :
             result.BlockedCode is { } code ? $"Personal Cloud sync blocked ({code}). Pending edits are preserved." :
             result.InitialSyncProgress is { IsComplete: false } progress ? progress.Summary : success;
         return result.TaskConflictCount > 0 ? summary + " " + TaskConflictSummary(result.TaskConflictCount, (result.BlockedCode is null || result.CanContinueOtherWork) && result.InitialSyncProgress is not { IsComplete: false }) : summary;
@@ -196,7 +199,7 @@ public sealed partial class MainWindowViewModel
     }
     private async Task RefreshPersonalCloudSyncResultAsync(PersonalCloudSyncResult? result)
     {
-        var labelsWereDeferred = _personalCloudBlockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode;
+        var writesWereDeferred = _personalCloudBlockedCode is PersonalCloudSyncResult.LabelSpacesUpgradeCode or PersonalCloudSyncResult.ProjectMoveUpgradeCode;
         if (result is not null)
         {
             _personalCloudBlockedCode = result.BlockedCode;
@@ -211,7 +214,7 @@ public sealed partial class MainWindowViewModel
         else if (result is not null && PersonalCloudStatusText == "Sync blocked")
         {
             PersonalCloudStatusText = "Connected";
-            if (labelsWereDeferred && !HasPersonalCloudTaskConflicts && _initialSyncProgress is not { IsComplete: false })
+            if (writesWereDeferred && !HasPersonalCloudTaskConflicts && _initialSyncProgress is not { IsComplete: false })
                 PersonalCloudSummaryText = "This desktop is paired. Sync can continue.";
         }
     }

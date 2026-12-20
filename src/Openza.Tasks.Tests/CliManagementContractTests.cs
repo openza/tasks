@@ -11,6 +11,31 @@ namespace Openza.Tasks.Tests;
 public sealed partial class CliContractTests
 {
     [Fact]
+    public async Task Project_cli_previews_move_counts_and_creates_restore_point_only_when_moving()
+    {
+        var store = await CreateStoreAsync();
+        var target = new SpaceItem { Id = "space_project_move_cli", Name = "Work" };
+        var project = new ProjectItem { Id = "project_move_cli", Name = "Garden" };
+        await store.UpsertSpaceAsync(target);
+        await store.UpsertProjectAsync(project);
+        await store.UpsertProjectAsync(new ProjectItem { Id = "project_move_cli_clash", Name = "garden", SpaceId = target.Id });
+        await store.UpsertTaskAsync(new TaskItem { Id = "task_project_move_cli", Title = "Buy seeds", ProjectId = project.Id });
+
+        var clash = await RunAsync("project", "update", project.Id, "--space", target.Id, "--dry-run", "--format", "json");
+        Assert.Equal(4, clash.ExitCode);
+        using var preview = JsonDocument.Parse(clash.Stdout);
+        Assert.Equal(1, preview.RootElement.GetProperty("data").GetProperty("taskCount").GetInt32());
+        Assert.Equal(SpaceIds.Default, (await store.GetProjectAsync(project.Id))!.SpaceId);
+        using (var backups = JsonDocument.Parse((await RunAsync("restore-point", "list", "--format", "json")).Stdout))
+            Assert.Empty(backups.RootElement.GetProperty("data").EnumerateArray());
+
+        AssertSuccess(await RunAsync("project", "update", project.Id, "--space", target.Id, "--name", "Garden moved"));
+        Assert.Equal(target.Id, (await store.GetProjectAsync(project.Id))!.SpaceId);
+        using (var backups = JsonDocument.Parse((await RunAsync("restore-point", "list", "--format", "json")).Stdout))
+            Assert.Single(backups.RootElement.GetProperty("data").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Task_cli_supports_subtasks_time_blocks_and_additive_json_fields()
     {
         var store = await CreateStoreAsync();

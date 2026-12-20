@@ -221,7 +221,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         context.Vm.ReportError(string.Join(" ", Enumerable.Repeat("The backup could not be saved. Choose another location and try again.", 4)));
         context.Window.UpdateLayout();
         var toast = context.Window.FindControl<Border>("StatusOverlay")!;
-        var dismiss = toast.GetVisualDescendants().OfType<Button>().Single();
+        var dismiss = toast.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "DismissStatusButton");
         SaveFrame(context.Window, $"persistent-toast-{dark}");
         var location = dismiss.TranslatePoint(default, toast)!.Value;
         Assert.True(toast.IsVisible);

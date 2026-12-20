@@ -1,11 +1,34 @@
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
+using Openza.Tasks.Core.Services;
 
 namespace Openza.Tasks.Application.Tasks;
 
 public sealed partial class TaskApplicationService
 {
+    public async Task<ProjectMovePreview> PreviewProjectMoveAsync(string projectId, string targetSpace, string? name = null,
+        CancellationToken cancellationToken = default)
+    {
+        var target = await ResolveSpaceAsync(targetSpace, cancellationToken).ConfigureAwait(false);
+        return await ProjectMoveStore().PreviewProjectMoveAsync(projectId, target.Id, name, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ProjectMovePreview> MoveProjectAsync(string projectId, string targetSpace, string? name, BackupService backup,
+        CancellationToken cancellationToken = default)
+    {
+        using var lease = AcquirePersonalCloudAuthoringLease();
+        var preview = await PreviewProjectMoveAsync(projectId, targetSpace, name, cancellationToken).ConfigureAwait(false);
+        if (preview.NameClashes.Count != 0)
+            throw new PersonalCloudK0ContractException("version_conflict",
+                "Project name already exists in the target Space: " + string.Join(", ", preview.NameClashes));
+        await backup.CreateBackupAsync(cancellationToken).ConfigureAwait(false);
+        return await ProjectMoveStore().MoveProjectAsync(projectId, preview.TargetSpaceId, name, PersonalCloudTarget(), cancellationToken).ConfigureAwait(false);
+    }
+
+    private SqliteTaskStore ProjectMoveStore() => Store as SqliteTaskStore
+        ?? throw new OperationRestrictedException("Moving projects requires a local workspace database.");
+
     public async Task<IReadOnlyDictionary<string, int>> GetTaskChildCountsAsync(CancellationToken cancellationToken = default)
     {
         var tasks = await Store.GetTasksAsync(new TaskQuery

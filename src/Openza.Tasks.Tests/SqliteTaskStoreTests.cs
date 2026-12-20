@@ -440,6 +440,50 @@ public sealed class SqliteTaskStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task MoveProject_preserves_archived_children_and_merges_shared_scoped_labels()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        const string destination = "space_move_project";
+        await store.UpsertSpaceAsync(new SpaceItem { Id = destination, Name = "Work" });
+        var root = new ProjectItem { Id = "project_move_root", Name = "Garden" };
+        var child = new ProjectItem { Id = "project_move_child", Name = "Plants", ParentId = root.Id,
+            Status = ProjectLifecycleStates.Archived, IsArchived = true };
+        await store.UpsertProjectAsync(root);
+        await store.UpsertProjectAsync(child);
+        await store.UpsertProjectAsync(new ProjectItem { Id = "project_move_clash", Name = "garden", SpaceId = destination });
+        var shared = new LabelItem { Id = "label_move_shared", Name = "Focus", SpaceId = SpaceIds.Default };
+        var target = new LabelItem { Id = "label_move_target", Name = "Focus", SpaceId = destination };
+        await store.UpsertLabelAsync(shared);
+        await store.UpsertLabelAsync(target);
+        var task = new TaskItem { Id = "task_project_move", Title = "Plant", ProjectId = child.Id, Notes = "Keep" };
+        var subtask = new TaskItem { Id = "task_project_sub", Title = "Water", ParentId = task.Id };
+        var outside = new TaskItem { Id = "task_project_stays", Title = "Stay" };
+        foreach (var item in new[] { task, subtask, outside })
+            await store.UpsertTaskAsync(item);
+        await store.SetTaskLabelsAsync(task.Id, [shared]);
+        await store.SetTaskLabelsAsync(outside.Id, [shared]);
+
+        var preview = await store.PreviewProjectMoveAsync(root.Id, destination);
+        Assert.Equal(2, preview.TaskCount);
+        Assert.Equal(1, preview.SubtaskCount);
+        Assert.Equal(1, preview.ChildProjectCount);
+        Assert.Equal(["Focus"], preview.Labels);
+        Assert.Equal(["Garden"], preview.NameClashes);
+        Assert.Equal(SpaceIds.Default, (await store.GetProjectAsync(root.Id))!.SpaceId);
+
+        await store.MoveProjectAsync(root.Id, destination, "Garden moved", null);
+        Assert.Equal(destination, (await store.GetProjectAsync(root.Id))!.SpaceId);
+        Assert.Equal(root.Id, (await store.GetProjectAsync(child.Id))!.ParentId);
+        Assert.Equal(ProjectLifecycleStates.Archived, (await store.GetProjectAsync(child.Id))!.EffectiveStatus);
+        var moved = (await store.GetTaskAsync(task.Id))!;
+        Assert.Equal((destination, child.Id, "Keep"), (moved.SpaceId, moved.ProjectId, moved.Notes));
+        Assert.Equal(target.Id, Assert.Single(moved.Labels).Id);
+        Assert.Equal(shared.Id, Assert.Single((await store.GetTaskAsync(outside.Id))!.Labels).Id);
+        Assert.Equal((destination, task.Id), ((await store.GetTaskAsync(subtask.Id))!.SpaceId, (await store.GetTaskAsync(subtask.Id))!.ParentId));
+    }
+
+    [Fact]
     public async Task MoveTaskToSpace_rejects_missing_or_archived_space()
     {
         var store = CreateStore();

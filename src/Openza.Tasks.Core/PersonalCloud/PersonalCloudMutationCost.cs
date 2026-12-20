@@ -19,7 +19,7 @@ internal static class PersonalCloudMutationCost
         ["space.put"] = 50, ["project.put"] = 50, ["provider.scope.put"] = 50, ["provider.catalog.put"] = 50,
         ["provider.intent.request"] = 50, ["provider.intent.start"] = 50, ["provider.intent.resolve"] = 50,
         ["externalCommand.confirm"] = 50, ["externalCommand.reject"] = 50, ["externalCommand.cancel"] = 50,
-        ["project.delete"] = DailyWriteCredits, ["task.moveTree"] = DailyWriteCredits, ["label.put"] = DailyWriteCredits,
+        ["project.delete"] = DailyWriteCredits, ["project.move"] = DailyWriteCredits, ["task.moveTree"] = DailyWriteCredits, ["label.put"] = DailyWriteCredits,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     internal static long Estimate(JsonElement mutation)
@@ -42,7 +42,7 @@ internal static class PersonalCloudMutationCost
         return cost;
     }
 
-    internal static bool IsFanout(string? operation) => operation is "project.delete" or "task.moveTree";
+    internal static bool IsFanout(string? operation) => operation is "project.delete" or "project.move" or "task.moveTree";
 
     internal static long ForBudget(JsonElement mutation, long dailyBudget, long? fanoutBound = null)
     {

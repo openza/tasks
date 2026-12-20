@@ -135,7 +135,23 @@ public sealed partial class SqliteTaskStore
         if (!await WorkspaceEnabledAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)) throw new PersonalCloudK0ContractException("upgrade_required", "Upgrade Personal Cloud before synchronizing project metadata.");
         var version = await WorkspaceVersionAsync(connection, instanceId, "projects", project.Id, cancellationToken).ConfigureAwait(false);
         var facts = await WorkspaceReferenceFactsAsync(connection, instanceId, "projects", project.Id, cancellationToken).ConfigureAwait(false);
-        if (facts is { } existing && WText(existing, "spaceId") != project.SpaceId) throw new PersonalCloudK0ContractException("invalid_transition", "A project's Space is immutable.");
+        if (facts is { } existing && WText(existing, "spaceId") != project.SpaceId)
+        {
+            var move = connection.CreateCommand();
+            move.CommandText = """
+                SELECT EXISTS(SELECT 1 FROM personal_cloud_outbox o
+                  JOIN projects p ON p.id=@p AND p.space_id=@s
+                  WHERE o.instance_id=@i AND o.operation='project.move'
+                    AND json_extract(o.canonical_json,'$.payload.spaceId')=@s
+                    AND (o.entity_id=@p OR EXISTS(SELECT 1 FROM personal_cloud_workspace_indirect_versions v
+                      WHERE v.instance_id=@i AND v.mutation_id=o.mutation_id AND v.kind='projects' AND v.entity_id=@p)))
+                """;
+            move.Parameters.AddWithValue("@i", instanceId);
+            move.Parameters.AddWithValue("@p", project.Id);
+            move.Parameters.AddWithValue("@s", project.SpaceId);
+            if (Convert.ToInt64(await move.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 0)
+                throw new PersonalCloudK0ContractException("invalid_transition", "Use a project move to change its Space.");
+        }
         await UpsertProjectCoreAsync(connection, project, cancellationToken).ConfigureAwait(false);
         await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "project.put", project.Id, version, ProjectPayload(project, facts is { } known ? WText(known, "createdAt") : null, facts is { } color && WText(color, "color") is null), cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);

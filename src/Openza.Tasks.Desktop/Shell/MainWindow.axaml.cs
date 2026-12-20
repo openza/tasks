@@ -1005,6 +1005,49 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void OnMoveProjectClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { DataContext: ProjectNavigationItemViewModel item } || !item.CanEdit ||
+            !await SaveProjectNotesEditorAsync()) return;
+        var spaces = ViewModel.EditableSpaceItems
+            .Where(space => space.SpaceId is not null && space.SpaceId != item.Project.SpaceId)
+            .Select(space => new PickerOption(space.SpaceId!, space.Title)).ToList();
+        if (spaces.Count == 0) return;
+        var target = await new OptionPickerWindow("Move to space", "Choose a Space for this project.", spaces, spaces[0].Id)
+            .ShowDialog<string?>(this);
+        if (target is null) return;
+        try
+        {
+            var preview = await ViewModel.PreviewProjectMoveAsync(item.Project.Id, target, null);
+            string? name = null;
+            while (preview.NameClashes.Count != 0)
+            {
+                if (!preview.NameClashes.Contains(preview.ProjectName, StringComparer.OrdinalIgnoreCase))
+                {
+                    await new ConfirmWindow("Project name clash", $"Rename these child projects before moving: {string.Join(", ", preview.NameClashes)}.")
+                        .ShowDialog<bool>(this);
+                    return;
+                }
+                name = await new TextPromptWindow($"Name already used in {preview.TargetSpaceName}. Rename project", preview.ProjectName)
+                    .ShowDialog<string?>(this);
+                if (name is null) return;
+                preview = await ViewModel.PreviewProjectMoveAsync(item.Project.Id, target, name);
+            }
+            var details = $"Move ‘{preview.ProjectName}’ and its {preview.TaskCount} tasks ({preview.CompletedTaskCount} completed, " +
+                $"{preview.SubtaskCount} subtasks) to {preview.TargetSpaceName}?\n\nChild projects: {preview.ChildProjectCount}.";
+            if (preview.Labels.Count != 0)
+                details += $"\n\nLabels that move or merge ({preview.Labels.Count}): {string.Join(", ", preview.Labels)}.";
+            if (await new ConfirmWindow("Move project?", details, "Move", showCancel: true).ShowDialog<bool>(this))
+                await ViewModel.MoveProjectAsync(item.Project.Id, target, name);
+        }
+        catch (Exception exception)
+        {
+            await new ConfirmWindow("Could not move project", exception.Message).ShowDialog<bool>(this);
+        }
+    }
+
+    private async void OnOpenMovedProjectClicked(object? sender, RoutedEventArgs e) => await ViewModel.OpenMovedProjectAsync();
+
     private async void OnDeleteProjectClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is not MenuItem { DataContext: ProjectNavigationItemViewModel item } || !item.CanEdit)

@@ -142,6 +142,7 @@ public sealed class ConnectedSyncApplicationService(
                     {
                         null => null,
                         PersonalCloudSyncResult.LabelSpacesUpgradeCode => PersonalCloudSyncResult.LabelSpacesUpgradeMessage,
+                        PersonalCloudSyncResult.ProjectMoveUpgradeCode => PersonalCloudSyncResult.ProjectMoveUpgradeMessage,
                         _ => "Personal Cloud could not finish all sync work.",
                     },
                 });

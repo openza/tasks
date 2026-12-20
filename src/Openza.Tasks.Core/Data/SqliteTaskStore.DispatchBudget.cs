@@ -15,7 +15,7 @@ public sealed partial class SqliteTaskStore
         var indirect = Convert.ToInt64(await count.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
         // The same authoring transaction captured descendants/children even if
         // the local delete or move already detached them from their old parent.
-        var frozen = indirect + (entry.Operation == "task.moveTree" ? 1 : 0);
+        var frozen = indirect + (entry.Operation is "task.moveTree" or "project.move" ? 1 : 0);
         if (indirect > 0 && !useWorkspaceFallback) return frozen;
         count.CommandText = """
             SELECT MAX((SELECT COUNT(*) FROM tasks)+(SELECT COUNT(*) FROM projects),

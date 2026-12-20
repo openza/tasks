@@ -11,6 +11,7 @@ public sealed partial class PersonalCloudSyncClient
     private PersonalCloudMutationBatchCapability? _batchCapability;
     private bool _supportsWorkspace;
     private bool _supportsLabelSpaces;
+    private bool _supportsProjectMove;
     private bool _supportsProviderScopes;
     private bool _supportsFanoutBudget;
     private bool _supportsProviderObservedReopen;
@@ -54,6 +55,7 @@ public sealed partial class PersonalCloudSyncClient
             }
             if (!_supportsWorkspace && IsWorkspaceOperation(pending[pushed].Operation)) return (pushed, "upgrade_required", false);
             if (!_supportsLabelSpaces && pending[pushed].Operation == "label.put") return (pushed, "upgrade_required", false);
+            if (!_supportsProjectMove && pending[pushed].Operation == "project.move") return (pushed, "upgrade_required", false);
             if (!_supportsProviderScopes && IsScopedProviderOperation(pending[pushed])) return (pushed, "upgrade_required", false);
             var batch = BuildBatch(pending, pushed);
             if (batch is { } value)
@@ -183,7 +185,7 @@ public sealed partial class PersonalCloudSyncClient
             // Only the validated accepted prefix was acknowledged. Re-read the
             // rewritten suffix before sending anything at the rejected sequence.
             var snapshot = await store.PreparePersonalCloudLabelQueueAsync(connection.InstanceId, connection.DeviceId,
-                _supportsLabelSpaces, cancellationToken).ConfigureAwait(false);
+                _supportsLabelSpaces, _supportsProjectMove, cancellationToken).ConfigureAwait(false);
             labelsDeferred |= snapshot.Deferred;
             var pending = snapshot.Pending;
             prefix = await SelectBudgetPrefixAsync(pending, cancellationToken).ConfigureAwait(false);
@@ -200,6 +202,7 @@ public sealed partial class PersonalCloudSyncClient
         _batchCapability = null;
         _supportsWorkspacePaging = false;
         _supportsLabelSpaces = false;
+        _supportsProjectMove = false;
         _supportsFanoutBudget = false;
         _supportsCatchupStatus = false;
         _supportsProviderObservedReopen = false;
@@ -215,6 +218,7 @@ public sealed partial class PersonalCloudSyncClient
             _batchCapability = health.MutationBatch;
             _supportsWorkspace = health.SupportsWorkspace;
             _supportsLabelSpaces = health.SupportsLabelSpaces;
+            _supportsProjectMove = health.SupportsProjectMove;
             _supportsProviderScopes = health.ProviderCatalogProtocolVersion == 2;
             _supportsWorkspacePaging = health.SupportsWorkspacePaging;
             _supportsFanoutBudget = health.SupportsFanoutBudget;
@@ -241,7 +245,7 @@ public sealed partial class PersonalCloudSyncClient
         _batchCapabilityKnown = true;
     }
 
-    private static bool IsWorkspaceOperation(string operation) => operation is "space.put" or "project.put" or "project.delete" or "label.put" or "task.createRich" or "task.patch" or "task.moveTree" || operation.StartsWith("provider.", StringComparison.Ordinal);
+    private static bool IsWorkspaceOperation(string operation) => operation is "space.put" or "project.put" or "project.delete" or "project.move" or "label.put" or "task.createRich" or "task.patch" or "task.moveTree" || operation.StartsWith("provider.", StringComparison.Ordinal);
 
     private string ProviderObservedReopenCapabilityKey() =>
         $"{(_supportsProviderObservedReopen ? "supported" : "unsupported")}:{_cloudArtifactVersion ?? "unknown"}";
@@ -269,6 +273,7 @@ public sealed partial class PersonalCloudSyncClient
         {
             if (!_supportsWorkspace && IsWorkspaceOperation(pending[index].Operation)) break;
             if (!_supportsLabelSpaces && pending[index].Operation == "label.put") break;
+            if (!_supportsProjectMove && pending[index].Operation == "project.move") break;
             if (pending[index].Operation is PersonalCloudK0Protocol.ProviderObservedReopenOperation or
                 PersonalCloudK0Protocol.ExternalCommandCancelOperation or PersonalCloudK0Protocol.TaskHistoricalCompletionImportOperation) break;
             if (items.Count > 0 && PersonalCloudMutationCost.IsFanout(pending[index].Operation)) break;

@@ -254,6 +254,7 @@
                                         <Setter Property="ContextMenu">
                                             <ContextMenu>
                                                 <MenuItem Header="Edit" IsEnabled="{Binding CanEdit}" Click="OnEditProjectClicked" />
+                                                <MenuItem Header="Move to space…" IsEnabled="{Binding CanEdit}" Click="OnMoveProjectClicked" />
                                                 <MenuItem Header="Delete" IsEnabled="{Binding CanEdit}" Click="OnDeleteProjectClicked" />
                                             </ContextMenu>
                                         </Setter>
@@ -1160,13 +1161,17 @@
                     <ProgressBar Width="72" Height="4" VerticalAlignment="Center" IsIndeterminate="{Binding IsSyncPhaseRunning}" IsVisible="{Binding IsSyncPhaseRunning}"/>
                     <TextBlock Grid.Column="1" FontSize="12" Text="{Binding SyncNotice}" TextWrapping="Wrap"/>
                 </Grid>
-                <Grid x:Name="TaskStatusRow" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10" IsVisible="False">
+                <Grid x:Name="TaskStatusRow" ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="10" IsVisible="False">
                     <ProgressBar Width="72" Height="4" VerticalAlignment="Center" IsIndeterminate="{Binding IsTaskActionBusy}" IsVisible="{Binding IsTaskActionBusy}"/>
                     <ic:FluentIcon Grid.Column="1" Icon="Warning" FontSize="17" VerticalAlignment="Center" IsVisible="{Binding IsStatusMessagePersistent}" />
                     <ScrollViewer Grid.Column="2" MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <SelectableTextBlock VerticalAlignment="Center" FontSize="12" Text="{Binding StatusMessage}" TextWrapping="Wrap"/>
                     </ScrollViewer>
-                    <Button Grid.Column="3" Width="36" Height="36" Padding="0" Classes="quiet" AutomationProperties.Name="Dismiss notification" Click="OnDismissStatusClicked" IsVisible="{Binding IsStatusMessagePersistent}" ToolTip.Tip="Dismiss"><ic:FluentIcon Icon="DismissCircle" FontSize="15" /></Button>
+                    <Button x:Name="DismissStatusButton" Grid.Column="3" Width="36" Height="36" Padding="0" Classes="quiet" AutomationProperties.Name="Dismiss notification" Click="OnDismissStatusClicked" IsVisible="{Binding IsStatusMessagePersistent}" ToolTip.Tip="Dismiss"><ic:FluentIcon Icon="DismissCircle" FontSize="15" /></Button>
+                    <StackPanel Grid.Column="4" Orientation="Horizontal" IsVisible="{Binding CanOpenMovedProject}">
+                        <TextBlock Text="·" VerticalAlignment="Center" />
+                        <Button Classes="quiet" Content="Open" Click="OnOpenMovedProjectClicked" />
+                    </StackPanel>
                 </Grid>
                 </StackPanel>
             </Border>
