@@ -40,6 +40,8 @@ public sealed partial class SqliteTaskStore
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        if (await HasProjectMoveConflictAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false))
+            return ([], false);
         var command = connection.CreateCommand();
         command.CommandText = """
             SELECT mutation_id,operation,entity_id,device_sequence,canonical_json FROM personal_cloud_outbox

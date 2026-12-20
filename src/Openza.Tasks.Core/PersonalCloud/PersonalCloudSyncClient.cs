@@ -11,6 +11,8 @@ public sealed record PersonalCloudSyncResult(int PushedMutations, int PulledChan
     public const string LabelSpacesUpgradeCode = "label_spaces_upgrade_required";
     public const string LabelSpacesUpgradeMessage = "Some label changes wait for a Personal Cloud update";
     public const string ProjectMoveUpgradeCode = "project_move_upgrade_required";
+    public const string ProjectMoveConflictCode = "project_move_conflict";
+    public const string ProjectMoveConflictMessage = "A project move needs a decision before uploads can resume";
     public const string ProjectMoveUpgradeMessage = "Some project moves wait for a Personal Cloud update";
 
     public int TaskConflictCount { get; init; }
@@ -158,6 +160,11 @@ public sealed partial class PersonalCloudSyncClient(
 
         await store.AutoResolvePersonalCloudTaskConflictsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
         var conflicts = await store.GetPersonalCloudTaskConflictsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
+        if (conflicts.Any(conflict => conflict.IsProjectMove))
+        {
+            blockedCode = PersonalCloudSyncResult.ProjectMoveConflictCode;
+            canContinueOtherWork = false;
+        }
         if (await store.GetDeferredPersonalCloudChangeCountAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) > 0)
             blockedCode ??= "pending_changes";
         if (labelsDeferred && blockedCode is null)

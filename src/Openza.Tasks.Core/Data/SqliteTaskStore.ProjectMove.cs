@@ -40,6 +40,14 @@ public sealed partial class SqliteTaskStore
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var preview = await MoveProjectCoreAsync(connection, projectId, spaceId, name, cloud?.InstanceId, cloud?.DeviceId, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return preview;
+    }
+
+    private async Task<ProjectMovePreview> MoveProjectCoreAsync(SqliteConnection connection, string projectId, string spaceId, string? name,
+        string? instanceId, string? deviceId, CancellationToken cancellationToken)
+    {
         var plan = await ReadProjectMovePlanAsync(connection, projectId, spaceId, name, cancellationToken).ConfigureAwait(false);
         if (plan.Preview.BlockedTasks.Count != 0)
             throw new PersonalCloudK0ContractException("version_conflict", plan.Preview.BlockedTasks[0].Message);
@@ -50,14 +58,14 @@ public sealed partial class SqliteTaskStore
         var now = DateTimeOffset.UtcNow;
         var projectIds = plan.Projects.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
         var taskIds = plan.Tasks.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
-        if (cloud is not null)
+        if (instanceId is not null)
         {
-            var version = await WorkspaceVersionAsync(connection, cloud.InstanceId, "projects", projectId, cancellationToken).ConfigureAwait(false)
+            var version = await WorkspaceVersionAsync(connection, instanceId, "projects", projectId, cancellationToken).ConfigureAwait(false)
                 ?? throw new PersonalCloudK0ContractException("pending_intents", "Publish this project before moving it.");
-            var entry = await AppendWorkspaceMutationAsync(connection, cloud.InstanceId, cloud.DeviceId, "project.move", projectId, version,
+            var entry = await AppendWorkspaceMutationAsync(connection, instanceId, deviceId!, "project.move", projectId, version,
                 new { spaceId, name = plan.Preview.ProjectName, labels = plan.Labels.Select(l => new { id = l.Source.Id, targetId = l.TargetId }) },
                 cancellationToken).ConfigureAwait(false);
-            await SaveTaskMoveDependenciesAsync(connection, cloud.InstanceId, entry.MutationId,
+            await SaveTaskMoveDependenciesAsync(connection, instanceId, entry.MutationId,
                 plan.Projects.SelectMany(project => new[] { project.SpaceId, project.ParentId })
                     .Concat(plan.Tasks.SelectMany(task => new[] { task.ProjectId, task.ParentId })), cancellationToken).ConfigureAwait(false);
             foreach (var (kind, id) in plan.Projects.Skip(1).Select(p => ("projects", p.Id))
@@ -66,10 +74,10 @@ public sealed partial class SqliteTaskStore
                 .Concat(plan.Labels.Where(l => l.CreateTarget).Select(l => ("labels", l.TargetId))).Distinct())
             {
                 var current = kind == "tasks"
-                    ? await ReadPersonalCloudEntityVersionAsync(connection, cloud.InstanceId, id, cancellationToken).ConfigureAwait(false)
-                    : await WorkspaceVersionAsync(connection, cloud.InstanceId, kind, id, cancellationToken).ConfigureAwait(false);
+                    ? await ReadPersonalCloudEntityVersionAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false)
+                    : await WorkspaceVersionAsync(connection, instanceId, kind, id, cancellationToken).ConfigureAwait(false);
                 if (current is not null || kind == "labels")
-                    await SaveIndirectWorkspaceVersionAsync(connection, cloud.InstanceId, kind, id, entry.MutationId,
+                    await SaveIndirectWorkspaceVersionAsync(connection, instanceId, kind, id, entry.MutationId,
                         current ?? 0, cancellationToken).ConfigureAwait(false);
             }
         }
@@ -108,7 +116,6 @@ public sealed partial class SqliteTaskStore
             }
         }
         await MoveMicrosoftToDoProjectDestinationsAsync(connection, projectIds, spaceId, cancellationToken).ConfigureAwait(false);
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return plan.Preview;
     }
 

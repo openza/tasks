@@ -722,7 +722,7 @@ internal static partial class OpenzaCli
 
     internal static int MapPersonalCloudContractExitCode(string code) => code switch
     {
-        "version_conflict" or "conflict_changed" => Conflict,
+        "version_conflict" or "conflict_changed" or PersonalCloudSyncResult.ProjectMoveConflictCode => Conflict,
         "entity_not_found" or "parent_not_found" => NotFoundOrAmbiguous,
         "pending_intents" or "identity_mismatch" or "pending_provider_writes" or "provider_restricted" or "cloud_connected" or "invalid_transition" or
             "upgrade_required" or PersonalCloudSyncResult.LabelSpacesUpgradeCode or PersonalCloudSyncResult.ProjectMoveUpgradeCode or "bridge_upgrade_required" or "not_connected" or "dispatch_paused" or

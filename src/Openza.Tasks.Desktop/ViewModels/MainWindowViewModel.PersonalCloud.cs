@@ -13,6 +13,8 @@ public sealed partial class MainWindowViewModel
     private static string TaskConflictSummary(int count, bool canSync = true) => $"{count} task(s) have conflicting edits. Choose a version in Settings → Personal Cloud → Sync conflicts." + (canSync ? " Other changes can still sync." : "");
     private string? _personalCloudBlockedCode;
     private string CurrentTaskConflictSummary(int count) =>
+        _personalCloudBlockedCode == PersonalCloudSyncResult.ProjectMoveConflictCode
+            ? PersonalCloudSyncResult.ProjectMoveConflictMessage + ". " + TaskConflictSummary(count, false) :
         _personalCloudBlockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode
             ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage + ". " + TaskConflictSummary(count) :
         _personalCloudBlockedCode == PersonalCloudSyncResult.ProjectMoveUpgradeCode
@@ -23,6 +25,7 @@ public sealed partial class MainWindowViewModel
     {
         var summary = result.BlockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage :
             result.BlockedCode == PersonalCloudSyncResult.ProjectMoveUpgradeCode ? PersonalCloudSyncResult.ProjectMoveUpgradeMessage :
+            result.BlockedCode == PersonalCloudSyncResult.ProjectMoveConflictCode ? PersonalCloudSyncResult.ProjectMoveConflictMessage :
             result.BlockedCode is { } code ? $"Personal Cloud sync blocked ({code}). Pending edits are preserved." :
             result.InitialSyncProgress is { IsComplete: false } progress ? progress.Summary : success;
         return result.TaskConflictCount > 0 ? summary + " " + TaskConflictSummary(result.TaskConflictCount, (result.BlockedCode is null || result.CanContinueOtherWork) && result.InitialSyncProgress is not { IsComplete: false }) : summary;

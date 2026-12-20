@@ -133,6 +133,7 @@ internal static partial class OpenzaCli
                 var exitCode = MapPersonalCloudContractExitCode(blockedCode);
                 var message = blockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage :
                     blockedCode == PersonalCloudSyncResult.ProjectMoveUpgradeCode ? PersonalCloudSyncResult.ProjectMoveUpgradeMessage :
+                    blockedCode == PersonalCloudSyncResult.ProjectMoveConflictCode ? PersonalCloudSyncResult.ProjectMoveConflictMessage :
                     "Personal Cloud sync is blocked; inspect personal-cloud status for local error details.";
                 context.Output.WriteError(exitCode, blockedCode, WithPartialResults(message, result), data);
                 return exitCode;
