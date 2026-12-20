@@ -66,13 +66,14 @@ public sealed partial class SqliteTaskStore
         var affected = new HashSet<string>(StringComparer.Ordinal) { entityId };
         var parkedIds = new HashSet<string>(StringComparer.Ordinal);
         var projectMove = projectDependency || tail[0].Operation == "project.move";
-        var dependencies = projectMove ? await ReadLabelQueueDependenciesAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false) : null;
+        var dependencies = projectMove ? await ReadConflictIndirectTasksAsync(connection, instanceId, cancellationToken, allKinds: true).ConfigureAwait(false) : indirect;
         foreach (var row in tail.Where(r => projectMove || r.Operation.StartsWith("task.", StringComparison.Ordinal)))
         {
-            var targets = (projectMove ? dependencies! : indirect).GetValueOrDefault(row.Id) ?? [];
+            var targets = new HashSet<string>(dependencies.GetValueOrDefault(row.Id) ?? [], StringComparer.Ordinal);
+            var references = new HashSet<string>(StringComparer.Ordinal);
             if (projectMove)
-                AddLabelQueuePayloadDependencies(new(row.Id, row.Operation, row.Entity, row.Sequence, row.Json), targets);
-            if (!affected.Contains(row.Entity) && !targets.Any(affected.Contains)) continue;
+                AddProjectConflictReferences(new(row.Id, row.Operation, row.Entity, row.Sequence, row.Json), references);
+            if (!affected.Contains(row.Entity) && !targets.Overlaps(affected) && !references.Overlaps(affected)) continue;
             parkedIds.Add(row.Id); affected.Add(row.Entity); affected.UnionWith(targets);
         }
         foreach (var row in tail.Where(r => parkedIds.Contains(r.Id)))
@@ -130,7 +131,7 @@ public sealed partial class SqliteTaskStore
     private static async Task<Dictionary<string, HashSet<string>>> ReadConflictIndirectTasksAsync(SqliteConnection connection, string instanceId, CancellationToken cancellationToken, bool allKinds = false)
     {
         var command = connection.CreateCommand();
-        command.CommandText = "SELECT mutation_id,entity_id FROM personal_cloud_workspace_indirect_versions WHERE instance_id=@i AND (@all=1 OR kind='tasks')";
+        command.CommandText = "SELECT mutation_id,entity_id FROM personal_cloud_workspace_indirect_versions WHERE instance_id=@i AND (kind='tasks' OR (@all=1 AND kind IN('projects','labels')))";
         command.Parameters.AddWithValue("@i", instanceId);
         command.Parameters.AddWithValue("@all", allKinds);
         var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -142,6 +143,12 @@ public sealed partial class SqliteTaskStore
             tasks.Add(reader.GetString(1));
         }
         return result;
+    }
+
+    private static void AddProjectConflictReferences(LabelQueueEntry row, HashSet<string> references)
+    {
+        if (row.Operation == "project.move") return;
+        AddLabelQueuePayloadDependencies(row, references);
     }
 
     private static async Task<IReadOnlyList<ConflictState>> ReadTaskConflictsAsync(SqliteConnection connection, string instanceId, CancellationToken cancellationToken)
@@ -194,9 +201,10 @@ public sealed partial class SqliteTaskStore
                     var mutation = JsonNode.Parse(row.Json)!;
                     var mutationId = mutation["mutationId"]!.GetValue<string>();
                     var targets = new HashSet<string>((conflict.IsProjectMove ? allIndirect : indirect).GetValueOrDefault(mutationId) ?? [], StringComparer.Ordinal);
+                    var references = new HashSet<string>(StringComparer.Ordinal);
                     if (conflict.IsProjectMove)
-                        AddLabelQueuePayloadDependencies(new(mutationId, mutation["operation"]!.GetValue<string>(), row.Id, null, row.Json), targets);
-                    if (!ids.Contains(row.Id) && !targets.Any(ids.Contains)) continue;
+                        AddProjectConflictReferences(new(mutationId, mutation["operation"]!.GetValue<string>(), row.Id, null, row.Json), references);
+                    if (!ids.Contains(row.Id) && !targets.Overlaps(ids) && !references.Overlaps(ids)) continue;
                     if (ids.Add(row.Id)) expanded = true;
                     foreach (var id in targets) if (ids.Add(id)) expanded = true;
                 }
@@ -308,8 +316,8 @@ public sealed partial class SqliteTaskStore
         var groups = await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
         if (groups.Any(c => c.IsProjectMove))
         {
-            var dependencies = (await ReadLabelQueueDependenciesAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false)).GetValueOrDefault(mutationId) ?? [];
-            AddLabelQueuePayloadDependencies(new(mutationId, operation, entityId, sequence, json), dependencies);
+            var dependencies = (await ReadConflictIndirectTasksAsync(connection, instanceId, cancellationToken, allKinds: true).ConfigureAwait(false)).GetValueOrDefault(mutationId) ?? [];
+            AddProjectConflictReferences(new(mutationId, operation, entityId, sequence, json), dependencies);
             if (groups.Any(c => c.IsProjectMove && (c.TaskIds.Contains(entityId) || c.TaskIds.Any(dependencies.Contains))))
             {
                 if (operation == "project.move")
@@ -511,11 +519,23 @@ public sealed partial class SqliteTaskStore
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 entities.Add((reader.GetString(0), reader.GetString(1)));
+        command.CommandText = """
+            SELECT canonical_json FROM personal_cloud_task_conflicts
+            WHERE instance_id=@i AND entity_id IN(SELECT value FROM json_each(@ids))
+            ORDER BY rowid
+            """;
+        var parked = new List<JsonObject>();
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                parked.Add(JsonNode.Parse(reader.GetString(0))!.AsObject());
+        var newTasks = parked.Where(m => (string?)m["operation"] == "task.createRich")
+            .Select(m => (string)m["entityId"]!).ToHashSet(StringComparer.Ordinal);
         await WorkspaceExecuteAsync(connection, """
             DELETE FROM personal_cloud_workspace_indirect_versions WHERE mutation_id IN
-                (SELECT mutation_id FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id IN(SELECT value FROM json_each(@ids)));
+                (SELECT mutation_id FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id IN(SELECT value FROM json_each(@ids))
+                 AND entity_id NOT IN(SELECT value FROM json_each(@new)));
             DELETE FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id IN(SELECT value FROM json_each(@ids));
-            """, cancellationToken, ("@i", instanceId), ("@ids", ids)).ConfigureAwait(false);
+            """, cancellationToken, ("@i", instanceId), ("@ids", ids), ("@new", JsonSerializer.Serialize(newTasks))).ConfigureAwait(false);
         var records = new Dictionary<string, List<JsonElement>> { ["spaces"] = [], ["projects"] = [], ["labels"] = [], ["tasks"] = [] };
         foreach (var (id, kind) in entities)
         {
@@ -523,6 +543,11 @@ public sealed partial class SqliteTaskStore
                 records[kind].Add(record);
         }
         var providerTitles = await ReadProviderOwnedTaskTitlesAsync(connection, records["tasks"].Select(t => WText(t, "id")!), cancellationToken).ConfigureAwait(false);
+        await WorkspaceExecuteAsync(connection, """
+            DELETE FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks'
+              AND entity_id IN(SELECT value FROM json_each(@live))
+            """, cancellationToken, ("@i", instanceId),
+            ("@live", JsonSerializer.Serialize(records["tasks"].Where(t => WText(t, "deletedAt") is null).Select(t => WText(t, "id"))))).ConfigureAwait(false);
         for (var i = 0; i < records["tasks"].Count; i++)
         {
             var task = records["tasks"][i];
@@ -533,6 +558,25 @@ public sealed partial class SqliteTaskStore
         }
         await ApplyWorkspacePayloadAsync(connection, instanceId, JsonSerializer.SerializeToElement(records), cancellationToken,
             applyStoredTask: true, applyStoredMetadata: true).ConfigureAwait(false);
+        foreach (var mutation in parked)
+        {
+            var id = (string)mutation["entityId"]!;
+            if (!newTasks.Contains(id)) continue;
+            var operation = (string)mutation["operation"]!;
+            var payload = mutation["payload"]!;
+            if (operation == "task.createRich" && payload["task"] is JsonObject task && (string?)task["projectId"] is { } projectId &&
+                await ReadWorkspaceRecordAsync(connection, instanceId, "projects", projectId, cancellationToken).ConfigureAwait(false) is { } project)
+            {
+                var spaceId = WText(project, "spaceId")!;
+                task["spaceId"] = spaceId;
+                await WorkspaceExecuteAsync(connection, "UPDATE tasks SET space_id=@s,revision=revision+1 WHERE id=@e AND project_id=@p",
+                    cancellationToken, ("@s", spaceId), ("@e", id), ("@p", projectId)).ConfigureAwait(false);
+            }
+            var entry = await AppendWorkspaceMutationAsync(connection, instanceId, conflict.DeviceId, operation, id,
+                (long?)mutation["baseEntityVersion"], payload, cancellationToken).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, "UPDATE personal_cloud_workspace_indirect_versions SET mutation_id=@n WHERE mutation_id=@m",
+                cancellationToken, ("@n", entry.MutationId), ("@m", (string)mutation["mutationId"]!)).ConfigureAwait(false);
+        }
         await DetachPersonalCloudOrphansAsync(connection, instanceId, includeMissing: false, cancellationToken).ConfigureAwait(false);
     }
 }

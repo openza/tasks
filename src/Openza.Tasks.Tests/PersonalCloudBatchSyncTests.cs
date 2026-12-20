@@ -304,6 +304,75 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
         Assert.Equal("space_test", (await store.GetTaskAsync("task_test"))!.SpaceId);
     }
 
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("second-move")]
+    [InlineData("create")]
+    public async Task Resolving_a_project_move_preserves_cloud_tasks_and_unrelated_intents(string scenario)
+    {
+        var (store, client, handler) = await CreateAsync(0);
+        const string target = "space_conflict_target";
+        const string otherProject = "project_other";
+        const string newTask = "task_after_move";
+        handler.SchemaVersion = 30;
+        handler.CapabilityOverride = """{"workspace":{"protocolVersion":1,"path":"/v1/tasks/mutations","schemaVersion":30},"labelSpaces":{"protocolVersion":1},"projectMove":{"protocolVersion":1}}""";
+        handler.StrictSequencing = true;
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, false);
+        var other = JsonSerializer.SerializeToNode(PersonalCloudWorkspaceTests.Project())!.AsObject();
+        other["id"] = otherProject;
+        other["name"] = "Other project";
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, PersonalCloudWorkspaceTests.Page(1,
+            spaces: [PersonalCloudWorkspaceTests.Space(), PersonalCloudWorkspaceTests.Space(target, name: "Work")],
+            projects: [PersonalCloudWorkspaceTests.Project(), other], tasks: [PersonalCloudWorkspaceTests.TaskRecord()]));
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = "UPDATE personal_cloud_workspace_capabilities SET hydrated=1";
+            await command.ExecuteNonQueryAsync();
+        }
+        const string project = "project_test";
+        await store.MoveProjectAsync(project, target, null, LabelQueueProfile());
+        switch (scenario)
+        {
+            case "delete":
+                await store.DeleteTaskWithPersonalCloudIntentAsync("task_test", DateTimeOffset.UtcNow, 2, Instance, Device);
+                Assert.Null(await store.GetTaskAsync("task_test"));
+                break;
+            case "second-move":
+                await store.MoveProjectAsync(otherProject, target, null, LabelQueueProfile());
+                break;
+            case "create":
+                await store.CreateRichTaskWithPersonalCloudIntentAsync(new TaskItem
+                {
+                    Id = newTask, Title = "Created after move", SpaceId = target, ProjectId = project,
+                }, Instance, Device);
+                await store.UpdateTaskTitleWithPersonalCloudIntentAsync(newTask, "Edited after creation", 1, Instance, Device);
+                break;
+        }
+        handler.ConflictEntity = project;
+        handler.ConflictOperation = "project.move";
+        handler.CurrentCheckpoint = 1;
+        var result = await client.SyncAsync();
+        Assert.Null(result.BlockedCode);
+        Assert.Equal(scenario == "second-move" ? 1 : 0, result.PushedMutations);
+        if (scenario == "second-move")
+            Assert.Contains(otherProject, Assert.Single(handler.Envelopes));
+        var conflict = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, project, false, expectedRevision: conflict.RevisionToken);
+        Assert.Equal("space_test", (await store.GetTaskAsync("task_test"))!.SpaceId);
+        if (scenario == "create")
+        {
+            var local = (await store.GetTaskAsync(newTask))!;
+            Assert.Equal(("space_test", project, "Edited after creation"), (local.SpaceId, local.ProjectId, local.Title));
+            var pending = await store.GetPendingPersonalCloudOutboxAsync(Instance, Device);
+            Assert.Equal(["task.createRich", PersonalCloudK0Protocol.UpdateOpenzaFieldsOperation], pending.Select(m => m.Operation));
+            using var create = JsonDocument.Parse(pending[0].CanonicalJson);
+            Assert.Equal("space_test", create.RootElement.GetProperty("payload").GetProperty("task").GetProperty("spaceId").GetString());
+            Assert.Equal(2, (await client.SyncAsync()).PushedMutations);
+        }
+    }
+
     [Fact]
     public async Task Old_cloud_defers_one_project_move_and_uploads_unrelated_writes_before_upgrade()
     {
