@@ -55,7 +55,7 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
     <PackageReference Include="FluentIcons.Avalonia" Version="2.1.345" />
-    <PackageReference Include="Microsoft.Identity.Client" Version="4.93.0" />
+    <PackageReference Include="Microsoft.Identity.Client" Version="4.94.0" />
   </ItemGroup>
 
   <ItemGroup Condition="('$(OpenzaWindowsContinuity)' == 'Dev' or '$(OpenzaWindowsContinuity)' == 'Production')">
