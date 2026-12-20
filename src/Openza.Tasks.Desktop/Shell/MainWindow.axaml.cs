@@ -88,7 +88,10 @@ public sealed partial class MainWindow : Window
         DetailLabelsBox.TextFilter = FilterLabelSuggestion;
         DetailLabelsBox.TextSelector = SelectLabelSuggestion;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        TaskList.SelectionCleared += OnTaskSelectionCleared;
         CalendarDayView.TaskSelected += OnCalendarTaskSelected;
+        CalendarDayView.TaskSelectionChanged += (_, _) => UpdateTaskSelectionLayout();
+        CalendarDayView.TaskSelectionCleared += OnTaskSelectionCleared;
         CalendarDayView.GoToProjectRequested += OnCalendarGoToProjectRequested;
         CalendarDayView.BlockPickerRequested += OnCalendarBlockPickerRequested;
         CalendarDayView.BlockPickerRequestFailed += OnCalendarBlockPickerRequestFailed;
@@ -329,6 +332,15 @@ public sealed partial class MainWindow : Window
 
         if (e.PropertyName is nameof(MainWindowViewModel.SelectedNavigation) or
             nameof(MainWindowViewModel.SelectedProject) or
+            nameof(MainWindowViewModel.IsCalendarTimelineView))
+        {
+            if (TaskList.IsSelectingTasks) TaskList.ResetTaskSelection();
+            CalendarDayView.ResetTaskSelection();
+            UpdateTaskSelectionLayout();
+        }
+
+        if (e.PropertyName is nameof(MainWindowViewModel.SelectedNavigation) or
+            nameof(MainWindowViewModel.SelectedProject) or
             nameof(MainWindowViewModel.SelectedTask) or
             nameof(MainWindowViewModel.IsCalendarDayView) or
             nameof(MainWindowViewModel.IsCalendarWeekView) or
@@ -391,7 +403,8 @@ public sealed partial class MainWindow : Window
 
         var showProjects = TaskWorkspace.IsVisible &&
             (ViewModel.SelectedProject is not null || ViewModel.SelectedSidebarNavigation?.Kind == TaskListKind.Open);
-        var showDetails = TaskWorkspace.IsVisible && ViewModel.HasSelectedTask && !_connectedPaneOpen && !ViewModel.IsRecentlyDeletedView;
+        var showDetails = TaskWorkspace.IsVisible && ViewModel.HasSelectedTask && !_connectedPaneOpen &&
+            !ViewModel.IsRecentlyDeletedView && ActiveTaskListSelectionCount < 2;
         var narrow = width < 900;
         if (narrow && _showProjectJumpList)
             showDetails = false;
@@ -1286,10 +1299,33 @@ public sealed partial class MainWindow : Window
 
     private async void OnTaskEntrySelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (!ViewModel.IsRecentlyDeletedView && !_changingTaskSelection && sender is ListBox { SelectedItem: TaskListEntryViewModel { Task: { } task } })
+        if (sender is not TaskListBox list || e.Source != list) return;
+        UpdateTaskSelectionLayout();
+        if (!ViewModel.IsRecentlyDeletedView && !_changingTaskSelection && !list.IsSelectingTasks &&
+            list.SelectedItem is TaskListEntryViewModel { Task: { } task })
         {
             await SelectTaskAfterSavingAsync(task);
         }
+    }
+
+    private int ActiveTaskListSelectionCount => ViewModel.IsCalendarTimelineView
+        ? CalendarDayView.SelectedTaskCount
+        : TaskList.SelectedTaskCount;
+
+    private void UpdateTaskSelectionLayout()
+    {
+        if (DataContext is not MainWindowViewModel) return;
+        var count = ActiveTaskListSelectionCount;
+        TaskSelectionBar.IsVisible = count >= 2;
+        TaskSelectionCount.Text = count >= 2 ? $"{count} selected" : null;
+        UpdateWorkbenchLayout();
+    }
+
+    private async void OnTaskSelectionCleared(object? sender, EventArgs e)
+    {
+        if (await ViewModel.SaveSelectedAsync())
+            ViewModel.CloseTaskDetails();
+        UpdateTaskSelectionLayout();
     }
 
     private void OnTaskGroupHeaderClicked(object? sender, RoutedEventArgs e)
@@ -1303,14 +1339,15 @@ public sealed partial class MainWindow : Window
 
     private async void OnTaskRowTapped(object? sender, TappedEventArgs e)
     {
-        if (ViewModel.IsRecentlyDeletedView || IsInteractiveElement(e.Source) ||
+        if (ViewModel.IsRecentlyDeletedView || (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) != 0 ||
+            IsInteractiveElement(e.Source) ||
             sender is not Border { DataContext: TaskListEntryViewModel { Task: { } task } entry })
         {
             return;
         }
 
         _changingTaskSelection = true;
-        TaskList.SelectedItem = entry;
+        TaskList.ActivateTask(entry);
         _changingTaskSelection = false;
         await SelectTaskAfterSavingAsync(task);
     }
@@ -1735,7 +1772,8 @@ public sealed partial class MainWindow : Window
     private static bool IsCalendarTodayCompletionTarget(object? source)
     {
         var checkBox = source as CheckBox ?? (source as Visual)?.GetVisualAncestors().OfType<CheckBox>().FirstOrDefault();
-        return checkBox?.GetVisualAncestors().OfType<CalendarDayView>().Any() == true;
+        return checkBox is not TaskSelectionCheckBox &&
+            checkBox?.GetVisualAncestors().OfType<CalendarDayView>().Any() == true;
     }
 
     private void OnDetailLabelBoxGotFocus(object? sender, RoutedEventArgs e) => DetailLabelsBox.IsDropDownOpen = true;
@@ -1877,6 +1915,13 @@ public sealed partial class MainWindow : Window
 
         if (e.Key == Key.Escape)
         {
+            if (TaskWorkspace.IsVisible && ActiveTaskListSelectionCount >= 2)
+            {
+                e.Handled = true;
+                if (ViewModel.IsCalendarTimelineView) CalendarDayView.ClearTaskSelection();
+                else TaskList.ClearTaskSelection();
+                return;
+            }
             if (TaskWorkspace.IsVisible)
             {
                 if (!await ViewModel.SaveSelectedAsync())

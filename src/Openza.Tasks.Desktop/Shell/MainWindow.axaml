@@ -277,7 +277,7 @@
                         </Grid>
                     </Border>
 
-                    <Grid x:Name="TaskListPane" Grid.Column="1" Background="{DynamicResource OpenzaAppCanvasBrush}" RowDefinitions="Auto,Auto,*">
+                    <Grid x:Name="TaskListPane" Grid.Column="1" Background="{DynamicResource OpenzaAppCanvasBrush}" RowDefinitions="Auto,Auto,*,Auto">
                         <Grid Margin="28,28,28,0" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
                             <StackPanel Orientation="Horizontal" Spacing="10">
                                 <Button x:Name="ProjectBackButton" Classes="list-command" Content="← Back" AutomationProperties.Name="Back"
@@ -477,7 +477,7 @@
                                                 </Grid>
                                             </Button>
                                             <Border Classes="task-row" MinHeight="60" Padding="10,10" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,0,0,1" CornerRadius="{DynamicResource OpenzaRowCornerRadius}" IsVisible="{Binding IsTask}" Tapped="OnTaskRowTapped">
-                                                <Grid ColumnDefinitions="24,*,Auto" ColumnSpacing="12">
+                                                <Grid ColumnDefinitions="24,*,Auto,24" ColumnSpacing="12">
                                                     <CheckBox Width="24" Height="32" VerticalAlignment="Center" IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}" AutomationProperties.Name="{Binding Task.Title, StringFormat='Complete {0}'}" IsChecked="{Binding Task.IsCompleted, Mode=OneWay}" Click="OnTaskCompletionClicked" />
                                                     <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
                                                         <SelectableTextBlock Classes="task-title" FontSize="14" FontWeight="Medium" MaxLines="3" Text="{Binding Task.Title}" TextTrimming="CharacterEllipsis" />
@@ -547,6 +547,7 @@
                                                             </Button>
                                                         </StackPanel>
                                                     </Grid>
+                                                    <views:TaskSelectionCheckBox Grid.Column="3" Classes="task-selection" Width="24" VerticalAlignment="Center" AutomationProperties.Name="{Binding Task.Title, StringFormat='Select {0}'}" IsChecked="{Binding $parent[ListBoxItem].IsSelected, Mode=OneWay}" />
                                                 </Grid>
                                             </Border>
                                         </Grid>
@@ -562,6 +563,9 @@
                             </StackPanel>
                         </Grid>
                         <views:CalendarDayView x:Name="CalendarDayView" Grid.Row="1" Grid.RowSpan="2" Margin="28,20,22,12" DataContext="{Binding CalendarDay}" IsVisible="{Binding $parent[Window].DataContext.IsCalendarTimelineView}" />
+                        <Border x:Name="TaskSelectionBar" Grid.Row="3" Margin="28,0,22,12" Padding="12,8" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="{DynamicResource OpenzaControlCornerRadius}" IsVisible="False">
+                            <TextBlock x:Name="TaskSelectionCount" AutomationProperties.LiveSetting="Polite" />
+                        </Border>
                     </Grid>
 
                     <!-- Task editor -->

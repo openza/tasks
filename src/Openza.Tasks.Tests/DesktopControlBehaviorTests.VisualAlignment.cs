@@ -68,7 +68,8 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Equal(3, rows.Length);
         foreach (var row in rows)
         {
-            var checkbox = row.GetVisualDescendants().OfType<CheckBox>().Single();
+            var checkbox = row.GetVisualDescendants().OfType<CheckBox>().Single(box =>
+                AutomationProperties.GetName(box)?.StartsWith("Complete ", StringComparison.Ordinal) == true);
             var glyph = checkbox.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "NormalRectangle");
             var glyphTop = glyph.TranslatePoint(default, checkbox)!.Value.Y;
             Assert.InRange(glyphTop, 0, checkbox.Bounds.Height - glyph.Bounds.Height);

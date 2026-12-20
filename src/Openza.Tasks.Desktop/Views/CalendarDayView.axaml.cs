@@ -65,6 +65,7 @@ public sealed partial class CalendarDayView : UserControl
         WeekTimelineScrollViewer.AddHandler(InputElement.PointerWheelChangedEvent, OnTimelineWheelBubble, RoutingStrategies.Bubble, handledEventsToo: true);
 
         TodayScrollViewer.AddHandler(InputElement.PointerPressedEvent, OnTaskDragSourcePointerPressed, RoutingStrategies.Tunnel);
+        TodayTaskList.SelectionCleared += (_, _) => TaskSelectionCleared?.Invoke(this, EventArgs.Empty);
         WeekAllDayGrid.AddHandler(InputElement.PointerPressedEvent, OnTaskDragSourcePointerPressed, RoutingStrategies.Tunnel);
         AddHandler(InputElement.PointerMovedEvent, OnViewPointerMoved, RoutingStrategies.Tunnel);
         AddHandler(InputElement.PointerReleasedEvent, OnViewPointerReleased, RoutingStrategies.Tunnel);
@@ -86,6 +87,8 @@ public sealed partial class CalendarDayView : UserControl
     }
 
     public event EventHandler<TaskListItemViewModel>? TaskSelected;
+    public event EventHandler? TaskSelectionChanged;
+    public event EventHandler? TaskSelectionCleared;
     public event EventHandler<TaskListItemViewModel>? GoToProjectRequested;
     public event Func<DateTimeOffset, Task>? BlockPickerRequested;
     public event Action<Exception>? BlockPickerRequestFailed;
@@ -104,6 +107,12 @@ public sealed partial class CalendarDayView : UserControl
         get => TodayScrollViewer.Offset;
         set => TodayScrollViewer.Offset = value;
     }
+
+    public int SelectedTaskCount => TodayTaskList.SelectedTaskCount;
+
+    public void ResetTaskSelection() => TodayTaskList.ResetTaskSelection();
+
+    public void ClearTaskSelection() => TodayTaskList.ClearTaskSelection();
 
     private ScrollViewer ActiveTimelineScrollViewer =>
         _viewModel?.IsWeekView == true ? WeekTimelineScrollViewer : TimelineScrollViewer;
@@ -281,6 +290,10 @@ public sealed partial class CalendarDayView : UserControl
         else if (e.PropertyName is nameof(CalendarDayViewModel.Now) or nameof(CalendarDayViewModel.IsSelectedDayToday) or nameof(CalendarDayViewModel.IsCurrentPeriodToday))
         {
             QueueClockVisualUpdate();
+        }
+        else if (e.PropertyName == nameof(CalendarDayViewModel.IsTodayPanelOpen) && _viewModel?.IsTodayPanelOpen == false)
+        {
+            ResetTaskSelection();
         }
     }
 
@@ -748,6 +761,8 @@ public sealed partial class CalendarDayView : UserControl
     private void OnTaskDragSourcePointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (sender == TodayScrollViewer && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) != 0)
+            return;
         if (e.Source is Visual sourceVisual)
         {
             if (sourceVisual.FindAncestorOfType<CheckBox>(includeSelf: true) is not null)
@@ -1242,12 +1257,20 @@ public sealed partial class CalendarDayView : UserControl
     private void OnTodayTaskClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: TaskListItemViewModel task }) return;
+        TodayTaskList.ActivateTask(task);
         TaskSelected?.Invoke(this, task);
+    }
+
+    private void OnTodayTaskSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (e.Source != TodayTaskList) return;
+        TaskSelectionChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnAllDayTaskClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: TaskListItemViewModel task }) return;
+        ResetTaskSelection();
         TaskSelected?.Invoke(this, task);
     }
 

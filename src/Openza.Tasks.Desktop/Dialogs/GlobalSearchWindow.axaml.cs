@@ -2,7 +2,9 @@ using System.Collections.ObjectModel;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Openza.Tasks.Core.Data;
+using Openza.Tasks.Desktop.Views;
 
 namespace Openza.Tasks.Desktop.Dialogs;
 
@@ -41,7 +43,8 @@ public sealed partial class GlobalSearchWindow : Window
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            Close(null);
+            if (TaskResultsList.SelectedTaskCount >= 2) TaskResultsList.ClearTaskSelection();
+            else Close(null);
             return;
         }
 
@@ -147,7 +150,7 @@ public sealed partial class GlobalSearchWindow : Window
         OpenResultButton.IsEnabled = false;
         TaskResults.Clear();
         ProjectResults.Clear();
-        TaskResultsList.SelectedIndex = -1;
+        TaskResultsList.ResetTaskSelection();
         ProjectResultsList.SelectedIndex = -1;
         TaskResultsSection.IsVisible = false;
         ProjectResultsSection.IsVisible = false;
@@ -155,21 +158,33 @@ public sealed partial class GlobalSearchWindow : Window
 
     private void OnTaskSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
+        if (e.Source != TaskResultsList || OpenResultButton is null) return;
         if (TaskResultsList.SelectedItem is not null)
         {
             ProjectResultsList.SelectedIndex = -1;
         }
+        var count = TaskResultsList.SelectedTaskCount;
+        SearchSelectionBar.IsVisible = count >= 2;
+        SearchSelectionCount.Text = count >= 2 ? $"{count} selected" : null;
+        OpenResultButton.IsEnabled = SelectedResult() is not null;
     }
 
     private void OnProjectSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (ProjectResultsList.SelectedItem is not null)
         {
-            TaskResultsList.SelectedIndex = -1;
+            TaskResultsList.ResetTaskSelection();
         }
+        if (OpenResultButton is not null)
+            OpenResultButton.IsEnabled = SelectedResult() is not null;
     }
 
-    private void OnResultsDoubleTapped(object? sender, TappedEventArgs e) => Complete();
+    private void OnResultsDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (e.KeyModifiers == KeyModifiers.None &&
+            (e.Source as Avalonia.Visual)?.FindAncestorOfType<TaskSelectionCheckBox>(includeSelf: true) is null)
+            Complete();
+    }
 
     private void OnOpenClicked(object? sender, RoutedEventArgs e) => Complete();
 
@@ -184,8 +199,6 @@ public sealed partial class GlobalSearchWindow : Window
     }
 
     private GlobalSearchResult? SelectedResult() =>
-        TaskResultsList.SelectedItem as GlobalSearchResult
-        ?? ProjectResultsList.SelectedItem as GlobalSearchResult
-        ?? TaskResults.FirstOrDefault()
-        ?? ProjectResults.FirstOrDefault();
+        TaskResultsList.SelectedTaskCount >= 2 ? null :
+        TaskResultsList.SelectedItem as GlobalSearchResult ?? ProjectResultsList.SelectedItem as GlobalSearchResult;
 }
