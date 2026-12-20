@@ -35,6 +35,10 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.False(details.IsVisible);
         Assert.True(bar.IsVisible);
         Assert.Equal("2 selected", window.FindControl<TextBlock>("TaskSelectionCount")!.Text);
+        var actions = bar.GetVisualDescendants().OfType<Button>().ToArray();
+        Assert.Equal(new[] { "Move to project", "Move to space", "Status", "Labels", "Priority", "Dates", "Complete", "Reopen", "Delete" },
+            actions.Select(button => button.Content));
+        Assert.All(actions, button => Assert.True(button.Focusable));
         Assert.False((await context.Store.GetTaskAsync(second.Task.Task.Id))!.IsCompleted);
 
         await ClickSelectionTarget(window, () => (ListBoxItem)list.ContainerFromItem(second)!, RawInputModifiers.Control);
@@ -46,6 +50,21 @@ public sealed partial class DesktopControlBehaviorTests
         window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         await Until(() => list.SelectedTaskCount == 0 && !bar.IsVisible && context.Vm.SelectedTask is null);
         Assert.False(details.IsVisible);
+    });
+
+    [Fact]
+    public Task Multi_select_bulk_complete_button_works_from_the_keyboard() => Run(async context =>
+    {
+        var window = context.Window;
+        var list = window.FindControl<TaskListBox>("TaskList")!;
+        var entries = context.Vm.TaskEntries.Where(entry => entry.IsTask).Take(2).ToArray();
+        await ClickSelectionTarget(window, () => (ListBoxItem)list.ContainerFromItem(entries[0])!);
+        await ClickSelectionTarget(window, () => (ListBoxItem)list.ContainerFromItem(entries[1])!, RawInputModifiers.Control);
+        var button = FindButton(window.FindControl<TaskBulkActionBar>("TaskBulkActions")!, "Complete");
+        Assert.True(button.Focus());
+        window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        await UntilAsync(async () => (await context.Store.GetTaskAsync(entries[0].Task!.Task.Id))!.IsCompleted &&
+            (await context.Store.GetTaskAsync(entries[1].Task!.Task.Id))!.IsCompleted);
     });
 
     [Fact]

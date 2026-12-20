@@ -564,10 +564,10 @@
                         </Grid>
                         <views:CalendarDayView x:Name="CalendarDayView" Grid.Row="1" Grid.RowSpan="2" Margin="28,20,22,12" DataContext="{Binding CalendarDay}" IsVisible="{Binding $parent[Window].DataContext.IsCalendarTimelineView}" />
                         <Border x:Name="TaskSelectionBar" Grid.Row="3" Margin="28,0,22,12" Padding="12,8" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="{DynamicResource OpenzaControlCornerRadius}" IsVisible="False">
-                            <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                                 <TextBlock x:Name="TaskSelectionCount" AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center" />
-                                <Button x:Name="TaskBulkActionsButton" Content="Actions" Click="OnTaskBulkActionsClicked" />
-                            </StackPanel>
+                                <views:TaskBulkActionBar x:Name="TaskBulkActions" Grid.Column="1" ActionRequested="OnTaskBulkActionRequested" />
+                            </Grid>
                         </Border>
                     </Grid>
 

@@ -4,58 +4,54 @@ using Avalonia.Interactivity;
 using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Desktop.Dialogs;
+using Openza.Tasks.Desktop.Views;
 
 namespace Openza.Tasks.Desktop.Shell;
 
 public sealed partial class MainWindow
 {
-    private async void OnTaskBulkActionsClicked(object? sender, RoutedEventArgs e) =>
-        await ShowTaskBulkActionsAsync(this, ViewModel.IsCalendarTimelineView
-            ? CalendarDayView.SelectedTaskIds : TaskList.SelectedTaskIds);
+    private async void OnTaskBulkActionRequested(object? sender, TaskBulkAction action) =>
+        await RunTaskBulkActionAsync(this, ViewModel.IsCalendarTimelineView
+            ? CalendarDayView.SelectedTaskIds : TaskList.SelectedTaskIds, action);
 
-    private async Task ShowTaskBulkActionsAsync(Window owner, IReadOnlyList<string> ids)
+    private async Task RunTaskBulkActionAsync(Window owner, IReadOnlyList<string> ids, TaskBulkAction action)
     {
         if (ids.Count < 2 || !await ViewModel.SaveSelectedAsync()) return;
         try
         {
-            var action = await PickAsync("Bulk actions",
-                [new("project", "Move to project"), new("space", "Move to space"), new("status", "Status"),
-                 new("labels", "Labels"), new("priority", "Priority"), new("dates", "Dates"),
-                 new("complete", "Complete"), new("reopen", "Reopen"), new("delete", "Delete")]);
-            if (action is null) return;
             var edit = new UpdateTaskRequest { TaskId = ids[0] };
             switch (action)
             {
-                case "project":
+                case TaskBulkAction.MoveToProject:
                     var projects = await ViewModel.BulkProjectsAsync();
                     var project = await PickAsync("Move to project", [new("", "No project"), .. projects]);
                     if (project is null) return;
                     edit = edit with { Project = OptionalValue<string?>.Set(project.Length == 0 ? null : project) };
                     break;
-                case "space":
+                case TaskBulkAction.MoveToSpace:
                     var space = await PickAsync("Move to space", ViewModel.EditableSpaceItems
                         .Where(item => item.SpaceId is not null).Select(item => new PickerOption(item.SpaceId!, item.Title)).ToArray());
                     if (space is null) return;
                     edit = edit with { Space = OptionalValue<string?>.Set(space) };
                     break;
-                case "status":
+                case TaskBulkAction.Status:
                     var status = await PickAsync("Set status", Enum.GetValues<TaskWorkflowStatus>()
                         .Select(item => new PickerOption(item.ToString(), item.ToString())).ToArray());
                     if (status is null) return;
                     edit = edit with { Status = OptionalValue<TaskWorkflowStatus>.Set(Enum.Parse<TaskWorkflowStatus>(status)) };
                     break;
-                case "labels":
+                case TaskBulkAction.Labels:
                     var available = await ViewModel.GetSettingsLabelsAsync();
                     var labels = await new LabelPickerWindow(available.Select(label => label.Name), []).ShowDialog<string?>(owner);
                     if (labels is null) return;
                     edit = edit with { Labels = OptionalValue<IReadOnlyList<string>>.Set(labels.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) };
                     break;
-                case "priority":
+                case TaskBulkAction.Priority:
                     var priority = await PickAsync("Set priority", [new("1", "P1"), new("2", "P2"), new("3", "P3"), new("4", "P4")]);
                     if (priority is null) return;
                     edit = edit with { Priority = OptionalValue<int>.Set(int.Parse(priority, System.Globalization.CultureInfo.InvariantCulture)) };
                     break;
-                case "dates":
+                case TaskBulkAction.Dates:
                     var dateKind = await PickAsync("Dates", [new("plan", "Set planned date"), new("deadline", "Set deadline"),
                         new("clear-plan", "Clear planned date"), new("clear-deadline", "Clear deadline")]);
                     if (dateKind is null) return;
@@ -69,16 +65,16 @@ public sealed partial class MainWindow
                         ? edit with { PlannedOn = OptionalValue<DateOnly?>.Set(date) }
                         : edit with { DeadlineOn = OptionalValue<DateOnly?>.Set(date) };
                     break;
-                case "complete":
-                case "reopen":
-                    edit = edit with { Completed = OptionalValue<bool>.Set(action == "complete") };
+                case TaskBulkAction.Complete:
+                case TaskBulkAction.Reopen:
+                    edit = edit with { Completed = OptionalValue<bool>.Set(action == TaskBulkAction.Complete) };
                     break;
-                case "delete":
-                    if (!await new ConfirmWindow("Delete tasks?", $"Delete {ids.Count} selected tasks and their subtasks?").ShowDialog<bool>(owner))
+                case TaskBulkAction.Delete:
+                    if (!await new ConfirmWindow("Delete tasks?", $"Delete {ids.Count} selected tasks and their subtasks?", "Delete", showCancel: true).ShowDialog<bool>(owner))
                         return;
                     break;
             }
-            var result = await ViewModel.ApplyTaskBulkActionAsync(ids, action == "delete" ? null : edit);
+            var result = await ViewModel.ApplyTaskBulkActionAsync(ids, action == TaskBulkAction.Delete ? null : edit);
             await ShowBulkResultAsync(owner, result, undo: false);
         }
         catch (Exception error)

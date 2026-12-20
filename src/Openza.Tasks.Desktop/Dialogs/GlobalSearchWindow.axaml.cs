@@ -11,7 +11,7 @@ namespace Openza.Tasks.Desktop.Dialogs;
 public sealed partial class GlobalSearchWindow : Window
 {
     private readonly Func<string, bool, bool, Task<IReadOnlyList<GlobalSearchResult>>> _search;
-    private readonly Func<Window, IReadOnlyList<string>, Task>? _bulkActions;
+    private readonly Func<Window, IReadOnlyList<string>, TaskBulkAction, Task>? _bulkAction;
     private bool _ready;
     private int _searchGeneration;
 
@@ -21,12 +21,12 @@ public sealed partial class GlobalSearchWindow : Window
     }
 
     public GlobalSearchWindow(Func<string, bool, bool, Task<IReadOnlyList<GlobalSearchResult>>> search,
-        Func<Window, IReadOnlyList<string>, Task>? bulkActions = null)
+        Func<Window, IReadOnlyList<string>, TaskBulkAction, Task>? bulkAction = null)
     {
         _search = search;
-        _bulkActions = bulkActions;
+        _bulkAction = bulkAction;
         InitializeComponent();
-        SearchBulkActionsButton.IsVisible = bulkActions is not null;
+        SearchBulkActions.IsVisible = bulkAction is not null;
         TaskResultsList.ItemsSource = TaskResults;
         ProjectResultsList.ItemsSource = ProjectResults;
         ScopeSelector.SelectionChanged += (_, _) => ScopeDescription.Text = ScopeSelector.SelectedIndex == 1
@@ -36,10 +36,10 @@ public sealed partial class GlobalSearchWindow : Window
         _ready = true;
     }
 
-    private async void OnBulkActionsClicked(object? sender, RoutedEventArgs e)
+    private async void OnBulkActionRequested(object? sender, TaskBulkAction action)
     {
-        if (_bulkActions is null || TaskResultsList.SelectedTaskIds is not { Count: >= 2 } ids) return;
-        await _bulkActions(this, ids);
+        if (_bulkAction is null || TaskResultsList.SelectedTaskIds is not { Count: >= 2 } ids) return;
+        await _bulkAction(this, ids, action);
         await SearchAsync();
     }
 
