@@ -3571,14 +3571,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    public IReadOnlyList<string> GetAddTaskLabelSuggestions() =>
+        GetLabelSuggestions(_currentSpaceId ?? _defaultSpaceId).ToArray();
+
+    private IEnumerable<string> GetLabelSuggestions(string spaceId) => _labels
+        .Where(label => label.IsVisibleIn(spaceId))
+        .Select(label => label.Name)
+        .Where(name => !string.IsNullOrWhiteSpace(name))
+        .Distinct(StringComparer.CurrentCultureIgnoreCase)
+        .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase);
+
     private void LoadDetails(TaskItem? task)
     {
-        ReconcileItems(LabelSuggestions, _labels
-                .Where(label => label.IsVisibleIn(task?.SpaceId ?? _currentSpaceId ?? _defaultSpaceId))
-                .Select(label => label.Name)
-                .Where(name => !string.IsNullOrWhiteSpace(name))
-                .Distinct(StringComparer.CurrentCultureIgnoreCase)
-                .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase),
+        ReconcileItems(LabelSuggestions, GetLabelSuggestions(task?.SpaceId ?? _currentSpaceId ?? _defaultSpaceId),
             name => name, (existing, _) => existing);
         _detailWorkflowDraftPreservesCompletion = false;
         _sourceDateMismatchAcknowledgementKey = TaskSourceDateChoice.ReadAcknowledgement(task?.LocalMetadataJson);

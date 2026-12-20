@@ -28,6 +28,7 @@ public sealed partial class AddTaskWindow : Window
         : this()
     {
         DataContext = viewModel;
+        LabelsBox.ItemsSource = viewModel.GetAddTaskLabelSuggestions();
         LabelsBox.TextFilter = FilterLabelSuggestion;
         LabelsBox.TextSelector = SelectLabelSuggestion;
         ProjectPicker.SelectedItem = viewModel.ProjectOptions.FirstOrDefault(option => option.ProjectId == viewModel.SelectedProject?.Project.Id)

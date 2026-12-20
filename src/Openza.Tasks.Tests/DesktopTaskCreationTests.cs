@@ -58,6 +58,24 @@ public sealed class DesktopTaskCreationTests : IDisposable
     }
 
     [Fact]
+    public async Task Add_task_label_suggestions_follow_space_changes_without_a_selected_task()
+    {
+        var store = await CreateStoreAsync();
+        var other = new SpaceItem { Id = "other-space", Name = "Other" };
+        await store.UpsertSpaceAsync(other);
+        await store.UpsertLabelAsync(new LabelItem { Id = "global", Name = "Global" });
+        await store.UpsertLabelAsync(new LabelItem { Id = "default", Name = "Default", SpaceId = SpaceIds.Default });
+        await store.UpsertLabelAsync(new LabelItem { Id = "other", Name = "Other", SpaceId = other.Id });
+        var vm = new MainWindowViewModel(store, new InMemoryCredentialStore());
+        await vm.SelectSpaceAsync(new(new SpaceItem { Id = SpaceIds.Default, Name = "My space" }));
+        Assert.Null(vm.SelectedTask);
+        Assert.Equal(new[] { "Default", "Global" }, vm.GetAddTaskLabelSuggestions());
+        await vm.SelectSpaceAsync(new(other));
+        Assert.Null(vm.SelectedTask);
+        Assert.Equal(new[] { "Global", "Other" }, vm.GetAddTaskLabelSuggestions());
+    }
+
+    [Fact]
     public async Task All_spaces_selection_survives_restart()
     {
         Directory.CreateDirectory(_directory);
