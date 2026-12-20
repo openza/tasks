@@ -181,10 +181,10 @@ public sealed partial class TaskApplicationService(
     }
 
     public Task<TaskItem> UpdateTaskAsync(UpdateTaskRequest request, CancellationToken cancellationToken = default) =>
-        UpdateTaskAsync(request, cancellationToken, null, null);
+        UpdateTaskAsync(request, cancellationToken, null, null, null);
 
     private async Task<TaskItem> UpdateTaskAsync(UpdateTaskRequest request, CancellationToken cancellationToken,
-        DateTimeOffset? plannedAt, DateTimeOffset? deadlineAt)
+        DateTimeOffset? plannedAt, DateTimeOffset? deadlineAt, DateTimeOffset? completedAt)
     {
         using var connectionLease = AcquirePersonalCloudAuthoringLease();
         var original = await RequireTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false);
@@ -224,14 +224,15 @@ public sealed partial class TaskApplicationService(
                 var current = await RequireTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false);
                 if (current.Revision != original.Revision)
                     throw new TaskConflictException(original.Id);
-                return await UpdateTaskCoreAsync(request, original, target, cancellationToken, plannedAt, deadlineAt).ConfigureAwait(false);
+                return await UpdateTaskCoreAsync(request, original, target, cancellationToken, plannedAt, deadlineAt, completedAt).ConfigureAwait(false);
             }, cancellationToken, immediate: request.ParentId.IsSpecified).ConfigureAwait(false);
         }
-        return await UpdateTaskCoreAsync(request, original, target, cancellationToken, plannedAt, deadlineAt).ConfigureAwait(false);
+        return await UpdateTaskCoreAsync(request, original, target, cancellationToken, plannedAt, deadlineAt, completedAt).ConfigureAwait(false);
     }
 
     private async Task<TaskItem> UpdateTaskCoreAsync(UpdateTaskRequest request, TaskItem original,
-        PersonalCloudConnectionProfile? cloudTarget, CancellationToken cancellationToken, DateTimeOffset? plannedAt, DateTimeOffset? deadlineAt)
+        PersonalCloudConnectionProfile? cloudTarget, CancellationToken cancellationToken, DateTimeOffset? plannedAt,
+        DateTimeOffset? deadlineAt, DateTimeOffset? completedAt)
     {
         var reminderAt = request.ReminderAt.IsSpecified ? ReminderValues.Validate(request.ReminderAt.Value) : original.ReminderAt;
         var expectedRevision = request.ExpectedRevision ?? original.Revision;
@@ -469,7 +470,7 @@ public sealed partial class TaskApplicationService(
                 if (completed)
                 {
                     await sqliteStore.CompleteTaskWithPersonalCloudIntentAsync(
-                        original.Id, now, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
+                        original.Id, completedAt ?? now, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
@@ -501,7 +502,7 @@ public sealed partial class TaskApplicationService(
             ParentId = targetParentId,
             WorkflowStatus = request.Status.IsSpecified ? request.Status.Value : original.WorkflowStatus,
             CompletionState = targetCompletionState,
-            CompletedAt = completed ? original.CompletedAt ?? now : null,
+            CompletedAt = completed ? completedAt ?? original.CompletedAt ?? now : null,
             Priority = request.Priority.IsSpecified ? ValidatePriority(request.Priority.Value) : original.Priority,
             PlannedOn = plannedOn,
             PlannedAt = request.PlannedOn.IsSpecified
@@ -522,6 +523,8 @@ public sealed partial class TaskApplicationService(
         var pendingCompletion = original.IsCompleted == completed
             ? null
             : ProviderWriteBackPlanner.CreateCompletion(original, completed, now);
+        if (pendingCompletion is not null && completed && completedAt is not null)
+            pendingCompletion = pendingCompletion with { CompletedAt = completedAt };
         var pendingDate = ProviderWriteBackPlanner.CreateDateUpdate(original, updated, now);
         var pendingTitle = ProviderWriteBackPlanner.CreateTitleUpdate(original, updated, now);
         bool updatedSuccessfully;

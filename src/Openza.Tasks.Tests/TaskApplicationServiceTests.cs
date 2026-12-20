@@ -592,6 +592,29 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Bulk_reopen_undo_restores_the_original_completion_time()
+    {
+        var (store, service) = await CreateAsync();
+        var task = new TaskItem
+        {
+            Id = "bulk_reopen",
+            Title = "Synthetic completed task",
+            CompletionState = TaskCompletionState.Completed,
+            CompletedAt = DateTimeOffset.Parse("2026-08-01T17:00:00Z"),
+        };
+        await store.UpsertTaskAsync(task);
+        var result = await service.EditTasksAsync([task.Id], new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            Completed = OptionalValue<bool>.Set(false),
+        });
+        Assert.Null(Assert.Single(result.Items).Error);
+        Assert.Null((await store.GetTaskAsync(task.Id))!.CompletedAt);
+        Assert.Null(Assert.Single(await service.UndoTasksAsync(result.Undo)).Error);
+        Assert.Equal(task.CompletedAt, (await store.GetTaskAsync(task.Id))!.CompletedAt);
+    }
+
+    [Fact]
     public async Task Bulk_planned_date_undo_queues_the_original_exact_time_for_Todoist()
     {
         var (store, service) = await CreateAsync();
