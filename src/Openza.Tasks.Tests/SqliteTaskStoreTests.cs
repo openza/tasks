@@ -469,6 +469,7 @@ public sealed class SqliteTaskStoreTests : IDisposable
         Assert.Equal(1, preview.SubtaskCount);
         Assert.Equal(1, preview.ChildProjectCount);
         Assert.Equal(["Focus"], preview.Labels);
+        Assert.True(preview.HasLabelMerges);
         Assert.Equal(["Garden"], preview.NameClashes);
         Assert.Equal(SpaceIds.Default, (await store.GetProjectAsync(root.Id))!.SpaceId);
 

@@ -7,11 +7,14 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed record ProjectMovePreview(string ProjectName, string TargetSpaceId, string TargetSpaceName,
     int TaskCount, int CompletedTaskCount, int SubtaskCount, int ChildProjectCount, IReadOnlyList<string> Labels,
-    IReadOnlyList<string> NameClashes);
+    IReadOnlyList<string> NameClashes, string SourceSpaceName, bool HasLabelMerges);
 
 public sealed partial class SqliteTaskStore
 {
-    private sealed record ProjectMoveLabel(LabelItem Source, string TargetId, bool CreateTarget, bool RemoveSource);
+    private sealed record ProjectMoveLabel(LabelItem Source, string TargetId, bool CreateTarget, bool RemoveSource)
+    {
+        public bool Merges => Source.Id != TargetId && !CreateTarget;
+    }
 
     private sealed record ProjectMovePlan(ProjectMovePreview Preview, IReadOnlyList<ProjectItem> Projects,
         IReadOnlyList<TaskItem> Tasks, IReadOnlyList<ProjectMoveLabel> Labels);
@@ -105,10 +108,20 @@ public sealed partial class SqliteTaskStore
         var root = projects.FirstOrDefault(p => p.Id == projectId)
             ?? throw new PersonalCloudK0ContractException("entity_not_found", "The project does not exist.");
         var target = connection.CreateCommand();
-        target.CommandText = "SELECT name FROM spaces WHERE id=@id AND is_archived=0";
+        target.CommandText = """
+            SELECT source.name,destination.name FROM spaces source CROSS JOIN spaces destination
+            WHERE source.id=@source AND destination.id=@id AND destination.is_archived=0
+            """;
+        target.Parameters.AddWithValue("@source", root.SpaceId);
         target.Parameters.AddWithValue("@id", spaceId);
-        var targetName = await target.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string
-            ?? throw new PersonalCloudK0ContractException("entity_not_found", "The target Space is not available.");
+        string sourceName, targetName;
+        await using (var reader = await target.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                throw new PersonalCloudK0ContractException("entity_not_found", "The target Space is not available.");
+            sourceName = reader.GetString(0);
+            targetName = reader.GetString(1);
+        }
         if (root.SpaceId == spaceId)
             throw new ArgumentException("Choose a different target Space.");
         name = name?.Trim() ?? root.Name;
@@ -146,7 +159,8 @@ public sealed partial class SqliteTaskStore
                     shared && match is null, !shared && match is not null);
             }).ToArray();
         return new(new(name, spaceId, targetName, movedTasks.Count, movedTasks.Count(t => t.IsCompleted), movedTasks.Count(t => t.ParentId is not null), movedProjects.Count - 1,
-            labels.Select(l => l.Source.Name).ToArray(), clashes), movedProjects, movedTasks, labels);
+            labels.Select(l => l.Source.Name).ToArray(), clashes, sourceName, labels.Any(l => l.Merges)),
+            movedProjects, movedTasks, labels);
     }
 
     private static Task MoveMicrosoftToDoProjectDestinationsAsync(SqliteConnection connection, IEnumerable<string> projectIds,

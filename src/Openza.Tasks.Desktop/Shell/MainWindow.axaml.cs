@@ -1033,17 +1033,42 @@ public sealed partial class MainWindow : Window
                 if (name is null) return;
                 preview = await ViewModel.PreviewProjectMoveAsync(item.Project.Id, target, name);
             }
-            var details = $"Move ‘{preview.ProjectName}’ and its {preview.TaskCount} tasks ({preview.CompletedTaskCount} completed, " +
-                $"{preview.SubtaskCount} subtasks) to {preview.TargetSpaceName}?\n\nChild projects: {preview.ChildProjectCount}.";
-            if (preview.Labels.Count != 0)
-                details += $"\n\nLabels that move or merge ({preview.Labels.Count}): {string.Join(", ", preview.Labels)}.";
-            if (await new ConfirmWindow("Move project?", details, "Move", showCancel: true).ShowDialog<bool>(this))
+            if (await new ConfirmWindow("Move project?", FormatProjectMoveConfirmation(preview), "Move", showCancel: true).ShowDialog<bool>(this))
                 await ViewModel.MoveProjectAsync(item.Project.Id, target, name);
         }
         catch (Exception exception)
         {
             await new ConfirmWindow("Could not move project", exception.Message).ShowDialog<bool>(this);
         }
+    }
+
+    public static string FormatProjectMoveConfirmation(ProjectMovePreview preview)
+    {
+        static string Count(int count, string singular, string plural) => $"{count} {(count == 1 ? singular : plural)}";
+
+        var taskCounts = new List<string>();
+        if (preview.CompletedTaskCount > 0) taskCounts.Add($"{preview.CompletedTaskCount} completed");
+        if (preview.SubtaskCount > 0) taskCounts.Add(Count(preview.SubtaskCount, "subtask", "subtasks"));
+
+        var contents = new List<string>();
+        if (preview.ChildProjectCount > 0) contents.Add(Count(preview.ChildProjectCount, "child project", "child projects"));
+        if (preview.TaskCount > 0)
+        {
+            var tasks = Count(preview.TaskCount, "task", "tasks");
+            if (taskCounts.Count > 0) tasks += $" ({string.Join(", ", taskCounts)})";
+            contents.Add(tasks);
+        }
+
+        var summary = $"Move '{preview.ProjectName}'";
+        if (contents.Count > 0) summary += $" and its {string.Join(" and ", contents)}";
+        summary += $" to {preview.TargetSpaceName}?";
+        if (preview.Labels.Count > 0)
+        {
+            var labels = Count(preview.Labels.Count, $"{preview.SourceSpaceName} label", $"{preview.SourceSpaceName} labels");
+            var action = preview.HasLabelMerges ? "move or merge" : "move";
+            summary += $"\n\n{labels} will {action} with it: {string.Join(", ", preview.Labels)}.";
+        }
+        return summary;
     }
 
     private async void OnOpenMovedProjectClicked(object? sender, RoutedEventArgs e) => await ViewModel.OpenMovedProjectAsync();
