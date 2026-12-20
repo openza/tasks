@@ -32,6 +32,7 @@ public sealed partial class SqliteTaskStore
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = ((SqliteConnection)connection).BeginTransaction(deferred: true);
+        await EnsureProjectMoveUnconflictedAsync(connection, projectId, cancellationToken).ConfigureAwait(false);
         return (await ReadProjectMovePlanAsync(connection, projectId, spaceId, name, cancellationToken).ConfigureAwait(false)).Preview;
     }
 
@@ -40,9 +41,23 @@ public sealed partial class SqliteTaskStore
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await EnsureProjectMoveUnconflictedAsync(connection, projectId, cancellationToken).ConfigureAwait(false);
         var preview = await MoveProjectCoreAsync(connection, projectId, spaceId, name, cloud?.InstanceId, cloud?.DeviceId, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return preview;
+    }
+
+    private static async Task EnsureProjectMoveUnconflictedAsync(SqliteConnection connection, string projectId, CancellationToken cancellationToken)
+    {
+        if (!await TableExistsAsync(connection, "personal_cloud_task_conflicts", cancellationToken).ConfigureAwait(false)) return;
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM personal_cloud_task_conflicts
+              WHERE entity_id=@id AND json_extract(canonical_json,'$.operation') GLOB 'project.*')
+            """;
+        command.Parameters.AddWithValue("@id", projectId);
+        if (Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0)
+            throw new PersonalCloudK0ContractException("version_conflict", "Resolve this project's sync conflict first");
     }
 
     private async Task<ProjectMovePreview> MoveProjectCoreAsync(SqliteConnection connection, string projectId, string spaceId, string? name,

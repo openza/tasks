@@ -334,7 +334,7 @@ public sealed partial class SqliteTaskStore
         var groups = await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
         if (operation.StartsWith("project.", StringComparison.Ordinal))
         {
-            if (!groups.Any(c => c.DeviceId == deviceId && c.IsProjectEdit && !c.IsProjectMove && c.Id == entityId)) return;
+            if (operation == "project.move" || !groups.Any(c => c.DeviceId == deviceId && c.IsProjectEdit && !c.IsProjectMove && c.Id == entityId)) return;
         }
         else
         {
@@ -432,11 +432,32 @@ public sealed partial class SqliteTaskStore
         if (conflict.IsProjectEdit)
         {
             var project = (conflict.Cloud ?? conflict.Base)?.DeepClone().AsObject();
-            await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id=@e",
+            var affected = new List<(string Kind, string Id)>();
+            if (conflict.Operations.Contains("project.delete"))
+            {
+                var command = connection.CreateCommand();
+                command.CommandText = """
+                    SELECT DISTINCT v.kind,v.entity_id FROM personal_cloud_workspace_indirect_versions v
+                    JOIN personal_cloud_task_conflicts c ON c.mutation_id=v.mutation_id
+                    WHERE c.instance_id=@i AND c.entity_id=@e AND v.kind IN ('projects','tasks')
+                      AND json_extract(c.canonical_json,'$.operation')='project.delete'
+                    """;
+                command.Parameters.AddWithValue("@i", instanceId);
+                command.Parameters.AddWithValue("@e", conflict.Id);
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    affected.Add((reader.GetString(0), reader.GetString(1)));
+            }
+            await WorkspaceExecuteAsync(connection, """
+                DELETE FROM personal_cloud_workspace_indirect_versions WHERE mutation_id IN (
+                    SELECT mutation_id FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id=@e);
+                DELETE FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id=@e;
+                """,
                 cancellationToken, ("@i", instanceId), ("@e", conflict.Id)).ConfigureAwait(false);
-            if (project is null) return;
+            var projects = new List<JsonElement>();
+            var tasks = new List<JsonElement>();
             var changed = false;
-            if (keepDesktop)
+            if (keepDesktop && project is not null)
             {
                 foreach (var field in conflict.Fields)
                     project[field.Key] = field.Value?.DeepClone();
@@ -448,11 +469,15 @@ public sealed partial class SqliteTaskStore
                 }
                 changed = conflict.Fields.Any(f => !JsonNode.DeepEquals(project[f.Key], conflict.Cloud![f.Key]));
             }
+            if (project is not null) projects.Add(JsonSerializer.SerializeToElement(project));
+            foreach (var (kind, id) in affected)
+                if (await ReadWorkspaceRecordAsync(connection, instanceId, kind, id, cancellationToken).ConfigureAwait(false) is { } affectedRecord)
+                    (kind == "projects" ? projects : tasks).Add(affectedRecord);
             await ApplyWorkspacePayloadAsync(connection, instanceId, JsonSerializer.SerializeToElement(new
             {
-                spaces = Array.Empty<object>(), projects = new[] { project }, tasks = Array.Empty<object>(),
-            }), cancellationToken, applyStoredMetadata: true).ConfigureAwait(false);
-            if (changed)
+                spaces = Array.Empty<object>(), projects, tasks,
+            }), cancellationToken, applyStoredTask: true, applyStoredMetadata: true).ConfigureAwait(false);
+            if (changed && project is not null)
             {
                 var projectPayload = project.Where(f => f.Key is not ("id" or "updatedAt" or "deletedAt" or "entityVersion"))
                     .ToDictionary(f => f.Key, f => f.Value, StringComparer.Ordinal);

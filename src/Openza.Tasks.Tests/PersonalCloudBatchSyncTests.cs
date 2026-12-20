@@ -344,6 +344,7 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
     [InlineData("stale-rename")]
     [InlineData("stale-rename-keep-desktop")]
     [InlineData("stale-rename-cross-space-parent")]
+    [InlineData("stale-rename-then-delete")]
     [InlineData("schedule-edit")]
     [InlineData("space-create-order")]
     [InlineData("subtask-base-version")]
@@ -366,8 +367,13 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
         var formerParent = JsonSerializer.SerializeToNode(PersonalCloudWorkspaceTests.Project())!.AsObject();
         formerParent["id"] = "project_former_parent";
         formerParent["name"] = "Former parent";
-        if (scenario == "stale-rename-cross-space-parent")
+        if (scenario is "stale-rename-cross-space-parent" or "stale-rename-then-delete")
             other["parentId"] = "project_former_parent";
+        if (scenario == "stale-rename-then-delete")
+        {
+            formerParent["parentId"] = otherProject;
+            other["parentId"] = null;
+        }
         var rootTask = JsonSerializer.SerializeToNode(PersonalCloudWorkspaceTests.TaskRecord())!.AsObject();
         var otherTask = JsonSerializer.SerializeToNode(PersonalCloudWorkspaceTests.TaskRecord("task_other", projectId: otherProject))!.AsObject();
         if (scenario == "subtask-base-version")
@@ -384,8 +390,8 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
         }
         await store.ApplyPersonalCloudChangePageAsync(Instance, Device, PersonalCloudWorkspaceTests.Page(1,
             spaces: [PersonalCloudWorkspaceTests.Space(), PersonalCloudWorkspaceTests.Space(target, name: "Work"), PersonalCloudWorkspaceTests.Space("space_other", name: "Other")],
-            projects: scenario == "stale-rename-cross-space-parent"
-                ? [formerParent, other, root]
+            projects: scenario == "stale-rename-cross-space-parent" ? [formerParent, other, root]
+                : scenario == "stale-rename-then-delete" ? [other, formerParent, root]
                 : [other, root], tasks: scenario == "subtask-base-version"
                 ? [rootTask, otherTask, PersonalCloudWorkspaceTests.TaskRecord("task_other_parent", projectId: otherProject)]
                 : [rootTask, otherTask],
@@ -415,6 +421,7 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
             case "stale-rename":
             case "stale-rename-keep-desktop":
             case "stale-rename-cross-space-parent":
+            case "stale-rename-then-delete":
                 var desktop = (await store.GetProjectAsync(otherProject))! with { Name = "Desktop rename" };
                 await store.UpsertProjectWithPersonalCloudIntentAsync(desktop, Instance, Device);
                 original = (await store.GetPendingPersonalCloudOutboxAsync(Instance, Device))[1];
@@ -475,7 +482,7 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
         }
         handler.ConflictEntity = project;
         handler.ConflictOperation = "project.move";
-        var staleRename = scenario is "stale-rename" or "stale-rename-keep-desktop" or "stale-rename-cross-space-parent";
+        var staleRename = scenario is "stale-rename" or "stale-rename-keep-desktop" or "stale-rename-cross-space-parent" or "stale-rename-then-delete";
         handler.CurrentCheckpoint = staleRename ? 2 : 1;
         var result = await client.SyncAsync();
         Assert.Equal(PersonalCloudSyncResult.ProjectMoveConflictCode, result.BlockedCode);
@@ -512,7 +519,16 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
                 Assert.True(rename.CanKeepDesktop);
                 Assert.Contains(rename.Fields, field => field.Name == "name" &&
                     field.DesktopValue == "Desktop rename" && field.CloudValue == "Cloud rename");
-                if (scenario != "stale-rename-cross-space-parent")
+                if (scenario == "stale-rename-then-delete")
+                {
+                    await store.DeleteProjectWithPersonalCloudIntentAsync(otherProject, Instance, Device);
+                    Assert.Null((await store.GetTaskAsync("task_other"))!.ProjectId);
+                    Assert.Null((await store.GetProjectAsync("project_former_parent"))!.ParentId);
+                    Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+                    rename = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+                    Assert.False(rename.CanKeepDesktop);
+                }
+                else if (scenario != "stale-rename-cross-space-parent")
                 {
                     var notes = (await store.GetProjectAsync(otherProject))! with { Description = "Edited after parking" };
                     await store.UpsertProjectWithPersonalCloudIntentAsync(notes, Instance, Device);
@@ -522,12 +538,17 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
                     rename = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
                     Assert.Contains(rename.Fields, field => field.Name == "description" && field.DesktopValue == "Edited after parking");
                 }
-                var keepDesktop = scenario != "stale-rename";
+                var keepDesktop = scenario is "stale-rename-keep-desktop" or "stale-rename-cross-space-parent";
                 await store.ResolvePersonalCloudTaskConflictAsync(Instance, otherProject, keepDesktop, expectedRevision: rename.RevisionToken);
                 Assert.Equal(keepDesktop ? "Desktop rename" : "Cloud rename", (await store.GetProjectAsync(otherProject))!.Name);
                 Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
                 handler.ConflictEntity = null;
                 Assert.Equal(keepDesktop ? 1 : 0, (await client.SyncAsync()).PushedMutations);
+                if (scenario == "stale-rename-then-delete")
+                {
+                    Assert.Equal(otherProject, (await store.GetTaskAsync("task_other"))!.ProjectId);
+                    Assert.Equal(otherProject, (await store.GetProjectAsync("project_former_parent"))!.ParentId);
+                }
                 if (scenario == "stale-rename-cross-space-parent")
                 {
                     var kept = (await store.GetProjectAsync(otherProject))!;

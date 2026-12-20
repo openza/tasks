@@ -35,6 +35,27 @@ public sealed partial class CliContractTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Project_move_refuses_a_parked_sync_conflict(bool dryRun)
+    {
+        var store = await CreateStoreAsync();
+        var space = new SpaceItem { Id = "space_parked_project", Name = "Work" };
+        var project = new ProjectItem { Id = "project_parked", Name = "Garden" };
+        await store.UpsertSpaceAsync(space);
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync("instance_parked", true, false);
+        await store.UpsertProjectWithPersonalCloudIntentAsync(project, "instance_parked", "device_parked");
+        var pending = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync("instance_parked", "device_parked"));
+        Assert.True(await store.ParkPersonalCloudTaskConflictAsync(pending));
+
+        var result = await RunAsync(["project", "update", project.Id, "--space", space.Id, "--format", "json", .. (dryRun ? new[] { "--dry-run" } : [])]);
+        AssertCliError(result, 4, "version_conflict");
+        using var error = JsonDocument.Parse(result.Stderr);
+        Assert.Equal("Resolve this project's sync conflict first", error.RootElement.GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal(SpaceIds.Default, (await store.GetProjectAsync(project.Id))!.SpaceId);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("   ")]
     public async Task Project_move_rejects_a_blank_target(string target)
