@@ -6,6 +6,23 @@ namespace Openza.Tasks.Tests;
 public sealed partial class CliContractTests
 {
     [Fact]
+    public async Task Multi_id_space_move_also_applies_other_fields_to_selected_subtasks()
+    {
+        var store = await CreateStoreAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_target", Name = "Target" });
+        await store.UpsertTaskAsync(new TaskItem { Id = "parent", Title = "Parent" });
+        await store.UpsertTaskAsync(new TaskItem { Id = "child", Title = "Child", ParentId = "parent" });
+
+        var result = await RunAsync("task", "update", "child", "parent", "--space", "space_target", "--priority", "highest");
+
+        Assert.Equal(0, result.ExitCode);
+        var child = (await store.GetTaskAsync("child"))!;
+        Assert.Equal("parent", child.ParentId);
+        Assert.Equal("space_target", child.SpaceId);
+        Assert.Equal(1, child.Priority);
+    }
+
+    [Fact]
     public async Task Multi_id_delete_reports_in_input_order_without_deleting_a_subtask_twice()
     {
         var store = await CreateStoreAsync();

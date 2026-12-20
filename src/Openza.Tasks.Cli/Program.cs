@@ -600,8 +600,13 @@ internal static partial class OpenzaCli
                     : parseResult.GetResult(labels) is null ? default : OptionalValue<IReadOnlyList<string>>.Set(parseResult.GetValue(labels) ?? []),
             };
             if (ids.Length > 1)
+            {
+                var coveredEdit = request with { Space = default };
                 return await WriteTaskBatchAsync(context, ids, request.ExpectedRevision, request.Space.IsSpecified,
-                    taskId => context.Service.UpdateTaskInBatchAsync(request with { TaskId = taskId }, cancellationToken), cancellationToken);
+                    taskId => context.Service.UpdateTaskInBatchAsync(request with { TaskId = taskId }, cancellationToken), cancellationToken,
+                    coveredEdit == new UpdateTaskRequest { TaskId = ids[0] } ? null :
+                        taskId => context.Service.UpdateTaskInBatchAsync(coveredEdit with { TaskId = taskId }, cancellationToken));
+            }
             var updated = await context.Service.UpdateTaskAsync(request, cancellationToken);
             await WriteTaskDetailsAsync(context, updated, cancellationToken);
             return Success;
