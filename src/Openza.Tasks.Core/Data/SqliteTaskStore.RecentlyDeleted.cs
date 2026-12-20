@@ -1,6 +1,7 @@
-using Microsoft.Data.Sqlite;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.PersonalCloud;
 
 namespace Openza.Tasks.Core.Data;
 
@@ -33,7 +34,7 @@ public sealed partial class SqliteTaskStore
 
     public async Task<int> ChangeRecentlyDeletedAsync(string? taskId, bool permanently, string? instanceId = null,
         string? deviceId = null, CancellationToken cancellationToken = default,
-        IReadOnlyList<string>? visibleIds = null, bool purgeSubtree = false)
+        IReadOnlyList<string>? visibleIds = null)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -55,14 +56,13 @@ public sealed partial class SqliteTaskStore
             WHERE trash.deleted_at>@cutoff
               AND (@visible IS NULL OR task_id IN (SELECT value FROM json_each(@visible)))
               AND (@id IS NULL OR (@permanent=0 AND task_id IN (SELECT id FROM family))
-                    OR task_id=@id OR (@purgeSubtree=1 AND trash.root_id=@id))
+                    OR task_id=@id)
             """;
         command.Parameters.AddWithValue("@cutoff", RecentlyDeletedCutoff.ToUnixTimeMilliseconds());
         command.Parameters.AddWithValue("@id", (object?)taskId ?? DBNull.Value);
         command.Parameters.AddWithValue("@instance", (object?)instanceId ?? DBNull.Value);
         command.Parameters.AddWithValue("@visible", visibleIds is null ? DBNull.Value : JsonSerializer.Serialize(visibleIds));
         command.Parameters.AddWithValue("@permanent", permanently);
-        command.Parameters.AddWithValue("@purgeSubtree", purgeSubtree);
         var entries = new List<(string Id, string? ProjectId, long? Version, string? ParentId, long DeletedAt)>();
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -119,14 +119,15 @@ public sealed partial class SqliteTaskStore
                   project_id=(SELECT p.id FROM active_projects p WHERE p.id=@project
                       AND p.space_id=(SELECT space_id FROM destination)),
                   workflow_status=CASE WHEN @project IS NOT NULL AND NOT EXISTS
-                    (SELECT 1 FROM active_projects p WHERE p.id=@project)
+                    (SELECT 1 FROM active_projects p WHERE p.id=@project AND p.space_id=(SELECT space_id FROM destination))
                     THEN 'inbox' ELSE workflow_status END,
                   revision=revision+1
                 WHERE id=@id;
-                UPDATE tasks SET parent_id=NULL WHERE id=@id AND EXISTS(
+                UPDATE tasks SET parent_id=NULL WHERE id=@id AND parent_id IS NOT NULL AND (
+                    NOT EXISTS(SELECT 1 FROM tasks p WHERE p.id=tasks.parent_id) OR EXISTS(
                     SELECT 1 FROM tasks p WHERE p.id=tasks.parent_id AND p.space_id<>tasks.space_id
                       AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=p.id)
-                      AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE entity_id=p.id));
+                      AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE entity_id=p.id)));
                 DELETE FROM task_labels WHERE task_id=@id AND label_id IN(
                     SELECT l.id FROM labels l JOIN tasks t ON t.id=@id WHERE l.space_id<>t.space_id);
                 DELETE FROM recently_deleted_tasks WHERE task_id=@id;
@@ -165,6 +166,22 @@ public sealed partial class SqliteTaskStore
         }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return entries.Count;
+    }
+
+    private static async Task ApplyCloudTaskTombstoneAsync(SqliteConnection connection, string instanceId,
+        PersonalCloudTaskDeletedChange deleted, bool recordTrash, CancellationToken cancellationToken)
+    {
+        var deletedAt = ParseProtocolTimestamp(deleted.Payload.Task.DeletedAt);
+        await WorkspaceExecuteAsync(connection, """
+            INSERT INTO personal_cloud_tombstones(instance_id,product,entity_id,entity_version,deleted_at,purge_after)
+            VALUES(@i,'tasks',@e,@v,@a,NULL)
+            ON CONFLICT(instance_id,product,entity_id) DO UPDATE SET
+              entity_version=excluded.entity_version,deleted_at=excluded.deleted_at
+            WHERE personal_cloud_tombstones.entity_version<=excluded.entity_version
+            """, cancellationToken, ("@i", instanceId), ("@e", deleted.EntityId), ("@v", deleted.EntityVersion),
+            ("@a", deletedAt.ToUnixTimeMilliseconds())).ConfigureAwait(false);
+        if (recordTrash && deleted.Payload.Restorable)
+            await RecordRecentlyDeletedSubtreeAsync(connection, deleted.EntityId, deleted.EntityId, deletedAt, cancellationToken).ConfigureAwait(false);
     }
 
     private static Task RecordRecentlyDeletedSubtreeAsync(SqliteConnection connection, string id, string rootId,

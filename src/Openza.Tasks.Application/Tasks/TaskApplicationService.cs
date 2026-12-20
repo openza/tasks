@@ -651,7 +651,8 @@ public sealed partial class TaskApplicationService(
                 await sqliteStore.DeleteTaskSubtreeWithPersonalCloudIntentAsync(
                     id, plan.Tasks, entityVersions, DateTimeOffset.UtcNow, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
                 if (permanently)
-                    await sqliteStore.ChangeRecentlyDeletedAsync(id, true, target.InstanceId, target.DeviceId, cancellationToken, purgeSubtree: true).ConfigureAwait(false);
+                    await sqliteStore.ChangeRecentlyDeletedAsync(null, true, target.InstanceId, target.DeviceId, cancellationToken,
+                        visibleIds: plan.Tasks.Select(task => task.Id).ToArray()).ConfigureAwait(false);
             }
             catch (PersonalCloudK0ContractException exception) when (exception.Code == "version_conflict")
             {

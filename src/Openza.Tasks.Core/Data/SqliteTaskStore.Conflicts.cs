@@ -556,10 +556,45 @@ public sealed partial class SqliteTaskStore
             }
         if (record is not null) records.Insert(0, record);
         if (!keepDesktop)
+        {
+            var deferred = connection.CreateCommand();
+            deferred.CommandText = """
+                SELECT canonical_json FROM personal_cloud_deferred_changes
+                WHERE instance_id=@i AND product='tasks' AND entity_id IN(SELECT value FROM json_each(@ids))
+                  AND json_extract(canonical_json,'$.operation')='task.deleted'
+                ORDER BY change_seq
+                """;
+            deferred.Parameters.AddWithValue("@i", instanceId);
+            deferred.Parameters.AddWithValue("@ids", ids);
+            var deletions = new Dictionary<string, PersonalCloudTaskDeletedChange>(StringComparer.Ordinal);
+            await using (var reader = await deferred.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+                while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    var deletion = PersonalCloudK0Codec.Deserialize<PersonalCloudTaskDeletedChange>(reader.GetString(0));
+                    deletions[deletion.EntityId] = deletion;
+                }
+            foreach (var deletion in deletions.Values)
+            {
+                var confirmed = await ReadStoredPersonalCloudEntityVersionAsync(connection, instanceId, deletion.EntityId, cancellationToken).ConfigureAwait(false);
+                if (confirmed is null || deletion.EntityVersion > confirmed)
+                {
+                    records.RemoveAll(task => task["id"]?.GetValue<string>() == deletion.EntityId);
+                    await WorkspaceExecuteAsync(connection, """
+                        DELETE FROM recently_deleted_tasks WHERE task_id=@e AND (NOT @restorable OR deleted_at<>@a)
+                        """, cancellationToken, ("@e", deletion.EntityId), ("@restorable", deletion.Payload.Restorable),
+                        ("@a", ParseProtocolTimestamp(deletion.Payload.Task.DeletedAt).ToUnixTimeMilliseconds())).ConfigureAwait(false);
+                    await ApplyCloudTaskTombstoneAsync(connection, instanceId, deletion, recordTrash: true, cancellationToken).ConfigureAwait(false);
+                    await UpsertPersonalCloudEntityVersionAsync(connection, instanceId, deletion.EntityId, deletion.EntityVersion, cancellationToken).ConfigureAwait(false);
+                }
+                await WorkspaceExecuteAsync(connection, """
+                    DELETE FROM personal_cloud_deferred_changes WHERE instance_id=@i AND product='tasks' AND entity_id=@e AND change_seq<=@q
+                    """, cancellationToken, ("@i", instanceId), ("@e", deletion.EntityId), ("@q", deletion.ChangeSeq)).ConfigureAwait(false);
+            }
             await WorkspaceExecuteAsync(connection, """
                 DELETE FROM recently_deleted_tasks WHERE task_id IN(SELECT value FROM json_each(@ids))
                   AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE instance_id=@i AND entity_id=task_id)
                 """, cancellationToken, ("@i", instanceId), ("@ids", ids)).ConfigureAwait(false);
+        }
         foreach (var cloudTask in records)
             if (cloudTask["id"]?.GetValue<string>() is { } taskId && providerOwnedTitles.TryGetValue(taskId, out var providerTitle))
                 cloudTask["title"] = providerTitle;

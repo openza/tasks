@@ -489,6 +489,22 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Restoring_a_subtask_after_purging_its_parent_puts_it_in_the_inbox()
+    {
+        var (store, service) = await CreateAsync();
+        var parent = new TaskItem { Id = "purged_parent", Title = "Parent" };
+        var child = new TaskItem { Id = "restored_child", Title = "Child", ParentId = parent.Id };
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(child);
+        await service.DeleteTaskAsync(parent.Id);
+        await service.ChangeRecentlyDeletedAsync(parent.Id, permanently: true);
+
+        Assert.Equal(1, await service.ChangeRecentlyDeletedAsync(child.Id, permanently: false));
+        Assert.Null((await store.GetTaskAsync(child.Id))!.ParentId);
+        Assert.Contains(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Inbox }), task => task.Id == child.Id);
+    }
+
+    [Fact]
     public async Task Recently_deleted_group_keeps_subtasks_with_the_restored_parent_when_projects_diverge()
     {
         var (store, service) = await CreateAsync();
@@ -499,7 +515,7 @@ public sealed class TaskApplicationServiceTests : IDisposable
         await store.UpsertProjectAsync(project);
         await store.UpsertProjectAsync(other);
         var parent = new TaskItem { Id = "restore_parent", Title = "Parent", ProjectId = project.Id };
-        var child = new TaskItem { Id = "restore_child", Title = "Child", ParentId = parent.Id, ProjectId = other.Id };
+        var child = new TaskItem { Id = "restore_child", Title = "Child", ParentId = parent.Id, ProjectId = other.Id, WorkflowStatus = TaskWorkflowStatus.Next };
         await store.UpsertTaskAsync(parent);
         await store.UpsertTaskAsync(child);
         await service.DeleteTaskAsync(parent.Id);
@@ -510,6 +526,7 @@ public sealed class TaskApplicationServiceTests : IDisposable
         Assert.Equal(target.Id, linked.SpaceId);
         Assert.Equal(parent.Id, linked.ParentId);
         Assert.Null(linked.ProjectId);
+        Assert.Equal(TaskWorkflowStatus.Inbox, linked.WorkflowStatus);
     }
 
     [Theory]

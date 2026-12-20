@@ -12,6 +12,68 @@ namespace Openza.Tasks.Tests;
 public sealed partial class PersonalCloudBatchSyncTests
 {
     [Fact]
+    public async Task Permanent_delete_retry_purges_only_the_tasks_in_its_preview()
+    {
+        var (store, _) = await ConflictStoreAsync();
+        var childRecord = JsonSerializer.SerializeToNode(PersonalCloudWorkspaceTests.TaskRecord("trash_child"))!;
+        childRecord["parentId"] = "task_test";
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, PersonalCloudWorkspaceTests.Page(2,
+            tasks: [childRecord]));
+        var parent = (await store.GetTaskAsync("task_test"))!;
+        var child = (await store.GetTaskAsync("trash_child"))!;
+        var deletes = await store.DeleteTaskSubtreeWithPersonalCloudIntentAsync(parent.Id, [parent, child],
+            new Dictionary<string, long> { [parent.Id] = 1, [child.Id] = 1 }, DateTimeOffset.UtcNow, Instance, Device);
+        Assert.True(await store.ParkPersonalCloudTaskConflictAsync(deletes.Single(entry => entry.EntityId == parent.Id)));
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, PersonalCloudWorkspaceTests.Page(3, tasks: [CloudTask()]));
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, parent.Id, keepDesktop: false);
+        var service = new TaskApplicationService(store, () => new PersonalCloudConnectionProfile
+        {
+            InstanceId = Instance, DeviceId = Device, ServiceOrigin = new("https://synthetic.invalid"),
+            ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow,
+        });
+
+        Assert.Equal(0, (await service.GetTaskDeletionPreviewAsync(parent.Id)).SubtaskCount);
+        await service.DeleteTaskSubtreeWithSummaryAsync(parent.Id, permanently: true);
+
+        Assert.Equal(child.Id, Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted, IncludeSubtasks = true })).Id);
+        Assert.Equal(parent.Id, Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device),
+            entry => entry.Operation == "task.purge").EntityId);
+    }
+
+    [Fact]
+    public async Task Keeping_the_cloud_version_applies_the_deferred_cloud_deletion()
+    {
+        var (store, _) = await ConflictStoreAsync();
+        var task = (await store.GetTaskAsync("task_test"))!;
+        var now = DateTimeOffset.UtcNow;
+        var delete = Assert.Single(await store.DeleteTaskSubtreeWithPersonalCloudIntentAsync(task.Id, [task],
+            new Dictionary<string, long> { [task.Id] = 1 }, now, Instance, Device));
+        var stamp = PersonalCloudK0Mapper.FormatTimestamp(now.AddMinutes(-1));
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, PersonalCloudK0Codec.Serialize(new
+        {
+            protocolVersion = 1, product = "tasks", nextCheckpoint = 2,
+            changes = new[] { new PersonalCloudTaskDeletedChange
+            {
+                ProtocolVersion = 1, Product = "tasks", ChangeSeq = 2, MutationId = "mutation_remote_delete",
+                Operation = "task.deleted", EntityKind = "task", EntityId = task.Id, EntityVersion = 2, ServerAcceptedAt = stamp,
+                Payload = new() { Task = new() { Id = task.Id, DeletedAt = stamp }, Restorable = true },
+            } },
+        }));
+        Assert.Equal(1, await store.GetDeferredPersonalCloudChangeCountAsync(Instance));
+        Assert.True(await store.ParkPersonalCloudTaskConflictAsync(delete));
+
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, task.Id, keepDesktop: false);
+
+        Assert.Null(await store.GetTaskAsync(task.Id));
+        Assert.Equal(0, await store.GetDeferredPersonalCloudChangeCountAsync(Instance));
+        Assert.Equal(task.Id, Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted })).Id);
+        Assert.Equal(1, await store.ChangeRecentlyDeletedAsync(task.Id, permanently: false, Instance, Device));
+        var restore = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal("task.restore", restore.Operation);
+        Assert.Equal(2, JsonNode.Parse(restore.CanonicalJson)!["baseEntityVersion"]!.GetValue<long>());
+    }
+
+    [Fact]
     public async Task Keeping_the_cloud_version_after_a_delete_conflict_unhides_the_task()
     {
         var (store, _) = await ConflictStoreAsync();

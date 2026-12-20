@@ -3721,18 +3721,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     if (prior is null or DBNull || Convert.ToInt64(prior) != deleted.EntityVersion)
                         throw new PersonalCloudK0ContractException("entity_not_found", "The replica does not contain the task or matching tombstone to delete.");
                 }
-                var tombstone=connection.CreateCommand();tombstone.CommandText="""
-                  INSERT INTO personal_cloud_tombstones(instance_id,product,entity_id,entity_version,deleted_at,purge_after)
-                  VALUES(@i,'tasks',@e,@v,@a,NULL)
-                  ON CONFLICT(instance_id,product,entity_id) DO UPDATE SET
-                    entity_version=excluded.entity_version,deleted_at=excluded.deleted_at
-                  WHERE personal_cloud_tombstones.entity_version<=excluded.entity_version
-                  """;
-                tombstone.Parameters.AddWithValue("@i",instanceId);tombstone.Parameters.AddWithValue("@e",deleted.EntityId);tombstone.Parameters.AddWithValue("@v",deleted.EntityVersion);tombstone.Parameters.AddWithValue("@a",ParseProtocolTimestamp(deleted.Payload.Task.DeletedAt).ToUnixTimeMilliseconds());
-                await tombstone.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-                if (deleted.Payload.Restorable && (await ReadPersonalCloudEntityVersionAsync(connection, instanceId, deleted.EntityId, cancellationToken).ConfigureAwait(false) ?? 0) <= deleted.EntityVersion)
-                    await RecordRecentlyDeletedSubtreeAsync(connection, deleted.EntityId, deleted.EntityId,
-                        ParseProtocolTimestamp(deleted.Payload.Task.DeletedAt), cancellationToken).ConfigureAwait(false);
+                await ApplyCloudTaskTombstoneAsync(connection, instanceId, deleted,
+                    recordTrash: (await ReadPersonalCloudEntityVersionAsync(connection, instanceId, deleted.EntityId, cancellationToken).ConfigureAwait(false) ?? 0) <= deleted.EntityVersion,
+                    cancellationToken).ConfigureAwait(false);
                 break;
             }
             case PersonalCloudTaskRelationshipChange relationship:
