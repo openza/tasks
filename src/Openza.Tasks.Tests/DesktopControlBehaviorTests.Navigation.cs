@@ -2547,6 +2547,10 @@ public sealed partial class DesktopControlBehaviorTests
         trigger.Flyout.Hide(); await Until(() => !context.Vm.IsBusy);
         await context.Vm.SelectSpaceAsync(destination);
         await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
+        await context.Store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "delete-child", Title = "Subtask", ParentId = "task-0", SpaceId = destination.SpaceId!,
+        });
         Click(pane, "Delete");
         await Until(() => context.Window.OwnedWindows.OfType<ConfirmWindow>().Any());
         Click(context.Window.OwnedWindows.OfType<ConfirmWindow>().Single(), "Cancel");

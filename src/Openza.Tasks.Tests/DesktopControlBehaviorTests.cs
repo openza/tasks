@@ -784,13 +784,11 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.SpaceId == target);
         await context.Vm.SelectSpaceAsync(context.Vm.SpaceItems.Single(space => space.SpaceId == target));
         Row("Delete Control test 0").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Until(() => context.Window.OwnedWindows.OfType<ConfirmWindow>().Any());
-        Click(context.Window.OwnedWindows.OfType<ConfirmWindow>().Single(), "Cancel");
-        Assert.NotNull(await context.Store.GetTaskAsync("task-0"));
-        Row("Delete Control test 0").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Until(() => context.Window.OwnedWindows.OfType<ConfirmWindow>().Any());
-        Click(context.Window.OwnedWindows.OfType<ConfirmWindow>().Single(), "Delete");
         await UntilAsync(async () => await context.Store.GetTaskAsync("task-0") is null);
+        Assert.Empty(context.Window.OwnedWindows.OfType<ConfirmWindow>());
+        await Until(() => context.Vm.TaskDeletionUndoId == "task-0");
+        Click(context.Window, "Undo");
+        await UntilAsync(async () => await context.Store.GetTaskAsync("task-0") is not null);
     });
 
     [Fact]
