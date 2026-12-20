@@ -10,6 +10,21 @@ namespace Openza.Tasks.Tests;
 
 public sealed partial class CliContractTests
 {
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Project_move_rejects_a_blank_target(string target)
+    {
+        var store = await CreateStoreAsync();
+        var space = new SpaceItem { Id = "space_move_blank", Name = "Work" };
+        var project = new ProjectItem { Id = "project_move_blank", Name = "Garden", SpaceId = space.Id };
+        await store.UpsertSpaceAsync(space);
+        await store.UpsertProjectAsync(project);
+
+        AssertCliError(await RunAsync("project", "update", project.Id, "--space", target, "--format", "json"), 2, "invalid_arguments");
+        Assert.Equal(space.Id, (await store.GetProjectAsync(project.Id))!.SpaceId);
+    }
+
     [Fact]
     public async Task Project_move_dry_run_does_not_create_a_database()
     {

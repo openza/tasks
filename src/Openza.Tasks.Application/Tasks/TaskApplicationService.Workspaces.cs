@@ -10,6 +10,8 @@ public sealed partial class TaskApplicationService
     public async Task<ProjectMovePreview> PreviewProjectMoveAsync(string projectId, string targetSpace, string? name = null,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(targetSpace))
+            throw new ArgumentException("A non-blank target Space is required.", nameof(targetSpace));
         var target = await ResolveSpaceAsync(targetSpace, cancellationToken).ConfigureAwait(false);
         return await ProjectMoveStore().PreviewProjectMoveAsync(projectId, target.Id, name, cancellationToken).ConfigureAwait(false);
     }
