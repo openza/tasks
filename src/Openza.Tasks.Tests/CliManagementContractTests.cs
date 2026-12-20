@@ -11,6 +11,30 @@ namespace Openza.Tasks.Tests;
 public sealed partial class CliContractTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Project_move_lists_blocked_subtasks_in_json(bool dryRun)
+    {
+        var store = await CreateStoreAsync();
+        var space = new SpaceItem { Id = "space_move_blocked", Name = "Work" };
+        var project = new ProjectItem { Id = "project_move_blocked", Name = "Garden" };
+        var parent = new TaskItem { Id = "task_move_parent", Title = "Parent" };
+        var child = new TaskItem { Id = "task_move_child", Title = "Child", ParentId = parent.Id, ProjectId = project.Id };
+        await store.UpsertSpaceAsync(space);
+        await store.UpsertProjectAsync(project);
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(child);
+
+        var result = await RunAsync(["project", "update", project.Id, "--space", space.Id, "--format", "json", .. (dryRun ? new[] { "--dry-run" } : [])]);
+        Assert.Equal(4, result.ExitCode);
+        using var json = JsonDocument.Parse(result.Stdout);
+        var blocked = Assert.Single(json.RootElement.GetProperty("data").GetProperty("blockedTasks").EnumerateArray());
+        Assert.Equal(child.Id, blocked.GetProperty("taskId").GetString());
+        Assert.Equal(parent.Id, blocked.GetProperty("parentId").GetString());
+        Assert.Equal(SpaceIds.Default, (await store.GetProjectAsync(project.Id))!.SpaceId);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("   ")]
     public async Task Project_move_rejects_a_blank_target(string target)

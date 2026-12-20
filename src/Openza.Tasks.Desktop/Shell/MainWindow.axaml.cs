@@ -1020,7 +1020,7 @@ public sealed partial class MainWindow : Window
         {
             var preview = await ViewModel.PreviewProjectMoveAsync(item.Project.Id, target, null);
             string? name = null;
-            while (preview.NameClashes.Count != 0)
+            while (preview.BlockedTasks.Count == 0 && preview.NameClashes.Count != 0)
             {
                 if (!preview.NameClashes.Contains(preview.ProjectName, StringComparer.OrdinalIgnoreCase))
                 {
@@ -1032,6 +1032,12 @@ public sealed partial class MainWindow : Window
                     .ShowDialog<string?>(this);
                 if (name is null) return;
                 preview = await ViewModel.PreviewProjectMoveAsync(item.Project.Id, target, name);
+            }
+            if (preview.BlockedTasks.Count != 0)
+            {
+                await new ConfirmWindow("Could not move project", string.Join("\n", preview.BlockedTasks.Select(task => task.Message)))
+                    .ShowDialog<bool>(this);
+                return;
             }
             if (await new ConfirmWindow("Move project?", FormatProjectMoveConfirmation(preview), "Move", showCancel: true).ShowDialog<bool>(this))
                 await ViewModel.MoveProjectAsync(item.Project.Id, target, name);

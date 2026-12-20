@@ -309,7 +309,9 @@ subtasks. A real move creates a restore point before writing. Use
 `--dry-run --format json` to preview the task, completed task, subtask,
 child project, and label counts, affected label names, and name clashes
 without writing or creating a restore point. Exit `0` means success;
-exit `4` means a name conflict. Use `--name` to resolve a clash for the
+exit `4` means a name clash or a subtask with a parent outside the move.
+JSON lists these subtasks in `blockedTasks`; move or detach them before
+retrying. Use `--name` to resolve a clash for the
 project itself; rename conflicting children before retrying. No provider
 writes are made.
 

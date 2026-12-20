@@ -7,7 +7,15 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed record ProjectMovePreview(string ProjectName, string TargetSpaceId, string TargetSpaceName,
     int TaskCount, int CompletedTaskCount, int SubtaskCount, int ChildProjectCount, IReadOnlyList<string> Labels,
-    IReadOnlyList<string> NameClashes, string SourceSpaceName, bool HasLabelMerges);
+    IReadOnlyList<string> NameClashes, string SourceSpaceName, bool HasLabelMerges)
+{
+    public IReadOnlyList<ProjectMoveBlockedTask> BlockedTasks { get; init; } = [];
+}
+
+public sealed record ProjectMoveBlockedTask(string TaskId, string TaskTitle, string ParentId, string ParentTitle)
+{
+    public string Message => $"'{TaskTitle}' is a subtask of '{ParentTitle}', which isn't in this project. Move or detach it first.";
+}
 
 public sealed partial class SqliteTaskStore
 {
@@ -33,6 +41,8 @@ public sealed partial class SqliteTaskStore
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var plan = await ReadProjectMovePlanAsync(connection, projectId, spaceId, name, cancellationToken).ConfigureAwait(false);
+        if (plan.Preview.BlockedTasks.Count != 0)
+            throw new PersonalCloudK0ContractException("version_conflict", plan.Preview.BlockedTasks[0].Message);
         if (plan.Preview.NameClashes.Count != 0)
             throw new PersonalCloudK0ContractException("version_conflict", "Project name already exists in the target Space: " +
                 string.Join(", ", plan.Preview.NameClashes));
@@ -73,10 +83,9 @@ public sealed partial class SqliteTaskStore
             }, cancellationToken).ConfigureAwait(false);
         foreach (var task in plan.Tasks)
             await WorkspaceExecuteAsync(connection, """
-                UPDATE tasks SET space_id=@s,project_id=@p,parent_id=@parent,updated_at=@at,revision=revision+1 WHERE id=@id
+                UPDATE tasks SET space_id=@s,project_id=@p,updated_at=@at,revision=revision+1 WHERE id=@id
                 """, cancellationToken, ("@s", spaceId), ("@id", task.Id), ("@at", now.ToUnixTimeMilliseconds()),
-                ("@p", task.ProjectId is { } project && projectIds.Contains(project) ? project : null),
-                ("@parent", task.ParentId is { } parent && taskIds.Contains(parent) ? parent : null)).ConfigureAwait(false);
+                ("@p", task.ProjectId is { } project && projectIds.Contains(project) ? project : null)).ConfigureAwait(false);
         var labelIds = (await ReadLabelsAsync(connection, cancellationToken).ConfigureAwait(false)).Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var label in plan.Labels)
         {
@@ -136,16 +145,16 @@ public sealed partial class SqliteTaskStore
                 if (projectIds.Add(child.Id)) movedProjects.Add(child);
         var allTasks = await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false);
         var sourceTasks = allTasks.Where(t => t.SpaceId == root.SpaceId).ToArray();
-        var tasksById = sourceTasks.ToDictionary(t => t.Id, StringComparer.Ordinal);
+        var tasksById = allTasks.ToDictionary(t => t.Id, StringComparer.Ordinal);
         var taskChildren = sourceTasks.ToLookup(t => t.ParentId, StringComparer.Ordinal);
         var movedTasks = sourceTasks.Where(t => t.ProjectId is { } project && projectIds.Contains(project)).ToList();
         var taskIds = movedTasks.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
         for (var i = 0; i < movedTasks.Count; i++)
-            if (movedTasks[i].ParentId is { } parent && tasksById.TryGetValue(parent, out var parentTask) && taskIds.Add(parent))
-                movedTasks.Add(parentTask);
-        for (var i = 0; i < movedTasks.Count; i++)
             foreach (var child in taskChildren[movedTasks[i].Id])
                 if (taskIds.Add(child.Id)) movedTasks.Add(child);
+        var blockedTasks = movedTasks.Where(t => t.ParentId is { } parent && !taskIds.Contains(parent))
+            .Select(t => new ProjectMoveBlockedTask(t.Id, t.Title, t.ParentId!, tasksById.GetValueOrDefault(t.ParentId!)?.Title ?? t.ParentId!))
+            .ToArray();
         var targetNames = projects.Where(p => p.SpaceId == spaceId).Select(p => p.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var clashes = movedProjects.Select(p => p.Id == projectId ? name : p.Name).Where(n => targetNames.Contains(n.Trim())).ToArray();
         var outsideLabels = allTasks.Where(t => !taskIds.Contains(t.Id)).SelectMany(t => t.Labels)
@@ -161,7 +170,7 @@ public sealed partial class SqliteTaskStore
                     shared && match is null, !shared && match is not null);
             }).ToArray();
         return new(new(name, spaceId, targetName, movedTasks.Count, movedTasks.Count(t => t.IsCompleted), movedTasks.Count(t => t.ParentId is not null), movedProjects.Count - 1,
-            labels.Select(l => l.Source.Name).ToArray(), clashes, sourceName, labels.Any(l => l.Merges)),
+            labels.Select(l => l.Source.Name).ToArray(), clashes, sourceName, labels.Any(l => l.Merges)) { BlockedTasks = blockedTasks },
             movedProjects, movedTasks, labels);
     }
 

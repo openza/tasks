@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Tests;
@@ -461,7 +462,7 @@ public sealed class SqliteTaskStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task MoveProject_preserves_provider_tree_when_only_a_subtask_is_assigned()
+    public async Task MoveProject_rejects_splitting_a_provider_task_tree()
     {
         var store = CreateStore();
         await store.InitializeAsync();
@@ -486,14 +487,18 @@ public sealed class SqliteTaskStoreTests : IDisposable
         var sibling = children.Single(task => task.Title == "tree_sibling");
         await store.UpsertTaskAsync(child with { ProjectId = project.Id });
 
-        Assert.Equal(3, (await store.PreviewProjectMoveAsync(project.Id, target.Id)).TaskCount);
-        await store.MoveProjectAsync(project.Id, target.Id, null, null);
+        var preview = await store.PreviewProjectMoveAsync(project.Id, target.Id);
+        Assert.Equal(1, preview.TaskCount);
+        Assert.Equal(new ProjectMoveBlockedTask(child.Id, child.Title, parent.Id, parent.Title), Assert.Single(preview.BlockedTasks));
+        var error = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => store.MoveProjectAsync(project.Id, target.Id, null, null));
+        Assert.Equal("'tree_child' is a subtask of 'tree_parent', which isn't in this project. Move or detach it first.", error.Message);
         await store.UpsertProviderSourceItemAsync(childSource with { Title = "Refreshed" });
-        Assert.Equal(target.Id, (await store.GetTaskAsync(parent.Id))!.SpaceId);
+        Assert.Equal(SpaceIds.Default, (await store.GetProjectAsync(project.Id))!.SpaceId);
+        Assert.Equal(SpaceIds.Default, (await store.GetTaskAsync(parent.Id))!.SpaceId);
         var moved = (await store.GetTaskAsync(child.Id))!;
-        Assert.Equal(("Refreshed", target.Id, project.Id, parent.Id), (moved.Title, moved.SpaceId, moved.ProjectId, moved.ParentId));
+        Assert.Equal(("Refreshed", SpaceIds.Default, project.Id, parent.Id), (moved.Title, moved.SpaceId, moved.ProjectId, moved.ParentId));
         var movedSibling = (await store.GetTaskAsync(sibling.Id))!;
-        Assert.Equal((target.Id, parent.Id), (movedSibling.SpaceId, movedSibling.ParentId));
+        Assert.Equal((SpaceIds.Default, parent.Id), (movedSibling.SpaceId, movedSibling.ParentId));
     }
 
     [Fact]

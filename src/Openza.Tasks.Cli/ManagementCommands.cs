@@ -162,21 +162,23 @@ internal static partial class OpenzaCli
                 var previewOnly = parseResult.GetValue(dryRun);
                 var projectId = parseResult.GetValue(id)!;
                 var newName = parseResult.GetValue(name);
-                var move = previewOnly
-                    ? await context.Service.PreviewProjectMoveAsync(projectId, target, newName, cancellationToken)
-                    : await context.Service.MoveProjectAsync(projectId, target, newName, CreateBackupService(context), cancellationToken);
+                var move = await context.Service.PreviewProjectMoveAsync(projectId, target, newName, cancellationToken);
+                if (!previewOnly && move.BlockedTasks.Count == 0)
+                    move = await context.Service.MoveProjectAsync(projectId, target, newName, CreateBackupService(context), cancellationToken);
+                var blocked = move.BlockedTasks.Count != 0;
                 context.Output.Write(new { ProjectId = projectId, move.ProjectName, move.TargetSpaceId, move.TargetSpaceName,
                     move.TaskCount, move.CompletedTaskCount, move.SubtaskCount, move.ChildProjectCount, LabelCount = move.Labels.Count,
-                    move.Labels, move.NameClashes, DryRun = previewOnly },
-                    [[previewOnly ? $"Move to {move.TargetSpaceName}" : $"Moved to {move.TargetSpaceName}"],
+                    move.Labels, move.NameClashes, move.BlockedTasks, DryRun = previewOnly },
+                    [[blocked ? "Cannot move project" : previewOnly ? $"Move to {move.TargetSpaceName}" : $"Moved to {move.TargetSpaceName}"],
                         [$"{move.TaskCount} tasks ({move.CompletedTaskCount} completed, {move.SubtaskCount} subtasks), {move.ChildProjectCount} child projects"],
                         [$"Labels ({move.Labels.Count}): {string.Join(", ", move.Labels)}"],
-                        [$"Name clashes: {string.Join(", ", move.NameClashes)}"]],
+                        [$"Name clashes: {string.Join(", ", move.NameClashes)}"],
+                        .. move.BlockedTasks.Select(task => new[] { task.Message })],
                     ["project_id", "space_id", "task_count", "completed_task_count", "subtask_count", "child_project_count", "label_count"],
                     [[projectId, move.TargetSpaceId, move.TaskCount.ToString(CultureInfo.InvariantCulture),
                         move.CompletedTaskCount.ToString(CultureInfo.InvariantCulture), move.SubtaskCount.ToString(CultureInfo.InvariantCulture),
                         move.ChildProjectCount.ToString(CultureInfo.InvariantCulture), move.Labels.Count.ToString(CultureInfo.InvariantCulture)]]);
-                return move.NameClashes.Count == 0 ? Success : Conflict;
+                return !blocked && move.NameClashes.Count == 0 ? Success : Conflict;
             }
             if (parseResult.GetValue(dryRun))
                 throw new ArgumentException("--dry-run requires --space.");

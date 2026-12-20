@@ -21,6 +21,8 @@ public sealed partial class TaskApplicationService
     {
         using var lease = AcquirePersonalCloudAuthoringLease();
         var preview = await PreviewProjectMoveAsync(projectId, targetSpace, name, cancellationToken).ConfigureAwait(false);
+        if (preview.BlockedTasks.Count != 0)
+            throw new PersonalCloudK0ContractException("version_conflict", preview.BlockedTasks[0].Message);
         if (preview.NameClashes.Count != 0)
             throw new PersonalCloudK0ContractException("version_conflict",
                 "Project name already exists in the target Space: " + string.Join(", ", preview.NameClashes));
