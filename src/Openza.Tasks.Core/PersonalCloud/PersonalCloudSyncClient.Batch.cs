@@ -161,9 +161,9 @@ public sealed partial class PersonalCloudSyncClient
         return (pushed, null, false);
     }
 
-    private async Task<(int Pushed, string? Blocked)> PushBudgetedPendingAsync(
+    private async Task<(int Pushed, string? Blocked, bool LabelsDeferred)> PushBudgetedPendingAsync(
         (IReadOnlyList<PersonalCloudK1OutboxEntry> Items, bool PauseAfter, long? OversizedUnits) prefix,
-        string accessToken, CancellationToken cancellationToken)
+        string accessToken, bool labelsDeferred, CancellationToken cancellationToken)
     {
         var pushed = 0;
         string? deferredBlocked = null;
@@ -176,16 +176,19 @@ public sealed partial class PersonalCloudSyncClient
             if (!result.Parked)
             {
                 if (result.Blocked is null && items.Length == prefix.Items.Count && prefix.PauseAfter && PersonalCloudDispatchHttp.PolicyFor(http) is { } dispatch)
-                    return (pushed, deferredBlocked ?? (await dispatch.PauseBudgetAsync(connection.ServiceOrigin, prefix.OversizedUnits, cancellationToken).ConfigureAwait(false)).Code);
-                return (pushed, result.Blocked ?? deferredBlocked);
+                    return (pushed, deferredBlocked ?? (await dispatch.PauseBudgetAsync(connection.ServiceOrigin, prefix.OversizedUnits, cancellationToken).ConfigureAwait(false)).Code, labelsDeferred);
+                return (pushed, result.Blocked ?? deferredBlocked, labelsDeferred);
             }
 
             // Only the validated accepted prefix was acknowledged. Re-read the
             // rewritten suffix before sending anything at the rejected sequence.
-            var pending = await store.GetPendingPersonalCloudOutboxAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);
+            var snapshot = await store.PreparePersonalCloudLabelQueueAsync(connection.InstanceId, connection.DeviceId,
+                _supportsLabelSpaces, cancellationToken).ConfigureAwait(false);
+            labelsDeferred |= snapshot.Deferred;
+            var pending = snapshot.Pending;
             prefix = await SelectBudgetPrefixAsync(pending, cancellationToken).ConfigureAwait(false);
         }
-        return (pushed, deferredBlocked);
+        return (pushed, deferredBlocked, labelsDeferred);
     }
 
     internal async Task DiscoverCapabilitiesAsync(CancellationToken cancellationToken)

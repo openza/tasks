@@ -1,0 +1,137 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Openza.Tasks.Core.PersonalCloud;
+
+namespace Openza.Tasks.Core.Data;
+
+public sealed partial class SqliteTaskStore
+{
+    private sealed record LabelQueueEntry(string Id, string Operation, string EntityId, long? Sequence, string Json);
+
+    internal async Task<(IReadOnlyList<PersonalCloudK1OutboxEntry> Pending, bool Deferred)> PreparePersonalCloudLabelQueueAsync(
+        string instanceId, string deviceId, bool supportsLabelSpaces,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT mutation_id,operation,entity_id,device_sequence,canonical_json FROM personal_cloud_outbox
+            WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
+              AND EXISTS(SELECT 1 FROM personal_cloud_outbox
+                  WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
+                    AND (operation='label.put' OR device_sequence IS NULL))
+            ORDER BY local_sequence
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@d", deviceId);
+        var pending = new List<LabelQueueEntry>();
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                pending.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                    reader.IsDBNull(3) ? null : reader.GetInt64(3), reader.GetString(4)));
+
+        async Task<(IReadOnlyList<PersonalCloudK1OutboxEntry>, bool)> SnapshotAsync(bool deferred)
+        {
+            var ready = await ReadPendingPersonalCloudOutboxAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return (ready, deferred);
+        }
+
+        if (pending.Count == 0 || supportsLabelSpaces && pending.All(row => row.Sequence is not null))
+            return await SnapshotAsync(false).ConfigureAwait(false);
+        var affectedTasks = await ReadConflictIndirectTasksAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
+        var heldLabels = new HashSet<string>(StringComparer.Ordinal);
+        var heldTasks = new HashSet<string>(StringComparer.Ordinal);
+        var held = new List<LabelQueueEntry>();
+        var hadDeferred = pending.Any(row => row.Sequence is null);
+        foreach (var row in pending)
+        {
+            var indirect = affectedTasks.GetValueOrDefault(row.Id);
+            var isTaskWrite = row.Operation.StartsWith("task.", StringComparison.Ordinal) ||
+                row.Operation is "source.refreshSnapshot" or "externalCommand.confirm" or "externalCommand.reject" or "externalCommand.cancel";
+            var defer = row.Sequence is null || row.Operation == "label.put" && !supportsLabelSpaces ||
+                (isTaskWrite && heldTasks.Contains(row.EntityId)) ||
+                (indirect?.Overlaps(heldTasks) ?? false) ||
+                ReferencesHeldLabelOrParent(row, heldLabels, heldTasks);
+            if (!defer) continue;
+            held.Add(row);
+            if (row.Operation == "label.put") heldLabels.Add(row.EntityId);
+            if (isTaskWrite) heldTasks.Add(row.EntityId);
+            if (indirect is not null) heldTasks.UnionWith(indirect);
+        }
+        if (held.Count == 0) return await SnapshotAsync(false).ConfigureAwait(false);
+
+        command = connection.CreateCommand();
+        command.CommandText = "SELECT next_device_sequence FROM personal_cloud_device_state WHERE instance_id=@i AND device_id=@d";
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@d", deviceId);
+        var next = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
+        var newlyHeld = held.Where(row => row.Sequence is not null).OrderBy(row => row.Sequence).ToArray();
+        if (newlyHeld.Length != 0)
+        {
+            var ids = JsonSerializer.Serialize(newlyHeld.Select(row => row.Id));
+            // Keep the envelopes in the same journal so optimistic overlays and pending-intent guards still see them.
+            await WorkspaceExecuteAsync(connection, """
+                UPDATE personal_cloud_outbox AS o
+                SET deferred_label_seed=MAX(deferred_label_seed, EXISTS(SELECT 1 FROM personal_cloud_initial_sync s
+                    WHERE s.instance_id=@i AND s.device_id=@d AND o.device_sequence<=s.seed_end_sequence)),
+                    device_sequence=NULL
+                WHERE mutation_id IN(SELECT value FROM json_each(@ids))
+                """, cancellationToken, ("@i", instanceId), ("@d", deviceId), ("@ids", ids)).ConfigureAwait(false);
+            var first = newlyHeld[0].Sequence!.Value;
+            await WorkspaceExecuteAsync(connection, """
+                UPDATE personal_cloud_initial_sync SET seed_end_sequence=seed_end_sequence-(
+                    SELECT COUNT(*) FROM json_each(@sequences) WHERE value<=seed_end_sequence)
+                WHERE instance_id=@i AND device_id=@d
+                """, cancellationToken, ("@i", instanceId), ("@d", deviceId),
+                ("@sequences", JsonSerializer.Serialize(newlyHeld.Select(row => row.Sequence!.Value)))).ConfigureAwait(false);
+            var parkedIds = newlyHeld.Select(row => row.Id).ToHashSet(StringComparer.Ordinal);
+            var sequence = first;
+            foreach (var row in pending.Where(row => row.Sequence >= first && !parkedIds.Contains(row.Id)).OrderBy(row => row.Sequence))
+                await ResequenceLabelQueueEntryAsync(connection, row, sequence++, cancellationToken).ConfigureAwait(false);
+            next -= newlyHeld.Length;
+        }
+
+        if (supportsLabelSpaces && hadDeferred)
+        {
+            foreach (var row in held)
+                await ResequenceLabelQueueEntryAsync(connection, row, next++, cancellationToken).ConfigureAwait(false);
+        }
+        await WorkspaceExecuteAsync(connection,
+            "UPDATE personal_cloud_device_state SET next_device_sequence=@q WHERE instance_id=@i AND device_id=@d",
+            cancellationToken, ("@i", instanceId), ("@d", deviceId), ("@q", next)).ConfigureAwait(false);
+        return await SnapshotAsync(!supportsLabelSpaces).ConfigureAwait(false);
+    }
+
+    private static bool ReferencesHeldLabelOrParent(LabelQueueEntry row, HashSet<string> labels, HashSet<string> tasks)
+    {
+        if (row.Operation is not ("task.addLabel" or "task.removeLabel" or "task.createRich" or "task.setParent"))
+            return false;
+        using var document = JsonDocument.Parse(row.Json);
+        var payload = document.RootElement.GetProperty("payload");
+        return row.Operation switch
+        {
+            "task.addLabel" => labels.Contains(payload.GetProperty("label").GetProperty("id").GetString()!),
+            "task.removeLabel" => labels.Contains(payload.GetProperty("labelId").GetString()!),
+            "task.createRich" => payload.GetProperty("task").GetProperty("labels").EnumerateArray()
+                .Any(label => labels.Contains(label.GetProperty("id").GetString()!)),
+            "task.setParent" => payload.GetProperty("parentId").GetString() is { } parent && tasks.Contains(parent),
+            _ => false,
+        };
+    }
+
+    private static Task ResequenceLabelQueueEntryAsync(SqliteConnection connection, LabelQueueEntry entry, long sequence,
+        CancellationToken cancellationToken)
+    {
+        if (entry.Sequence == sequence) return Task.CompletedTask;
+        var node = JsonNode.Parse(entry.Json)!.AsObject();
+        node["deviceSequence"] = sequence;
+        var json = PersonalCloudK0Codec.Canonicalize(node.ToJsonString());
+        return WorkspaceExecuteAsync(connection, """
+            UPDATE personal_cloud_outbox SET device_sequence=@q,canonical_json=@j,canonical_hash=@h WHERE mutation_id=@m
+            """, cancellationToken, ("@q", sequence), ("@j", json), ("@h", PersonalCloudK0Codec.ComputeCanonicalHash(json)),
+            ("@m", entry.Id));
+    }
+}

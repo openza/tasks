@@ -725,7 +725,7 @@ internal static partial class OpenzaCli
         "version_conflict" or "conflict_changed" => Conflict,
         "entity_not_found" or "parent_not_found" => NotFoundOrAmbiguous,
         "pending_intents" or "identity_mismatch" or "pending_provider_writes" or "provider_restricted" or "cloud_connected" or "invalid_transition" or
-            "upgrade_required" or "bridge_upgrade_required" or "not_connected" or "dispatch_paused" or
+            "upgrade_required" or PersonalCloudSyncResult.LabelSpacesUpgradeCode or "bridge_upgrade_required" or "not_connected" or "dispatch_paused" or
             "daily_quota_exceeded" or "local_budget_exceeded" or "local_operation_budget_exceeded" or
             "cloud_retry_backoff" or "fanout_bound_exceeded" or "catchup_status_unavailable" => OperationRestricted,
         "invalid_request" => InvalidArguments,

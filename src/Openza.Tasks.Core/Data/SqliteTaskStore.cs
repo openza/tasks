@@ -11,7 +11,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore(string databasePath, bool readOnly = false, TimeProvider? timeProvider = null) : ITaskStore
 {
-    public const int CurrentSchemaVersion = 21;
+    public const int CurrentSchemaVersion = 22;
     public const int MinimumReadOnlySchemaVersion = 5;
 
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
@@ -1211,6 +1211,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadPendingPersonalCloudOutboxAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<PersonalCloudK1OutboxEntry>> ReadPendingPersonalCloudOutboxAsync(
+        SqliteConnection connection, string instanceId, string deviceId, CancellationToken cancellationToken)
+    {
         var command = connection.CreateCommand();
         command.CommandText = """
             SELECT local_sequence, mutation_id, product, instance_id, device_id, device_sequence, operation,
@@ -1220,6 +1226,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
               AND instance_id = @instance_id
               AND device_id = @device_id
               AND acknowledged_at IS NULL
+              AND device_sequence IS NOT NULL
             ORDER BY device_sequence, local_sequence
             """;
         command.Parameters.AddWithValue("@instance_id", instanceId);
@@ -2677,7 +2684,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             {
                 if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    if (!reader.IsDBNull(1) && reader.GetString(1) != spaceId)
+                    label = label with { SpaceId = GetNullableString(reader, 1) };
+                    if (!label.IsVisibleIn(spaceId))
                         throw new PersonalCloudK0ContractException("invalid_request", "The label is outside the task Space.");
                     storedName = reader.GetString(0);
                 }
@@ -2687,6 +2695,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 if (await FindLabelIdByNameAsync(connection, label, cancellationToken).ConfigureAwait(false) is not null)
                     throw new PersonalCloudK0ContractException("version_conflict", "The label reference conflicts with the current workspace.");
                 await UpsertLabelCoreAsync(connection, label, cancellationToken).ConfigureAwait(false);
+            }
+            else if (label.SpaceId is not null &&
+                await AppendLabelScopeAsync(connection, label with { Name = storedName }, instanceId, deviceId, false,
+                    cancellationToken, onlyIfUnknown: true).ConfigureAwait(false) is { } labelIntent)
+            {
+                sequence = checked(labelIntent.DeviceSequence + 1);
             }
             command.CommandText = "INSERT INTO task_labels(task_id,label_id) VALUES(@id,@r)";
             command.Parameters.AddWithValue("@r", label.Id);
@@ -5706,6 +5720,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0021_label_spaces.sql")
                 ?? throw new InvalidOperationException("The label spaces migration script is missing.");
+            using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (!(await GetColumnNamesAsync(connection, "personal_cloud_outbox", cancellationToken).ConfigureAwait(false)).Contains("deferred_label_seed"))
+        {
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0022_deferred_label_mutations.sql")
+                ?? throw new InvalidOperationException("The deferred label mutations migration script is missing.");
             using var reader = new StreamReader(source);
             await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);

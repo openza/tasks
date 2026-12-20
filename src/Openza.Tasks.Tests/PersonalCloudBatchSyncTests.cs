@@ -41,6 +41,90 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task Old_cloud_uploads_independent_edits_then_replays_scoped_label_dependencies_after_upgrade()
+    {
+        var (store, client, handler) = await CreateAsync(1);
+        static string Workspace(int schema) => $$"""{"workspace":{"protocolVersion":1,"path":"/v1/tasks/mutations","schemaVersion":{{schema}} }""";
+        handler.SchemaVersion = 23;
+        handler.CapabilityOverride = Workspace(handler.SchemaVersion) + "}";
+        handler.StrictSequencing = true;
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, false);
+        const string independent = "local_batch_00000000";
+        const string scopedTask = "local_batch_scoped";
+        const string child = "local_batch_child";
+        var label = new LabelItem { Id = "label_batch_scoped", Name = "Scoped", SpaceId = SpaceIds.Default };
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(
+            new TaskItem { Id = scopedTask, Title = "Scoped task", SpaceId = SpaceIds.Default, Labels = [label] }, Instance, Device);
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(
+            new TaskItem { Id = child, Title = "Child task", SpaceId = SpaceIds.Default, ParentId = scopedTask }, Instance, Device);
+        await store.UpdateTaskTitleWithPersonalCloudIntentAsync(independent, "Independent edit", 1, Instance, Device);
+        await store.BeginPersonalCloudInitialSyncAsync(Instance, Device);
+        await store.StageUnpublishedTasksForPersonalCloudAsync(Instance, Device);
+        var original = await store.GetPendingPersonalCloudOutboxAsync(Instance, Device);
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = """
+                ALTER TABLE personal_cloud_outbox DROP COLUMN deferred_label_seed;
+                PRAGMA user_version=21;
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+        await store.InitializeAsync();
+        Assert.Equal(original, await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+
+        var first = await client.SyncAsync();
+        Assert.Equal(PersonalCloudSyncResult.LabelSpacesUpgradeCode, first.BlockedCode);
+        Assert.True(first.CanContinueOtherWork);
+        Assert.Equal(4, first.PushedMutations);
+        Assert.Equal([independent, child, independent, SpaceIds.Default], handler.Envelopes.Select(EntityId));
+        Assert.All(handler.Envelopes, json => Assert.DoesNotContain(label.Id, json));
+        Assert.Equal(4, (await store.GetPersonalCloudInitialSyncProgressAsync(Instance, Device))!.Acknowledged);
+        Assert.Equal(original.Count, (await store.GetPersonalCloudInitialSyncProgressAsync(Instance, Device))!.Total);
+
+        store = new SqliteTaskStore(store.DatabasePath);
+        await store.InitializeAsync();
+        var pending = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => store.EnsureNoPendingPersonalCloudIntentsAsync());
+        Assert.Equal("pending_intents", pending.Code);
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        await store.UpdateTaskTitleWithPersonalCloudIntentAsync(scopedTask, "Deferred edit", 1, Instance, Device);
+        await store.UpdateTaskTitleWithPersonalCloudIntentAsync(child, "Dependent child edit", 2, Instance, Device);
+        await store.UpdateTaskTitleWithPersonalCloudIntentAsync(independent, "Another independent edit", 2, Instance, Device);
+        client = await CreateClientAsync(store, handler);
+        var retry = await client.SyncAsync();
+        Assert.Equal(1, retry.PushedMutations);
+        Assert.Equal(PersonalCloudSyncResult.LabelSpacesUpgradeCode, retry.BlockedCode);
+        Assert.Equal(independent, EntityId(handler.Envelopes[4]));
+
+        handler.SchemaVersion = 29;
+        handler.CapabilityOverride = Workspace(handler.SchemaVersion) + ""","labelSpaces":{"protocolVersion":1}}""";
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = "UPDATE personal_cloud_workspace_capabilities SET hydrated=1";
+            await command.ExecuteNonQueryAsync();
+        }
+        var upgraded = await client.SyncAsync();
+        Assert.Null(upgraded.BlockedCode);
+        Assert.Equal(5, upgraded.PushedMutations);
+        Assert.Equal([label.Id, scopedTask, child, scopedTask, child], handler.Envelopes.Skip(5).Select(EntityId));
+        Assert.Equal(original.Where(entry => entry.Operation is "label.put" or "task.setParent" || entry.EntityId == scopedTask)
+            .Select(entry => entry.MutationId), handler.Envelopes.Skip(5).Take(3).Select(json => Field(json, "mutationId")));
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal(original.Count, (await store.GetPersonalCloudInitialSyncProgressAsync(Instance, Device))!.Acknowledged);
+        await store.EnsureNoPendingPersonalCloudIntentsAsync();
+
+        static string EntityId(string json) => Field(json, "entityId");
+        static string Field(string json, string name)
+        {
+            using var document = JsonDocument.Parse(json);
+            return document.RootElement.GetProperty(name).GetString()!;
+        }
+    }
+
+    [Fact]
     public async Task Ordered_batches_acknowledge_exact_intents_and_keep_the_existing_hundred_change_pass()
     {
         var (store, client, handler) = await CreateAsync(103);

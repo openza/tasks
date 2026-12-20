@@ -27,7 +27,7 @@ public sealed partial class SqliteTaskStore
                     AND COALESCE(o.server_change_seq,(SELECT applied.change_seq FROM personal_cloud_applied_changes applied
                       WHERE applied.instance_id=o.instance_id AND applied.product='tasks'
                         AND applied.mutation_id=o.mutation_id AND applied.entity_id=o.entity_id))=c.requested_seq
-                    AND seed.seed_end_sequence IS NOT NULL AND o.device_sequence<=seed.seed_end_sequence) THEN 'initial_seed'
+                    AND (o.device_sequence<=seed.seed_end_sequence OR o.deferred_label_seed=1)) THEN 'initial_seed'
               END
             FROM personal_cloud_provider_commands c
             WHERE c.instance_id=@i AND c.command='complete' AND c.state='pending_desktop'
@@ -48,7 +48,7 @@ public sealed partial class SqliteTaskStore
                     AND COALESCE(o.server_change_seq,(SELECT applied.change_seq FROM personal_cloud_applied_changes applied
                       WHERE applied.instance_id=o.instance_id AND applied.product='tasks'
                         AND applied.mutation_id=o.mutation_id AND applied.entity_id=o.entity_id))=c.requested_seq
-                    AND seed.seed_end_sequence IS NOT NULL AND o.device_sequence<=seed.seed_end_sequence)
+                    AND (o.device_sequence<=seed.seed_end_sequence OR o.deferred_label_seed=1))
               )
             ORDER BY c.requested_seq,c.task_id
             """;

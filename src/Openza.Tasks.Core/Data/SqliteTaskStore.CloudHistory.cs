@@ -15,7 +15,7 @@ public sealed partial class SqliteTaskStore
             await ReadPersonalCloudCheckpointAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false));
         await WorkspaceExecuteAsync(connection, """
             CREATE TEMP TABLE cloud_history_retired AS
-            SELECT o.mutation_id, o.device_id, o.device_sequence
+            SELECT o.mutation_id, o.device_id, o.device_sequence, o.deferred_label_seed
             FROM personal_cloud_outbox o
             LEFT JOIN personal_cloud_applied_changes a ON a.instance_id=o.instance_id AND a.product=o.product
                 AND a.mutation_id=o.mutation_id AND a.entity_id=o.entity_id
@@ -48,7 +48,8 @@ public sealed partial class SqliteTaskStore
                   AND NOT (o.operation='task.complete' AND EXISTS(
                     SELECT 1 FROM personal_cloud_initial_sync s
                     JOIN personal_cloud_provider_commands c ON c.instance_id=s.instance_id AND c.task_id=o.entity_id
-                    WHERE s.instance_id=o.instance_id AND s.device_id=o.device_id AND o.device_sequence<=s.seed_end_sequence
+                    WHERE s.instance_id=o.instance_id AND s.device_id=o.device_id
+                      AND (o.device_sequence<=s.seed_end_sequence OR o.deferred_label_seed=1)
                       AND c.command='complete' AND c.requested_seq=COALESCE(o.server_change_seq,a.change_seq))))
                 OR (o.operation IN ('externalCommand.confirm','externalCommand.reject','externalCommand.cancel')
                   AND EXISTS(SELECT 1 FROM personal_cloud_provider_commands c
@@ -57,7 +58,7 @@ public sealed partial class SqliteTaskStore
 
             UPDATE personal_cloud_initial_sync
             SET retired_seed_count=retired_seed_count+(SELECT COUNT(*) FROM cloud_history_retired r
-              WHERE r.device_id=personal_cloud_initial_sync.device_id AND r.device_sequence<=seed_end_sequence)
+              WHERE r.device_id=personal_cloud_initial_sync.device_id AND (r.device_sequence<=seed_end_sequence OR r.deferred_label_seed=1))
             WHERE instance_id=@i AND seed_end_sequence IS NOT NULL;
             DELETE FROM personal_cloud_workspace_indirect_versions WHERE instance_id=@i
                 AND mutation_id IN (SELECT mutation_id FROM cloud_history_retired);

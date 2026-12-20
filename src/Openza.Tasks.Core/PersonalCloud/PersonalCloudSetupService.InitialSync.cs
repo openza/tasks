@@ -147,7 +147,7 @@ public sealed partial class PersonalCloudSetupService
             var progress = await taskStore.GetPersonalCloudInitialSyncProgressAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
             if (result.BlockedCode is not null)
                 await PublishInitialProgressAsync(current, PersonalCloudInitialSyncPhase.Blocked,
-                    result.BlockedCode is "local_budget_exceeded" or "local_operation_budget_exceeded" or "fanout_bound_exceeded" or "catchup_status_unavailable"
+                    result.BlockedCode is "local_budget_exceeded" or "local_operation_budget_exceeded" or "fanout_bound_exceeded" or "catchup_status_unavailable" or PersonalCloudSyncResult.LabelSpacesUpgradeCode
                         ? result.BlockedCode : "conflict", cancellationToken).ConfigureAwait(false);
             else if (progress is { Total: not null } && progress.Acknowledged == progress.Total
                 && await taskStore.GetDeferredPersonalCloudChangeCountAsync(current.InstanceId, cancellationToken).ConfigureAwait(false) == 0)

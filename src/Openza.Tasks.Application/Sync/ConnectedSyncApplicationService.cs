@@ -138,7 +138,12 @@ public sealed class ConnectedSyncApplicationService(
                 })
                 {
                     Detail = $"{value.PushedMutations} uploaded, {value.PulledChanges} downloaded",
-                    Error = value.BlockedCode is null ? null : "Personal Cloud could not finish all sync work.",
+                    Error = value.BlockedCode switch
+                    {
+                        null => null,
+                        PersonalCloudSyncResult.LabelSpacesUpgradeCode => PersonalCloudSyncResult.LabelSpacesUpgradeMessage,
+                        _ => "Personal Cloud could not finish all sync work.",
+                    },
                 });
             if (tasksApplied is not null) await tasksApplied();
             if (result?.InitialSyncProgress is { } value) progress?.Report(value);

@@ -46,9 +46,9 @@ public sealed partial class SqliteTaskStore
         command.CommandText = """
             SELECT s.phase,s.seed_end_sequence,s.error_code,
                 s.retired_seed_count + (SELECT COUNT(*) FROM personal_cloud_outbox o WHERE o.instance_id=s.instance_id AND o.device_id=s.device_id
-                    AND o.product='tasks' AND o.device_sequence<=s.seed_end_sequence),
+                    AND o.product='tasks' AND (o.device_sequence<=s.seed_end_sequence OR o.deferred_label_seed=1)),
                 s.retired_seed_count + (SELECT COUNT(*) FROM personal_cloud_outbox o WHERE o.instance_id=s.instance_id AND o.device_id=s.device_id
-                    AND o.product='tasks' AND o.device_sequence<=s.seed_end_sequence AND o.acknowledged_at IS NOT NULL)
+                    AND o.product='tasks' AND (o.device_sequence<=s.seed_end_sequence OR o.deferred_label_seed=1) AND o.acknowledged_at IS NOT NULL)
             FROM personal_cloud_initial_sync s WHERE s.instance_id=@i AND s.device_id=@d
             """;
         command.Parameters.AddWithValue("@i", instanceId);
