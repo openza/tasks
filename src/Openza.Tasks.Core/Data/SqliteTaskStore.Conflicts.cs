@@ -69,8 +69,8 @@ public sealed partial class SqliteTaskStore
         var parkedIds = new HashSet<string>(StringComparer.Ordinal);
         if (tail[0].Operation.StartsWith("project.", StringComparison.Ordinal))
             parkedIds.Add(tail[0].Id);
-        foreach (var row in tail.Where(r => tail[0].Operation == "project.put"
-            ? r.Operation == "project.put" && r.Entity == entityId
+        foreach (var row in tail.Where(r => tail[0].Operation is "project.put" or "project.delete"
+            ? r.Operation.StartsWith("project.", StringComparison.Ordinal) && r.Entity == entityId
             : tail[0].Operation != "project.move" && r.Operation.StartsWith("task.", StringComparison.Ordinal)))
         {
             var targets = indirect.GetValueOrDefault(row.Id) ?? [];
@@ -319,17 +319,28 @@ public sealed partial class SqliteTaskStore
     private static async Task ParkNewTaskMutationAsync(SqliteConnection connection, string instanceId, string deviceId, string mutationId, CancellationToken cancellationToken)
     {
         var command = connection.CreateCommand();
-        command.CommandText = "SELECT entity_id,device_sequence FROM personal_cloud_outbox o WHERE mutation_id=@m AND operation GLOB 'task.*' AND EXISTS(SELECT 1 FROM personal_cloud_task_conflicts c WHERE c.instance_id=o.instance_id)";
+        command.CommandText = """
+            SELECT entity_id,device_sequence,operation FROM personal_cloud_outbox o WHERE mutation_id=@m
+              AND (operation GLOB 'task.*' OR operation GLOB 'project.*')
+              AND EXISTS(SELECT 1 FROM personal_cloud_task_conflicts c WHERE c.instance_id=o.instance_id)
+            """;
         command.Parameters.AddWithValue("@m", mutationId);
-        string entityId; long sequence;
+        string entityId, operation; long sequence;
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return;
-            entityId = reader.GetString(0); sequence = reader.GetInt64(1);
+            entityId = reader.GetString(0); sequence = reader.GetInt64(1); operation = reader.GetString(2);
         }
-        var targets = (await ReadConflictIndirectTasksAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)).GetValueOrDefault(mutationId) ?? [];
         var groups = await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
-        if (!groups.Any(c => !c.IsProjectMove && (c.TaskIds.Contains(entityId) || c.TaskIds.Any(targets.Contains)))) return;
+        if (operation.StartsWith("project.", StringComparison.Ordinal))
+        {
+            if (!groups.Any(c => c.DeviceId == deviceId && c.IsProjectEdit && !c.IsProjectMove && c.Id == entityId)) return;
+        }
+        else
+        {
+            var targets = (await ReadConflictIndirectTasksAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)).GetValueOrDefault(mutationId) ?? [];
+            if (!groups.Any(c => !c.IsProjectMove && !c.IsProjectEdit && (c.TaskIds.Contains(entityId) || c.TaskIds.Any(targets.Contains)))) return;
+        }
         await ParkTaskConflictAsync(connection, instanceId, deviceId, entityId, sequence, cancellationToken).ConfigureAwait(false);
     }
 
@@ -426,11 +437,17 @@ public sealed partial class SqliteTaskStore
             if (project is null) return;
             var changed = false;
             if (keepDesktop)
-                foreach (var field in conflict.Fields.Where(f => !JsonNode.DeepEquals(f.Value, project[f.Key])).ToArray())
-                {
+            {
+                foreach (var field in conflict.Fields)
                     project[field.Key] = field.Value?.DeepClone();
-                    changed = true;
+                if (project["parentId"]?.GetValue<string>() is { } parentId)
+                {
+                    var parent = await ReadWorkspaceRecordAsync(connection, instanceId, "projects", parentId, cancellationToken).ConfigureAwait(false);
+                    if (parent is null || WText(parent.Value, "deletedAt") is not null || WText(parent.Value, "spaceId") != (string?)project["spaceId"])
+                        project["parentId"] = null;
                 }
+                changed = conflict.Fields.Any(f => !JsonNode.DeepEquals(project[f.Key], conflict.Cloud![f.Key]));
+            }
             await ApplyWorkspacePayloadAsync(connection, instanceId, JsonSerializer.SerializeToElement(new
             {
                 spaces = Array.Empty<object>(), projects = new[] { project }, tasks = Array.Empty<object>(),
@@ -566,15 +583,26 @@ public sealed partial class SqliteTaskStore
         var rejectedEntities = rejectedMoves.SelectMany(m => moveEntities[(string)m["mutationId"]!]).ToHashSet();
         var restore = moveEntities.Values.SelectMany(entities => entities).Distinct().ToArray();
         var movingIds = JsonSerializer.Serialize(moveEntities.Keys);
+        var rejectedIds = JsonSerializer.Serialize(rejected.Select(m => (string)m["mutationId"]!));
         var heldIds = JsonSerializer.Serialize(held.Select(m => (string)m["mutationId"]!));
-        var head = rejected.Concat(held).Min(m => (long)m["deviceSequence"]!);
+        command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT next_device_sequence - (
+                SELECT COUNT(*) FROM personal_cloud_outbox
+                WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL AND device_sequence IS NOT NULL)
+            FROM personal_cloud_device_state WHERE instance_id=@i AND device_id=@d
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@d", deviceId);
+        var head = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
         await WorkspaceExecuteAsync(connection, """
-            DELETE FROM personal_cloud_workspace_indirect_versions WHERE instance_id=@i AND mutation_id IN(SELECT value FROM json_each(@moves));
+            DELETE FROM personal_cloud_workspace_indirect_versions WHERE instance_id=@i
+              AND (mutation_id IN(SELECT value FROM json_each(@moves)) OR mutation_id IN(SELECT value FROM json_each(@rejected)));
             DELETE FROM personal_cloud_task_conflicts WHERE instance_id=@i AND device_id=@d AND entity_id=@e;
             DELETE FROM personal_cloud_outbox WHERE mutation_id IN(SELECT value FROM json_each(@held));
             UPDATE personal_cloud_device_state SET next_device_sequence=@q WHERE instance_id=@i AND device_id=@d;
             """, cancellationToken, ("@i", instanceId), ("@d", deviceId), ("@e", conflict.Id), ("@moves", movingIds), ("@held", heldIds),
-            ("@q", head)).ConfigureAwait(false);
+            ("@q", head), ("@rejected", rejectedIds)).ConfigureAwait(false);
         var records = new Dictionary<string, List<JsonElement>> { ["spaces"] = [], ["projects"] = [], ["labels"] = [], ["tasks"] = [] };
         foreach (var (kind, id) in restore)
         {
