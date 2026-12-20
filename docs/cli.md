@@ -79,6 +79,8 @@ Exit codes are `0` success, `1` unexpected failure, `2` invalid arguments, `3` m
 
 Every leaf command that accepts `--format tsv` writes a header even when there are no result rows. The first column is always `schema_version`, and every v1 record contains `1` in that column. Consumers should select a parser by that value and field names rather than relying on display text.
 
+Additive columns may be appended to a v1 header and its rows without changing the version. Readers should ignore columns they do not recognize. The label commands append `space_id` after their existing columns; an empty value means All spaces.
+
 TSV v1 uses reversible backslash escaping for every string field. Decode fields from left to right after splitting on literal tab characters:
 
 - `\\` represents one backslash.
@@ -88,7 +90,7 @@ TSV v1 uses reversible backslash escaping for every string field. Decode fields 
 
 The encoder always escapes backslashes first, so the sequences are unambiguous. The `labels` field is a JSON array of label-name strings before TSV escaping; decode TSV escaping and then parse that field as JSON. This preserves commas and other punctuation inside individual label names. Text and JSON formats do not use the TSV escaping rules.
 
-The stable v1 columns are:
+The current v1 columns are:
 
 | Command | Columns after `schema_version` |
 | --- | --- |
