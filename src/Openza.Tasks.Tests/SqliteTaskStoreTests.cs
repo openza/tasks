@@ -441,6 +441,28 @@ public sealed class SqliteTaskStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task MoveProject_treats_a_missing_task_parent_as_a_root()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        var project = new ProjectItem { Id = "project_orphan_move", Name = "Garden" };
+        var target = new SpaceItem { Id = "space_orphan_move", Name = "Work" };
+        var task = new TaskItem { Id = "task_orphan_move", Title = "Water", ProjectId = project.Id, ParentId = "task_missing_parent" };
+        await store.UpsertSpaceAsync(target);
+        await store.UpsertProjectAsync(project);
+        await store.UpsertTaskAsync(task);
+        Assert.Equal(task.ParentId, (await store.GetTaskAsync(task.Id))!.ParentId);
+
+        var preview = await store.PreviewProjectMoveAsync(project.Id, target.Id);
+        Assert.Empty(preview.BlockedTasks);
+        Assert.Equal(0, preview.SubtaskCount);
+        await store.MoveProjectAsync(project.Id, target.Id, null, null);
+        var moved = (await store.GetTaskAsync(task.Id))!;
+        Assert.Equal(target.Id, moved.SpaceId);
+        Assert.Null(moved.ParentId);
+    }
+
+    [Fact]
     public async Task MoveProject_skips_a_child_already_in_another_space()
     {
         var store = CreateStore();

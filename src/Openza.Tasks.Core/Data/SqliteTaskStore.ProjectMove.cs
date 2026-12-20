@@ -25,7 +25,7 @@ public sealed partial class SqliteTaskStore
     }
 
     private sealed record ProjectMovePlan(ProjectMovePreview Preview, IReadOnlyList<ProjectItem> Projects,
-        IReadOnlyList<TaskItem> Tasks, IReadOnlyList<ProjectMoveLabel> Labels);
+        IReadOnlyList<TaskItem> Tasks, IReadOnlyList<ProjectMoveLabel> Labels, IReadOnlySet<string> OrphanedTasks);
 
     public async Task<ProjectMovePreview> PreviewProjectMoveAsync(string projectId, string spaceId, string? name = null,
         CancellationToken cancellationToken = default)
@@ -83,9 +83,11 @@ public sealed partial class SqliteTaskStore
             }, cancellationToken).ConfigureAwait(false);
         foreach (var task in plan.Tasks)
             await WorkspaceExecuteAsync(connection, """
-                UPDATE tasks SET space_id=@s,project_id=@p,updated_at=@at,revision=revision+1 WHERE id=@id
+                UPDATE tasks SET space_id=@s,project_id=@p,parent_id=CASE WHEN @orphaned THEN NULL ELSE parent_id END,
+                    updated_at=@at,revision=revision+1 WHERE id=@id
                 """, cancellationToken, ("@s", spaceId), ("@id", task.Id), ("@at", now.ToUnixTimeMilliseconds()),
-                ("@p", task.ProjectId is { } project && projectIds.Contains(project) ? project : null)).ConfigureAwait(false);
+                ("@p", task.ProjectId is { } project && projectIds.Contains(project) ? project : null),
+                ("@orphaned", plan.OrphanedTasks.Contains(task.Id))).ConfigureAwait(false);
         var labelIds = (await ReadLabelsAsync(connection, cancellationToken).ConfigureAwait(false)).Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var label in plan.Labels)
         {
@@ -152,8 +154,10 @@ public sealed partial class SqliteTaskStore
         for (var i = 0; i < movedTasks.Count; i++)
             foreach (var child in taskChildren[movedTasks[i].Id])
                 if (taskIds.Add(child.Id)) movedTasks.Add(child);
-        var blockedTasks = movedTasks.Where(t => t.ParentId is { } parent && !taskIds.Contains(parent))
-            .Select(t => new ProjectMoveBlockedTask(t.Id, t.Title, t.ParentId!, tasksById.GetValueOrDefault(t.ParentId!)?.Title ?? t.ParentId!))
+        var orphanedTasks = movedTasks.Where(t => t.ParentId is { } parent && !tasksById.ContainsKey(parent))
+            .Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        var blockedTasks = movedTasks.Where(t => t.ParentId is { } parent && !taskIds.Contains(parent) && !orphanedTasks.Contains(t.Id))
+            .Select(t => new ProjectMoveBlockedTask(t.Id, t.Title, t.ParentId!, tasksById[t.ParentId!].Title))
             .ToArray();
         var targetNames = projects.Where(p => p.SpaceId == spaceId).Select(p => p.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var clashes = movedProjects.Select(p => p.Id == projectId ? name : p.Name).Where(n => targetNames.Contains(n.Trim())).ToArray();
@@ -169,9 +173,9 @@ public sealed partial class SqliteTaskStore
                 return new ProjectMoveLabel(l, match?.Id ?? (shared ? $"label_{Guid.NewGuid():N}" : l.Id),
                     shared && match is null, !shared && match is not null);
             }).ToArray();
-        return new(new(name, spaceId, targetName, movedTasks.Count, movedTasks.Count(t => t.IsCompleted), movedTasks.Count(t => t.ParentId is not null), movedProjects.Count - 1,
+        return new(new(name, spaceId, targetName, movedTasks.Count, movedTasks.Count(t => t.IsCompleted), movedTasks.Count(t => t.ParentId is not null && !orphanedTasks.Contains(t.Id)), movedProjects.Count - 1,
             labels.Select(l => l.Source.Name).ToArray(), clashes, sourceName, labels.Any(l => l.Merges)) { BlockedTasks = blockedTasks },
-            movedProjects, movedTasks, labels);
+            movedProjects, movedTasks, labels, orphanedTasks);
     }
 
     private static Task MoveMicrosoftToDoProjectDestinationsAsync(SqliteConnection connection, IEnumerable<string> projectIds,
