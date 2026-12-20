@@ -444,6 +444,33 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Recently_deleted_subtasks_follow_their_project_or_live_parent_to_its_current_space()
+    {
+        var (store, service) = await CreateAsync();
+        const string target = "space_restore_target";
+        await store.UpsertSpaceAsync(new SpaceItem { Id = target, Name = "Target" });
+        var project = new ProjectItem { Id = "restore_project", Name = "Restore project" };
+        await store.UpsertProjectAsync(project);
+        var parent = new TaskItem { Id = "restore_parent", Title = "Parent", ProjectId = project.Id };
+        var child = new TaskItem { Id = "restore_child", Title = "Child", ParentId = parent.Id };
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(child);
+        await service.DeleteTaskAsync(child.Id);
+        await store.MoveProjectAsync(project.Id, target, null, null);
+        Assert.Equal(1, await service.ChangeRecentlyDeletedAsync(child.Id, permanently: false));
+        Assert.Equal(target, (await store.GetTaskAsync(child.Id))!.SpaceId);
+        Assert.Equal(parent.Id, (await store.GetTaskAsync(child.Id))!.ParentId);
+
+        await service.DeleteTaskAsync(parent.Id);
+        await store.MoveProjectAsync(project.Id, parent.SpaceId, null, null);
+        Assert.Equal(2, await service.ChangeRecentlyDeletedAsync(child.Id, permanently: false));
+        Assert.Equal(project.Id, (await store.GetTaskAsync(parent.Id))!.ProjectId);
+        Assert.Equal(parent.SpaceId, (await store.GetTaskAsync(parent.Id))!.SpaceId);
+        Assert.Equal(parent.SpaceId, (await store.GetTaskAsync(child.Id))!.SpaceId);
+        Assert.Equal(parent.Id, (await store.GetTaskAsync(child.Id))!.ParentId);
+    }
+
+    [Fact]
     public async Task TryDeleteTaskSubtreeAsync_refuses_stale_descendant_revision_without_partial_deletion()
     {
         var (store, _) = await CreateAsync();

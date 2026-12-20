@@ -47,7 +47,8 @@ public sealed partial class SqliteTaskStore
                 JOIN recently_deleted_tasks other ON other.task_id=b.id
                 JOIN recently_deleted_tasks current ON current.task_id=f.id AND current.deleted_at=other.deleted_at
             )
-            SELECT task_id,project_id,t.entity_version FROM recently_deleted_tasks trash
+            SELECT trash.task_id,trash.project_id,t.entity_version,a.parent_id FROM recently_deleted_tasks trash
+            JOIN tasks a ON a.id=trash.task_id
             LEFT JOIN personal_cloud_tombstones t ON t.instance_id=@instance AND t.product='tasks' AND t.entity_id=trash.task_id
             WHERE trash.deleted_at>@cutoff
               AND (@id IS NULL OR task_id IN (SELECT id FROM family))
@@ -55,13 +56,22 @@ public sealed partial class SqliteTaskStore
         command.Parameters.AddWithValue("@cutoff", RecentlyDeletedCutoff.ToUnixTimeMilliseconds());
         command.Parameters.AddWithValue("@id", (object?)taskId ?? DBNull.Value);
         command.Parameters.AddWithValue("@instance", (object?)instanceId ?? DBNull.Value);
-        var entries = new List<(string Id, string? ProjectId, long? Version)>();
+        var entries = new List<(string Id, string? ProjectId, long? Version, string? ParentId)>();
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                entries.Add((reader.GetString(0), GetNullableString(reader, 1), reader.IsDBNull(2) ? null : reader.GetInt64(2)));
+                entries.Add((reader.GetString(0), GetNullableString(reader, 1), reader.IsDBNull(2) ? null : reader.GetInt64(2),
+                    GetNullableString(reader, 3)));
         }
-        foreach (var (id, projectId, version) in entries)
+        var parents = entries.ToDictionary(entry => entry.Id, entry => entry.ParentId, StringComparer.Ordinal);
+        int Depth(string id)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            while (seen.Add(id) && parents.TryGetValue(id, out var parent) && parent is not null)
+                id = parent;
+            return seen.Count;
+        }
+        foreach (var (id, projectId, version, _) in permanently ? entries : entries.OrderBy(entry => Depth(entry.Id)).AsEnumerable())
         {
             if (version is { } cloudVersion && instanceId is not null && deviceId is not null)
             {
@@ -74,12 +84,20 @@ public sealed partial class SqliteTaskStore
             }
             await WorkspaceExecuteAsync(connection, permanently ? "DELETE FROM tasks WHERE id=@id" : """
                 UPDATE tasks SET
-                  project_id=(SELECT p.id FROM projects p WHERE p.id=@project AND p.space_id=tasks.space_id),
+                  space_id=COALESCE((SELECT p.space_id FROM projects p WHERE p.id=@project),
+                    (SELECT p.space_id FROM tasks p WHERE p.id=tasks.parent_id
+                       AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=p.id)),space_id),
+                  project_id=(SELECT p.id FROM projects p WHERE p.id=@project),
                   workflow_status=CASE WHEN @project IS NOT NULL AND NOT EXISTS
-                    (SELECT 1 FROM projects p WHERE p.id=@project AND p.space_id=tasks.space_id)
+                    (SELECT 1 FROM projects p WHERE p.id=@project)
                     THEN 'inbox' ELSE workflow_status END,
                   revision=revision+1
                 WHERE id=@id;
+                UPDATE tasks SET parent_id=NULL WHERE id=@id AND EXISTS(
+                    SELECT 1 FROM tasks p WHERE p.id=tasks.parent_id AND p.space_id<>tasks.space_id
+                      AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=p.id));
+                DELETE FROM task_labels WHERE task_id=@id AND label_id IN(
+                    SELECT l.id FROM labels l JOIN tasks t ON t.id=@id WHERE l.space_id<>t.space_id);
                 DELETE FROM recently_deleted_tasks WHERE task_id=@id;
                 """, cancellationToken, ("@id", id), ("@project", projectId)).ConfigureAwait(false);
         }
