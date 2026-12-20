@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
@@ -10,6 +11,41 @@ namespace Openza.Tasks.Tests;
 
 public sealed class PersonalCloudWorkspaceTests : IDisposable
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Bulk_label_undo_after_own_echo_conflicts_only_when_task_was_edited_again(bool editedAgain)
+    {
+        var store = Store();
+        await store.InitializeAsync();
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(1, [Space()], [Project()], [TaskRecord()]));
+        var cloud = new PersonalCloudConnectionProfile
+        {
+            InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow, ServiceOrigin = new Uri("https://synthetic.invalid"),
+        };
+        var service = new TaskApplicationService(store, () => cloud);
+        var result = await service.EditTasksAsync(["task_test"], new UpdateTaskRequest
+        {
+            TaskId = "task_test", Labels = OptionalValue<IReadOnlyList<string>>.Set([]),
+        });
+        Assert.Null(Assert.Single(result.Items).Error);
+        var patch = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal("task.patch", patch.Operation);
+        await AckAsync(store, patch);
+        var echo = Page(2, tasks: [With(TaskRecord(version: 2), ("labels", Array.Empty<object>()), ("updatedAt", Stamp))])
+            .Replace("mutation_workspace_2", patch.MutationId, StringComparison.Ordinal)
+            .Replace("entity_workspace_test", patch.EntityId, StringComparison.Ordinal);
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, echo);
+        if (editedAgain)
+            await store.UpsertTaskAsync((await store.GetTaskAsync("task_test"))! with { Title = "An intervening edit" });
+
+        var undone = Assert.Single(await service.UndoTasksAsync(result.Undo));
+        Assert.Equal(editedAgain, undone.Error is not null);
+        Assert.Equal(!editedAgain, (await store.GetTaskAsync("task_test"))!.Labels.Any());
+    }
+
     [Fact]
     public async Task Full_record_keeps_the_authoritative_cloud_modification_time()
     {

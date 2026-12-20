@@ -3411,7 +3411,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                             cancellationToken, ("@id", workspace.EntityId)).ConfigureAwait(false);
                     await UpsertPersonalCloudEntityVersionAsync(connection, instanceId, workspace.EntityId, workspace.EntityVersion, cancellationToken).ConfigureAwait(false);
                 }
-                await ApplyWorkspacePayloadAsync(connection, instanceId, workspace.Payload, cancellationToken).ConfigureAwait(false);
+                await ApplyWorkspacePayloadAsync(connection, instanceId, workspace.Payload, cancellationToken,
+                    ownEchoTaskId: isOwnEcho ? workspace.EntityId : null).ConfigureAwait(false);
                 break;
             case K0TaskCreatedChange created:
             {
@@ -5346,7 +5347,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     private Task<IReadOnlyList<TaskItem>> ReadTasksAsync(SqliteConnection connection, CancellationToken cancellationToken) =>
         SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken);
 
-    private static async Task UpsertTaskCoreAsync(SqliteConnection connection, TaskItem task, CancellationToken cancellationToken, bool retainReminder = false)
+    private static async Task UpsertTaskCoreAsync(SqliteConnection connection, TaskItem task, CancellationToken cancellationToken,
+        bool retainReminder = false, bool preserveRevision = false)
     {
         task = await RetainDeviceReminderAsync(connection, task, retainReminder, cancellationToken).ConfigureAwait(false);
         var (plannedOn, plannedAt) = NormalizeDatePair(task.PlannedOn, task.PlannedAt);
@@ -5403,9 +5405,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 local_metadata = excluded.local_metadata,
                 updated_at = excluded.updated_at,
                 completed_at = excluded.completed_at,
-                revision = tasks.revision + 1
+                revision = tasks.revision + @revision_increment
             """;
         command.Parameters.AddWithValue("@id", task.Id);
+        command.Parameters.AddWithValue("@revision_increment", preserveRevision ? 0 : 1);
         command.Parameters.AddWithValue("@external_id", ToDbValue(task.ExternalId));
         command.Parameters.AddWithValue("@space_id", task.SpaceId);
         command.Parameters.AddWithValue("@integration_id", task.IntegrationId);

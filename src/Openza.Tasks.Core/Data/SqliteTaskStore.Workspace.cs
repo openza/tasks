@@ -179,7 +179,7 @@ public sealed partial class SqliteTaskStore
 
     private async Task ApplyWorkspacePayloadAsync(SqliteConnection connection, string instanceId, JsonElement payload, CancellationToken cancellationToken,
         IReadOnlyDictionary<string, TaskItem>? priorTasks = null, bool applyStoredTask = false, JsonElement? bootstrapLabels = null, bool applyStoredMetadata = false,
-        IReadOnlySet<string>? restorableIds = null)
+        IReadOnlySet<string>? restorableIds = null, string? ownEchoTaskId = null)
     {
         // Store every complete server record atomically. While delivery is pending, domain
         // rows retain their optimistic overlay; its exact outbox envelope remains authoritative.
@@ -274,8 +274,21 @@ public sealed partial class SqliteTaskStore
                 SourceDeadlineAt = source?.DeadlineAt is null ? null : ParseProtocolTimestamp(source.DeadlineAt),
                 SourceMetadataJson = source is null ? null : PersonalCloudK0Codec.Serialize(source),
             };
-            await UpsertTaskCoreAsync(connection, task, cancellationToken).ConfigureAwait(false);
-            await SetTaskLabelsCoreAsync(connection, id, item.GetProperty("labels").EnumerateArray().Select(l => new LabelItem { Id = WText(l, "id")!, Name = WText(l, "name")!, IntegrationId = IntegrationIds.Local }).ToArray(), cancellationToken).ConfigureAwait(false);
+            var labels = item.GetProperty("labels").EnumerateArray().Select(l => new LabelItem
+            {
+                Id = WText(l, "id")!, Name = WText(l, "name")!, IntegrationId = IntegrationIds.Local,
+            }).ToArray();
+            var preserveRevision = id == ownEchoTaskId && prior is not null &&
+                (task with
+                {
+                    PlannedOn = NormalizeDatePair(task.PlannedOn, task.PlannedAt).Date,
+                    DeadlineOn = NormalizeDatePair(task.DeadlineOn, task.DeadlineAt).Date,
+                    UpdatedAt = prior.UpdatedAt,
+                    Revision = prior.Revision,
+                }) == prior &&
+                labels.Select(l => (l.Id, l.Name)).ToHashSet().SetEquals(prior.Labels.Select(l => (l.Id, l.Name)));
+            await UpsertTaskCoreAsync(connection, task, cancellationToken, preserveRevision: preserveRevision).ConfigureAwait(false);
+            await SetTaskLabelsCoreAsync(connection, id, labels, cancellationToken).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "INSERT OR IGNORE INTO personal_cloud_replica_entities(instance_id,product,entity_id) VALUES(@i,'tasks',@e)", cancellationToken, ("@i", instanceId), ("@e", id)).ConfigureAwait(false);
             if (source is not null) await SaveBridgeSourceAsync(connection, instanceId, id, source, cancellationToken).ConfigureAwait(false);
             else await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_provider_sources WHERE instance_id=@i AND task_id=@e", cancellationToken, ("@i", instanceId), ("@e", id)).ConfigureAwait(false);
