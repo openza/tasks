@@ -5,6 +5,35 @@ namespace Openza.Tasks.Tests;
 
 public sealed partial class CliContractTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restore_reports_an_archived_project_only_in_an_active_space(bool archivedSpace)
+    {
+        var store = await CreateStoreAsync();
+        var space = new SpaceItem { Id = "garden_space", Name = "Gardening" };
+        var project = new ProjectItem { Id = "garden", Name = "Garden", SpaceId = space.Id };
+        var task = new TaskItem { Id = "plant", Title = "Plant", ProjectId = project.Id, SpaceId = space.Id, WorkflowStatus = TaskWorkflowStatus.Next };
+        await store.UpsertSpaceAsync(space);
+        await store.UpsertProjectAsync(project);
+        await store.UpsertTaskAsync(task);
+        AssertSuccess(await RunAsync("task", "delete", task.Id, "--yes"));
+        await store.UpsertProjectAsync(project with { IsArchived = true });
+        if (archivedSpace)
+            await store.UpsertSpaceAsync(space with { IsArchived = true });
+
+        var result = await RunAsync("task", "restore", task.Id);
+        AssertSuccess(result);
+        var restored = (await store.GetTaskAsync(task.Id))!;
+        if (archivedSpace)
+            Assert.DoesNotContain("Restored to Garden (archived)", result.Stdout, StringComparison.Ordinal);
+        else
+            Assert.Contains("Restored to Garden (archived)", result.Stdout, StringComparison.Ordinal);
+        Assert.Equal(archivedSpace ? null : project.Id, restored.ProjectId);
+        Assert.Equal(archivedSpace ? SpaceIds.Default : space.Id, restored.SpaceId);
+        Assert.Equal(archivedSpace ? TaskWorkflowStatus.Inbox : TaskWorkflowStatus.Next, restored.WorkflowStatus);
+    }
+
     [Fact]
     public async Task Task_and_search_json_include_source_capabilities_and_full_objects()
     {

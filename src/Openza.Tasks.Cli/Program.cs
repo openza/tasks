@@ -665,10 +665,16 @@ internal static partial class OpenzaCli
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
             var taskId = parseResult.GetValue(id)!;
-            var count = await context.Service.ChangeRecentlyDeletedAsync(taskId, permanently: false, cancellationToken);
-            context.Output.Write(new { id = taskId, restored = count },
-                [["id", taskId], ["restored", count.ToString(CultureInfo.InvariantCulture)]],
-                ["id", "restored"], [[taskId, count.ToString(CultureInfo.InvariantCulture)]]);
+            var (count, notice) = await context.Service.RestoreRecentlyDeletedTaskAsync(taskId, cancellationToken);
+            var restored = count.ToString(CultureInfo.InvariantCulture);
+            if (notice is not null)
+                context.Output.Write(new { id = taskId, restored = count, notice },
+                    [["id", taskId], ["restored", restored], ["notice", notice]],
+                    ["id", "restored", "notice"], [[taskId, restored, notice]]);
+            else
+                context.Output.Write(new { id = taskId, restored = count },
+                    [["id", taskId], ["restored", restored]],
+                    ["id", "restored"], [[taskId, restored]]);
             return Success;
         }, cancellationToken));
         return command;

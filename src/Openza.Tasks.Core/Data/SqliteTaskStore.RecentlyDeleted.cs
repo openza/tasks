@@ -98,9 +98,11 @@ public sealed partial class SqliteTaskStore
                 continue;
             }
             await WorkspaceExecuteAsync(connection, """
-                WITH active_projects AS (
+                WITH eligible_projects AS (
                     SELECT p.id,p.space_id FROM projects p JOIN spaces s ON s.id=p.space_id
-                    WHERE p.is_archived=0 AND p.status<>'archived' AND s.is_archived=0
+                    WHERE s.is_archived=0 AND NOT EXISTS(
+                        SELECT 1 FROM personal_cloud_workspace_records w WHERE w.kind='projects'
+                          AND w.entity_id=p.id AND json_extract(w.canonical_json,'$.deletedAt') IS NOT NULL)
                 ), live_parent AS (
                     SELECT p.space_id FROM tasks p JOIN spaces s ON s.id=p.space_id
                     WHERE p.id=(SELECT parent_id FROM tasks WHERE id=@id) AND s.is_archived=0
@@ -108,7 +110,7 @@ public sealed partial class SqliteTaskStore
                       AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE entity_id=p.id)
                 ), destination AS (
                     SELECT COALESCE((SELECT space_id FROM live_parent WHERE @sameDeletion),
-                        (SELECT space_id FROM active_projects WHERE id=@project),
+                        (SELECT space_id FROM eligible_projects WHERE id=@project),
                         (SELECT space_id FROM live_parent),
                         (SELECT s.id FROM spaces s JOIN tasks t ON t.space_id=s.id WHERE t.id=@id AND s.is_archived=0),
                         (SELECT s.id FROM spaces s WHERE s.id='space_default' AND s.is_archived=0),
@@ -116,10 +118,10 @@ public sealed partial class SqliteTaskStore
                 )
                 UPDATE tasks SET
                   space_id=COALESCE((SELECT space_id FROM destination),space_id),
-                  project_id=(SELECT p.id FROM active_projects p WHERE p.id=@project
+                  project_id=(SELECT p.id FROM eligible_projects p WHERE p.id=@project
                       AND p.space_id=(SELECT space_id FROM destination)),
                   workflow_status=CASE WHEN @project IS NOT NULL AND NOT EXISTS
-                    (SELECT 1 FROM active_projects p WHERE p.id=@project AND p.space_id=(SELECT space_id FROM destination))
+                    (SELECT 1 FROM eligible_projects p WHERE p.id=@project AND p.space_id=(SELECT space_id FROM destination))
                     THEN 'inbox' ELSE workflow_status END,
                   revision=revision+1
                 WHERE id=@id;

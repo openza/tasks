@@ -2648,9 +2648,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public Task ChangeRecentlyDeletedAsync(string? taskId, bool permanently, IReadOnlyList<string>? visibleIds = null) => RunBusyAsync(async () =>
     {
-        await _taskService.ChangeRecentlyDeletedAsync(taskId, permanently, visibleIds: visibleIds);
+        string? destinationNotice = null;
+        if (!permanently && taskId is not null)
+            (_, destinationNotice) = await _taskService.RestoreRecentlyDeletedTaskAsync(taskId);
+        else
+            await _taskService.ChangeRecentlyDeletedAsync(taskId, permanently, visibleIds: visibleIds);
         TaskDeletionUndoId = null;
-        StatusMessage = permanently ? "Permanently deleted" : "Task restored";
+        StatusMessage = permanently ? "Permanently deleted" : destinationNotice ?? "Task restored";
         await RefreshAsyncCore();
     }, rethrow: true, reportError: false);
 

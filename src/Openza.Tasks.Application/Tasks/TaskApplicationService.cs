@@ -668,6 +668,18 @@ public sealed partial class TaskApplicationService(
         return plan.Preview;
     }
 
+    public async Task<(int Count, string? DestinationNotice)> RestoreRecentlyDeletedTaskAsync(string id, CancellationToken cancellationToken = default)
+    {
+        var count = await ChangeRecentlyDeletedAsync(id, permanently: false, cancellationToken).ConfigureAwait(false);
+        var restored = await Store.GetTaskAsync(id, cancellationToken).ConfigureAwait(false);
+        var destination = restored?.ProjectId is { } projectId
+            ? await Store.GetProjectAsync(projectId, cancellationToken).ConfigureAwait(false)
+            : null;
+        return (count, destination?.EffectiveStatus == ProjectLifecycleStates.Archived
+            ? $"Restored to {destination.Name} (archived)"
+            : null);
+    }
+
     public async Task<int> ChangeRecentlyDeletedAsync(string? id, bool permanently, CancellationToken cancellationToken = default,
         IReadOnlyList<string>? visibleIds = null)
     {
