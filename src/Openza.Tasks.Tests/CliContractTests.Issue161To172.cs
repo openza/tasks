@@ -32,6 +32,10 @@ public sealed partial class CliContractTests
         Assert.Equal(archivedSpace ? null : project.Id, restored.ProjectId);
         Assert.Equal(archivedSpace ? SpaceIds.Default : space.Id, restored.SpaceId);
         Assert.Equal(archivedSpace ? TaskWorkflowStatus.Inbox : TaskWorkflowStatus.Next, restored.WorkflowStatus);
+        AssertSuccess(await RunAsync("task", "delete", task.Id, "--yes"));
+        var tsv = await RunAsync("task", "restore", task.Id, "--format", "tsv");
+        AssertTsvSchema(tsv, "id", "restored");
+        Assert.Contains($"{task.Id}\t1", tsv.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -670,7 +670,7 @@ internal static partial class OpenzaCli
             if (notice is not null)
                 context.Output.Write(new { id = taskId, restored = count, notice },
                     [["id", taskId], ["restored", restored], ["notice", notice]],
-                    ["id", "restored", "notice"], [[taskId, restored, notice]]);
+                    ["id", "restored"], [[taskId, restored]]);
             else
                 context.Output.Write(new { id = taskId, restored = count },
                     [["id", taskId], ["restored", restored]],
