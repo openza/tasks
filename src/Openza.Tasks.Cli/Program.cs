@@ -722,7 +722,10 @@ internal static partial class OpenzaCli
             var service = new TaskApplicationService(store, connectionStore.Load);
             if (initializeStore)
                 await service.InitializeAsync(cancellationToken);
-            return await action(new CliContext(runtime, store, service, connectionStore, new CliOutput(formatValue)));
+            var exitCode = await action(new CliContext(runtime, store, service, connectionStore, new CliOutput(formatValue)));
+            // A failed command writes its own structured error to stderr; the next command repeats this warning.
+            if (exitCode == 0 && store.StartupWarning is { } warning) Console.Error.WriteLine($"Warning: {warning}");
+            return exitCode;
         }
         catch (TaskConflictException exception) { WriteError(formatValue, Conflict, "conflict", exception.Message); return Conflict; }
         catch (ProviderLinkedTaskDeleteException exception) { WriteError(formatValue, OperationRestricted, "operation_restricted", exception.Message); return OperationRestricted; }

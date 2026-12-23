@@ -281,6 +281,8 @@ public sealed partial class SqliteTaskStore
                     : c.Cloud is null
                     ? "No cached cloud record is available. Use cloud version discards the parked changes and restores the last known base when available; otherwise the local task is kept as a recovery copy until the next cloud download."
                     : reason is not null ? reason + " Only Use cloud version is available; it discards all parked desktop changes for this task."
+                        + (c.Cloud["deletedAt"] is not null && !c.IsProjectEdit
+                            ? " The task is deleted in the cloud, so this also removes it from this device. Copy anything you want to keep first." : string.Empty)
                     : fields.Count == 0 ? "These field values already match the cloud. Choose a version to clear the parked changes." : string.Empty)
                     + (dependentOperations.Count == 0 ? string.Empty : " Use cloud version also discards: " + string.Join("; ", dependentOperations) + "."),
             });
@@ -386,6 +388,7 @@ public sealed partial class SqliteTaskStore
         "project.move" => "Move project",
         "project.put" => "Edit project",
         "task.complete" => "Complete task", "task.reopen" => "Reopen task", "task.delete" => "Delete task",
+        "task.restore" => "Restore task", "task.purge" => "Delete permanently",
         "task.move" or "task.moveTree" => "Move task", "task.setProject" => "Change project",
         "task.addLabel" => "Add label", "task.removeLabel" => "Remove label", "task.setParent" => "Change parent", _ => operation,
     };
@@ -590,6 +593,12 @@ public sealed partial class SqliteTaskStore
                     DELETE FROM personal_cloud_deferred_changes WHERE instance_id=@i AND product='tasks' AND entity_id=@e AND change_seq<=@q
                     """, cancellationToken, ("@i", instanceId), ("@e", deletion.EntityId), ("@q", deletion.ChangeSeq)).ConfigureAwait(false);
             }
+            foreach (var purged in records.Where(task => task["purged"] is not null).ToArray())
+            {
+                records.Remove(purged);
+                await RemovePurgedTaskAsync(connection, instanceId, purged["id"]!.GetValue<string>(), purged["entityVersion"]!.GetValue<long>(),
+                    ParseProtocolTimestamp(purged["deletedAt"]!.GetValue<string>()), cancellationToken).ConfigureAwait(false);
+            }
             await WorkspaceExecuteAsync(connection, """
                 DELETE FROM recently_deleted_tasks WHERE task_id IN(SELECT value FROM json_each(@ids))
                   AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE instance_id=@i AND entity_id=task_id)
@@ -600,6 +609,15 @@ public sealed partial class SqliteTaskStore
                 cloudTask["title"] = providerTitle;
         using var payload = JsonDocument.Parse(PersonalCloudK0Codec.Serialize(new { spaces = Array.Empty<object>(), projects = Array.Empty<object>(), tasks = records }));
         await ApplyWorkspacePayloadAsync(connection, instanceId, payload.RootElement, cancellationToken, applyStoredTask: true).ConfigureAwait(false);
+        // The cloud never accepted these restores, so the tasks return to Recently deleted with the cloud's date.
+        var restores = conflict.Dependents.Prepend(conflict).Where(c => c.Operations.Contains("task.restore")).Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var deleted in records.Where(task => task["deletedAt"] is not null && restores.Contains(task["id"]!.GetValue<string>())))
+        {
+            var id = deleted["id"]!.GetValue<string>();
+            await WorkspaceExecuteAsync(connection, "DELETE FROM recently_deleted_tasks WHERE task_id=@id", cancellationToken, ("@id", id)).ConfigureAwait(false);
+            await RecordRecentlyDeletedSubtreeAsync(connection, id, id, ParseProtocolTimestamp(deleted["deletedAt"]!.GetValue<string>()),
+                cancellationToken, deleted["projectId"]?.GetValue<string>()).ConfigureAwait(false);
+        }
         await DetachPersonalCloudOrphansAsync(connection, instanceId, includeMissing: false, cancellationToken).ConfigureAwait(false);
         if (differing.Count > 0)
             await AppendWorkspaceMutationAsync(connection, instanceId, conflict.DeviceId, "task.patch", conflict.Id, conflict.Cloud!["entityVersion"]!.GetValue<long>(), new { fields = differing }, cancellationToken).ConfigureAwait(false);

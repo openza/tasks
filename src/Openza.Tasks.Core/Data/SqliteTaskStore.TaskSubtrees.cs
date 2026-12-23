@@ -29,30 +29,12 @@ public sealed partial class SqliteTaskStore
 
         foreach (var task in subtree)
             await EnsureTaskCanBeDeletedAsync(connection, task, cancellationToken).ConfigureAwait(false);
+        if (permanently) await EnsureSubtreeIsSettledAsync(connection, subtree, cancellationToken).ConfigureAwait(false);
 
         var deletedAt = _timeProvider.GetUtcNow();
         foreach (var task in subtree)
         {
-            var linkCommand = connection.CreateCommand();
-            linkCommand.CommandText = "UPDATE sync_item_links SET local_task_id = NULL, updated_at = @updated_at WHERE local_task_id = @task_id";
-            linkCommand.Parameters.AddWithValue("@task_id", task.Id);
-            linkCommand.Parameters.AddWithValue("@updated_at", ToDbDate(DateTimeOffset.UtcNow));
-            await linkCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-
-            var missingSourceCommand = connection.CreateCommand();
-            missingSourceCommand.CommandText = """
-                UPDATE provider_source_items
-                SET adopted_task_id = NULL,
-                    updated_at = @updated_at
-                WHERE adopted_task_id = @task_id
-                  AND adoption_state = @adoption_state
-                """;
-            missingSourceCommand.Parameters.AddWithValue("@task_id", task.Id);
-            missingSourceCommand.Parameters.AddWithValue("@adoption_state", ProviderSourceAdoptionStates.Missing);
-            missingSourceCommand.Parameters.AddWithValue("@updated_at", ToDbDate(DateTimeOffset.UtcNow));
-            await missingSourceCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-
-            await ClearPendingProviderWritesForDeletedTaskAsync(connection, task.Id, cancellationToken).ConfigureAwait(false);
+            await ClearTaskReferencesAsync(connection, task.Id, cancellationToken).ConfigureAwait(false);
             var deleteCommand = connection.CreateCommand();
             deleteCommand.CommandText = permanently ? "DELETE FROM tasks WHERE id = @task_id" : """
                 INSERT INTO recently_deleted_tasks(task_id,root_id,deleted_at,project_id)
@@ -83,7 +65,8 @@ public sealed partial class SqliteTaskStore
         DateTimeOffset deletedAt,
         string instanceId,
         string deviceId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool permanently = false)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -92,6 +75,7 @@ public sealed partial class SqliteTaskStore
 
         foreach (var task in subtree)
             await EnsureTaskCanBeDeletedAsync(connection, task, cancellationToken).ConfigureAwait(false);
+        if (permanently) await EnsureSubtreeIsSettledAsync(connection, subtree, cancellationToken).ConfigureAwait(false);
         foreach (var task in subtree)
         {
             if (!baseEntityVersions.TryGetValue(task.Id, out var version) || version <= 0)
@@ -103,10 +87,25 @@ public sealed partial class SqliteTaskStore
         {
             entries.Add(await CreateTaskDeleteIntentCoreAsync(connection, task.Id, deletedAt, baseEntityVersions[task.Id],
                 instanceId, deviceId, cancellationToken, restorable: true).ConfigureAwait(false));
-            await RecordRecentlyDeletedSubtreeAsync(connection, task.Id, rootTaskId, deletedAt, cancellationToken).ConfigureAwait(false);
+            if (!permanently)
+                await RecordRecentlyDeletedSubtreeAsync(connection, task.Id, rootTaskId, deletedAt, cancellationToken).ConfigureAwait(false);
         }
+        if (permanently)
+            foreach (var task in subtree)
+            {
+                entries.Add(await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.purge", task.Id,
+                    checked(baseEntityVersions[task.Id] + 1), new { }, cancellationToken).ConfigureAwait(false));
+                await DeleteTaskRowAsync(connection, task.Id, cancellationToken).ConfigureAwait(false);
+            }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return entries;
+    }
+
+    private static async Task EnsureSubtreeIsSettledAsync(SqliteConnection connection, IReadOnlyList<TaskItem> subtree, CancellationToken cancellationToken)
+    {
+        foreach (var task in subtree)
+            if (await IsTaskUnsettledAsync(connection, task.Id, cancellationToken).ConfigureAwait(false))
+                throw UnsettledTaskException();
     }
 
     private async Task<IReadOnlyList<TaskItem>?> ReadMatchingTaskSubtreeAsync(

@@ -246,6 +246,11 @@ public sealed partial class SqliteTaskStore
             }
             var sourceJson = item.GetProperty("source");
             var source = sourceJson.ValueKind == JsonValueKind.Null ? null : PersonalCloudK0Codec.Deserialize<K0SafeSourceDescriptor>(sourceJson.GetRawText());
+            var projectId = WText(item, "projectId");
+            // Deleting a project clears it only from live cloud tasks, so a deleted task can still name it.
+            if (projectId is not null && WText(item, "deletedAt") is not null &&
+                !await IsLiveWorkspaceProjectAsync(connection, instanceId, projectId, cancellationToken).ConfigureAwait(false))
+                projectId = null;
             existing.TryGetValue(id, out var prior);
             var cloudCompletedAt = WText(item, "completionState") == "completed" ? WMoment(item, "completedAt") : null;
             var preserveDeferredProviderOpen = await ShouldPreserveDeferredProviderOpenAsync(connection, instanceId, id,
@@ -255,7 +260,7 @@ public sealed partial class SqliteTaskStore
             var preserveProviderTitle = prior is not null && (sameSource || titleIntentTaskIds.Contains(id));
             var task = (prior ?? new TaskItem { Id = id }) with
             {
-                SpaceId = WText(item, "spaceId")!, ProjectId = WText(item, "projectId"), ParentId = WText(item, "parentId"),
+                SpaceId = WText(item, "spaceId")!, ProjectId = projectId, ParentId = WText(item, "parentId"),
                 Title = preserveProviderTitle ? prior!.Title : WText(item, "title")!, CompletionState = preserveDeferredProviderOpen ? TaskCompletionState.Open : TaskStatusExtensions.CompletionFromStorageValue(WText(item, "completionState")),
                 WorkflowStatus = TaskStatusExtensions.WorkflowFromStorageValue(WText(item, "workflowStatus")), Priority = item.GetProperty("priority").GetInt32(),
                 PlannedOn = WDay(item, "plannedOn"), PlannedAt = WMoment(item, "plannedAt"), DeadlineOn = WDay(item, "deadlineOn"), DeadlineAt = WMoment(item, "deadlineAt"),
@@ -293,6 +298,18 @@ public sealed partial class SqliteTaskStore
               WHERE instance_id=@i AND kind='projects' AND json_extract(canonical_json,'$.deletedAt') IS NOT NULL)
               AND NOT EXISTS(SELECT 1 FROM tasks WHERE project_id=projects.id)
             """, cancellationToken, ("@i", instanceId)).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> IsLiveWorkspaceProjectAsync(SqliteConnection connection, string instanceId, string projectId, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM projects WHERE id=@p) AND NOT EXISTS(
+              SELECT 1 FROM personal_cloud_workspace_records WHERE instance_id=@i AND kind='projects' AND entity_id=@p
+                AND json_extract(canonical_json,'$.deletedAt') IS NOT NULL)
+            """;
+        command.Parameters.AddWithValue("@i", instanceId); command.Parameters.AddWithValue("@p", projectId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;
     }
 
     public async Task<long> ReplacePersonalCloudWorkspaceFromBootstrapAsync(string instanceId, string deviceId, string json, CancellationToken cancellationToken = default)
@@ -348,6 +365,8 @@ public sealed partial class SqliteTaskStore
               AND type IN('completion','title-update','date-update');
             DELETE FROM tasks WHERE id IN(SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks')
               AND id NOT IN(SELECT id FROM incoming_workspace_tasks);
+            -- The snapshot decides again which of its tasks are deleted. Tasks it does not know stay in the trash.
+            DELETE FROM recently_deleted_tasks WHERE task_id IN(SELECT id FROM incoming_workspace_tasks);
             DELETE FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks';
             DELETE FROM personal_cloud_applied_changes WHERE instance_id=@i AND product='tasks';
             DELETE FROM personal_cloud_checkpoints WHERE instance_id=@i AND product='tasks';
@@ -389,8 +408,12 @@ public sealed partial class SqliteTaskStore
                 ("@p", tombstone.PurgeAfter is null ? null : ParseProtocolTimestamp(tombstone.PurgeAfter).ToUnixTimeMilliseconds())).ConfigureAwait(false);
             await UpsertPersonalCloudEntityVersionAsync(connection, instanceId, tombstone.EntityId, tombstone.EntityVersion, cancellationToken).ConfigureAwait(false);
             if (tombstone.Restorable)
+            {
+                var record = await ReadWorkspaceRecordAsync(connection, instanceId, "tasks", tombstone.EntityId, cancellationToken).ConfigureAwait(false);
                 await RecordRecentlyDeletedSubtreeAsync(connection, tombstone.EntityId, tombstone.EntityId,
-                    ParseProtocolTimestamp(tombstone.DeletedAt), cancellationToken).ConfigureAwait(false);
+                    ParseProtocolTimestamp(tombstone.DeletedAt), cancellationToken,
+                    record is { } task ? WText(task, "projectId") : null).ConfigureAwait(false);
+            }
         }
         // Legacy external commands are still bridge requests, not workspace intents.
         foreach (var element in snapshot.GetProperty("externalCommands").EnumerateArray())
@@ -418,8 +441,10 @@ public sealed partial class SqliteTaskStore
             """, cancellationToken, ("@id", id), ("@name", WText(label, "name")), ("@at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()),
             ("@space", scoped ? WText(label, "spaceId") : null), ("@scoped", scoped ? 1 : 0)).ConfigureAwait(false);
         if (scoped && WText(label, "spaceId") is { } space)
+            // Restoring a task from Recently deleted removes labels outside its Space.
             await WorkspaceExecuteAsync(connection, """
                 DELETE FROM task_labels WHERE label_id=@id AND task_id IN(SELECT id FROM tasks WHERE space_id<>@space)
+                  AND task_id NOT IN(SELECT task_id FROM recently_deleted_tasks)
                 """, cancellationToken, ("@id", id), ("@space", space)).ConfigureAwait(false);
     }
 
@@ -454,8 +479,15 @@ public sealed partial class SqliteTaskStore
                         ))
                     )
                 ) OR
-                parent_id IN (SELECT entity_id FROM personal_cloud_workspace_records
-                    WHERE instance_id=@i AND kind='tasks' AND json_extract(canonical_json,'$.deletedAt') IS NOT NULL) OR
+                -- A parent this device restored keeps its deleted record until the restore comes back.
+                parent_id IN (SELECT r.entity_id FROM personal_cloud_workspace_records r
+                    WHERE r.instance_id=@i AND r.kind='tasks' AND json_extract(r.canonical_json,'$.deletedAt') IS NOT NULL
+                      AND NOT EXISTS(SELECT 1 FROM personal_cloud_entity_versions e
+                        WHERE e.instance_id=@i AND e.product='tasks' AND e.entity_id=r.entity_id AND e.entity_version>r.entity_version)
+                      AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o
+                        WHERE o.instance_id=@i AND o.entity_id=r.entity_id AND o.acknowledged_at IS NULL AND o.operation='task.restore')
+                      AND NOT EXISTS(SELECT 1 FROM personal_cloud_task_conflicts c
+                        WHERE c.instance_id=@i AND c.entity_id=r.entity_id AND json_extract(c.canonical_json,'$.operation')='task.restore')) OR
                 parent_id IN (SELECT entity_id FROM personal_cloud_deferred_changes
                     WHERE instance_id=@i AND product='tasks' AND json_extract(canonical_json,'$.operation')='task.deleted') OR
                 (@missing=1 AND NOT EXISTS(SELECT 1 FROM tasks parent WHERE parent.id=tasks.parent_id)))

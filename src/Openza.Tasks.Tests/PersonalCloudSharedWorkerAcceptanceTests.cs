@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
@@ -111,6 +112,122 @@ public sealed class PersonalCloudSharedWorkerAcceptanceTests
             SqliteConnection.ClearAllPools();
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [SharedWorkerFact]
+    [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Restore_and_permanent_delete_agree_between_two_desktops_and_the_worker()
+    {
+        var origin = new Uri(Environment.GetEnvironmentVariable("OPENZA_SHARED_ACCEPTANCE_ORIGIN")!);
+        Assert.True(origin.IsLoopback && origin.Scheme == "http");
+        using var web = new HttpClient { BaseAddress = origin };
+        var fixture = await web.GetFromJsonAsync<JsonElement>("/__synthetic-fixture");
+        Assert.Equal("openza-shared-parity", fixture.GetProperty("fixture").GetString());
+        web.DefaultRequestHeaders.Add("Origin", "https://personal-cloud.local");
+        web.DefaultRequestHeaders.Add("x-openza-csrf", "synthetic-csrf");
+        var directory = Path.Combine(Path.GetTempPath(), "openza-shared-acceptance", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var firstHttp = new HttpClient { BaseAddress = origin };
+            using var secondHttp = new HttpClient { BaseAddress = origin };
+            using var thirdHttp = new HttpClient { BaseAddress = origin };
+            var first = await ConnectAsync(web, firstHttp, origin, Path.Combine(directory, "first.db"));
+            var second = await ConnectAsync(web, secondHttp, origin, Path.Combine(directory, "second.db"));
+            var parent = new TaskItem { Id = $"task_{Guid.NewGuid():N}", Title = "Synthetic parent", Notes = "Synthetic notes" };
+            var child = new TaskItem { Id = $"task_{Guid.NewGuid():N}", Title = "Synthetic child", ParentId = parent.Id };
+            await first.Store.CreateRichTaskWithPersonalCloudIntentAsync(parent, first.Profile.InstanceId, first.Profile.DeviceId);
+            await first.SyncAsync();
+            await first.Store.CreateRichTaskWithPersonalCloudIntentAsync(child, first.Profile.InstanceId, first.Profile.DeviceId);
+            await first.SyncAsync();
+            await second.SyncAsync();
+            Assert.Equal(parent.Id, (await second.Store.GetTaskAsync(child.Id))!.ParentId);
+
+            // Deleted on one desktop, restored as a group on the other.
+            await first.Service.DeleteTaskAsync(parent.Id);
+            await first.SyncAsync();
+            await second.SyncAsync();
+            Assert.Equal(new[] { child.Id, parent.Id }.Order(), await DeletedIdsAsync(second.Store));
+            Assert.Equal(2, (await second.Service.RestoreRecentlyDeletedTaskAsync(parent.Id)).Count);
+            await second.SyncAsync();
+            await first.SyncAsync();
+            foreach (var device in new[] { first, second })
+            {
+                Assert.Equal("Synthetic notes", (await device.Store.GetTaskAsync(parent.Id))!.Notes);
+                Assert.Equal(parent.Id, (await device.Store.GetTaskAsync(child.Id))!.ParentId);
+                Assert.Empty(await DeletedIdsAsync(device.Store));
+            }
+
+            // One desktop deletes permanently while the other has an unsent restore of the same task.
+            await first.Service.DeleteTaskAsync(child.Id);
+            await first.SyncAsync();
+            await second.SyncAsync();
+            await second.Service.RestoreRecentlyDeletedTaskAsync(child.Id);
+            await first.Service.ChangeRecentlyDeletedAsync(child.Id, permanently: true);
+            await first.SyncAsync();
+            Assert.Null(await first.Store.GetTaskAsync(child.Id));
+            await second.SyncAsync();
+            Assert.NotNull(await second.Store.GetTaskAsync(child.Id));
+            var conflict = Assert.Single(await second.Store.GetPersonalCloudTaskConflictsAsync(second.Profile.InstanceId));
+            Assert.Equal(child.Id, conflict.TaskId);
+            Assert.False(conflict.CanKeepDesktop);
+            await second.Store.ResolvePersonalCloudTaskConflictAsync(second.Profile.InstanceId, child.Id, keepDesktop: false);
+            await second.SyncAsync();
+            Assert.Null(await second.Store.GetTaskAsync(child.Id));
+            Assert.Empty(await DeletedIdsAsync(second.Store));
+
+            // Delete and purge queued together, as task delete --permanent does.
+            await second.Service.DeleteTaskSubtreeWithSummaryAsync(parent.Id, permanently: true);
+            await second.SyncAsync();
+            await first.SyncAsync();
+            var third = await ConnectAsync(web, thirdHttp, origin, Path.Combine(directory, "third.db"));
+            foreach (var device in new[] { first, second, third })
+            {
+                Assert.Null(await device.Store.GetTaskAsync(parent.Id));
+                Assert.Null(await device.Store.GetTaskAsync(child.Id));
+                Assert.Empty(await DeletedIdsAsync(device.Store));
+                Assert.Empty(await device.Store.GetPersonalCloudTaskConflictsAsync(device.Profile.InstanceId));
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task<IEnumerable<string>> DeletedIdsAsync(SqliteTaskStore store) =>
+        (await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted, IncludeSubtasks = true })).Select(task => task.Id).Order();
+
+    private sealed record Desktop(SqliteTaskStore Store, TaskApplicationService Service, PersonalCloudConnectionProfile Profile, PersonalCloudSyncClient Client)
+    {
+        public async Task SyncAsync()
+        {
+            for (var pass = 0; pass < 20; pass++)
+            {
+                Assert.Null((await Client.SyncAsync()).BlockedCode);
+                if ((await Store.GetPendingPersonalCloudOutboxAsync(Profile.InstanceId, Profile.DeviceId)).Count == 0) return;
+            }
+            Assert.Fail("Disposable shared outbox did not drain.");
+        }
+    }
+
+    private static async Task<Desktop> ConnectAsync(HttpClient web, HttpClient http, Uri origin, string path)
+    {
+        var identity = new PersonalCloudDeviceIdentityClient(http, new InMemoryCredentialStore());
+        using var pairing = await web.PostAsJsonAsync("/auth/pairing-grants", new { });
+        pairing.EnsureSuccessStatusCode();
+        var grant = await pairing.Content.ReadFromJsonAsync<JsonElement>();
+        var paired = await identity.PairAsync(origin, grant.GetProperty("grant").GetString()!, "Synthetic trash acceptance", false);
+        var profile = new PersonalCloudConnectionProfile
+        {
+            ServiceOrigin = origin, InstanceId = paired.InstanceId, DeviceId = paired.DeviceId,
+            ArtifactVersion = "synthetic-test", ConnectedAt = DateTimeOffset.UtcNow,
+        };
+        var store = new SqliteTaskStore(path); await store.InitializeAsync();
+        var desktop = new Desktop(store, new TaskApplicationService(store, () => profile), profile, new PersonalCloudSyncClient(http, identity, store, profile));
+        await desktop.SyncAsync();
+        return desktop;
     }
 
     private sealed class SharedWorkerFactAttribute : FactAttribute
