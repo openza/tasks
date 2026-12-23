@@ -592,6 +592,145 @@ public sealed class TaskApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Bulk_edit_keeps_results_and_undo_when_a_later_task_fails_unexpectedly()
+    {
+        var (store, service) = await CreateAsync();
+        var first = await service.CreateTaskAsync(new CreateTaskRequest { Title = "First" });
+        var second = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Second" });
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = $"CREATE TRIGGER fail_second BEFORE UPDATE ON tasks WHEN NEW.id='{second.Id}' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var result = await service.EditTasksAsync([first.Id, second.Id], new UpdateTaskRequest
+        {
+            TaskId = first.Id,
+            Priority = OptionalValue<int>.Set(1),
+        });
+
+        Assert.Null(result.Items[0].Error);
+        Assert.Contains("synthetic failure", result.Items[1].Error);
+        Assert.Null(Assert.Single(await service.UndoTasksAsync(result.Undo)).Error);
+        Assert.Equal(first.Priority, (await store.GetTaskAsync(first.Id))!.Priority);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Bulk_delete_reports_every_selected_task_covered_by_a_selected_ancestor(bool fails)
+    {
+        var (store, service) = await CreateAsync();
+        var parent = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Parent" });
+        var child = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Child", ParentId = parent.Id });
+        var grandchild = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Grandchild", ParentId = child.Id });
+        if (fails)
+            await store.UpsertTaskAsync((await store.GetTaskAsync(child.Id))! with
+            {
+                SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "synthetic", SourceProviderTaskId = "synthetic",
+            });
+
+        var result = await service.DeleteTasksAsync([grandchild.Id, parent.Id]);
+
+        Assert.Equal([grandchild.Id, parent.Id], result.Items.Select(item => item.Id));
+        Assert.Equal(fails, result.Items[1].Error is not null);
+        Assert.Equal(result.Items[1].Error, result.Items[0].Error);
+        if (!fails)
+        {
+            var undone = await service.UndoTasksAsync(result.Undo);
+            Assert.Equal(2, undone.Count);
+            Assert.All(undone, item => Assert.Null(item.Error));
+        }
+    }
+
+    [Fact]
+    public async Task Bulk_undo_reports_the_root_too_when_a_covered_subtask_changed()
+    {
+        var (store, service) = await CreateAsync();
+        var parent = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Parent" });
+        var child = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Child", ParentId = parent.Id });
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_bulk", Name = "Other" });
+        var result = await service.EditTasksAsync([parent.Id, child.Id], new UpdateTaskRequest
+        {
+            TaskId = parent.Id, Space = OptionalValue<string?>.Set("space_bulk"),
+        });
+        Assert.All(result.Items, item => Assert.Null(item.Error));
+        await service.UpdateTaskAsync(new UpdateTaskRequest { TaskId = child.Id, Priority = OptionalValue<int>.Set(1) });
+
+        var undone = await service.UndoTasksAsync(result.Undo);
+
+        Assert.Equal([parent.Id, child.Id], undone.Select(item => item.Id));
+        Assert.All(undone, item => Assert.NotNull(item.Error));
+    }
+
+    [Fact]
+    public async Task Bulk_edit_cancelled_partway_keeps_the_undo_for_saved_tasks()
+    {
+        var (store, service) = await CreateAsync();
+        var ids = new List<string>();
+        foreach (var title in new[] { "First", "Second", "Third" })
+            ids.Add((await service.CreateTaskAsync(new CreateTaskRequest { Title = title, Priority = 3 })).Id);
+        using var cancellation = new CancellationTokenSource();
+        var lookups = 0;
+        // Each task looks up the cloud profile twice; cancel as the second task is being saved.
+        var cancelling = new TaskApplicationService(store, () =>
+        {
+            if (++lookups == 3) cancellation.Cancel();
+            return null;
+        });
+
+        var result = await cancelling.EditTasksAsync(ids, new UpdateTaskRequest
+        {
+            TaskId = ids[0], Priority = OptionalValue<int>.Set(1),
+        }, cancellation.Token);
+
+        Assert.Equal([null, "Cancelled.", "Cancelled."], result.Items.Select(item => item.Error));
+        Assert.Equal(3, (await store.GetTaskAsync(ids[1]))!.Priority);
+        Assert.Null(Assert.Single(await service.UndoTasksAsync(result.Undo)).Error);
+        Assert.Equal(3, (await store.GetTaskAsync(ids[0]))!.Priority);
+    }
+
+    [Fact]
+    public async Task Bulk_labels_add_and_remove_only_what_changed_and_undo_each_task()
+    {
+        var (store, service) = await CreateAsync();
+        var first = await service.CreateTaskAsync(new CreateTaskRequest { Title = "First", Labels = ["shared", "partial"] });
+        var second = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Second", Labels = ["shared"] });
+        var done = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Already", Labels = ["added"] });
+        async Task<string[]> Labels(string id) => (await store.GetTaskAsync(id))!.Labels
+            .Select(label => label.Name).Order().ToArray();
+        // Added after the picker was opened, for example by sync.
+        await service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = second.Id, Labels = OptionalValue<IReadOnlyList<string>>.Set(["shared", "late"]),
+        });
+        var ids = new[] { first.Id, second.Id, done.Id };
+        var revision = (await store.GetTaskAsync(done.Id))!.Revision;
+
+        var result = await service.EditTasksAsync(ids, new UpdateTaskRequest { TaskId = first.Id },
+            labels: new TaskLabelChange(["added"], ["shared"]));
+
+        Assert.All(result.Items, item => Assert.Null(item.Error));
+        Assert.Equal([false, false, true], result.Items.Select(item => item.Unchanged));
+        Assert.Equal(new[] { "added", "partial" }, await Labels(first.Id));
+        Assert.Equal(new[] { "added", "late" }, await Labels(second.Id));
+        Assert.Equal(revision, (await store.GetTaskAsync(done.Id))!.Revision);
+        Assert.Equal(2, result.Undo.Count);
+
+        Assert.All(await service.UndoTasksAsync(result.Undo), item => Assert.Null(item.Error));
+        Assert.Equal(new[] { "partial", "shared" }, await Labels(first.Id));
+        Assert.Equal(new[] { "late", "shared" }, await Labels(second.Id));
+        Assert.Equal(new[] { "added" }, await Labels(done.Id));
+
+        var nothing = await service.EditTasksAsync(ids, new UpdateTaskRequest { TaskId = first.Id },
+            labels: new TaskLabelChange([], ["missing"]));
+        Assert.All(nothing.Items, item => Assert.True(item.Unchanged));
+        Assert.Empty(nothing.Undo);
+    }
+
+    [Fact]
     public async Task Bulk_reopen_undo_restores_the_original_completion_time()
     {
         var (store, service) = await CreateAsync();
@@ -675,12 +814,15 @@ public sealed class TaskApplicationServiceTests : IDisposable
         await store.UpsertTaskAsync(child);
 
         var deletion = await service.DeleteTasksAsync([parent.Id, child.Id]);
-        Assert.Null(Assert.Single(deletion.Items).Error);
-        Assert.Null(Assert.Single(await service.UndoTasksAsync(deletion.Undo)).Error);
+        Assert.Equal(2, deletion.Items.Count);
+        Assert.All(deletion.Items, item => Assert.Null(item.Error));
+        var undone = await service.UndoTasksAsync(deletion.Undo);
+        Assert.Equal(2, undone.Count);
+        Assert.All(undone, item => Assert.Null(item.Error));
         Assert.Equal(parent.Id, (await store.GetTaskAsync(child.Id))!.ParentId);
 
         Assert.Null(Assert.Single((await service.DeleteTasksAsync([parent.Id])).Items).Error);
-        Assert.NotNull(Assert.Single(await service.UndoTasksAsync(deletion.Undo)).Error);
+        Assert.All(await service.UndoTasksAsync(deletion.Undo), item => Assert.NotNull(item.Error));
         Assert.Null(await store.GetTaskAsync(parent.Id));
         Assert.Null(await store.GetTaskAsync(child.Id));
     }

@@ -139,6 +139,7 @@ public sealed partial class CalendarDayView : UserControl
             _viewModel.Blocks.CollectionChanged -= OnBlocksChanged;
             _viewModel.WeekColumns.CollectionChanged -= OnBlocksChanged;
             _viewModel.PropertyChanged -= OnCalendarDayPropertyChanged;
+            _viewModel.PreserveTodaySelection = update => update();
         }
 
         _viewModel = DataContext as CalendarDayViewModel;
@@ -147,6 +148,19 @@ public sealed partial class CalendarDayView : UserControl
             _viewModel.Blocks.CollectionChanged += OnBlocksChanged;
             _viewModel.WeekColumns.CollectionChanged += OnBlocksChanged;
             _viewModel.PropertyChanged += OnCalendarDayPropertyChanged;
+            _viewModel.PreserveTodaySelection = update =>
+            {
+                var selected = TodayTaskList.SelectedTaskCount;
+                TodayTaskList.PreserveSelection(update);
+                if (TodayTaskList.SelectedTaskCount == selected) return;
+                TaskSelectionChanged?.Invoke(this, EventArgs.Empty);
+                // Open the one task left once the refresh that removed the others has finished.
+                if (selected > 1 && TodayTaskList.SelectedTaskCount == 1) Dispatcher.UIThread.Post(() =>
+                {
+                    if (TodayTaskList.SelectedTaskCount == 1 && TodayTaskList.SelectedItem is TaskListItemViewModel task)
+                        TaskSelected?.Invoke(this, task);
+                });
+            };
         }
 
         RebuildAllTimelines();
@@ -1264,8 +1278,11 @@ public sealed partial class CalendarDayView : UserControl
 
     private void OnTodayTaskSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (e.Source != TodayTaskList) return;
+        if (e.Source != TodayTaskList || TodayTaskList.IsRestoringSelection) return;
         TaskSelectionChanged?.Invoke(this, EventArgs.Empty);
+        if (TodayTaskList.IsSelectingTasks && e.RemovedItems.Count > 0 && TodayTaskList.SelectedTaskCount == 1 &&
+            TodayTaskList.SelectedItem is TaskListItemViewModel task)
+            TaskSelected?.Invoke(this, task);
     }
 
     private void OnAllDayTaskClicked(object? sender, RoutedEventArgs e)

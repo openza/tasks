@@ -717,15 +717,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _isSyncError = false;
             _movedProject = null;
             IsStatusMessagePersistent = false;
+            if (value != _taskBulkUndoStatus) DropTaskBulkUndo();
+            if (value != _taskBulkCleanStatus) _taskBulkCleanStatus = null;
             SetProperty(ref _statusMessage, value);
             OnPropertyChanged(nameof(CanOpenMovedProject));
+            NotifyTaskBulkStatus();
         }
     }
 
     public bool IsStatusMessagePersistent
     {
         get => _isStatusMessagePersistent;
-        private set => SetProperty(ref _isStatusMessagePersistent, value);
+        private set
+        {
+            if (SetProperty(ref _isStatusMessagePersistent, value)) OnPropertyChanged(nameof(ShowStatusWarning));
+        }
     }
 
     public bool IsBusy
@@ -737,6 +743,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _isBusy = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsTaskActionBusy));
+            NotifyTaskBulkStatus();
         }
     }
 
@@ -3866,11 +3873,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _ => TaskSortMode.PriorityThenDate,
     };
 
-    private void BuildTaskEntries(IReadOnlyList<ProjectItem> projects)
-    {
+    // The window wraps row updates so a half-reconciled selection is not acted on.
+    internal Action<Action> PublishTaskRows { get; set; } = update => update();
+
+    private void BuildTaskEntries(IReadOnlyList<ProjectItem> projects) => PublishTaskRows(() =>
         ReconcileItems(TaskEntries, EnumerateTaskEntries(projects),
-            entry => (entry.GroupKey, entry.Task?.Task.Id), (existing, updated) => existing.UpdateFrom(updated));
-    }
+            entry => (entry.GroupKey, entry.Task?.Task.Id), (existing, updated) => existing.UpdateFrom(updated)));
 
     private IEnumerable<TaskListEntryViewModel> EnumerateTaskEntries(IReadOnlyList<ProjectItem> projects)
     {
@@ -3916,7 +3924,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private static void ReconcileItems<T, TKey>(
+    internal static void ReconcileItems<T, TKey>(
         ObservableCollection<T> current,
         IEnumerable<T> desired,
         Func<T, TKey> key,

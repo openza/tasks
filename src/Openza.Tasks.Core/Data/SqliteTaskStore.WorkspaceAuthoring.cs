@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
+using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Core.Data;
 
@@ -210,7 +211,10 @@ public sealed partial class SqliteTaskStore
         if ((fields.Count == 0 && !extended) || fields.Keys.Any(k => !allowed.Contains(k)) || labels is { Count: > 128 }) throw PersonalCloudWorkspaceCodec.Invalid();
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        if (!await WorkspaceEnabledAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)) throw new PersonalCloudK0ContractException("upgrade_required", "Workspace field edits require schema 23.");
+        if (!await WorkspaceEnabledAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)) throw new PersonalCloudK0ContractException("upgrade_required",
+            fields.GetValueOrDefault("deadlineAt") is not null
+                ? "Your Personal Cloud needs updating before it can save an exact deadline time. Nothing was changed."
+                : "Your Personal Cloud needs updating before it can save this change. Nothing was changed.");
         var original = (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false)).SingleOrDefault(t => t.Id == taskId)
             ?? throw new PersonalCloudK0ContractException("entity_not_found", "The task does not exist.");
         if (original.Revision != expectedRevision) throw new PersonalCloudK0ContractException("version_conflict", "The task changed after it was loaded.");
@@ -257,11 +261,15 @@ public sealed partial class SqliteTaskStore
         }
         if (fields.TryGetValue("workflowStatus", out var requestedStatus) && requestedStatus is not ("none" or "inbox" or "next" or "waiting" or "someday")) throw PersonalCloudWorkspaceCodec.Invalid();
         await UpsertTaskCoreAsync(connection, updated with { UpdatedAt = DateTimeOffset.UtcNow, Revision = updated.Revision + 1 }, cancellationToken).ConfigureAwait(false);
+        if (ProviderWriteBackPlanner.CreateDateUpdate(original, updated, DateTimeOffset.UtcNow) is { } pendingDate)
+            await QueueTaskDateUpdateCoreAsync(connection, pendingDate, cancellationToken).ConfigureAwait(false);
         var payload = new Dictionary<string, object?> { ["fields"] = fields };
         if (labels is not null)
         {
             await SetTaskLabelsCoreAsync(connection, taskId, updated.Labels, cancellationToken).ConfigureAwait(false);
             payload["labelIds"] = updated.Labels.Select(label => label.Id).ToArray();
+            // Bounds the links this patch may remove, so the dispatch cost covers them.
+            payload["priorLabelBound"] = original.Labels.Count;
         }
         if (setParent) payload["parentId"] = parentId;
         var entry = await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.patch", taskId, version, payload, cancellationToken).ConfigureAwait(false);

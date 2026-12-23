@@ -3412,7 +3412,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     await UpsertPersonalCloudEntityVersionAsync(connection, instanceId, workspace.EntityId, workspace.EntityVersion, cancellationToken).ConfigureAwait(false);
                 }
                 await ApplyWorkspacePayloadAsync(connection, instanceId, workspace.Payload, cancellationToken,
-                    ownEchoTaskId: isOwnEcho ? workspace.EntityId : null).ConfigureAwait(false);
+                    ownEcho: isOwnEcho).ConfigureAwait(false);
                 break;
             case K0TaskCreatedChange created:
             {

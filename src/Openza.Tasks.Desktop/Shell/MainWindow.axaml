@@ -1175,7 +1175,7 @@
                 </Grid>
                 <Grid x:Name="TaskStatusRow" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="10" IsVisible="False">
                     <ProgressBar Width="72" Height="4" VerticalAlignment="Center" IsIndeterminate="{Binding IsTaskActionBusy}" IsVisible="{Binding IsTaskActionBusy}"/>
-                    <ic:FluentIcon Grid.Column="1" Icon="Warning" FontSize="17" VerticalAlignment="Center" IsVisible="{Binding IsStatusMessagePersistent}" />
+                    <ic:FluentIcon Grid.Column="1" Icon="Warning" FontSize="17" VerticalAlignment="Center" IsVisible="{Binding ShowStatusWarning}" />
                     <ScrollViewer Grid.Column="2" MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <SelectableTextBlock VerticalAlignment="Center" FontSize="12" AutomationProperties.LiveSetting="Polite" Text="{Binding StatusMessage}" TextWrapping="Wrap"/>
                     </ScrollViewer>
@@ -1185,7 +1185,7 @@
                         <Button Classes="quiet" Content="Open" Click="OnOpenMovedProjectClicked" />
                     </StackPanel>
                     <Button x:Name="UndoTaskDeleteButton" Grid.Column="5" Classes="quiet" Content="Undo" Click="OnUndoTaskDeleteClicked" IsVisible="False" />
-                    <Button Grid.Column="6" Classes="quiet" Content="Undo" Click="OnUndoTaskBulkActionClicked" IsVisible="{Binding CanUndoTaskBulkAction}" />
+                    <Button Grid.Column="6" Classes="quiet" Content="Undo" AutomationProperties.Name="Undo bulk action" Click="OnUndoTaskBulkActionClicked" IsVisible="{Binding ShowUndoTaskBulkAction}" />
                 </Grid>
                 </StackPanel>
             </Border>

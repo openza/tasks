@@ -46,6 +46,269 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
         Assert.Equal(!editedAgain, (await store.GetTaskAsync("task_test"))!.Labels.Any());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Bulk_space_move_undo_after_own_tree_echo_conflicts_only_when_a_subtask_changed(bool changedRemotely)
+    {
+        var store = Store();
+        await store.InitializeAsync();
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
+        var child = With(TaskRecord("task_child"), ("parentId", "task_test"));
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device,
+            Page(1, [Space(), Space("space_other", name: "Other")], [Project()], [TaskRecord(), child]));
+        var cloud = new PersonalCloudConnectionProfile
+        {
+            InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow, ServiceOrigin = new Uri("https://synthetic.invalid"),
+        };
+        var service = new TaskApplicationService(store, () => cloud);
+        var result = await service.EditTasksAsync(["task_test"], new UpdateTaskRequest
+        {
+            TaskId = "task_test", Space = OptionalValue<string?>.Set("space_other"),
+        });
+        Assert.Null(Assert.Single(result.Items).Error);
+        var move = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal("task.moveTree", move.Operation);
+        await AckAsync(store, move);
+        (string, object?)[] moved = [("spaceId", "space_other"), ("projectId", null), ("entityVersion", 2L), ("updatedAt", Stamp)];
+        var movedChild = With(child, moved);
+        if (changedRemotely) movedChild = With(movedChild, ("notes", "Changed on another device"));
+        var echo = Page(2, tasks: [With(TaskRecord(), moved), movedChild])
+            .Replace("mutation_workspace_2", move.MutationId, StringComparison.Ordinal)
+            .Replace("entity_workspace_test", move.EntityId, StringComparison.Ordinal);
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, echo);
+
+        var undone = await service.UndoTasksAsync(result.Undo);
+
+        // A conflict on the subtask reports the root and the subtask as not undone.
+        Assert.Equal(changedRemotely ? 2 : 1, undone.Count);
+        Assert.All(undone, item => Assert.Equal(changedRemotely, item.Error is not null));
+        foreach (var id in new[] { "task_test", "task_child" })
+            Assert.Equal(changedRemotely ? "space_other" : "space_test", (await store.GetTaskAsync(id))!.SpaceId);
+        if (!changedRemotely)
+            Assert.Equal("project_test", (await store.GetTaskAsync("task_child"))!.ProjectId);
+    }
+
+    [Fact]
+    public async Task Many_bulk_label_edits_fit_the_daily_budget_and_do_not_stall_a_later_edit()
+    {
+        var store = Store();
+        await store.InitializeAsync();
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
+        var ids = Enumerable.Range(1, 25).Select(i => $"task_{i:00}").ToArray();
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(1, [Space()], [Project()],
+            ids.Append("task_unrelated").Select(id => TaskRecord(id)).ToArray()));
+        var cloud = new PersonalCloudConnectionProfile
+        {
+            InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow, ServiceOrigin = new Uri("https://synthetic.invalid"),
+        };
+        var service = new TaskApplicationService(store, () => cloud);
+        var result = await service.EditTasksAsync(ids, new UpdateTaskRequest
+        {
+            TaskId = ids[0], Labels = OptionalValue<IReadOnlyList<string>>.Set([]),
+        });
+        Assert.All(result.Items, item => Assert.Null(item.Error));
+        await service.UpdateTaskAsync(new UpdateTaskRequest { TaskId = "task_unrelated", Notes = OptionalValue<string?>.Set("Later edit") });
+
+        var pending = await store.GetPendingPersonalCloudOutboxAsync(Instance, Device);
+
+        Assert.Equal(26, pending.Count);
+        Assert.Equal("task_unrelated", pending[^1].EntityId);
+        var total = 0L;
+        foreach (var entry in pending)
+        {
+            using var json = JsonDocument.Parse(entry.CanonicalJson);
+            if (entry.EntityId != "task_unrelated")
+                Assert.Equal(1, json.RootElement.GetProperty("payload").GetProperty("priorLabelBound").GetInt32());
+            total += PersonalCloudMutationCost.ForBudget(json.RootElement, PersonalCloudMutationCost.DailyWriteCredits);
+        }
+        Assert.InRange(total, 1, PersonalCloudMutationCost.DailyWriteCredits);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Bulk_deadline_undo_restores_the_exact_microsoft_to_do_deadline(bool clear)
+    {
+        var store = Store();
+        await store.InitializeAsync();
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(1, [Space()], [Project()], []));
+        var exact = new DateTimeOffset(2026, 5, 10, 12, 30, 0, TimeSpan.Zero);
+        await store.UpsertTaskAsync(new Openza.Tasks.Core.Models.TaskItem
+        {
+            Id = "task_todo", Title = "Synthetic To Do task", SpaceId = "space_test", DeadlineAt = exact,
+            SourceIntegrationId = Openza.Tasks.Core.Models.IntegrationIds.MicrosoftToDo,
+            SourceExternalId = "synthetic_source", SourceProviderTaskId = "synthetic_list|synthetic_task",
+        });
+        var cloud = new PersonalCloudConnectionProfile
+        {
+            InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow, ServiceOrigin = new Uri("https://synthetic.invalid"),
+        };
+        var service = new TaskApplicationService(store, () => cloud);
+        var before = (await store.GetTaskAsync("task_todo"))!;
+        var date = DateOnly.FromDateTime(exact.LocalDateTime).AddDays(2);
+        var result = await service.EditTasksAsync([before.Id], new UpdateTaskRequest
+        {
+            TaskId = before.Id, DeadlineOn = OptionalValue<DateOnly?>.Set(clear ? null : date),
+        });
+        Assert.Null(Assert.Single(result.Items).Error);
+
+        Assert.Null(Assert.Single(await service.UndoTasksAsync(result.Undo)).Error);
+
+        var restored = (await store.GetTaskAsync(before.Id))!;
+        Assert.Equal((before.DeadlineOn, before.DeadlineAt), (restored.DeadlineOn, restored.DeadlineAt));
+        var write = Assert.Single(await store.GetPendingTaskDateUpdatesAsync(Openza.Tasks.Core.Models.IntegrationIds.MicrosoftToDo));
+        Assert.Equal(exact, write.PlannedAt);
+        var last = (await store.GetPendingPersonalCloudOutboxAsync(Instance, Device))[^1];
+        using var json = JsonDocument.Parse(last.CanonicalJson);
+        Assert.Equal("2026-05-10T12:30:00.000Z", json.RootElement.GetProperty("payload").GetProperty("fields").GetProperty("deadlineAt").GetString());
+    }
+
+    [Fact]
+    public async Task Exact_deadline_undo_on_an_older_cloud_says_it_needs_updating()
+    {
+        var store = Store();
+        await store.InitializeAsync();
+        var exact = new DateTimeOffset(2026, 5, 10, 12, 30, 0, TimeSpan.Zero);
+        await store.UpsertTaskAsync(new Openza.Tasks.Core.Models.TaskItem
+        {
+            Id = "task_exact", Title = "Synthetic exact deadline", SpaceId = "space_default", DeadlineAt = exact,
+        });
+        var cloud = new PersonalCloudConnectionProfile
+        {
+            InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow, ServiceOrigin = new Uri("https://synthetic.invalid"),
+        };
+        var service = new TaskApplicationService(store, () => cloud);
+        var result = await service.EditTasksAsync(["task_exact"], new UpdateTaskRequest
+        {
+            TaskId = "task_exact",
+            DeadlineOn = OptionalValue<DateOnly?>.Set(DateOnly.FromDateTime(exact.LocalDateTime).AddDays(2)),
+        });
+        Assert.Null(Assert.Single(result.Items).Error);
+        var changed = (await store.GetTaskAsync("task_exact"))!;
+
+        var undone = Assert.Single(await service.UndoTasksAsync(result.Undo));
+
+        Assert.Equal("Your Personal Cloud needs updating before it can save an exact deadline time. Nothing was changed.", undone.Error);
+        var after = (await store.GetTaskAsync("task_exact"))!;
+        Assert.Equal((changed.DeadlineOn, changed.DeadlineAt), (after.DeadlineOn, after.DeadlineAt));
+    }
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    // A desktop that only received the linked task from the cloud holds the descriptor itself.
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    public async Task Own_tree_echo_keeps_the_revision_of_linked_tasks(bool linkedChild, bool sourceChanged, bool importedHere)
+    {
+        var store = Store();
+        await store.InitializeAsync();
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
+        object Source(string external, string title) => new
+        {
+            integrationKind = "todoist",
+            externalIdHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes($"todoist:{external}"))).ToLowerInvariant(),
+            sourceUrl = (string?)null, title, description = (string?)null, projectName = (string?)null, priority = 2,
+            plannedOn = (string?)null, plannedAt = (string?)null, deadlineOn = (string?)null, deadlineAt = (string?)null,
+            recurrenceRule = (string?)null, refreshedAt = Stamp,
+        };
+        object Linked(string id, string external) =>
+            With(TaskRecord(id), ("source", Source(external, "Provider title")), ("sourceOwnerDeviceId", Device));
+        var root = Linked("task_test", "root_source");
+        var records = new List<object> { root };
+        if (linkedChild) records.Add(With(Linked("task_child", "child_source"), ("parentId", "task_test")));
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device,
+            Page(1, [Space(), Space("space_other", name: "Other")], [Project()], records.ToArray()));
+        var externals = new Dictionary<string, string> { ["task_test"] = "root_source" };
+        if (linkedChild) externals["task_child"] = "child_source";
+        // The shape this desktop writes when it imports or refreshes a provider task.
+        foreach (var external in externals.Values.Where(_ => importedHere))
+            await store.UpsertProviderSourceItemAsync(new ProviderSourceItem
+            {
+                Id = $"source_{external}", IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
+                ExternalId = external, ProviderTaskId = external, Title = "Provider title", Priority = 2,
+            });
+        foreach (var (id, external) in externals.Where(_ => importedHere))
+            await store.UpsertTaskAsync((await store.GetTaskAsync(id))! with
+            {
+                SourceConnectionId = "todoist_default", SourceExternalId = external, SourceProviderTaskId = external,
+                SourceMetadataJson = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    source = new { IntegrationId = "todoist", ExternalId = external, RecurrenceRule = (string?)null, synced_at = Stamp },
+                }),
+            });
+        var cloud = new PersonalCloudConnectionProfile
+        {
+            InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow, ServiceOrigin = new Uri("https://synthetic.invalid"),
+        };
+        var service = new TaskApplicationService(store, () => cloud);
+        TaskBulkResult? result = null;
+        // A linked subtask can only move with its parent, which bulk actions refuse.
+        if (linkedChild) await service.MoveTaskToSpaceAsync("task_test", "space_other");
+        else result = await service.EditTasksAsync(["task_test"], new UpdateTaskRequest
+        {
+            TaskId = "task_test", Space = OptionalValue<string?>.Set("space_other"),
+        });
+        var move = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal("task.moveTree", move.Operation);
+        await AckAsync(store, move);
+        var moved = new Dictionary<string, long>();
+        foreach (var id in externals.Keys) moved[id] = (await store.GetTaskAsync(id))!.Revision;
+        var echoed = externals.Select(pair => With(pair.Key == "task_test" ? root : records[1],
+            ("spaceId", "space_other"), ("projectId", null), ("entityVersion", 2L), ("updatedAt", Stamp),
+            ("source", Source(pair.Value, sourceChanged ? "Renamed by the provider" : "Provider title")))).ToArray();
+        var echo = Page(2, tasks: echoed)
+            .Replace("mutation_workspace_2", move.MutationId, StringComparison.Ordinal)
+            .Replace("entity_workspace_test", move.EntityId, StringComparison.Ordinal);
+
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, echo);
+
+        foreach (var id in externals.Keys)
+            Assert.Equal(moved[id] + (sourceChanged ? 1 : 0), (await store.GetTaskAsync(id))!.Revision);
+        if (result is null) return;
+        var undone = Assert.Single(await service.UndoTasksAsync(result.Undo));
+        Assert.Equal(sourceChanged, undone.Error is not null);
+        Assert.Equal(sourceChanged ? "space_other" : "space_test", (await store.GetTaskAsync("task_test"))!.SpaceId);
+    }
+
+    [Fact]
+    public async Task Stale_label_bound_conflict_parks_that_edit_and_later_edits_still_send()
+    {
+        var store = Store();
+        await store.InitializeAsync();
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device,
+            Page(1, [Space()], [Project()], [TaskRecord(), TaskRecord("task_later")]));
+        var cloud = new PersonalCloudConnectionProfile
+        {
+            InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow, ServiceOrigin = new Uri("https://synthetic.invalid"),
+        };
+        var service = new TaskApplicationService(store, () => cloud);
+        await service.EditTasksAsync(["task_test"], new UpdateTaskRequest
+        {
+            TaskId = "task_test", Labels = OptionalValue<IReadOnlyList<string>>.Set([]),
+        });
+        var patch = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        await service.UpdateTaskAsync(new UpdateTaskRequest { TaskId = "task_later", Notes = OptionalValue<string?>.Set("Later edit") });
+
+        // The Worker answers a bound below its stored label count with version_conflict.
+        Assert.True(await store.ParkPersonalCloudTaskConflictAsync(patch));
+
+        Assert.Equal("task_later", Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device)).EntityId);
+        Assert.Empty((await store.GetTaskAsync("task_test"))!.Labels);
+    }
+
     [Fact]
     public async Task Full_record_keeps_the_authoritative_cloud_modification_time()
     {
@@ -651,7 +914,7 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
         var entry = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), item => item.EntityId == before.Id);
         Assert.Equal("task.patch", entry.Operation);
         using var json = JsonDocument.Parse(entry.CanonicalJson);
-        Assert.Equal(2585L, PersonalCloudMutationCost.Estimate(json.RootElement));
+        Assert.Equal(45L, PersonalCloudMutationCost.Estimate(json.RootElement));
         var parked = await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, true, true, default, true);
         Assert.True(parked.Deferred);
         Assert.DoesNotContain(parked.Pending, item => item.EntityId == before.Id);

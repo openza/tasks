@@ -32,6 +32,14 @@ public sealed partial class SqliteTaskStore
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
     }
 
+    // Metadata received from the cloud is a safe descriptor; metadata written by this desktop is not.
+    private static K0SafeSourceDescriptor? StoredSourceDescriptor(string? metadata)
+    {
+        if (string.IsNullOrWhiteSpace(metadata)) return null;
+        try { return PersonalCloudK0Codec.Deserialize<K0SafeSourceDescriptor>(metadata); }
+        catch (Exception error) when (error is JsonException or PersonalCloudK0ContractException) { return null; }
+    }
+
     private static async Task<bool> WorkspaceEnabledAsync(SqliteConnection connection, string instanceId, CancellationToken cancellationToken)
     {
         var command = connection.CreateCommand();
@@ -179,7 +187,7 @@ public sealed partial class SqliteTaskStore
 
     private async Task ApplyWorkspacePayloadAsync(SqliteConnection connection, string instanceId, JsonElement payload, CancellationToken cancellationToken,
         IReadOnlyDictionary<string, TaskItem>? priorTasks = null, bool applyStoredTask = false, JsonElement? bootstrapLabels = null, bool applyStoredMetadata = false,
-        IReadOnlySet<string>? restorableIds = null, string? ownEchoTaskId = null)
+        IReadOnlySet<string>? restorableIds = null, bool ownEcho = false)
     {
         // Store every complete server record atomically. While delivery is pending, domain
         // rows retain their optimistic overlay; its exact outbox envelope remains authoritative.
@@ -278,8 +286,23 @@ public sealed partial class SqliteTaskStore
             {
                 Id = WText(l, "id")!, Name = WText(l, "name")!, IntegrationId = IntegrationIds.Local,
             }).ToArray();
-            var preserveRevision = id == ownEchoTaskId && prior is not null &&
-                (task with
+            // Our own echo can carry more than the mutation root (a tree move), so each
+            // task keeps its revision when the server record adds nothing new to it.
+            // Source metadata written on this desktop has another shape than the echoed one,
+            // so an unchanged source is recognised by its safe descriptor instead.
+            var storedSource = StoredSourceDescriptor(prior?.SourceMetadataJson) ?? (sameSource ? priorSource : null);
+            var compared = storedSource is not null && source! with { RefreshedAt = storedSource.RefreshedAt } == storedSource
+                ? task with
+                {
+                    SourceUrl = prior!.SourceUrl, SourceTitle = prior.SourceTitle, SourceDescription = prior.SourceDescription,
+                    SourceProjectName = prior.SourceProjectName, SourcePriority = prior.SourcePriority,
+                    SourcePlannedOn = prior.SourcePlannedOn, SourcePlannedAt = prior.SourcePlannedAt,
+                    SourceDeadlineOn = prior.SourceDeadlineOn, SourceDeadlineAt = prior.SourceDeadlineAt,
+                    SourceMetadataJson = prior.SourceMetadataJson,
+                }
+                : task;
+            var preserveRevision = ownEcho && prior is not null &&
+                (compared with
                 {
                     PlannedOn = NormalizeDatePair(task.PlannedOn, task.PlannedAt).Date,
                     DeadlineOn = NormalizeDatePair(task.DeadlineOn, task.DeadlineAt).Date,

@@ -7,11 +7,24 @@ namespace Openza.Tasks.Application.Tasks;
 public sealed partial class TaskApplicationService
 {
     public async Task<TaskBulkResult> EditTasksAsync(IReadOnlyList<string> ids, UpdateTaskRequest edit,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, TaskLabelChange? labels = null)
     {
         var undo = new List<TaskBulkUndo>();
         var results = await RunBulkAsync(ids, edit.Space.IsSpecified, async (task, tree) =>
         {
+            var taskEdit = edit;
+            if (labels is not null)
+            {
+                // Worked out from the task as it is inside this write, so its other labels are kept.
+                var comparer = StringComparer.CurrentCultureIgnoreCase;
+                var add = labels.Add.Where(name => !task.Labels.Any(label => comparer.Equals(label.Name, name))).ToArray();
+                var kept = task.Labels.Where(label => !labels.Remove.Contains(label.Name, comparer)).ToArray();
+                if (add.Length == 0 && kept.Length == task.Labels.Count) throw new BulkUnchangedException();
+                taskEdit = edit with
+                {
+                    Labels = OptionalValue<IReadOnlyList<string>>.Set(kept.Select(label => label.Id).Concat(add).ToArray()),
+                };
+            }
             if (edit.Space.IsSpecified)
             {
                 var space = await ResolveSpaceAsync(edit.Space.Value, cancellationToken);
@@ -20,17 +33,21 @@ public sealed partial class TaskApplicationService
                 if (linkedChild is not null)
                     throw new OperationRestrictedException($"Subtask “{linkedChild.Title}” is linked to a provider.");
             }
-            await EditBulkTaskAsync(task, edit, cancellationToken);
+            await EditBulkTaskAsync(task, taskEdit, cancellationToken);
             var inverses = new List<TaskBulkEditUndo>();
+            var unchanged = true;
             foreach (var before in tree)
             {
                 var after = await RequireTaskAsync(before.Id, cancellationToken);
+                unchanged &= before.Labels.SequenceEqual(after.Labels) &&
+                    after with { Revision = before.Revision, UpdatedAt = before.UpdatedAt, Labels = before.Labels } == before;
                 if (InvertBulkEdit(before, after) is { } inverse)
                     inverses.Add(inverse);
             }
-            if (inverses.Count > 0)
-                undo.Add(new TaskBulkUndo(task.Id, task.Title, inverses, null));
-        }, cancellationToken);
+            // Roll back a write that changed nothing: its revision bump would make an earlier Undo conflict.
+            if (unchanged) throw new BulkUnchangedException();
+            return inverses.Count > 0 ? new TaskBulkUndo(task.Id, task.Title, inverses, null) : null;
+        }, undo, cancellationToken);
         return new TaskBulkResult(results, undo);
     }
 
@@ -53,9 +70,9 @@ public sealed partial class TaskApplicationService
                 throw new OperationRestrictedException($"Subtask “{linkedChild.Title}” is linked to a provider.");
             await DeleteTaskSubtreeWithSummaryAsync(task.Id, task.Revision, cancellationToken);
             var deleted = await ReadBulkTrashAsync(cancellationToken);
-            undo.Add(new TaskBulkUndo(task.Id, task.Title, [],
-                tree.ToDictionary(before => before.Id, before => deleted[before.Id])));
-        }, cancellationToken);
+            return new TaskBulkUndo(task.Id, task.Title, [],
+                tree.ToDictionary(before => before.Id, before => deleted[before.Id]));
+        }, undo, cancellationToken);
         return new TaskBulkResult(results, undo);
     }
 
@@ -65,9 +82,10 @@ public sealed partial class TaskApplicationService
         var results = new List<TaskBulkItemResult>();
         foreach (var item in undo)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            var first = results.Count;
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 await BulkTransactionAsync(async () =>
                 {
                     if (item.DeletedTasks is { } deletedTasks)
@@ -94,40 +112,58 @@ public sealed partial class TaskApplicationService
                 }, cancellationToken);
                 results.Add(new TaskBulkItemResult(item.Id, item.Title));
             }
-            catch (TaskConflictException error)
+            catch (TaskConflictException error) when (error.TaskId != item.Id)
             {
-                var title = item.Id == error.TaskId ? item.Title :
-                    (await Store.GetTaskAsync(error.TaskId, cancellationToken))?.Title ?? error.TaskId;
+                var title = item.Covered?.FirstOrDefault(covered => covered.Id == error.TaskId)?.Title ?? error.TaskId;
+                if (title == error.TaskId)
+                {
+                    try { title = (await Store.GetTaskAsync(error.TaskId, CancellationToken.None))?.Title ?? title; }
+                    catch (Exception) { /* The conflict is still reported, by ID. */ }
+                }
+                // The root was not undone either, so it is reported along with the task that changed.
+                results.Add(new TaskBulkItemResult(item.Id, item.Title, $"Not undone because “{title}” changed."));
                 results.Add(new TaskBulkItemResult(error.TaskId, title, error.Message));
             }
-            catch (Exception error) when (IsBulkItemFailure(error))
+            catch (Exception error)
             {
-                results.Add(new TaskBulkItemResult(item.Id, item.Title, error.Message));
+                results.Add(new TaskBulkItemResult(item.Id, item.Title, BulkFailure(error)));
             }
+            var outcome = results[first].Error;
+            foreach (var covered in item.Covered ?? [])
+                if (results.Skip(first).All(result => result.Id != covered.Id))
+                    results.Add(new TaskBulkItemResult(covered.Id, covered.Title, outcome));
         }
         return results;
     }
 
     private async Task<IReadOnlyList<TaskBulkItemResult>> RunBulkAsync(IReadOnlyList<string> ids, bool includeTree,
-        Func<TaskItem, IReadOnlyList<TaskItem>, Task> action, CancellationToken cancellationToken)
+        Func<TaskItem, IReadOnlyList<TaskItem>, Task<TaskBulkUndo?>> action, List<TaskBulkUndo> undo,
+        CancellationToken cancellationToken)
     {
         var tasks = await ListTasksAsync(new TaskQuery { Kind = TaskListKind.All, IncludeSubtasks = true }, cancellationToken);
         var byId = tasks.ToDictionary(task => task.Id, StringComparer.Ordinal);
         var children = tasks.ToLookup(task => task.ParentId, StringComparer.Ordinal);
         var selection = ids.Distinct(StringComparer.Ordinal).ToArray();
         var selected = selection.ToHashSet(StringComparer.Ordinal);
-        var results = new List<TaskBulkItemResult>();
+        var results = new Dictionary<string, TaskBulkItemResult>(StringComparer.Ordinal);
+        var coveredBy = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var id in selection)
         {
-            cancellationToken.ThrowIfCancellationRequested();
             if (!byId.TryGetValue(id, out var task))
             {
-                results.Add(new TaskBulkItemResult(id, id, "Task not found."));
+                results[id] = new TaskBulkItemResult(id, id, "Task not found.");
                 continue;
             }
-            if (includeTree && HasSelectedAncestor(task)) continue;
+            if (includeTree && TopSelectedAncestor(task) is { } root)
+            {
+                coveredBy[id] = root;
+                continue;
+            }
             try
             {
+                // Cancelled work is reported per task so the Undo for committed tasks is still returned.
+                cancellationToken.ThrowIfCancellationRequested();
+                TaskBulkUndo? inverse = null;
                 await BulkTransactionAsync(async () =>
                 {
                     if ((await Store.GetTaskAsync(id, cancellationToken))?.Revision != task.Revision)
@@ -149,26 +185,41 @@ public sealed partial class TaskApplicationService
                     }
                     if (TaskFieldCapabilities.IsProviderLinked(task) && includeTree && !TaskFieldCapabilities.CanEdit(task, "spaceId"))
                         throw new OperationRestrictedException("This provider-linked subtask cannot be moved or deleted on its own.");
-                    await action(task, tree);
+                    inverse = await action(task, tree);
                 }, cancellationToken);
-                results.Add(new TaskBulkItemResult(id, task.Title));
+                // Only after the commit, so a rolled-back task never gets an Undo.
+                if (inverse is not null) undo.Add(inverse);
+                results[id] = new TaskBulkItemResult(id, task.Title);
             }
-            catch (Exception error) when (IsBulkItemFailure(error))
+            catch (BulkUnchangedException)
             {
-                results.Add(new TaskBulkItemResult(id, task.Title, error.Message));
+                results[id] = new TaskBulkItemResult(id, task.Title, Unchanged: true);
+            }
+            catch (Exception error)
+            {
+                results[id] = new TaskBulkItemResult(id, task.Title, BulkFailure(error));
             }
         }
-        return results;
-
-        bool HasSelectedAncestor(TaskItem item)
+        foreach (var (id, root) in coveredBy)
+            results[id] = new TaskBulkItemResult(id, byId[id].Title, results[root].Error, results[root].Unchanged);
+        for (var index = 0; index < undo.Count; index++)
         {
+            var covered = selection.Where(id => coveredBy.GetValueOrDefault(id) == undo[index].Id)
+                .Select(id => results[id]).ToArray();
+            if (covered.Length > 0) undo[index] = undo[index] with { Covered = covered };
+        }
+        return selection.Select(id => results[id]).ToArray();
+
+        string? TopSelectedAncestor(TaskItem item)
+        {
+            string? top = null;
             var seen = new HashSet<string>(StringComparer.Ordinal) { item.Id };
             while (item.ParentId is { } parent && seen.Add(parent) && byId.TryGetValue(parent, out var ancestor))
             {
-                if (selected.Contains(parent)) return true;
+                if (selected.Contains(parent)) top = parent;
                 item = ancestor;
             }
-            return false;
+            return top;
         }
     }
 
@@ -246,9 +297,10 @@ public sealed partial class TaskApplicationService
             cloud.InstanceId, cloud.DeviceId, cancellationToken, labels, parent != task.ParentId, parent);
     }
 
-    private static bool IsBulkItemFailure(Exception error) => error is ArgumentException or KeyNotFoundException or
-        TaskConflictException or OperationRestrictedException or ReferenceResolutionException or
-        PersonalCloudK0ContractException or ProviderLinkedTaskDeleteException;
+    private sealed class BulkUnchangedException : Exception;
+
+    private static string BulkFailure(Exception error) =>
+        error is OperationCanceledException ? "Cancelled." : error.Message;
 
     private static TaskBulkEditUndo? InvertBulkEdit(TaskItem before, TaskItem after)
     {
@@ -279,7 +331,10 @@ public sealed partial class TaskApplicationService
     }
 }
 
-public sealed record TaskBulkItemResult(string Id, string Title, string? Error = null);
+/// <summary>Labels to add to and remove from each task, by name. Every other label stays.</summary>
+public sealed record TaskLabelChange(IReadOnlyList<string> Add, IReadOnlyList<string> Remove);
+public sealed record TaskBulkItemResult(string Id, string Title, string? Error = null, bool Unchanged = false);
 public sealed record TaskBulkEditUndo(UpdateTaskRequest Edit, DateTimeOffset? PlannedAt, DateTimeOffset? DeadlineAt, DateTimeOffset? CompletedAt);
-public sealed record TaskBulkUndo(string Id, string Title, IReadOnlyList<TaskBulkEditUndo> Edits, IReadOnlyDictionary<string, long>? DeletedTasks);
+public sealed record TaskBulkUndo(string Id, string Title, IReadOnlyList<TaskBulkEditUndo> Edits, IReadOnlyDictionary<string, long>? DeletedTasks,
+    IReadOnlyList<TaskBulkItemResult>? Covered = null);
 public sealed record TaskBulkResult(IReadOnlyList<TaskBulkItemResult> Items, IReadOnlyList<TaskBulkUndo> Undo);

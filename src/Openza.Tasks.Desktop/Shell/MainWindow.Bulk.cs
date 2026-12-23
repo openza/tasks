@@ -23,6 +23,7 @@ public sealed partial class MainWindow
         try
         {
             var edit = new UpdateTaskRequest { TaskId = ids[0] };
+            TaskLabelChange? labelChange = null;
             switch (action)
             {
                 case TaskBulkAction.MoveToProject:
@@ -44,10 +45,9 @@ public sealed partial class MainWindow
                     edit = edit with { Status = OptionalValue<TaskWorkflowStatus>.Set(Enum.Parse<TaskWorkflowStatus>(status)) };
                     break;
                 case TaskBulkAction.Labels:
-                    var available = await ViewModel.GetSettingsLabelsAsync();
-                    var labels = await new LabelPickerWindow(available.Select(label => label.Name), []).ShowDialog<string?>(owner);
-                    if (labels is null) return;
-                    edit = edit with { Labels = OptionalValue<IReadOnlyList<string>>.Set(labels.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) };
+                    var (count, labels) = await ViewModel.BulkLabelCountsAsync(ids);
+                    labelChange = await LabelPickerWindow.ForSelection(labels, count).ShowDialog<TaskLabelChange?>(owner);
+                    if (labelChange is null || labelChange.Add.Count + labelChange.Remove.Count == 0) return;
                     break;
                 case TaskBulkAction.Priority:
                     var priority = await PickAsync("Set priority", [new("1", "P1"), new("2", "P2"), new("3", "P3"), new("4", "P4")]);
@@ -77,7 +77,7 @@ public sealed partial class MainWindow
                         return;
                     break;
             }
-            var result = await ViewModel.ApplyTaskBulkActionAsync(ids, action == TaskBulkAction.Delete ? null : edit);
+            var result = await ViewModel.ApplyTaskBulkActionAsync(ids, action == TaskBulkAction.Delete ? null : edit, labelChange);
             await ShowBulkResultAsync(owner, result, undo: false);
         }
         catch (Exception error)
@@ -103,12 +103,18 @@ public sealed partial class MainWindow
 
     private Task ShowBulkResultAsync(Window owner, IReadOnlyList<TaskBulkItemResult> results, bool undo)
     {
+        if (results.Count == 0)
+        {
+            // Nothing ran. If the Undo is gone, take its button away too.
+            if (undo && !ViewModel.CanUndoTaskBulkAction) (owner as GlobalSearchWindow)?.HideBulkUndo();
+            return Task.CompletedTask;
+        }
         if (owner is GlobalSearchWindow search)
-            search.ShowBulkStatus(MainWindowViewModel.BulkSummary(results), ViewModel.CanUndoTaskBulkAction);
+            search.ShowBulkStatus(MainWindowViewModel.BulkSummary(results), ViewModel.ShowUndoTaskBulkAction);
         var failures = results.Where(item => item.Error is not null).ToArray();
         return failures.Length == 0 ? Task.CompletedTask :
             new ConfirmWindow(undo ? "Bulk Undo results" : "Bulk action results",
-                $"{results.Count - failures.Length} changed, {failures.Length} skipped.\n" +
+                $"{MainWindowViewModel.BulkSummary(results)}.\n" +
                 string.Join("\n", failures.Select(item => $"{item.Title}: {item.Error}")), "Close", false).ShowDialog<bool>(owner);
     }
 

@@ -32,6 +32,8 @@ public sealed partial class MainWindow : Window
     private NavigationItemViewModel? _suppressedNavigationItem;
     private NavigationItemViewModel? _pendingNavigationItem;
     private bool _changingTaskSelection;
+    private bool _reconcilingTaskRows;
+    private (TaskListKind? Kind, string? ProjectId, bool Timeline) _taskSelectionContext;
     private bool _calendarTodayCompletionPointerPending;
     private bool _calendarTodayCompletionAutosavePending;
     private int? _calendarTodayCompletionPointerId;
@@ -88,6 +90,8 @@ public sealed partial class MainWindow : Window
         DetailLabelsBox.TextFilter = FilterLabelSuggestion;
         DetailLabelsBox.TextSelector = SelectLabelSuggestion;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        ViewModel.PublishTaskRows = PublishTaskRows;
+        _taskSelectionContext = (ViewModel.SelectedNavigation?.Kind, ViewModel.SelectedProject?.Project.Id, ViewModel.IsCalendarTimelineView);
         TaskList.SelectionCleared += OnTaskSelectionCleared;
         CalendarDayView.TaskSelected += OnCalendarTaskSelected;
         CalendarDayView.TaskSelectionChanged += (_, _) => UpdateTaskSelectionLayout();
@@ -334,9 +338,15 @@ public sealed partial class MainWindow : Window
             nameof(MainWindowViewModel.SelectedProject) or
             nameof(MainWindowViewModel.IsCalendarTimelineView))
         {
-            if (TaskList.IsSelectingTasks) TaskList.ResetTaskSelection();
-            CalendarDayView.ResetTaskSelection();
-            UpdateTaskSelectionLayout();
+            // A refresh raises these even when the view has not changed; the selection stays then.
+            var context = (ViewModel.SelectedNavigation?.Kind, ViewModel.SelectedProject?.Project.Id, ViewModel.IsCalendarTimelineView);
+            if (context != _taskSelectionContext)
+            {
+                _taskSelectionContext = context;
+                if (TaskList.IsSelectingTasks) TaskList.ResetTaskSelection();
+                CalendarDayView.ResetTaskSelection();
+                UpdateTaskSelectionLayout();
+            }
         }
 
         if (e.PropertyName is nameof(MainWindowViewModel.SelectedNavigation) or
@@ -1302,11 +1312,30 @@ public sealed partial class MainWindow : Window
     {
         if (sender is not TaskListBox list || e.Source != list) return;
         UpdateTaskSelectionLayout();
-        if (!ViewModel.IsRecentlyDeletedView && !_changingTaskSelection && !list.IsSelectingTasks &&
+        // A multi-selection that drops to one task must show that task, not the one opened before it.
+        var droppedToOne = !_reconcilingTaskRows && e.RemovedItems.Count > 0 && list.SelectedTaskCount == 1;
+        if (!ViewModel.IsRecentlyDeletedView && !_changingTaskSelection && (!list.IsSelectingTasks || droppedToOne) &&
             list.SelectedItem is TaskListEntryViewModel { Task: { } task })
         {
             await SelectTaskAfterSavingAsync(task);
         }
+    }
+
+    private void PublishTaskRows(Action update)
+    {
+        var selected = TaskList.SelectedTaskCount;
+        _reconcilingTaskRows = true;
+        try { update(); }
+        finally { _reconcilingTaskRows = false; }
+        // Rows are removed one at a time, so only the final selection counts. Load it once the refresh has finished.
+        if (selected > 1 && TaskList.SelectedTaskCount == 1) Dispatcher.UIThread.Post(LoadSoleSelectedTask);
+    }
+
+    private async void LoadSoleSelectedTask()
+    {
+        if (!ViewModel.IsRecentlyDeletedView && TaskList.SelectedTaskCount == 1 &&
+            TaskList.SelectedItem is TaskListEntryViewModel { Task: { } task })
+            await SelectTaskAfterSavingAsync(task);
     }
 
     private int ActiveTaskListSelectionCount => ViewModel.IsCalendarTimelineView

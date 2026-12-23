@@ -53,6 +53,8 @@ public sealed partial class GlobalSearchWindow : Window
         SearchBulkStatus.IsVisible = true;
     }
 
+    internal void HideBulkUndo() => SearchBulkUndo.IsVisible = false;
+
     private async void OnBulkUndoClicked(object? sender, RoutedEventArgs e)
     {
         if (_bulkUndo is null) return;

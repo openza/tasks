@@ -32,6 +32,17 @@ These contracts state the intended product meanings. Current behavior, exception
 | Recurrence | Metadata is stored; local completion does not create another occurrence. A provider can advance and reopen the same wrapper. No universal recurrence engine or reminder service is established. |
 | Windows continuity | Active. WinUI stays frozen as the continuity baseline; Avalonia MSIX replaces it under [Windows continuity](windows-transition.md). Installing and submitting a Store release need explicit maintainer approval. Retain the Dev gate. Shared code remains cross-platform. |
 
+## Multi-select and bulk actions
+
+- Ctrl-click, Shift-click, the row checkbox, Shift+Up/Down and Ctrl+A select several tasks. Escape clears the selection. With two or more selected, the details pane is hidden and the bulk action bar shows; when the selection drops back to one, by clicking or because a refresh removed the others, the details show that task.
+- A bulk action applies to each task separately, so one failure never discards the others. The result counts every selected task. Cancellation and unexpected errors are reported per task, and Undo is still offered for what was saved.
+- Bulk Labels shows whether each label is on all, some or none of the selected tasks. Ticking a label adds it to every selected task and unticking removes only that label; a label left alone stays as it is on each task. Each task's labels are read when they are written, and a task whose labels would not change is not written.
+- Deleting or moving to another space includes subtasks. A selected subtask of a selected task is not acted on twice; it reports its ancestor's result.
+- Running the same action again while it is running does nothing.
+- Undo restores the fields that batch changed, including exact date times. A task changed since the batch is not undone and is reported; entries that were not undone are kept.
+- Tasks that already had the requested value are counted as "already set", not as changed.
+- Bulk Undo is offered, here and in Global Search, only while the status line shows that batch's result. Once that message is dismissed or replaced the Undo is discarded. A batch that changes nothing offers no Undo. A fully successful result shows no warning icon and stays until dismissed or replaced.
+
 ## Implementation and preservation rules
 
 The [scheduling contract](scheduling-and-recurrence.md) details current day/instant, scheduled-start, recurrence and completion behavior.

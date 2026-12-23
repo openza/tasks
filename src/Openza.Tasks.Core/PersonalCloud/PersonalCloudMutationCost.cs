@@ -32,8 +32,19 @@ internal static class PersonalCloudMutationCost
         if (operation.GetString() == "label.put" && hasPayload && payload.TryGetProperty("label", out var label) &&
             label.ValueKind == JsonValueKind.Object && label.TryGetProperty("allowRemoval", out var removal) && removal.ValueKind == JsonValueKind.False)
             cost = 50;
-        if (operation.GetString() == "task.patch" && hasPayload && payload.TryGetProperty("labelIds", out _))
-            cost += 2560;
+        if (operation.GetString() == "task.patch" && hasPayload)
+        {
+            var hasLabels = payload.TryGetProperty("labelIds", out var labelIds);
+            var hasBound = payload.TryGetProperty("priorLabelBound", out var bound);
+            if (hasLabels || hasBound)
+            {
+                // Without both valid sizes the write cost is unknown, never a smaller guess.
+                if (!hasLabels || !hasBound || labelIds.ValueKind != JsonValueKind.Array || labelIds.GetArrayLength() > 128 ||
+                    bound.ValueKind != JsonValueKind.Number || !bound.TryGetInt32(out var priorLabels) || priorLabels is < 0 or > 128)
+                    return UnknownOperationCredits;
+                cost += 10L * (labelIds.GetArrayLength() + priorLabels);
+            }
+        }
         if (operation.GetString() == "task.createRich")
         {
             if (!hasPayload || !payload.TryGetProperty("task", out var task) || task.ValueKind != JsonValueKind.Object ||

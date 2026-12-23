@@ -111,7 +111,7 @@ public sealed class PersonalCloudDispatchCostEmissionTests : IDisposable
 
     [Theory]
     [InlineData("fanout-budget-v1.json", "a696ad137ba19a235d8ed22e256ec9f792a2d245f622b23906003ead0aee1971")]
-    [InlineData("dispatch-budget-v1.json", "57bd5ad51ed99081768e76fa160749b4970f45a4dfd8036dcce4b5be0c350dd7")]
+    [InlineData("dispatch-budget-v1.json", "fc8e8ffdac9cb2cea64cbadfba5f5a55b764c33ff9835d824c112bb5c9665d9a")]
     [InlineData("catchup-status-v1.json", "a7e244e35417fd86f13667a6492ce728db86a497f8aaeb57c7f2a80f79573d2c")]
     public void Paired_companion_cost_fixtures_are_exact(string name, string expected)
     {

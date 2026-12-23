@@ -458,10 +458,20 @@ public sealed partial class TaskApplicationService(
                 changed = true;
             }
             if (request.DeadlineOn.IsSpecified && (original.DeadlineOn != deadlineOn ||
+                (deadlineAt is not null && original.DeadlineAt != deadlineAt) ||
                 (original.DeadlineAt is not null && TaskFieldCapabilities.SourceName(original) != IntegrationIds.MicrosoftToDo)))
             {
-                await sqliteStore.UpdateTaskDeadlineOnWithPersonalCloudIntentAsync(
-                    original.Id, deadlineOn, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
+                if (deadlineAt is not null)
+                {
+                    // Only a task patch can carry an exact deadline time.
+                    var current = await RequireTaskAsync(original.Id, cancellationToken).ConfigureAwait(false);
+                    await sqliteStore.PatchTaskWithPersonalCloudIntentAsync(original.Id,
+                        new Dictionary<string, object?> { ["deadlineOn"] = null, ["deadlineAt"] = CloudMoment(deadlineAt) },
+                        current.Revision, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                    await sqliteStore.UpdateTaskDeadlineOnWithPersonalCloudIntentAsync(
+                        original.Id, deadlineOn, entityVersion, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
                 entityVersion = checked(entityVersion + 1);
                 changed = true;
             }

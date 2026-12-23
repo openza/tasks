@@ -29,6 +29,38 @@ public sealed class TaskListBox : ListBox
 
     public bool IsSelectingTasks { get; private set; }
 
+    internal bool IsRestoringSelection { get; private set; }
+
+    // Replacing a row object drops its selection, so re-select by task ID after the rows are reconciled.
+    internal void PreserveSelection(Action updateItems)
+    {
+        var ids = SelectedTaskIds.ToHashSet(StringComparer.Ordinal);
+        if (ids.Count == 0)
+        {
+            updateItems();
+            return;
+        }
+        var anchor = Selection.AnchorIndex >= 0 && Selection.AnchorIndex < ItemCount
+            ? TaskIdentity(ItemsView[Selection.AnchorIndex]) : null;
+        IsRestoringSelection = true;
+        try
+        {
+            updateItems();
+            using var batch = Selection.BatchUpdate();
+            Selection.Clear();
+            for (var index = 0; index < ItemCount; index++)
+            {
+                if (TaskIdentity(ItemsView[index]) is not { } id || !ids.Contains(id)) continue;
+                Selection.Select(index);
+                if (id == anchor) Selection.AnchorIndex = index;
+            }
+        }
+        finally
+        {
+            IsRestoringSelection = false;
+        }
+    }
+
     internal void ToggleTask(ListBoxItem row)
     {
         var index = IndexFromContainer(row);
