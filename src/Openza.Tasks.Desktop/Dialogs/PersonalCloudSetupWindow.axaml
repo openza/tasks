@@ -50,6 +50,19 @@
             <TextBox AutomationProperties.Name="Personal Cloud address" x:Name="ExistingCloudAddress" PlaceholderText="https://your-personal-cloud.workers.dev/" />
             <TextBox AutomationProperties.Name="One-time pairing code" x:Name="ExistingPairingGrant" PlaceholderText="One-time pairing code" />
             <CheckBox x:Name="ExistingProviderBridge" IsChecked="True" Content="Allow this desktop to refresh connected provider tasks" />
+            <Border x:Name="PairingContents" Padding="14" Classes="settings-card">
+                <StackPanel Spacing="8">
+                    <TextBlock FontWeight="SemiBold" Text="Comes over to this computer"/>
+                    <TextBlock Text="Tasks, Spaces, projects and label names." TextWrapping="Wrap"/>
+                    <TextBlock FontWeight="SemiBold" Text="Does not come over"/>
+                    <TextBlock Text="• App connections: Todoist, Microsoft To Do and GitHub, and their settings" TextWrapping="Wrap"/>
+                    <TextBlock Text="• Todoist rules for labels and Spaces, and tasks you skipped in Connected" TextWrapping="Wrap"/>
+                    <TextBlock Text="• OneDrive backup setup, theme, views and the automatic sync choice" TextWrapping="Wrap"/>
+                    <TextBlock Text="• Reminders, time entries, GitHub issue links, label colors and label descriptions" TextWrapping="Wrap"/>
+                    <TextBlock FontWeight="SemiBold" Text="If this computer already has tasks"/>
+                    <TextBlock Text="They are added to your Personal Cloud and your other computers. The same task can then appear twice." TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
             <TextBlock x:Name="PairingError" Foreground="{DynamicResource OpenzaDangerBrush}" IsVisible="False" TextWrapping="Wrap" />
             <TextBlock x:Name="PairingProgressText" Text="{Binding PersonalCloudSummaryText}" IsVisible="{Binding IsPairingInitialSync}" TextWrapping="Wrap"/>
             <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8">

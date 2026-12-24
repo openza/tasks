@@ -4,6 +4,17 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Pairing with an existing Personal Cloud lists what comes over to this computer and what doesn't. Afterwards, Settings shows a short list of what is left to set up, with a button for each setting.
+- A guide for moving to a new computer, with or without Personal Cloud.
+
+### Changed
+- One Sync now uploads every waiting Personal Cloud change, unless a daily limit is reached or the cloud blocks a change. Previously each Sync sent at most 100 ordinary changes. A single Sync with many changes can therefore use the whole daily upload allowance. Changes for Todoist and Microsoft To Do are sent before the rest of a long queue, and a very long upload continues with the next Sync instead of timing out.
+- Settings and Sync show how many changes wait to upload and how many wait for Todoist or Microsoft To Do, or are stopped and need a look in Sync. Settings also says when automatic sync is off on a computer connected to Personal Cloud.
+
+### Fixed
+- Personal Cloud no longer says "Connected" while changes still wait to upload, or while conflicting edits need a decision. Reaching a daily limit shows when uploads resume instead of an error code.
+
 ## [1.8.1] - 2026-12-19
 
 ### Changed

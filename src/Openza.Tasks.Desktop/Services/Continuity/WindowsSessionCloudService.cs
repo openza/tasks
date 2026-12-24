@@ -19,6 +19,8 @@ internal sealed class WindowsSessionCloudService(WindowsContinuitySession sessio
     public Task<PersonalCloudProvisioningResult> ConnectAsync(CancellationToken cancellationToken = default, IProgress<PersonalCloudSetupProgress>? progress = null) => Run(() => inner.ConnectAsync(cancellationToken, progress));
     public Task<PersonalCloudConnectionProfile> PairExistingAsync(Uri serviceOrigin, string grant, string deviceName, bool providerBridge, CancellationToken cancellationToken = default) => Run(() => inner.PairExistingAsync(serviceOrigin, grant, deviceName, providerBridge, cancellationToken));
     public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default) => Run(() => inner.SyncAsync(cancellationToken));
+    public Task<PersonalCloudSyncResult> SyncAsync(PersonalCloudDrainLimit limit, CancellationToken cancellationToken, Action<string>? report = null) =>
+        Run(() => inner.SyncAsync(limit, cancellationToken, report));
     public Task<CloudflareD1Export> ExportAsync(CancellationToken cancellationToken = default) => Run(() => inner.ExportAsync(cancellationToken));
     public Task<PersonalCloudUpgradeResult> UpgradeAsync(CancellationToken cancellationToken = default) => Run(() => inner.UpgradeAsync(cancellationToken));
     public Task DisconnectAsync(CancellationToken cancellationToken = default) => Run(() => inner.DisconnectAsync(cancellationToken));

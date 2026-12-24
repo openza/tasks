@@ -490,7 +490,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool AutomaticSyncEnabled
     {
         get => _automaticSyncEnabled;
-        private set => SetProperty(ref _automaticSyncEnabled, value);
+        private set
+        {
+            if (SetProperty(ref _automaticSyncEnabled, value)) NotifyCloudBacklogChanged();
+        }
     }
 
     public int ConnectedSourceFilterIndex
@@ -776,6 +779,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(IsBusy));
                 OnPropertyChanged(nameof(CanRetryInitialSync));
+                NotifyCloudBacklogChanged();
             }
         }
     }
@@ -1384,6 +1388,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 return;
             }
             await ReloadSpacesAsync();
+            await RefreshCloudBacklogAsync();
             StatusMessage = "Space created";
         });
     }
@@ -1423,6 +1428,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await ReloadSpacesAsync();
             SelectedSpace = SpaceItems.FirstOrDefault(space => space.SpaceId == _currentSpaceId) ?? SpaceItems[0];
             await _preferencesStore.UpdateAsync(preferences => preferences with { SelectedSpaceId = _currentSpaceId });
+            await RefreshCloudBacklogAsync();
             StatusMessage = "Space archived";
             await RefreshAsyncCore(SelectedTask?.Task.Id);
         });
@@ -1440,6 +1446,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await _taskService.RenameSpaceAsync(item.Space.Id, name);
             await ReloadSpacesAsync();
             SelectedSpace = SpaceItems.FirstOrDefault(space => space.SpaceId == _currentSpaceId) ?? SpaceItems[0];
+            await RefreshCloudBacklogAsync();
             StatusMessage = "Space renamed";
         });
     }
@@ -1634,6 +1641,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             var token = await Task.Run(() => _credentials.GetAsync(TodoistTokenKey));
             IsTodoistConnected = !string.IsNullOrWhiteSpace(token);
+            _todoistConnectionLoaded = true;
             TodoistConnectionText = IsTodoistConnected
                 ? $"Connected securely through {CredentialStoreDisplayName}."
                 : "Not connected.";
@@ -1770,6 +1778,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var route = routes.FirstOrDefault(item =>
             string.Equals(item.Id, TodoistRoutingRuleCodec.RouteId, StringComparison.Ordinal));
         var settings = TodoistRoutingRuleCodec.Read(route?.SettingsJson);
+        _todoistRulesLoaded = true;
 
         ReplaceItems(
             TodoistRoutingLabelChoices,
@@ -1838,6 +1847,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var connection = connections.FirstOrDefault(item => item.IntegrationId == IntegrationIds.GitHub);
             var settings = GitHubIssueService.ReadSettings(connection?.SettingsJson);
             GitHubDefaultRepository = settings.DefaultRepositoryFullName;
+            _isGitHubConnected = !string.IsNullOrWhiteSpace(token);
+            _gitHubConnectionLoaded = true;
             GitHubConnectionText = string.IsNullOrWhiteSpace(token)
                 ? "Not connected. Existing issue links remain available."
                 : string.IsNullOrWhiteSpace(settings.Username)
@@ -1882,6 +1893,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         });
         await _store.SetIntegrationConfiguredAsync(IntegrationIds.GitHub, true);
         GitHubToken = string.Empty;
+        _isGitHubConnected = true;
         GitHubConnectionText = string.IsNullOrWhiteSpace(validation.Username) ? "GitHub connected." : $"Connected as {validation.Username}.";
         StatusMessage = "GitHub connected";
     }
@@ -1901,6 +1913,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 UpdatedAt = DateTimeOffset.UtcNow,
             });
             await _store.SetIntegrationConfiguredAsync(IntegrationIds.GitHub, false);
+            _isGitHubConnected = false;
             GitHubConnectionText = "Not connected.";
             StatusMessage = "GitHub disconnected; existing issue links remain";
         });
@@ -2096,7 +2109,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
             LastSyncResult = $"{DateTimeOffset.Now:g} · " + string.Join("; ", resultMessages);
             var timedOut = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.TimedOut);
             var failed = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.Failed) || personalCloudError is not null;
-            SyncNotice = timedOut ? "Sync timed out" : failed ? "Sync finished with errors" : "Sync complete";
+            await RefreshCloudBacklogAsync();
+            var decisions = IsPersonalCloudConnected ? PersonalCloudTaskConflicts.Count : 0;
+            var outcome = timedOut ? "Sync timed out" : failed ? "Sync finished with errors" : CloudChangesWaiting > 0 || decisions > 0 ? "Sync finished" : "Sync complete";
+            if (CloudChangesWaiting > 0) outcome += $" · {ChangeCount(CloudChangesWaiting)} still waiting to upload";
+            if (decisions > 0) outcome += decisions == 1 ? " · 1 task needs a decision" : $" · {decisions:N0} tasks need a decision";
+            SyncNotice = outcome;
             PublishSyncErrors(result, personalCloudError, clearPrevious: !syncBusy && !timedOut && !failed);
         }
         catch (Exception exception)
@@ -2923,7 +2941,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         string labelId, string? spaceId, bool force)
     {
         var result = await _taskService.ChangeLabelScopeAsync(labelId, spaceId, force);
-        if (force || result.Removals.Count == 0) await RefreshAsyncCore();
+        if (force || result.Removals.Count == 0)
+        {
+            await RefreshAsyncCore();
+            await RefreshCloudBacklogAsync();
+        }
         return result;
     }
 

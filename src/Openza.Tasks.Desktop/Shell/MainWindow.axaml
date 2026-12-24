@@ -7,6 +7,7 @@
     xmlns:coreModels="using:Openza.Tasks.Core.Models"
     xmlns:views="using:Openza.Tasks.Desktop.Views"
     xmlns:services="using:Openza.Tasks.Desktop.Services"
+    xmlns:vm="using:Openza.Tasks.Desktop.ViewModels"
     Width="1440"
     Height="800"
     MinWidth="920"
@@ -820,8 +821,10 @@
             <ScrollViewer x:Name="SyncWorkspace" IsVisible="False" VerticalScrollBarVisibility="Auto">
                 <StackPanel MaxWidth="960" Margin="28,28,28,40" HorizontalAlignment="Stretch" Spacing="28">
                     <Grid ColumnDefinitions="*,Auto"><StackPanel Spacing="6"><TextBlock Classes="page-title" Text="Sync"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Use Openza Tasks locally, connect integrations, or prepare future automation routes." TextWrapping="Wrap"/></StackPanel><Button Grid.Column="1" Classes="accent" Click="OnSyncNowClicked" Content="Sync now" IsEnabled="{Binding !IsSyncing}"/></Grid>
+                    <TextBlock x:Name="SyncChangesWaitingLine" Text="{Binding CloudChangesWaitingText}" IsVisible="{Binding HasCloudChangesWaitingText}" TextWrapping="Wrap"/>
                     <StackPanel Spacing="10">
                         <TextBlock FontWeight="SemiBold" Text="Personal Cloud provider requests"/>
+                        <TextBlock x:Name="SyncProviderRequestsLine" Text="{Binding ProviderRequestsWaitingText}" IsVisible="{Binding HasProviderRequestsWaiting}" TextWrapping="Wrap"/>
                         <ItemsControl ItemsSource="{Binding ProviderRequests}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="cloudData:PersonalCloudProviderRequestStatus">
@@ -900,14 +903,37 @@
                             <StackPanel Grid.Column="1" Spacing="3">
                                 <TextBlock FontWeight="SemiBold" Text="Personal Cloud"/>
                                 <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding PersonalCloudSummaryText}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="CloudChangesWaitingLine" Text="{Binding CloudChangesWaitingText}" IsVisible="{Binding HasCloudChangesWaitingText}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="CloudProviderRequestsLine" Text="{Binding ProviderRequestsWaitingText}" IsVisible="{Binding HasProviderRequestsWaiting}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="CloudAutomaticSyncOffLine" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding AutomaticSyncOffText}" IsVisible="{Binding HasAutomaticSyncOffText}" TextWrapping="Wrap"/>
                                 <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextTertiaryBrush}" Text="Your tasks stay local-first. Cloudflare hosts your optional private Web copy." TextWrapping="Wrap"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2" MaxWidth="210" HorizontalAlignment="Right" Spacing="8">
                                 <TextBlock HorizontalAlignment="Right" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding PersonalCloudStatusText}"/>
                                 <Button Classes="accent" Click="OnConnectPersonalCloudClicked" Content="{Binding PersonalCloudActionText}" IsEnabled="{Binding CanConnectPersonalCloud}"/>
                                 <Button Content="Retry Sync" Click="OnSyncClicked" IsVisible="{Binding CanRetryInitialSync}"/>
+                                <Button x:Name="SyncWaitingChangesButton" Content="Sync now" Click="OnSyncClicked" IsVisible="{Binding CanSyncWaitingChanges}"/>
                             </StackPanel>
                         </Grid>
+                    </Border>
+                    <Border x:Name="SetupChecklistCard" Padding="20" Classes="settings-card" IsVisible="{Binding HasSetupChecklist}">
+                        <StackPanel Spacing="12">
+                            <StackPanel Spacing="3">
+                                <TextBlock FontWeight="SemiBold" Text="Finish setting up this computer"/>
+                                <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Pairing brings over your tasks. These settings stay on each computer, so set up the ones you use." TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <ItemsControl ItemsSource="{Binding SetupChecklist}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="vm:SetupChecklistItem">
+                                        <Grid Margin="0,4" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                            <TextBlock VerticalAlignment="Center" Text="{Binding Text}" TextWrapping="Wrap"/>
+                                            <Button Grid.Column="1" Content="{Binding ActionText}" Click="OnSetupChecklistItemClicked"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button HorizontalAlignment="Right" Content="Done" AutomationProperties.Name="Hide the setup list" Click="OnDismissSetupChecklistClicked"/>
+                        </StackPanel>
                     </Border>
                     <Border Padding="20" Classes="settings-card" IsVisible="{Binding HasPersonalCloudTaskConflicts}">
                         <StackPanel Spacing="12">
@@ -965,7 +991,7 @@
                             <StackPanel>
                             <Border Padding="20" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,1,0,0">
                                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                                    <TextBox AutomationProperties.Name="Todoist API token" PasswordChar="●" RevealPassword="False" PlaceholderText="Todoist API token" Text="{Binding TodoistToken, Mode=TwoWay}"/>
+                                    <TextBox x:Name="TodoistTokenBox" AutomationProperties.Name="Todoist API token" PasswordChar="●" RevealPassword="False" PlaceholderText="Todoist API token" Text="{Binding TodoistToken, Mode=TwoWay}"/>
                                     <Button Grid.Column="1" Classes="accent" Click="OnConnectTodoistFromShellClicked" Content="Connect"/>
                                     <Button Grid.Column="2" Click="OnDisconnectTodoistFromShellClicked" Content="Disconnect"/>
                                 </Grid>
@@ -978,7 +1004,7 @@
                                             <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Send new Todoist tasks to a Space by label, or when they have no labels." TextWrapping="Wrap"/>
                                             <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextTertiaryBrush}" Text="Todoist labels stay hidden from your normal task labels." TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <Button Grid.Column="1" VerticalAlignment="Top" Classes="accent" Click="OnAddTodoistRuleClicked" Content="Add rule"/>
+                                        <Button Grid.Column="1" VerticalAlignment="Top" Classes="accent" x:Name="AddTodoistRuleButton" Click="OnAddTodoistRuleClicked" Content="Add rule"/>
                                     </Grid>
                                     <TextBlock
                                         Foreground="{DynamicResource OpenzaTextSecondaryBrush}"
@@ -1009,14 +1035,14 @@
                         </Expander>
                     </Border>
 
-                    <Border Padding="20" Classes="settings-card"><StackPanel Spacing="10">
+                    <Border x:Name="MicrosoftToDoCard" Padding="20" Classes="settings-card"><StackPanel Spacing="10">
                         <TextBlock FontWeight="SemiBold" Text="Microsoft To Do"/><TextBlock Text="{Binding MicrosoftConnectionText}"/>
-                        <StackPanel Orientation="Horizontal" Spacing="8"><Button Content="Connect / change account" Click="OnConnectMicrosoftClicked"/><Button Content="Disconnect" Click="OnDisconnectMicrosoftClicked"/></StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8"><Button x:Name="ConnectMicrosoftToDoButton" Content="Connect / change account" Click="OnConnectMicrosoftClicked"/><Button Content="Disconnect" Click="OnDisconnectMicrosoftClicked"/></StackPanel>
                         <Button Content="Bring in my To Do lists as projects" Click="OnMicrosoftToDoMoveClicked" IsVisible="{Binding IsMicrosoftToDoConnected}"/>
                     </StackPanel></Border>
 
                     <Border Classes="settings-card">
-                        <Expander AutomationProperties.Name="GitHub integration" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <Expander x:Name="GitHubSettingsExpander" AutomationProperties.Name="GitHub integration" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                             <Expander.Header>
                                 <Grid Margin="8,2" ColumnDefinitions="32,*,Auto" ColumnSpacing="14">
                                     <ic:FluentIcon Icon="DocumentCode" FontSize="21"/>
@@ -1029,7 +1055,7 @@
                             </Expander.Header>
                             <Border Padding="20" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,1,0,0">
                                 <StackPanel Spacing="10">
-                                    <Button Content="Sign in with GitHub" Click="OnGitHubSignInClicked"/>
+                                    <Button x:Name="GitHubSignInButton" Content="Sign in with GitHub" Click="OnGitHubSignInClicked"/>
                                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                                         <TextBox AutomationProperties.Name="GitHub token" PasswordChar="●" RevealPassword="False" PlaceholderText="GitHub token" Text="{Binding GitHubToken, Mode=TwoWay}"/>
                                         <Button Grid.Column="1" Classes="accent" Click="OnConnectGitHubFromShellClicked" Content="Connect"/>
@@ -1068,10 +1094,10 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Padding="20" Classes="settings-card"><StackPanel Spacing="12">
+                    <Border x:Name="OneDriveBackupCard" Padding="20" Classes="settings-card"><StackPanel Spacing="12">
                         <TextBlock FontWeight="SemiBold" Text="OneDrive backup"/>
                         <TextBlock Text="{Binding OneDriveConnectionText}"/>
-                        <Button Content="Connect / change account" Click="OnConnectOneDriveClicked"/>
+                        <Button x:Name="ConnectOneDriveBackupButton" Content="Connect / change account" Click="OnConnectOneDriveClicked"/>
                         <ToggleSwitch AutomationProperties.Name="Automatic OneDrive backup" Content="Automatic OneDrive backup" IsChecked="{Binding OneDriveEnabled, Mode=OneWay}" IsCheckedChanged="OnCloudEnabledChanged"/>
                         <ToggleSwitch AutomationProperties.Name="Encrypt backups with a passphrase" Content="Encrypt backups with a passphrase" IsChecked="{Binding OneDriveEncrypted, Mode=OneWay}" IsCheckedChanged="OnCloudEncryptionChanged"/>
                         <WrapPanel><Button Margin="0,0,8,8" Content="Change passphrase" Click="OnChangeCloudPassphraseClicked"/><Button Margin="0,0,8,8" Content="Back up now" IsEnabled="{Binding OneDriveEnabled}" Click="OnUploadCloudClicked"/></WrapPanel>
