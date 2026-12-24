@@ -17,13 +17,34 @@ public sealed partial class DesktopListSwitchingTests
         context.Hold();
         context.Picker.SelectedItem = context.Space("other");
         await context.ReadStarted();
+        vm.DetailTitle = "Renamed";
         vm.DetailRepeat.KindIndex = RepeatPickerViewModel.Daily;
         context.Release();
         await Until(() => !vm.IsListPending && !vm.IsBusy);
 
         await Until(() => context.Store.GetTaskAsync("next").Result!.RecurrenceRule is not null);
         await context.Settled("other", TaskListKind.NextActions, []);
+        Assert.Equal("Renamed", (await context.Store.GetTaskAsync("next"))!.Title);
         Assert.Null((await context.Store.GetTaskAsync("elsewhere"))!.RecurrenceRule);
+    });
+
+    [Fact]
+    public Task A_repeat_and_an_edit_are_both_saved_when_the_selection_moves_during_the_save() => Run(async context =>
+    {
+        var vm = context.Vm;
+        await vm.SelectNavigationAsync(context.List(TaskListKind.NextActions));
+        await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "next"));
+        vm.DetailTitle = "Renamed";
+        context.HoldCall(nameof(ITaskStore.TryUpsertTaskWithPendingUpdatesAsync));
+        vm.DetailRepeat.KindIndex = RepeatPickerViewModel.Daily;
+        await context.ReadStarted();
+        var selecting = vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "loose"));
+        context.Release();
+        await selecting;
+
+        await Until(() => !vm.IsBusy && context.Store.GetTaskAsync("next").Result!.RecurrenceRule is not null);
+        Assert.Equal("Renamed", (await context.Store.GetTaskAsync("next"))!.Title);
+        Assert.Null((await context.Store.GetTaskAsync("loose"))!.RecurrenceRule);
     });
 
     [Fact]

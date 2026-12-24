@@ -301,6 +301,7 @@ public sealed partial class DesktopListSwitchingTests
             {
                 Task<IReadOnlyList<SpaceItem>> spaces => Held(spaces),
                 Task<TaskItem?> task => Held(task),
+                Task<bool> flag => Held(flag),
                 Task plain => Held(Done(plain)),
                 var other => other,
             };
