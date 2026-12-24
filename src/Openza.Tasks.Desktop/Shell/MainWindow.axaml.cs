@@ -865,7 +865,8 @@ public sealed partial class MainWindow : Window
         _connectedPaneOpen = false;
         ViewModel.LoadRestorePoints();
         await RefreshLabelsAsync();
-        var refreshBackups = ViewModel.RefreshCloudBackupsAsync();
+        // Choosing to restore is an explicit request for the list, even with OneDrive backup off.
+        var refreshBackups = showRestore ? ViewModel.RefreshCloudBackupsAsync() : ViewModel.RefreshCloudBackupsOnOpenAsync();
         var preferences = _preferencesStore.Load();
         ShellThemePicker.SelectedIndex = preferences.Theme switch
         {
