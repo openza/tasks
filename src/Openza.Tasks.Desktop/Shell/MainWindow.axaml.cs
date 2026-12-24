@@ -22,7 +22,7 @@ using Openza.Tasks.Desktop.Views;
 
 namespace Openza.Tasks.Desktop.Shell;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainWindow : Window, ITaskEditorHost
 {
     private const double ExpandedNavigationWidth = 208;
     private const double CompactNavigationWidth = 64;
@@ -87,8 +87,7 @@ public sealed partial class MainWindow : Window
         Height = double.IsFinite(windowPreferences.WindowHeight) ? Math.Clamp(windowPreferences.WindowHeight, 480, 4320) : 800;
         _normalWindowSize = new Size(Width, Height);
         WindowState = windowPreferences.WindowMaximized ? WindowState.Maximized : WindowState.Normal;
-        DetailLabelsBox.TextFilter = FilterLabelSuggestion;
-        DetailLabelsBox.TextSelector = SelectLabelSuggestion;
+        TaskEditor.Host = this;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         ViewModel.PublishTaskRows = PublishTaskRows;
         _taskSelectionContext = (ViewModel.SelectedNavigation?.Kind, ViewModel.SelectedProject?.Project.Id, ViewModel.IsCalendarTimelineView);
@@ -121,20 +120,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindowViewModel ViewModel { get; }
 
-    private bool FilterLabelSuggestion(string? search, string? suggestion)
-    {
-        if (string.IsNullOrWhiteSpace(suggestion))
-        {
-            return false;
-        }
-
-        search ??= string.Empty;
-        return !ViewModel.DetailLabelItems.Any(label => string.Equals(label, suggestion, StringComparison.CurrentCultureIgnoreCase)) &&
-            suggestion.Contains(search, StringComparison.CurrentCultureIgnoreCase);
-    }
-
-    private static string SelectLabelSuggestion(string? search, string? suggestion)
-        => suggestion ?? string.Empty;
+    bool ITaskEditorHost.IsTaskEditorReady => _initialized;
 
     private async void OnOpened(object? sender, EventArgs e)
     {
@@ -1272,7 +1258,7 @@ public sealed partial class MainWindow : Window
         await ApplyListOptionsCoalescedAsync();
     }
 
-    private async void OnMoveTaskToSpaceClicked(object? sender, RoutedEventArgs e)
+    async void ITaskEditorHost.OnMoveTaskToSpaceClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { DataContext: SpaceNavigationItemViewModel targetSpace })
         {
@@ -1727,7 +1713,7 @@ public sealed partial class MainWindow : Window
         taskId is null ? null : ViewModel.TaskEntries.FirstOrDefault(entry =>
             string.Equals(entry.Task?.Task.Id, taskId, StringComparison.Ordinal));
 
-    private async void OnCloseDetailsClicked(object? sender, RoutedEventArgs e)
+    async void ITaskEditorHost.OnCloseDetailsClicked(object? sender, RoutedEventArgs e)
     {
         if (!await ViewModel.SaveSelectedAsync())
         {
@@ -1739,7 +1725,7 @@ public sealed partial class MainWindow : Window
         UpdateWorkbenchLayout();
     }
 
-    private async void OnSubtaskCompletionClicked(object? sender, RoutedEventArgs e)
+    async void ITaskEditorHost.OnSubtaskCompletionClicked(object? sender, RoutedEventArgs e)
     {
         e.Handled = true;
         if (_taskCompletionInProgress || sender is not CheckBox { DataContext: TaskListItemViewModel item } checkbox)
@@ -1762,13 +1748,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnToggleSubtasksClicked(object? sender, RoutedEventArgs e) => ViewModel.ToggleSubtasks();
-
-    private async void OnUseSourceDatesClicked(object? sender, RoutedEventArgs e) => await ViewModel.UseSourceDatesAsync();
-
-    private async void OnKeepOpenzaDatesClicked(object? sender, RoutedEventArgs e) => await ViewModel.KeepOpenzaDatesAsync();
-
-    private async void OnDetailProjectPickerClicked(object? sender, RoutedEventArgs e)
+    async void ITaskEditorHost.OnDetailProjectPickerClicked(object? sender, RoutedEventArgs e)
     {
         if (ViewModel.SelectedTask is null)
         {
@@ -1796,7 +1776,7 @@ public sealed partial class MainWindow : Window
         await ViewModel.SaveSelectedAsync();
     }
 
-    private async void OnToggleCompletionClicked(object? sender, RoutedEventArgs e)
+    async void ITaskEditorHost.OnToggleCompletionClicked(object? sender, RoutedEventArgs e)
     {
         e.Handled = true;
         if (_taskCompletionInProgress || sender is not Button control)
@@ -1826,7 +1806,7 @@ public sealed partial class MainWindow : Window
         await ViewModel.SaveSelectedAsync();
     }
 
-    private void OnDetailEditorLostFocus(object? sender, RoutedEventArgs e)
+    void ITaskEditorHost.OnDetailEditorLostFocus(object? sender, RoutedEventArgs e)
     {
         if (_calendarTodayCompletionPointerPending)
         {
@@ -1906,127 +1886,7 @@ public sealed partial class MainWindow : Window
             checkBox?.GetVisualAncestors().OfType<CalendarDayView>().Any() == true;
     }
 
-    private void OnDetailLabelBoxGotFocus(object? sender, RoutedEventArgs e) => DetailLabelsBox.IsDropDownOpen = true;
-
-    private async void OnDetailLabelSelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (DetailLabelsBox.SelectedItem is not string label)
-        {
-            return;
-        }
-
-        var changed = ViewModel.AddDetailLabels(label);
-        DetailLabelsBox.SelectedItem = null;
-        DetailLabelsBox.Text = string.Empty;
-        if (changed && _initialized && ViewModel.HasSelectedTask && !ViewModel.IsUpdatingDetails)
-        {
-            await ViewModel.SaveSelectedAsync();
-        }
-    }
-
-    private async void OnDetailLabelKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key is not (Key.Enter or Key.OemComma))
-        {
-            return;
-        }
-
-        var changed = ViewModel.AddDetailLabels(DetailLabelsBox.Text);
-        DetailLabelsBox.Text = string.Empty;
-        DetailLabelsBox.SelectedItem = null;
-        DetailLabelsBox.IsDropDownOpen = false;
-        e.Handled = true;
-        if (changed && _initialized && ViewModel.HasSelectedTask && !ViewModel.IsUpdatingDetails)
-        {
-            await ViewModel.SaveSelectedAsync();
-        }
-    }
-
-    private async void OnRemoveDetailLabelClicked(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { DataContext: string label } || !ViewModel.RemoveDetailLabel(label))
-        {
-            return;
-        }
-
-        if (_initialized && ViewModel.HasSelectedTask && !ViewModel.IsUpdatingDetails)
-        {
-            await ViewModel.SaveSelectedAsync();
-        }
-        DetailLabelsBox.Focus();
-    }
-
-    private async void OnDetailEditorSelectionChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (_initialized && ViewModel.HasSelectedTask && !ViewModel.IsUpdatingDetails)
-        {
-            await ViewModel.SaveSelectedAsync();
-        }
-    }
-
-    private async void OnScheduleDateChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (!_initialized || !ViewModel.HasSelectedTask || ViewModel.IsUpdatingDetails) return;
-        ViewModel.DetailScheduleDate = DetailScheduleDatePicker.SelectedDate;
-        await ViewModel.SaveSelectedAsync();
-    }
-
-    private async void OnScheduleTimeChanged(object? sender, TimePickerSelectedValueChangedEventArgs e)
-    {
-        if (!_initialized || !ViewModel.HasSelectedTask || ViewModel.IsUpdatingDetails) return;
-        ViewModel.DetailScheduleTime = DetailScheduleTimePicker.SelectedTime;
-        await ViewModel.SaveSelectedAsync();
-    }
-
-    private async void OnScheduleDurationChanged(object? sender, NumericUpDownValueChangedEventArgs e)
-    {
-        if (!_initialized || !ViewModel.HasSelectedTask || ViewModel.IsUpdatingDetails) return;
-        ViewModel.DetailScheduleDurationMinutes = DetailScheduleDurationPicker.Value;
-        await ViewModel.SaveSelectedAsync();
-    }
-
-    private async void OnClearScheduleClicked(object? sender, RoutedEventArgs e)
-    {
-        if (!ViewModel.HasSelectedTask) return;
-        var selected = ViewModel.SelectedTask;
-        ViewModel.ClearDetailSchedule();
-        await ViewModel.SaveSelectedAsync();
-        if (selected is not null) ViewModel.CalendarDay.AnnounceUnscheduled(selected);
-    }
-
-    private async void OnReminderDateChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (!_initialized || !ViewModel.HasSelectedTask || ViewModel.IsUpdatingDetails) return;
-        ViewModel.DetailReminderDate = DetailReminderPicker.SelectedDate;
-        await ViewModel.SaveSelectedAsync();
-    }
-
-    private async void OnReminderTimeChanged(object? sender, TimePickerSelectedValueChangedEventArgs e)
-    {
-        if (!_initialized || !ViewModel.HasSelectedTask || ViewModel.IsUpdatingDetails) return;
-        ViewModel.DetailReminderTime = DetailReminderTimePicker.SelectedTime;
-        await ViewModel.SaveSelectedAsync();
-    }
-
-    private async void OnClearReminderClicked(object? sender, RoutedEventArgs e)
-    {
-        ViewModel.DetailReminder = null;
-        await ViewModel.SaveSelectedAsync();
-    }
-
-    private async void OnDetailDateChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (_initialized && ViewModel.HasSelectedTask && !ViewModel.IsUpdatingDetails && sender is CalendarDatePicker picker)
-        {
-            // CalendarDatePicker can raise this event before its two-way binding.
-            // Capture the actual control value, including a cleared date, first.
-            if (ReferenceEquals(picker, DetailDatePicker)) ViewModel.DetailCalendarDate = picker.SelectedDate;
-            else if (ReferenceEquals(picker, DetailDeadlinePicker)) ViewModel.DetailCalendarDeadline = picker.SelectedDate;
-            await ViewModel.SaveSelectedAsync();
-        }
-    }
-
-    private async void OnDeleteTaskClicked(object? sender, RoutedEventArgs e)
+    async void ITaskEditorHost.OnDeleteTaskClicked(object? sender, RoutedEventArgs e)
     {
         if (ViewModel.SelectedTask?.Task is not { } task)
         {

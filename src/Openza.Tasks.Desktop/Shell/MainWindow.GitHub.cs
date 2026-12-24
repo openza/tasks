@@ -4,6 +4,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Openza.Tasks.Desktop.Dialogs;
+using Openza.Tasks.Desktop.Views;
 
 namespace Openza.Tasks.Desktop.Shell;
 
@@ -12,7 +13,7 @@ public sealed partial class MainWindow
     private async void OnGitHubSignInClicked(object? sender, RoutedEventArgs e) =>
         await new SignInWindow("Sign in to GitHub", ViewModel.SignInGitHubAsync).ShowDialog<bool>(this);
 
-    private async void OnGitHubActionClicked(object? sender, RoutedEventArgs e)
+    async void ITaskEditorHost.OnGitHubActionClicked(object? sender, RoutedEventArgs e)
     {
         try
         {

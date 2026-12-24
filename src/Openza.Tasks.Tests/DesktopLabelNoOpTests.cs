@@ -96,7 +96,7 @@ public sealed class DesktopLabelNoOpTests(EditorTestSession fixture)
                 var storedLabel = Assert.Single(await store.GetLabelsAsync());
 
                 // Exercise the actual chip input's Enter handler and its autosave decision.
-                var box = window.FindControl<AutoCompleteBox>("DetailLabelsBox")!;
+                var box = window.FindEditorControl<AutoCompleteBox>("DetailLabelsBox")!;
                 box.Text = typedName;
                 box.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
                 Assert.Equal(storedName, Assert.Single(vm.DetailLabelItems));

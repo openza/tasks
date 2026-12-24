@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
@@ -208,7 +209,7 @@ public sealed class DesktopEditorNavigationTests(EditorTestSession fixture)
                 }
                 if (closeDetails)
                 {
-                    var close = window.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Close task details");
+                    var close = window.GetLogicalDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "Close task details");
                     close.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
                     await WaitForAsync(() => vm.SelectedTask is null && !vm.IsBusy);
                 }

@@ -3,6 +3,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Openza.Tasks.Desktop.Views;
 
 namespace Openza.Tasks.Desktop.Shell;
 
@@ -29,7 +30,7 @@ public sealed partial class MainWindow
         if (file?.TryGetLocalPath() is { } path) await ViewModel.ExportRestorePointAsync(point, path);
     }
 
-    private async void OnCopyTaskFieldClicked(object? sender, RoutedEventArgs e)
+    async void ITaskEditorHost.OnCopyTaskFieldClicked(object? sender, RoutedEventArgs e)
     {
         if (!ViewModel.HasSelectedTask || sender is not MenuItem item) return;
         var text = ViewModel.BuildTaskCopyText(item.Tag?.ToString() ?? "");

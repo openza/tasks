@@ -17,7 +17,7 @@ public sealed partial class DesktopControlBehaviorTests
         var today = DateOnly.FromDateTime(DateTime.Today);
         await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
         context.Window.UpdateLayout();
-        var picker = context.Window.FindControl<RepeatPicker>("DetailRepeatPicker")!;
+        var picker = context.Window.FindEditorControl<RepeatPicker>("DetailRepeatPicker")!;
         Assert.True(picker.IsEffectivelyVisible);
         var kind = picker.GetVisualDescendants().OfType<ComboBox>().First(box => AutomationProperties.GetName(box) == "Repeat");
         Assert.Equal(0, kind.SelectedIndex);
