@@ -78,6 +78,28 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Failed_follow_up_keeps_its_error_when_the_saved_connection_cannot_be_read()
+    {
+        var passes = 0;
+        Cloud cloud = null!;
+        cloud = new Cloud(_trace)
+        {
+            OnSync = _ =>
+            {
+                if (++passes == 1) return Task.FromResult(new PersonalCloudSyncResult(1, 0, 1) { RemainingChanges = 3 });
+                cloud.ConnectionUnreadable = true;
+                return Task.FromException<PersonalCloudSyncResult>(new InvalidOperationException("Synthetic follow-up failure"));
+            },
+        };
+        var service = await CreateAsync(new(_trace), cloud);
+
+        var result = await service.RunAsync();
+
+        Assert.Equal("Synthetic follow-up failure", result.PersonalCloudError);
+        Assert.Equal(3, result.PersonalCloud!.RemainingChanges);
+    }
+
+    [Fact]
     public async Task Phase_changes_stay_on_the_callers_context_when_the_follow_up_fails_without_a_bridge_run()
     {
         using var ui = new TestUiThread();
@@ -403,7 +425,10 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         public CancellationToken LastToken { get; private set; }
         private readonly PersonalCloudConnectionProfile _connection = new()
         { ServiceOrigin = new("https://synthetic.invalid/"), InstanceId = "synthetic-instance", DeviceId = "synthetic-device", ArtifactVersion = "1.0.0", ConnectedAt = DateTimeOffset.Parse("2026-10-18T00:00:00Z") };
-        public PersonalCloudConnectionProfile? CurrentConnection => Paired ? _connection : null;
+        public bool ConnectionUnreadable { get; set; }
+        public PersonalCloudConnectionProfile? CurrentConnection => ConnectionUnreadable
+            ? throw new PersonalCloudK0ContractException("connection_invalid", "Synthetic unreadable connection")
+            : Paired ? _connection : null;
         public IReadOnlyList<PersonalCloudConfiguredProvider> BridgeProviders { get; private set; } = [];
         public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
         {

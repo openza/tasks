@@ -300,15 +300,19 @@ public sealed partial class MainWindowViewModel
         else await _store.UpsertProjectAsync(project);
     }
 
+    private int _providerRequestsTurn;
+
     private async Task RefreshProviderRequestStatusAsync()
     {
+        // Reads can overlap, and only the newest one is shown.
+        var turn = ++_providerRequestsTurn;
         if (_store is not Openza.Tasks.Core.Data.SqliteTaskStore store || _personalCloudSetup?.CurrentConnection is not { } current)
         {
             ProviderRequests.Clear();
             return;
         }
         var statuses = await Task.Run(() => store.GetPersonalCloudProviderRequestStatusAsync(current.InstanceId));
-        if (_personalCloudSetup.CurrentConnection?.InstanceId != current.InstanceId) return;
+        if (turn != _providerRequestsTurn || _personalCloudSetup.CurrentConnection?.InstanceId != current.InstanceId) return;
         UpdateInPlace(ProviderRequests, statuses, EqualityComparer<Openza.Tasks.Core.Data.PersonalCloudProviderRequestStatus>.Default.Equals);
     }
 

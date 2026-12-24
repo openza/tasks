@@ -125,14 +125,18 @@ public sealed class ConnectedSyncApplicationService(
                     { BlockedCode = resultPass.BlockedCode, InitialSyncProgress = resultPass.InitialSyncProgress,
                         CanContinueOtherWork = resultPass.CanContinueOtherWork, TaskConflictCount = resultPass.TaskConflictCount,
                         RemainingChanges = resultPass.RemainingChanges };
-                else if (store is SqliteTaskStore local && cloudService!.CurrentConnection is { } connection)
+                else if (store is SqliteTaskStore local)
                 {
                     // The failed pass may have sent some changes before it stopped.
                     try
                     {
-                        var waiting = await Task.Run(() => local.GetPersonalCloudWaitingChangesAsync(
-                            connection.InstanceId, connection.DeviceId, CancellationToken.None));
-                        cloudResult = cloudResult! with { RemainingChanges = waiting.Ready };
+                        // Reading the saved connection can fail too.
+                        if (cloudService!.CurrentConnection is { } connection)
+                        {
+                            var waiting = await Task.Run(() => local.GetPersonalCloudWaitingChangesAsync(
+                                connection.InstanceId, connection.DeviceId, CancellationToken.None));
+                            cloudResult = cloudResult! with { RemainingChanges = waiting.Ready };
+                        }
                     }
                     catch (Exception exception)
                     {
