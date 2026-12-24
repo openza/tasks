@@ -28,7 +28,7 @@ public static class TaskDetailEditPlanner
         {
             TaskId = current.Id,
             ExpectedRevision = current.Revision,
-            Title = draft.Title == baseline.Title ? default : OptionalValue<string?>.Set(draft.Title),
+            Title = SameTitle(baseline, draft.Title) ? default : OptionalValue<string?>.Set(draft.Title),
             Notes = NullIfEmpty(draft.Notes) == NullIfEmpty(baseline.Notes) ? default : OptionalValue<string?>.Set(NullIfEmpty(draft.Notes)),
             Status = completed || !WorkflowChanged(baseline, draft) ? default : OptionalValue<TaskWorkflowStatus>.Set(draft.Status.ToWorkflowStatus()),
             Completed = draft.PreserveCompletion || completed == baseline.IsCompleted ? default : OptionalValue<bool>.Set(completed),
@@ -52,7 +52,7 @@ public static class TaskDetailEditPlanner
     {
         var completed = draft.Status == TaskItemStatus.Completed;
         var localMetadataJson = TaskSourceDateChoice.WithAcknowledgement(original.LocalMetadataJson, draft.SourceDateMismatchAcknowledgementKey);
-        return !string.Equals(original.Title, draft.Title, StringComparison.Ordinal)
+        return !SameTitle(original, draft.Title)
             || !string.Equals(NullIfEmpty(original.Notes), NullIfEmpty(draft.Notes), StringComparison.Ordinal)
             || WorkflowChanged(original, draft)
             || (!draft.PreserveCompletion && original.IsCompleted != completed)
@@ -104,13 +104,13 @@ public static class TaskDetailEditPlanner
     };
 
     // Matches how a title is written: trimmed, and left as it was when it has not changed.
-    private static string SavedTitle(TaskItem baseline, string title)
-    {
-        var unchanged = TaskFieldCapabilities.IsProviderLinked(baseline)
-            ? string.Equals(title.Trim(), baseline.Title.Trim(), StringComparison.Ordinal)
-            : string.Equals(title.Trim(), baseline.Title, StringComparison.Ordinal);
-        return unchanged ? baseline.Title : title.Trim();
-    }
+    private static string SavedTitle(TaskItem baseline, string title) => SameTitle(baseline, title) ? baseline.Title : title.Trim();
+
+    // Whether saving this editor title would leave the task's title as it is. A linked task's
+    // title keeps the editor's spacing, so spaces around it alone are not a change.
+    private static bool SameTitle(TaskItem baseline, string title) => TaskFieldCapabilities.IsProviderLinked(baseline)
+        ? string.Equals(title.Trim(), baseline.Title.Trim(), StringComparison.Ordinal)
+        : string.Equals(title.Trim(), baseline.Title, StringComparison.Ordinal);
 
     /// <summary>Whether two notes are saved as the same text.</summary>
     public static bool SameNotes(string? left, string? right) => NullIfEmpty(left) == NullIfEmpty(right);
