@@ -19,6 +19,8 @@ public sealed partial class MainWindowViewModel
             ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage + ". " + TaskConflictSummary(count) :
         _personalCloudBlockedCode == PersonalCloudSyncResult.ProjectMoveUpgradeCode
             ? PersonalCloudSyncResult.ProjectMoveUpgradeMessage + ". " + TaskConflictSummary(count) :
+        _personalCloudBlockedCode == PersonalCloudSyncResult.TaskLinkWaitingCode
+            ? PersonalCloudSyncResult.TaskLinkWaitingMessage + ". " + TaskConflictSummary(count) :
         _personalCloudBlockedCode == PersonalCloudSyncResult.BulkTaskEditsUpgradeCode
             ? PersonalCloudSyncResult.BulkTaskEditsUpgradeMessage + ". " + TaskConflictSummary(count) :
         _personalCloudBlockedCode is { } code ? $"Personal Cloud sync blocked ({code}). " + TaskConflictSummary(count, false) :
@@ -28,6 +30,7 @@ public sealed partial class MainWindowViewModel
         var summary = result.BlockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage :
             result.BlockedCode == PersonalCloudSyncResult.ProjectMoveUpgradeCode ? PersonalCloudSyncResult.ProjectMoveUpgradeMessage :
             result.BlockedCode == PersonalCloudSyncResult.BulkTaskEditsUpgradeCode ? PersonalCloudSyncResult.BulkTaskEditsUpgradeMessage :
+            result.BlockedCode == PersonalCloudSyncResult.TaskLinkWaitingCode ? PersonalCloudSyncResult.TaskLinkWaitingMessage :
             result.BlockedCode == PersonalCloudSyncResult.ProjectMoveConflictCode ? PersonalCloudSyncResult.ProjectMoveConflictMessage :
             result.BlockedCode is { } code ? $"Personal Cloud sync blocked ({code}). Pending edits are preserved." :
             result.InitialSyncProgress is { IsComplete: false } progress ? progress.Summary : success;
@@ -205,7 +208,7 @@ public sealed partial class MainWindowViewModel
     }
     private async Task RefreshPersonalCloudSyncResultAsync(PersonalCloudSyncResult? result)
     {
-        var writesWereDeferred = _personalCloudBlockedCode is PersonalCloudSyncResult.LabelSpacesUpgradeCode or PersonalCloudSyncResult.ProjectMoveUpgradeCode or PersonalCloudSyncResult.BulkTaskEditsUpgradeCode;
+        var writesWereDeferred = _personalCloudBlockedCode is PersonalCloudSyncResult.LabelSpacesUpgradeCode or PersonalCloudSyncResult.ProjectMoveUpgradeCode or PersonalCloudSyncResult.BulkTaskEditsUpgradeCode or PersonalCloudSyncResult.TaskLinkWaitingCode;
         if (result is not null)
         {
             _personalCloudBlockedCode = result.BlockedCode;

@@ -943,6 +943,47 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
         Assert.Equal(0, await CountAsync(store, "SELECT COUNT(*) FROM personal_cloud_provider_observed_reopens WHERE task_id=@task_id", taskId));
     }
 
+    [Theory]
+    [InlineData("command_busy", false)]
+    [InlineData("command_busy", true)]
+    [InlineData("unauthorized", false)]
+    [InlineData("unauthorized", true)]
+    public async Task Deletion_waits_with_an_unlink_the_cloud_refuses_for_now_while_other_tasks_upload(string refusal, bool syncAfterKeeping)
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = handler.SupportsObservations = true;
+        handler.RefuseUnlinkWith = refusal;
+        var profile = new PersonalCloudConnectionProfile
+        {
+            ServiceOrigin = new Uri("https://personal-cloud.example.test"), InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow,
+        };
+        var service = new Openza.Tasks.Application.Tasks.TaskApplicationService(store, () => profile);
+        await ExecuteAsync(store, "UPDATE personal_cloud_provider_observed_reopens SET observation='unlink'");
+        await client.SyncAsync();
+        handler.SingleOperations.Clear();
+        if (syncAfterKeeping) Assert.Null((await client.SyncAsync()).BlockedCode);
+
+        await service.DeleteTaskFromSnapshotAsync((await store.GetTaskAsync(taskId))!);
+        await AddUnrelatedTaskAsync(store, "behind_refused_unlink");
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var waiting = await client.SyncAsync();
+            Assert.DoesNotContain("task.delete", handler.SingleOperations);
+            Assert.Equal(PersonalCloudSyncResult.TaskLinkWaitingCode, waiting.BlockedCode);
+            Assert.True(waiting.CanContinueOtherWork);
+        }
+        Assert.Contains("behind_refused_unlink", handler.SingleEntityIds);
+        var shown = Assert.Single(await store.GetPersonalCloudProviderRequestStatusAsync(Instance), request => request.TaskId == taskId);
+        Assert.Equal("Synthetic provider-linked task", shown.Title);
+        Assert.Contains(refusal == "command_busy" ? "on another computer" : "does not let this computer", shown.Status);
+
+        handler.RefuseUnlinkWith = null;
+        handler.SingleOperations.Clear();
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+        Assert.Equal(["source.unlink", "task.delete"], handler.SingleOperations);
+        Assert.DoesNotContain(await store.GetPersonalCloudProviderRequestStatusAsync(Instance), request => request.TaskId == taskId);
+    }
+
     private static async Task ExecuteAsync(SqliteTaskStore store, string sql)
     {
         await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath}");
@@ -954,7 +995,8 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
 
     private sealed class TestHandler : HttpMessageHandler
     {
-        public bool RejectUnlinkAsBusy { get; set; }
+        public bool RejectUnlinkAsBusy { get => RefuseUnlinkWith == "command_busy"; set => RefuseUnlinkWith = value ? "command_busy" : null; }
+        public string? RefuseUnlinkWith { get; set; }
         public bool SupportsObservations { get; set; }
         private long _changeSequence = 1;
         public string ArtifactVersion { get; set; } = "test";
@@ -1036,8 +1078,8 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
                     ObservedPosts++;
                     if (RejectObserved) return Json(HttpStatusCode.BadRequest, """{"error":{"code":"invalid_request","retryable":false}}""");
                 }
-                if (operation == "source.unlink" && RejectUnlinkAsBusy)
-                    return Json(HttpStatusCode.Conflict, """{"error":{"code":"command_busy","retryable":false}}""");
+                if (operation == "source.unlink" && RefuseUnlinkWith is { } refusal)
+                    return Json(refusal == "unauthorized" ? HttpStatusCode.Unauthorized : HttpStatusCode.Conflict, $$$"""{"error":{"code":"{{{refusal}}}","retryable":false}}""");
                 if (operation == PersonalCloudK0Protocol.UpdateOpenzaFieldsOperation &&
                     ServerEntityVersions.TryGetValue(entityId, out var serverVersion) &&
                     body.RootElement.GetProperty("baseEntityVersion").GetInt64() != serverVersion)

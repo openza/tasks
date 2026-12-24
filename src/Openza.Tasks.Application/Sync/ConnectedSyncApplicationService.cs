@@ -144,6 +144,7 @@ public sealed class ConnectedSyncApplicationService(
                         PersonalCloudSyncResult.LabelSpacesUpgradeCode => PersonalCloudSyncResult.LabelSpacesUpgradeMessage,
                         PersonalCloudSyncResult.ProjectMoveUpgradeCode => PersonalCloudSyncResult.ProjectMoveUpgradeMessage,
                         PersonalCloudSyncResult.ProjectMoveConflictCode => PersonalCloudSyncResult.ProjectMoveConflictMessage,
+                        PersonalCloudSyncResult.TaskLinkWaitingCode => PersonalCloudSyncResult.TaskLinkWaitingMessage,
                         _ => "Personal Cloud could not finish all sync work.",
                     },
                 });

@@ -298,6 +298,147 @@ public sealed class PersonalCloudTodoistMismatchTests(PersonalCloudTodoistMismat
             Assert.Contains(await desktop.Store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }), item => item.Title == "Synthetic " + id);
     }
 
+    [LocalWorkerTheory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Task_with_an_unfinished_request_survives_delete_and_Undo_and_is_released_by_the_computer_that_sent_it(bool syncAfterKeeping, bool syncBeforeUndo)
+    {
+        var id = $"busy-{syncAfterKeeping}-{syncBeforeUndo}";
+        var task = await UncertainRequestAsync(_linked, id);
+        _todoist.Items[id].Deleted = true;
+        Assert.True((await new TaskSyncEngine(_linked.Store).SyncAsync(_todoist.Provider)).Success);
+        await _linked.Service.KeepMissingProviderTaskAsync(task.Id);
+        if (syncAfterKeeping) Assert.Null((await _linked.Client.SyncAsync()).BlockedCode);
+        await _linked.Service.DeleteTaskFromSnapshotAsync((await _linked.Store.GetTaskAsync(task.Id))!);
+        var behind = await _linked.Service.CreateTaskAsync(new CreateTaskRequest { Title = "Synthetic behind " + id });
+        var waiting = new List<(string? Code, string? Shown)>();
+        if (syncBeforeUndo) await SyncWhileWaitingAsync();
+        await _linked.Service.RestoreRecentlyDeletedTaskAsync(task.Id);
+        await SyncWhileWaitingAsync();
+        Assert.Equal("Synthetic behind " + id, (await WebTaskAsync(behind.Id)).GetProperty("title").GetString());
+
+        // Todoist does not have the task any more, so this computer can end its own request, even without asking Todoist.
+        await _linked.Bridge.RunAsync([]);
+        await _linked.SyncAsync();
+        await AssertReleasedAsync(task.Id, "Synthetic " + id);
+        Assert.Empty(_todoist.Writes);
+        Assert.All(waiting, item =>
+        {
+            Assert.Equal(PersonalCloudSyncResult.TaskLinkWaitingCode, item.Code);
+            Assert.Contains("next sync", item.Shown);
+        });
+
+        async Task SyncWhileWaitingAsync()
+        {
+            var code = (await _linked.Client.SyncAsync()).BlockedCode;
+            waiting.Add((code, (await _linked.Store.GetPersonalCloudProviderRequestStatusAsync(_linked.Profile.InstanceId)).FirstOrDefault(request => request.TaskId == task.Id)?.Status));
+        }
+    }
+
+    [LocalWorkerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Cloud_that_does_not_let_this_computer_unlink_holds_only_that_task(bool syncAfterKeeping)
+    {
+        var id = $"refused-{syncAfterKeeping}";
+        var task = await AdoptAsync(id);
+        _todoist.Items[id].Deleted = true;
+        await _linked.SyncAllAsync(_todoist);
+        _linked.Transport.RefusesSourceUnlink = true;
+        try
+        {
+            await _linked.Service.KeepMissingProviderTaskAsync(task.Id);
+            if (syncAfterKeeping) Assert.Null((await _linked.Client.SyncAsync()).BlockedCode);
+            await _linked.Service.DeleteTaskFromSnapshotAsync((await _linked.Store.GetTaskAsync(task.Id))!);
+            var behind = await _linked.Service.CreateTaskAsync(new CreateTaskRequest { Title = "Synthetic behind " + id });
+            Assert.Equal(PersonalCloudSyncResult.TaskLinkWaitingCode, (await _linked.Client.SyncAsync()).BlockedCode);
+            Assert.Equal("Synthetic behind " + id, (await WebTaskAsync(behind.Id)).GetProperty("title").GetString());
+            await _linked.Service.RestoreRecentlyDeletedTaskAsync(task.Id);
+            Assert.Equal(PersonalCloudSyncResult.TaskLinkWaitingCode, (await _linked.Client.SyncAsync()).BlockedCode);
+        }
+        finally { _linked.Transport.RefusesSourceUnlink = false; }
+        await _linked.SyncAsync();
+        await AssertReleasedAsync(task.Id, "Synthetic " + id);
+    }
+
+    [LocalWorkerFact]
+    [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Unfinished_request_for_a_task_that_Todoist_deleted_is_ended_by_the_next_sync()
+    {
+        var task = await UncertainRequestAsync(_linked, "busy-gone");
+        _todoist.Items["busy-gone"].Deleted = true;
+        await _linked.SyncAllAsync(_todoist);
+        Assert.Equal("rejected", (await WebTaskAsync(task.Id)).GetProperty("externalCommand").GetProperty("state").GetString());
+        await _linked.Service.KeepMissingProviderTaskAsync(task.Id);
+        await _linked.Service.DeleteTaskFromSnapshotAsync((await _linked.Store.GetTaskAsync(task.Id))!);
+        await _linked.SyncAsync();
+        await _linked.Service.RestoreRecentlyDeletedTaskAsync(task.Id);
+        await _linked.SyncAsync();
+        await AssertReleasedAsync(task.Id, "Synthetic busy-gone");
+        Assert.Empty(_todoist.Writes);
+    }
+
+    [LocalWorkerFact]
+    [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Unfinished_request_of_a_lost_computer_holds_the_task_until_the_owner_reconciles_it()
+    {
+        const string id = "busy-lost";
+        var lost = await fixture.ConnectAsync("lost.db", bridge: true);
+        var task = await UncertainRequestAsync(lost, id);
+        _todoist.Items[id].Deleted = true;
+        await _linked.SyncAllAsync(_todoist);
+        await _linked.Service.KeepMissingProviderTaskAsync(task.Id);
+        await _linked.Service.DeleteTaskFromSnapshotAsync((await _linked.Store.GetTaskAsync(task.Id))!);
+        for (var pass = 0; pass < 2; pass++)
+        {
+            Assert.Equal(PersonalCloudSyncResult.TaskLinkWaitingCode, (await _linked.Client.SyncAsync()).BlockedCode);
+            await _linked.Bridge.RunAsync([new(_todoist.Provider, "synthetic-account")]);
+        }
+        Assert.Contains("on another computer", Assert.Single(await _linked.Store.GetPersonalCloudProviderRequestStatusAsync(_linked.Profile.InstanceId),
+            request => request.TaskId == task.Id).Status);
+
+        using (var revoked = await _web.PostAsJsonAsync($"/auth/devices/{lost.Profile.DeviceId}/revoke", new { })) revoked.EnsureSuccessStatusCode();
+        var deliveries = await _web.GetFromJsonAsync<JsonElement>("/auth/provider-deliveries");
+        var claim = deliveries.GetProperty("deliveries").EnumerateArray().Single(item => item.GetProperty("taskId").GetString() == task.Id).GetProperty("claimId").GetString();
+        using (var reconciled = await _web.PostAsJsonAsync("/auth/provider-deliveries/reconcile", new { claimId = claim, deliveryHostStopped = true, providerStateChecked = true }))
+            reconciled.EnsureSuccessStatusCode();
+        await _linked.SyncAsync();
+        await _linked.Service.RestoreRecentlyDeletedTaskAsync(task.Id);
+        await _linked.SyncAsync();
+        await AssertReleasedAsync(task.Id, "Synthetic " + id);
+    }
+
+    // Completed on Web; the computer sent it to Todoist and got no clear answer.
+    private async Task<TaskItem> UncertainRequestAsync(Desktop sender, string id)
+    {
+        var task = await AdoptAsync(id);
+        await sender.SyncAsync();
+        await CompleteOnWebAsync(task.Id);
+        _todoist.WriteFailure = System.Net.HttpStatusCode.InternalServerError;
+        try { await sender.SyncAllAsync(_todoist); }
+        finally { _todoist.WriteFailure = null; }
+        Assert.Single(_todoist.Writes);
+        _todoist.Writes.Clear();
+        Assert.Equal("pending_desktop", (await WebTaskAsync(task.Id)).GetProperty("externalCommand").GetProperty("state").GetString());
+        await _linked.SyncAsync();
+        return task;
+    }
+
+    private async Task AssertReleasedAsync(string taskId, string title)
+    {
+        var web = await WebTaskAsync(taskId);
+        Assert.Equal((title, JsonValueKind.Null), (web.GetProperty("title").GetString(), web.GetProperty("source").ValueKind));
+        Assert.Equal(title, (await _linked.Store.GetTaskAsync(taskId))?.Title);
+        await _other.SyncAsync();
+        Assert.Contains(await _other.Store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }), item => item.Id == taskId);
+        Assert.DoesNotContain(await _linked.Store.GetPersonalCloudTaskConflictsAsync(_linked.Profile.InstanceId), conflict => conflict.TaskId == taskId);
+        Assert.DoesNotContain(await _linked.Store.GetPersonalCloudProviderRequestStatusAsync(_linked.Profile.InstanceId), request => request.TaskId == taskId);
+    }
+
     [LocalWorkerFact]
     [Trait("Category", "LocalWorkerAcceptance")]
     public async Task Duplicate_new_label_keeps_a_Space_chosen_later_and_frees_the_uploads_behind_it()
@@ -441,8 +582,8 @@ public sealed class PersonalCloudTodoistMismatchTests(PersonalCloudTodoistMismat
             Assert.Equal("openza-shared-parity", (await Web.GetFromJsonAsync<JsonElement>("/__synthetic-fixture")).GetProperty("fixture").GetString());
             Web.DefaultRequestHeaders.Add("Origin", "https://personal-cloud.local");
             Web.DefaultRequestHeaders.Add("x-openza-csrf", "synthetic-csrf");
-            Linked = await ConnectAsync(origin, "linked.db", bridge: true);
-            Other = await ConnectAsync(origin, "other.db", bridge: false);
+            Linked = await ConnectAsync("linked.db", bridge: true);
+            Other = await ConnectAsync("other.db", bridge: false);
         }
 
         public Task DisposeAsync()
@@ -453,8 +594,9 @@ public sealed class PersonalCloudTodoistMismatchTests(PersonalCloudTodoistMismat
             return Task.CompletedTask;
         }
 
-        private async Task<Desktop> ConnectAsync(Uri origin, string file, bool bridge)
+        internal async Task<Desktop> ConnectAsync(string file, bool bridge)
         {
+            var origin = Web.BaseAddress!;
             var transport = new DeviceTransport();
             var http = new HttpClient(transport) { BaseAddress = origin };
             var identity = new PersonalCloudDeviceIdentityClient(http, new InMemoryCredentialStore());
@@ -518,10 +660,14 @@ public sealed class PersonalCloudTodoistMismatchTests(PersonalCloudTodoistMismat
         public string? DeviceId { get; set; }
         /// <summary>Answers like a Worker from before computers could unlink a task.</summary>
         public bool HidesSourceUnlink { get; set; }
+        /// <summary>Answers like a Worker that lets only computers with access to connected apps unlink a task.</summary>
+        public bool RefusesSourceUnlink { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (DeviceId is not null) request.Headers.Add("x-openza-test-device", DeviceId);
+            if (RefusesSourceUnlink && request.Content is not null && (await request.Content.ReadAsStringAsync(cancellationToken)).Contains("\"source.unlink\""))
+                return new(System.Net.HttpStatusCode.Unauthorized) { Content = JsonContent.Create(new { error = new { code = "unauthorized" } }) };
             var response = await base.SendAsync(request, cancellationToken);
             if (!HidesSourceUnlink || request.RequestUri!.AbsolutePath != "/health") return response;
             var health = System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken))!;

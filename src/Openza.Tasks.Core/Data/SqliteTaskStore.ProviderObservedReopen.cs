@@ -344,8 +344,36 @@ public sealed partial class SqliteTaskStore
             """, cancellationToken, ("@i", instanceId), ("@d", deviceId)).ConfigureAwait(false);
     }
 
-    /// <summary>Tells the cloud that the user kept these tasks after the connected app lost them.</summary>
-    public async Task PrepareSourceUnlinksAsync(string instanceId, string deviceId, string artifactVersion,
+    // An unlink that the cloud refused for now, in place of the cloud version that refused it for good. Each sync tries it once more.
+    internal const string UnlinkWaitsForRequest = "waiting:request", UnlinkWaitsForPermission = "waiting:permission";
+    private const string UnlinkWaits = "observation='unlink' AND blocked_artifact_version IN('" + UnlinkWaitsForRequest + "','" + UnlinkWaitsForPermission + "')";
+
+    private static async Task<HashSet<string>> ReadWaitingSourceUnlinksAsync(SqliteConnection connection, string instanceId, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = $"SELECT observation_id FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND {UnlinkWaits}";
+        command.Parameters.AddWithValue("@i", instanceId);
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) result.Add(reader.GetString(0));
+        return result;
+    }
+
+    /// <summary>A deletion is held behind an unlink that the cloud refuses for now.</summary>
+    internal async Task<bool> HasWaitingSourceUnlinksAsync(string instanceId, string deviceId, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await ScalarExistsAsync(connection, $"""
+            SELECT 1 FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL AND device_sequence IS NULL
+              AND mutation_id IN(SELECT observation_id FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND {UnlinkWaits})
+            """, cancellationToken, ("@i", instanceId), ("@d", deviceId)).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Tells the cloud that the user kept these tasks after the connected app lost them. A sync names the cloud version,
+    /// so what that version refused stays out. Without a version, every waiting unlink is queued ahead of the change that follows.
+    /// </summary>
+    public async Task PrepareSourceUnlinksAsync(string instanceId, string deviceId, string? artifactVersion,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -359,16 +387,19 @@ public sealed partial class SqliteTaskStore
                 OR EXISTS(SELECT 1 FROM provider_source_items i
                   WHERE i.adopted_task_id=personal_cloud_provider_observed_reopens.task_id AND i.adoption_state='adopted'))
             """, cancellationToken, ("@i", instanceId)).ConfigureAwait(false);
+        if (artifactVersion is not null)
+            await WorkspaceExecuteAsync(connection, $"UPDATE personal_cloud_provider_observed_reopens SET blocked_artifact_version=NULL WHERE instance_id=@i AND {UnlinkWaits}",
+                cancellationToken, ("@i", instanceId)).ConfigureAwait(false);
         var read = connection.CreateCommand();
         read.CommandText = """
             SELECT q.task_id,q.observation_id,q.observed_at,s.source_json
             FROM personal_cloud_provider_observed_reopens q
             JOIN personal_cloud_provider_sources s ON s.instance_id=q.instance_id AND s.task_id=q.task_id
-            WHERE q.instance_id=@i AND q.observation='unlink' AND (q.blocked_artifact_version IS NULL OR q.blocked_artifact_version<>@v)
+            WHERE q.instance_id=@i AND q.observation='unlink' AND (@v IS NULL OR q.blocked_artifact_version IS NULL OR q.blocked_artifact_version<>@v)
               AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.mutation_id=q.observation_id)
             ORDER BY q.observed_at,q.observation_id
             """;
-        read.Parameters.AddWithValue("@i", instanceId); read.Parameters.AddWithValue("@v", artifactVersion);
+        read.Parameters.AddWithValue("@i", instanceId); read.Parameters.AddWithValue("@v", (object?)artifactVersion ?? DBNull.Value);
         var entries = new List<(string TaskId, string Id, DateTimeOffset ObservedAt, K0SafeSourceDescriptor Source)>();
         await using (var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -508,6 +539,16 @@ public sealed partial class SqliteTaskStore
         blocked.CommandText = "UPDATE personal_cloud_provider_observed_reopens SET blocked_artifact_version=@v WHERE instance_id=@i AND observation_id=@m";
         blocked.Parameters.AddWithValue("@v", artifactVersion); blocked.Parameters.AddWithValue("@i", instanceId); blocked.Parameters.AddWithValue("@m", mutationId);
         await blocked.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        // The cloud can't restore a task that was linked when it was deleted, so a deletion behind this unlink keeps it in the queue.
+        if (artifactVersion is UnlinkWaitsForRequest or UnlinkWaitsForPermission && await ScalarExistsAsync(connection, """
+                SELECT 1 FROM personal_cloud_outbox u JOIN personal_cloud_outbox d ON d.instance_id=u.instance_id AND d.device_id=u.device_id
+                  AND d.entity_id=u.entity_id AND d.operation='task.delete' AND d.acknowledged_at IS NULL AND d.local_sequence>u.local_sequence
+                WHERE u.mutation_id=@m AND u.operation='source.unlink'
+                """, cancellationToken, ("@m", mutationId)).ConfigureAwait(false))
+        {
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
         var seed = connection.CreateCommand();
         seed.CommandText = "UPDATE personal_cloud_initial_sync SET seed_end_sequence=seed_end_sequence-1 WHERE instance_id=@i AND device_id=@d AND seed_end_sequence>=@q";
         seed.Parameters.AddWithValue("@i", instanceId); seed.Parameters.AddWithValue("@d", deviceId); seed.Parameters.AddWithValue("@q", rejected.Value.Sequence);

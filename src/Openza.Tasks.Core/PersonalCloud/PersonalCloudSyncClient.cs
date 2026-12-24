@@ -17,6 +17,9 @@ public sealed record PersonalCloudSyncResult(int PushedMutations, int PulledChan
     public const string ProjectMoveConflictMessage = "A project move needs a decision before uploads can resume";
     public const string ProjectMoveUpgradeMessage = "Some project moves wait for a Personal Cloud update";
 
+    public const string TaskLinkWaitingCode = "task_link_waiting";
+    public const string TaskLinkWaitingMessage = "A deleted task waits for its connected app link to be removed. The Sync page says why";
+
     public int TaskConflictCount { get; init; }
     public string? BlockedCode { get; init; }
     public bool CanContinueOtherWork { get; init; }
@@ -194,6 +197,8 @@ public sealed partial class PersonalCloudSyncClient(
         {
             blockedCode = !_supportsBulkTaskEdits && await store.HasDeferredBulkTaskEditsAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
                 ? PersonalCloudSyncResult.BulkTaskEditsUpgradeCode
+                : await store.HasWaitingSourceUnlinksAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
+                ? PersonalCloudSyncResult.TaskLinkWaitingCode
                 : !_supportsSourceUnlink && await store.HasDeferredSourceUnlinksAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
                 ? "upgrade_required"
                 : !_supportsTaskTrash && await store.HasDeferredTaskTrashAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)

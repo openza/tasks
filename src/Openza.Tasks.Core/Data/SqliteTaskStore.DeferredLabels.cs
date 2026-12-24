@@ -66,7 +66,8 @@ public sealed partial class SqliteTaskStore
             return (ready, deferred);
         }
 
-        if (pending.Count == 0 || supportsLabelSpaces && supportsProjectMove && supportsTaskTrash && supportsBulkTaskEdits && supportsSourceUnlink && pending.All(row => row.Sequence is not null))
+        var waitingUnlinks = pending.Count == 0 ? [] : await ReadWaitingSourceUnlinksAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
+        if (pending.Count == 0 || supportsLabelSpaces && supportsProjectMove && supportsTaskTrash && supportsBulkTaskEdits && supportsSourceUnlink && waitingUnlinks.Count == 0 && pending.All(row => row.Sequence is not null))
             return await SnapshotAsync(false).ConfigureAwait(false);
         var dependencies = await ReadLabelQueueDependenciesAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
         var heldEntities = new HashSet<string>(StringComparer.Ordinal);
@@ -77,7 +78,9 @@ public sealed partial class SqliteTaskStore
             var entities = dependencies.GetValueOrDefault(row.Id) ?? new HashSet<string>(StringComparer.Ordinal);
             entities.Add(row.EntityId);
             AddLabelQueuePayloadDependencies(row, entities);
-            var defer = row.Sequence is null || NeedsUpgrade(row) || entities.Overlaps(heldEntities);
+            // The result of a request may be what the held uploads wait for, and it depends on none of them.
+            var defer = row.Sequence is null || NeedsUpgrade(row) ||
+                row.Operation is not ("externalCommand.confirm" or "externalCommand.reject") && entities.Overlaps(heldEntities);
             if (!defer) continue;
             held.Add(row);
             heldEntities.UnionWith(entities);
@@ -130,7 +133,7 @@ public sealed partial class SqliteTaskStore
             row.Operation == "project.move" && !supportsProjectMove ||
             !supportsTaskTrash && row.Operation is ("task.restore" or "task.purge") ||
             // The cloud can't restore a task that was linked when it was deleted, so the deletion waits with the unlink.
-            !supportsSourceUnlink && row.Operation == PersonalCloudK0Protocol.SourceUnlinkOperation &&
+            (!supportsSourceUnlink || waitingUnlinks.Contains(row.Id)) && row.Operation == PersonalCloudK0Protocol.SourceUnlinkOperation &&
                 pending.Any(later => later.Operation == "task.delete" && later.EntityId == row.EntityId) ||
             !supportsBulkTaskEdits && row.Operation == "task.patch" && IsBulkTaskPatch(row.Json);
     }

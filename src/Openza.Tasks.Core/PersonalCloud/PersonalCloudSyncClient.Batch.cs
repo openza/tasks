@@ -143,8 +143,10 @@ public sealed partial class PersonalCloudSyncClient
                 }
                 if (PersonalCloudProviderObservationCodec.IsObservation(mutation.Operation) && exception.IsDefinitiveMutationRejection)
                 {
-                    // A running request ends by itself, so a busy task is tried again at the next sync. Other refusals wait for a new cloud version.
-                    var retryWith = exception.Code == "command_busy" ? string.Empty : ObservationCapabilityKey(mutation.Operation);
+                    // A started request for the task may end at any time, so this is tried again at the next sync. A request with an
+                    // unknown result ends only when the computer that sent it, or the owner on the web, settles it.
+                    // Other refusals wait for a new cloud version.
+                    var retryWith = exception.Code == "command_busy" ? SqliteTaskStore.UnlinkWaitsForRequest : ObservationCapabilityKey(mutation.Operation);
                     await store.DeferRejectedProviderObservedReopenAsync(connection.InstanceId, connection.DeviceId,
                         mutation.MutationId, retryWith, cancellationToken).ConfigureAwait(false);
                     return (pushed, null, true);
@@ -154,6 +156,15 @@ public sealed partial class PersonalCloudSyncClient
                 if (exception.IsDefinitiveMutationRejection && await store.ParkRejectedPersonalCloudTaskAsync(mutation, exception.Code, cancellationToken, _cloudArtifactVersion).ConfigureAwait(false))
                     return (pushed, null, true);
                 return (pushed, exception.Code, false);
+            }
+            catch (PersonalCloudK0ContractException exception) when (exception.Code == "unauthorized" &&
+                mutation.Operation == PersonalCloudK0Protocol.SourceUnlinkOperation)
+            {
+                // Some clouds let only computers with access to connected apps unlink a task. That must not stop everything else.
+                // If the sign-in really ended, the next request says so.
+                await store.DeferRejectedProviderObservedReopenAsync(connection.InstanceId, connection.DeviceId,
+                    mutation.MutationId, SqliteTaskStore.UnlinkWaitsForPermission, cancellationToken).ConfigureAwait(false);
+                return (pushed, null, true);
             }
             catch (PersonalCloudK0ContractException exception) when (exception.Code == "unknown_operation" &&
                 mutation.Operation is PersonalCloudK0Protocol.ExternalCommandCancelOperation or PersonalCloudK0Protocol.TaskHistoricalCompletionImportOperation)

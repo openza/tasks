@@ -662,7 +662,7 @@ public sealed partial class TaskApplicationService(
             !await sqliteStore.IsPersonalCloudTaskRecoveryCopyAsync(target.InstanceId, id, cancellationToken).ConfigureAwait(false))
         {
             // A link that the cloud still has to drop goes first, or it could never restore the task.
-            await sqliteStore.PrepareSourceUnlinksAsync(target.InstanceId, target.DeviceId, string.Empty, cancellationToken).ConfigureAwait(false);
+            await sqliteStore.PrepareSourceUnlinksAsync(target.InstanceId, target.DeviceId, artifactVersion: null, cancellationToken).ConfigureAwait(false);
             var entityVersions = new Dictionary<string, long>(StringComparer.Ordinal);
             foreach (var task in plan.Tasks)
             {
@@ -852,7 +852,7 @@ public sealed partial class TaskApplicationService(
         if (!await sqlite.KeepMissingProviderTaskAsync(taskId, cancellationToken).ConfigureAwait(false)) return null;
         // Queued now, ahead of later changes: the cloud refuses to delete a task that still belongs to a connected app.
         if (PersonalCloudTarget() is { } cloud)
-            await sqlite.PrepareSourceUnlinksAsync(cloud.InstanceId, cloud.DeviceId, string.Empty, cancellationToken).ConfigureAwait(false);
+            await sqlite.PrepareSourceUnlinksAsync(cloud.InstanceId, cloud.DeviceId, artifactVersion: null, cancellationToken).ConfigureAwait(false);
         return await RequireTaskAsync(taskId, cancellationToken).ConfigureAwait(false);
     }
 

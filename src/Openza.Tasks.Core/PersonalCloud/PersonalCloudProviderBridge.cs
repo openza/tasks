@@ -40,7 +40,9 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
         await store.ReconcileUndeliverableProviderCommandsAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);
         if (providers.Count > 0 && !await delivery.IsEnabledAsync(cancellationToken).ConfigureAwait(false))
             return new(0, 0, 0, (await store.GetPendingPersonalCloudProviderCommandsAsync(connection.InstanceId, cancellationToken: cancellationToken).ConfigureAwait(false)).Count);
-        var confirmed = 0; var rejected = 0; var uncertain = 0; var pending = 0; var cancelled = 0;
+        var confirmed = 0; var rejected = 0; var uncertain = 0; var pending = 0;
+        // The user kept or deleted these tasks after the app lost them. That needs no answer from the app.
+        var cancelled = await EndRequestsWithoutTaskAsync(null, cancellationToken).ConfigureAwait(false);
         var snapshots = new Dictionary<string, (PersonalCloudConfiguredProvider Configuration, IReadOnlyList<ProviderSourceItem> Tasks, DateTimeOffset ObservedAt)>();
         var providerSnapshots = new Dictionary<string, ProviderSnapshot>(StringComparer.Ordinal);
         var catalogProjects = new Dictionary<string, IReadOnlyList<ProjectItem>>();
@@ -92,7 +94,8 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
                 if (lookup.State == ProviderTaskState.Gone)
                 {
                     if (await store.CancelPendingProviderCommandAsync(connection.InstanceId, connection.DeviceId, request.TaskId,
-                        request.RequestedChangeSeq, "missing_source", cancellationToken).ConfigureAwait(false)) cancelled++;
+                        request.RequestedChangeSeq, "missing_source", cancellationToken).ConfigureAwait(false) ||
+                        await EndRequestsWithoutTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false) != 0) cancelled++;
                     else pending++;
                     continue;
                 }
@@ -218,6 +221,27 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
             await store.EnqueuePersonalCloudSourceSnapshotAsync(connection.InstanceId, connection.DeviceId, item.TaskId, safe, cancellationToken).ConfigureAwait(false);
         }
         return new(confirmed, rejected, uncertain, pending) { Cancelled = cancelled };
+    }
+
+    /// <summary>
+    /// Ends this computer's started requests without a known result, for tasks that the connected app no longer has. Whatever happened to
+    /// the request, there is nothing left in the app to change or to check. The run lease guarantees that no request is still being sent.
+    /// </summary>
+    private async Task<int> EndRequestsWithoutTaskAsync(string? taskId, CancellationToken cancellationToken)
+    {
+        var ended = 0;
+        foreach (var attempt in await store.GetUnsettledProviderAttemptsAsync(connection.InstanceId, connection.DeviceId, taskId, cancellationToken).ConfigureAwait(false))
+        {
+            PersonalCloudProviderClaim claim;
+            try { claim = await delivery.ClaimAsync(attempt.ClaimId, attempt.TaskId, attempt.RequestedChangeSeq, attempt.Source, cancellationToken).ConfigureAwait(false); }
+            // The request stays as it is, and the next run tries again.
+            catch (PersonalCloudK0ContractException) { continue; }
+            // The cloud takes a result only for a request that started. One that did not start does not hold anything back.
+            if (claim.State != "started") continue;
+            await store.CompletePersonalCloudProviderAttemptAsync(connection.InstanceId, attempt, "provider_rejected", CancellationToken.None, attempt.State).ConfigureAwait(false);
+            ended++;
+        }
+        return ended;
     }
 
     // An open entry is newer than completed ones: the user reopened the task, or a repeating task moved on.
