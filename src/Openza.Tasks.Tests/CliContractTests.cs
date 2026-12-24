@@ -865,10 +865,13 @@ public sealed partial class CliContractTests : IDisposable
         Assert.Contains("both for full sync", syncHelp.Stdout);
         var failedHelp = await RunAsync("sync", "failed", "--help");
         AssertSuccess(failedHelp);
-        Assert.Contains("List or discard provider changes", failedHelp.Stdout);
+        Assert.Contains("List, send, or discard provider changes", failedHelp.Stdout);
         Assert.Contains("recorded failures", failedHelp.Stdout);
         Assert.DoesNotContain("exhausted retries", failedHelp.Stdout);
         AssertSuccess(await RunAsync("sync", "failed", "list", "--help"));
+        var sendHelp = await RunAsync("sync", "failed", "send", "--help");
+        AssertSuccess(sendHelp);
+        Assert.Contains("requires --yes", sendHelp.Stdout, StringComparison.Ordinal);
         var discardHelp = await RunAsync("sync", "failed", "discard", "--help");
         AssertSuccess(discardHelp);
         Assert.Contains("requires --yes", discardHelp.Stdout);

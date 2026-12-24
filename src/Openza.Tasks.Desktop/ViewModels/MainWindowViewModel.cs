@@ -1564,7 +1564,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         return await RunBusyAsync(async () =>
         {
-            await Task.Run(() => backupService.RestoreBackupAsync(path, progress: progress));
+            LastRestore = null;
+            LastRestore = await Task.Run(() => backupService.RestoreBackupAsync(path, progress: progress));
             await _store.InitializeAsync();
             var spaces = await _store.GetSpacesAsync();
             _defaultSpaceId = spaces.FirstOrDefault()?.Id ?? SpaceIds.Default;
@@ -1580,7 +1581,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             SelectedNavigation = NavigationItems[0];
             PageTitle = SelectedNavigation.PageTitle;
             PageSubtitle = SubtitleFor(SelectedNavigation.Kind);
-            StatusMessage = "Database restored; a safety restore point was created";
+            StatusMessage = (LastRestore.SafetyPointCreated ? "Database restored; a safety restore point was created" : "Database restored")
+                + (LastRestore.Notice is { } notice ? $". {notice}" : "");
             await RefreshAsyncCore();
             LoadRestorePointsCore();
         });

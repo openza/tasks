@@ -99,7 +99,7 @@ internal static partial class OpenzaCli
 
     private static Command BuildSyncFailedCommand(Option<string> format)
     {
-        var failed = new Command("failed", "List or discard provider changes with recorded failures.");
+        var failed = new Command("failed", "List, send, or discard provider changes with recorded failures.");
         var list = new Command("list", "List failed provider changes without changing local data.");
         list.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
@@ -141,7 +141,45 @@ internal static partial class OpenzaCli
             }, cancellationToken);
         });
 
+        var send = new Command("send", "Queue a change from a restored backup so that the next sync sends it.");
+        var sendId = new Argument<string>("id") { Description = "Failed provider change ID from sync failed list." };
+        var sendYes = new Option<bool>("--yes") { Description = "Confirm sending this change; this operation requires --yes." };
+        send.Arguments.Add(sendId);
+        send.Options.Add(sendYes);
+        send.SetAction(async (parseResult, cancellationToken) =>
+        {
+            var output = new CliOutput(parseResult.GetValue(format) ?? "text");
+            if (!parseResult.GetValue(sendYes))
+            {
+                output.WriteError(ConfirmationRequired, "confirmation_required", "Sending a change from a restored backup requires --yes.");
+                return ConfirmationRequired;
+            }
+            return await ExecuteAsync(parseResult, format, async context =>
+            {
+                var changeId = parseResult.GetValue(sendId)!;
+                var changes = new ProviderWriteFailureApplicationService(context.Store);
+                var provider = (await changes.ListAsync(cancellationToken)).FirstOrDefault(item => item.Id == changeId)?.Provider;
+                var (found, refusal) = await changes.SendAsync(changeId, cancellationToken);
+                if (!found)
+                {
+                    context.Output.WriteError(NotFoundOrAmbiguous, "not_found_or_ambiguous", "No failed provider change matched the specified ID.");
+                    return NotFoundOrAmbiguous;
+                }
+                if (refusal is not null)
+                {
+                    context.Output.WriteError(OperationRestricted, "change_not_sendable", refusal);
+                    return OperationRestricted;
+                }
+                var nextStep = provider == IntegrationIds.Todoist
+                    ? "Queued. The next Todoist sync sends it."
+                    : $"Queued. The app sends it at its next sync; this command line can't sync {IntegrationIds.DisplayName(provider!)} by itself.";
+                context.Output.Write(new { id = changeId, queued = true, nextStep }, [[changeId, nextStep]], ["id", "queued"], [[changeId, "true"]]);
+                return Success;
+            }, cancellationToken);
+        });
+
         failed.Subcommands.Add(list);
+        failed.Subcommands.Add(send);
         failed.Subcommands.Add(discard);
         return failed;
     }
@@ -724,12 +762,12 @@ internal static partial class OpenzaCli
     {
         "version_conflict" or "conflict_changed" or PersonalCloudSyncResult.ProjectMoveConflictCode => Conflict,
         "entity_not_found" or "parent_not_found" => NotFoundOrAmbiguous,
-        "pending_intents" or "identity_mismatch" or "pending_provider_writes" or "provider_restricted" or "cloud_connected" or "invalid_transition" or
+        "pending_intents" or "pending_provider_writes" or "backup_too_new" or "waiting_changes_conflict" or "provider_restricted" or "cloud_connected" or "invalid_transition" or
             "upgrade_required" or PersonalCloudSyncResult.LabelSpacesUpgradeCode or PersonalCloudSyncResult.ProjectMoveUpgradeCode or "bridge_upgrade_required" or "not_connected" or "dispatch_paused" or
             "daily_quota_exceeded" or "local_budget_exceeded" or "local_operation_budget_exceeded" or
             "cloud_retry_backoff" or "fanout_bound_exceeded" or "catchup_status_unavailable" => OperationRestricted,
         "invalid_request" => InvalidArguments,
-        "sync_busy" or "connection_busy" or "cloud_dispatch_busy" => 7,
+        "sync_busy" or "database_in_use" or "connection_busy" or "cloud_dispatch_busy" => 7,
         _ => UnexpectedError,
     };
 

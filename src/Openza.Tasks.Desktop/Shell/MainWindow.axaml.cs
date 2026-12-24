@@ -138,6 +138,7 @@ public sealed partial class MainWindow : Window
                 await new ConfirmWindow("Restore previous tasks?", "This database is empty. A previous local restore point is available. Restore it before continuing?", "Restore", showCancel: true).ShowDialog<bool>(this))
             {
                 if (!await ViewModel.RestoreDatabaseAsync(recovery.Path)) recoveryError = ViewModel.StatusMessage;
+                else if (ViewModel.LastRestore?.Notice is { } notice) await new ConfirmWindow("Backup restored", notice, "Close", showCancel: false).ShowDialog<bool>(this);
             }
         }
         catch (Exception exception)
@@ -936,6 +937,12 @@ public sealed partial class MainWindow : Window
     {
         if (sender is Control { DataContext: Openza.Tasks.Core.Models.FailedProviderWrite write })
             await ViewModel.DiscardFailedProviderWriteAsync(write.Id);
+    }
+
+    private async void OnSendFailedProviderWriteClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: Openza.Tasks.Core.Models.FailedProviderWrite write })
+            await ViewModel.SendFailedProviderWriteAsync(write.Id);
     }
 
     private async void OnSyncNavigationClicked(object? sender, RoutedEventArgs e)
@@ -2125,7 +2132,7 @@ public sealed partial class MainWindow : Window
         var closed = window.ShowDialog(this);
         var restored = false;
         try { restored = await restore(window, progress, cancellation.Token); }
-        finally { window.Finish(restored); }
+        finally { window.Finish(restored, ViewModel.LastRestore); }
         await closed;
     }
 

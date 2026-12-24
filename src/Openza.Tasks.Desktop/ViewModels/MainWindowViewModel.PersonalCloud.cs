@@ -248,6 +248,22 @@ public sealed partial class MainWindowViewModel
         finally { IsSyncing = false; _syncGate.Release(); }
     }
 
+    public async Task SendFailedProviderWriteAsync(string id)
+    {
+        if (!await _syncGate.WaitAsync(0)) return;
+        IsSyncing = true;
+        try
+        {
+            var (found, refusal) = await new ProviderWriteFailureApplicationService(_store).SendAsync(id);
+            if (!found) return;
+            if (refusal is not null) { SetPersistentStatusMessage(refusal); return; }
+        }
+        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); return; }
+        finally { IsSyncing = false; _syncGate.Release(); }
+        await RefreshFailedProviderWritesAsync();
+        await RunTodoistSyncAsync();
+    }
+
     private async Task UpsertSpaceWithCloudAsync(Openza.Tasks.Core.Models.SpaceItem space)
     {
         if (_store is Openza.Tasks.Core.Data.SqliteTaskStore sqlite && _personalCloudSetup?.CurrentConnection is { } cloud &&

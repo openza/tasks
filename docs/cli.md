@@ -30,6 +30,7 @@ openza sync status --provider todoist --direction push --scope pending
 openza sync run --provider todoist --direction push --scope pending --yes
 openza sync run --provider todoist --direction both --scope all --yes
 openza sync failed list
+openza sync failed send CHANGE_ID --yes
 openza sync failed discard CHANGE_ID --yes
 openza personal-cloud status
 openza personal-cloud sync --yes
@@ -73,7 +74,7 @@ return one object in `data`; list and search commands return arrays. With
 `--format json`, failures use the same versioned envelope on stderr with an
 `error` object containing `code`, `message`, `exitCode`, and `details`.
 
-Exit codes are `0` success, `1` unexpected failure, `2` invalid arguments, `3` missing or ambiguous reference, `4` concurrent-edit conflict, `5` missing destructive confirmation, `6` an operation restricted by a provider link or Personal Cloud safety boundary (including an unsafe Keep Desktop replay), and `7` a sync or connection operation already in progress. A missing conflict ID returns `3` even when a revision is supplied; a stale revision returns `4`. Task update, complete, reopen, and delete accept `--revision` for optimistic concurrency; task deletion also requires `--yes`. Space, project, and label records have no revision field in the shared models, so their management commands do not accept `--revision`.
+Exit codes are `0` success, `1` unexpected failure, `2` invalid arguments, `3` missing or ambiguous reference, `4` concurrent-edit conflict, `5` missing destructive confirmation, `6` an operation restricted by a provider link or Personal Cloud safety boundary (including an unsafe Keep Desktop replay), or a restore point that can't be read or was made by a newer version, and `7` a sync or connection operation already in progress, or another program using the database during a restore. A missing conflict ID returns `3` even when a revision is supplied; a stale revision returns `4`. Task update, complete, reopen, and delete accept `--revision` for optimistic concurrency; task deletion also requires `--yes`. Space, project, and label records have no revision field in the shared models, so their management commands do not accept `--revision`.
 
 ## Versioned TSV schemas
 
@@ -344,17 +345,48 @@ point automatically. Create/list JSON entries contain `fileName`, `createdAt`,
 read-only. Creating a restore point and restoring one do not contact a provider.
 Restore is refused while Personal Cloud is connected because rollback isn't
 supported with the cloud on yet. It is also refused before replacing the
-database if either the live database or selected snapshot contains pending
-provider writes (including Todoist completions and planned-date updates), or
-unresolved Personal Cloud edits, conflicts, deferred
-changes, provider commands, or incomplete sync, or if both contain incompatible
-cloud identities. Sync or resolve those changes first. An unfinished initial-sync
+database if the live database contains pending provider writes (including Todoist
+completions and planned-date updates), if the selected snapshot contains them and
+its Personal Cloud identity doesn't show that it came from another computer, or if
+the live database contains unresolved Personal Cloud edits, conflicts, deferred
+changes, provider commands, or incomplete sync. The same Personal Cloud check
+applies to a snapshot from this computer's current cloud connection. Sync or
+resolve those changes first. An unfinished initial-sync
 record remains blocking if its device is disconnected or the sync is abandoned,
-because restore cannot safely distinguish it from active incomplete sync. With
-quiescent compatible cloud state, restore preserves the live device-sequence and
-initial-report high-water marks. If the live database is missing, restore also
-refuses a snapshot containing Personal Cloud state because those accepted
-high-water marks cannot be verified; local-only snapshots remain restorable.
+because restore cannot safely distinguish it from active incomplete sync. Restore
+preserves the live device-sequence and initial-report high-water marks.
+
+A snapshot from another computer or another Personal Cloud connection is restored
+as local data, also when the live database is missing. Tasks, projects, Spaces
+and labels are kept. The snapshot's cloud device identity, sequence numbers,
+unsent-change queue, conflicts and provider commands are removed from the
+restored copy, so nothing is sent as the old computer. The snapshot file is not
+changed. A notice on standard error says what to reconnect, how many items had
+changes that never reached the cloud, and how many deletions never reached it. After pairing, the cloud version replaces
+restored items it also has, items since deleted in the cloud are removed, and
+tasks the cloud never had are uploaded.
+
+Completion, date and title changes in that snapshot that were still waiting for a
+connected app are moved to `sync failed list`. Sync never sends them, and provider
+pulls keep the local value. The restore notice says how many there were and how
+many can't be sent as things are. `sync failed send ID --yes` queues one for the next
+sync. The CLI can sync only Todoist, so a Microsoft To Do change waits for the
+app's next sync. `sync failed discard ID --yes` drops it, and the next pull then
+takes the provider's value. Sending is refused with `change_not_sendable` (exit code `6`)
+until a sync after the restore has seen the task in the connected app; restoring
+again needs another sync. It is also refused
+when the task is gone, is no longer linked, or has a different value now, when
+Personal Cloud handles the completion, and for completion or date changes on a
+repeating task.
+
+Restore prepares and checks a private copy, then replaces the live database in one
+step. If it fails or is cancelled before that step, the live database is unchanged.
+If another program is still using the live database, restore is refused with
+`database_in_use` (exit code `7`); close it and try again.
+A snapshot from a newer version of Openza Tasks is refused with `backup_too_new`;
+update Openza Tasks first. A snapshot that can't be read is refused with
+`backup_unreadable`. If its waiting changes can't all be kept, it is refused with
+`waiting_changes_conflict`. All three return exit code `6`.
 Provider date-update rows that fail to apply (for example, when the referenced
 remote task has been deleted) remain queued and continue to block restore; Phase A
 does not discard them.
