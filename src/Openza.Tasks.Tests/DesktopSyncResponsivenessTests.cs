@@ -13,6 +13,8 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     [Fact]
     public async Task Sync_rebinds_renamed_and_new_spaces_without_losing_all_spaces_scope()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (store, vm, provider) = await CreateAsync();
         await vm.InitializeAsync();
         await vm.SelectSpaceAsync(vm.SpaceItems.Single(item => item.SpaceId is null));
@@ -35,6 +37,8 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     [Fact]
     public async Task Sync_preserves_unsaved_editor_and_rejects_duplicate_requests()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (store, vm, provider) = await CreateAsync();
         vm.SetAutomaticSyncEnabled(true);
         await vm.SelectNavigationAsync(vm.NavigationItems.Single(x => x.Kind == TaskListKind.Open));
@@ -89,6 +93,8 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     [Fact]
     public async Task Failed_sync_releases_guard_and_can_retry()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (_, vm, provider) = await CreateAsync();
         provider.Release.TrySetException(new InvalidOperationException("Offline test"));
         await vm.RunTodoistSyncAsync();
@@ -138,6 +144,8 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     [Fact]
     public async Task Navigation_and_saving_finish_while_provider_is_waiting()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (store, vm, provider) = await CreateAsync();
         var sync = vm.RunTodoistSyncAsync();
         await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -155,6 +163,8 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     [Fact]
     public async Task Provider_refresh_updates_the_open_task_and_preserves_selection()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (store, vm, provider) = await CreateAsync();
         var source = new ProviderSourceItem
         {
@@ -194,6 +204,8 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     [InlineData(true)]
     public async Task Complete_or_delete_accepts_a_disjoint_write_while_provider_is_waiting(bool delete)
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (store, vm, provider) = await CreateAsync();
         await vm.SelectNavigationAsync(vm.NavigationItems.Single(x => x.Kind == TaskListKind.Open));
         await vm.SelectTaskAsync(Assert.Single(vm.Tasks));

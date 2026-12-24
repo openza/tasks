@@ -718,6 +718,8 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
     [Fact]
     public async Task Normal_provider_sync_then_cloud_upload_preserves_adopted_completion_and_reopening()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var directory = Path.Combine(Path.GetTempPath(), "openza-cloud-composition", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
@@ -882,6 +884,8 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
     [Fact]
     public async Task Manual_and_automatic_sync_include_connected_personal_cloud()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var connection = new PersonalCloudConnectionProfile
         {
             ServiceOrigin = new Uri("https://openza-personal-test.workers.dev/"),
