@@ -39,7 +39,11 @@ public static class PersonalCloudWorkspaceCodec
     public static void ValidatePayload(JsonElement payload)
     {
         Keys(payload, "spaces projects tasks catalog intents routes" + (payload.TryGetProperty("scopes", out _) ? " scopes" : "") +
-            (payload.TryGetProperty("labels", out _) ? " labels" : ""));
+            (payload.TryGetProperty("labels", out _) ? " labels" : "") +
+            (payload.TryGetProperty("taskTrash", out _) ? " taskTrash" : ""));
+        if (payload.TryGetProperty("taskTrash", out var trash) &&
+            (trash.ValueKind != JsonValueKind.String || trash.GetString() is not ("restored" or "purged")))
+            throw Invalid();
         ValidateArrays(payload);
         if (payload.TryGetProperty("labels", out var labels)) ValidateLabelRecords(labels, legacyAllowed: false);
     }

@@ -2,13 +2,17 @@ using System.Collections.ObjectModel;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Openza.Tasks.Core.Data;
+using Openza.Tasks.Desktop.Views;
 
 namespace Openza.Tasks.Desktop.Dialogs;
 
 public sealed partial class GlobalSearchWindow : Window
 {
     private readonly Func<string, bool, bool, Task<IReadOnlyList<GlobalSearchResult>>> _search;
+    private readonly Func<Window, IReadOnlyList<string>, TaskBulkAction, Task>? _bulkAction;
+    private readonly Func<Window, Task>? _bulkUndo;
     private bool _ready;
     private int _searchGeneration;
 
@@ -17,10 +21,15 @@ public sealed partial class GlobalSearchWindow : Window
     {
     }
 
-    public GlobalSearchWindow(Func<string, bool, bool, Task<IReadOnlyList<GlobalSearchResult>>> search)
+    public GlobalSearchWindow(Func<string, bool, bool, Task<IReadOnlyList<GlobalSearchResult>>> search,
+        Func<Window, IReadOnlyList<string>, TaskBulkAction, Task>? bulkAction = null,
+        Func<Window, Task>? bulkUndo = null)
     {
         _search = search;
+        _bulkAction = bulkAction;
+        _bulkUndo = bulkUndo;
         InitializeComponent();
+        SearchBulkActions.IsVisible = bulkAction is not null;
         TaskResultsList.ItemsSource = TaskResults;
         ProjectResultsList.ItemsSource = ProjectResults;
         ScopeSelector.SelectionChanged += (_, _) => ScopeDescription.Text = ScopeSelector.SelectedIndex == 1
@@ -28,6 +37,34 @@ public sealed partial class GlobalSearchWindow : Window
             : "Find tasks and projects within the sidebar’s space selection.";
         ScopeSelector.SelectedIndex = 0;
         _ready = true;
+    }
+
+    private async void OnBulkActionRequested(object? sender, TaskBulkAction action)
+    {
+        if (_bulkAction is null || TaskResultsList.SelectedTaskIds is not { Count: >= 2 } ids) return;
+        await _bulkAction(this, ids, action);
+        await SearchAsync();
+    }
+
+    internal void ShowBulkStatus(string message, bool canUndo)
+    {
+        SearchBulkStatusText.Text = message;
+        SearchBulkUndo.IsVisible = canUndo && _bulkUndo is not null;
+        SearchBulkStatus.IsVisible = true;
+    }
+
+    internal void HideBulkUndo() => SearchBulkUndo.IsVisible = false;
+
+    private async void OnBulkUndoClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_bulkUndo is null) return;
+        SearchBulkUndo.IsEnabled = false;
+        try
+        {
+            await _bulkUndo(this);
+            await SearchAsync();
+        }
+        finally { SearchBulkUndo.IsEnabled = true; }
     }
 
     private ObservableCollection<GlobalSearchResult> TaskResults { get; } = [];
@@ -41,7 +78,8 @@ public sealed partial class GlobalSearchWindow : Window
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            Close(null);
+            if (TaskResultsList.SelectedTaskCount >= 2) TaskResultsList.ClearTaskSelection();
+            else Close(null);
             return;
         }
 
@@ -147,7 +185,7 @@ public sealed partial class GlobalSearchWindow : Window
         OpenResultButton.IsEnabled = false;
         TaskResults.Clear();
         ProjectResults.Clear();
-        TaskResultsList.SelectedIndex = -1;
+        TaskResultsList.ResetTaskSelection();
         ProjectResultsList.SelectedIndex = -1;
         TaskResultsSection.IsVisible = false;
         ProjectResultsSection.IsVisible = false;
@@ -155,21 +193,33 @@ public sealed partial class GlobalSearchWindow : Window
 
     private void OnTaskSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
+        if (e.Source != TaskResultsList || OpenResultButton is null) return;
         if (TaskResultsList.SelectedItem is not null)
         {
             ProjectResultsList.SelectedIndex = -1;
         }
+        var count = TaskResultsList.SelectedTaskCount;
+        SearchSelectionBar.IsVisible = count >= 2;
+        SearchSelectionCount.Text = count >= 2 ? $"{count} selected" : null;
+        OpenResultButton.IsEnabled = SelectedResult() is not null;
     }
 
     private void OnProjectSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (ProjectResultsList.SelectedItem is not null)
         {
-            TaskResultsList.SelectedIndex = -1;
+            TaskResultsList.ResetTaskSelection();
         }
+        if (OpenResultButton is not null)
+            OpenResultButton.IsEnabled = SelectedResult() is not null;
     }
 
-    private void OnResultsDoubleTapped(object? sender, TappedEventArgs e) => Complete();
+    private void OnResultsDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (e.KeyModifiers == KeyModifiers.None &&
+            (e.Source as Avalonia.Visual)?.FindAncestorOfType<TaskSelectionCheckBox>(includeSelf: true) is null)
+            Complete();
+    }
 
     private void OnOpenClicked(object? sender, RoutedEventArgs e) => Complete();
 
@@ -184,8 +234,6 @@ public sealed partial class GlobalSearchWindow : Window
     }
 
     private GlobalSearchResult? SelectedResult() =>
-        TaskResultsList.SelectedItem as GlobalSearchResult
-        ?? ProjectResultsList.SelectedItem as GlobalSearchResult
-        ?? TaskResults.FirstOrDefault()
-        ?? ProjectResults.FirstOrDefault();
+        TaskResultsList.SelectedTaskCount >= 2 ? null :
+        TaskResultsList.SelectedItem as GlobalSearchResult ?? ProjectResultsList.SelectedItem as GlobalSearchResult;
 }

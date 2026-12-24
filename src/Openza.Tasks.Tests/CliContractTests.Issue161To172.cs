@@ -5,6 +5,39 @@ namespace Openza.Tasks.Tests;
 
 public sealed partial class CliContractTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restore_reports_an_archived_project_only_in_an_active_space(bool archivedSpace)
+    {
+        var store = await CreateStoreAsync();
+        var space = new SpaceItem { Id = "garden_space", Name = "Gardening" };
+        var project = new ProjectItem { Id = "garden", Name = "Garden", SpaceId = space.Id };
+        var task = new TaskItem { Id = "plant", Title = "Plant", ProjectId = project.Id, SpaceId = space.Id, WorkflowStatus = TaskWorkflowStatus.Next };
+        await store.UpsertSpaceAsync(space);
+        await store.UpsertProjectAsync(project);
+        await store.UpsertTaskAsync(task);
+        AssertSuccess(await RunAsync("task", "delete", task.Id, "--yes"));
+        await store.UpsertProjectAsync(project with { IsArchived = true });
+        if (archivedSpace)
+            await store.UpsertSpaceAsync(space with { IsArchived = true });
+
+        var result = await RunAsync("task", "restore", task.Id);
+        AssertSuccess(result);
+        var restored = (await store.GetTaskAsync(task.Id))!;
+        if (archivedSpace)
+            Assert.DoesNotContain("Restored to Garden (archived)", result.Stdout, StringComparison.Ordinal);
+        else
+            Assert.Contains("Restored to Garden (archived)", result.Stdout, StringComparison.Ordinal);
+        Assert.Equal(archivedSpace ? null : project.Id, restored.ProjectId);
+        Assert.Equal(archivedSpace ? SpaceIds.Default : space.Id, restored.SpaceId);
+        Assert.Equal(archivedSpace ? TaskWorkflowStatus.Inbox : TaskWorkflowStatus.Next, restored.WorkflowStatus);
+        AssertSuccess(await RunAsync("task", "delete", task.Id, "--yes"));
+        var tsv = await RunAsync("task", "restore", task.Id, "--format", "tsv");
+        AssertTsvSchema(tsv, "id", "restored");
+        Assert.Contains($"{task.Id}\t1", tsv.Stdout, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Task_and_search_json_include_source_capabilities_and_full_objects()
     {
@@ -457,6 +490,14 @@ public sealed partial class CliContractTests
         Assert.Null(await store.GetTaskAsync(parent.Id));
         Assert.Null(await store.GetTaskAsync(child.Id));
         Assert.Null(await store.GetTaskAsync(grandchild.Id));
+
+        var trash = await RunAsync("task", "list", "--view", "deleted", "--format", "json");
+        AssertSuccess(trash);
+        using var trashJson = JsonDocument.Parse(trash.Stdout);
+        Assert.Equal(3, trashJson.RootElement.GetProperty("data").GetArrayLength());
+        AssertSuccess(await RunAsync("task", "restore", parent.Id));
+        Assert.Equal(parent.Id, (await store.GetTaskAsync(child.Id))!.ParentId);
+        Assert.Equal(child.Id, (await store.GetTaskAsync(grandchild.Id))!.ParentId);
 
         var textDeletedTask = new TaskItem { Id = "task_delete_text_id", Title = "Synthetic text deletion" };
         await store.UpsertTaskAsync(textDeletedTask);

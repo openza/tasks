@@ -11,6 +11,8 @@ public sealed record PersonalCloudSyncResult(int PushedMutations, int PulledChan
     public const string LabelSpacesUpgradeCode = "label_spaces_upgrade_required";
     public const string LabelSpacesUpgradeMessage = "Some label changes wait for a Personal Cloud update";
     public const string ProjectMoveUpgradeCode = "project_move_upgrade_required";
+    public const string BulkTaskEditsUpgradeCode = "bulk_task_edits_upgrade_required";
+    public const string BulkTaskEditsUpgradeMessage = "Upgrade Personal Cloud to sync pending bulk task edits";
     public const string ProjectMoveConflictCode = "project_move_conflict";
     public const string ProjectMoveConflictMessage = "A project move needs a decision before uploads can resume";
     public const string ProjectMoveUpgradeMessage = "Some project moves wait for a Personal Cloud update";
@@ -43,7 +45,7 @@ public sealed partial class PersonalCloudSyncClient(
         _catchupReportRejected = false;
         await DiscoverCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
         var (pending, labelsDeferred) = await store.PreparePersonalCloudLabelQueueAsync(connection.InstanceId, connection.DeviceId,
-            _supportsLabelSpaces, _supportsProjectMove, cancellationToken).ConfigureAwait(false);
+            _supportsLabelSpaces, _supportsProjectMove, cancellationToken, _supportsTaskTrash, _supportsBulkTaskEdits).ConfigureAwait(false);
         var prefix = await SelectBudgetPrefixAsync(pending, cancellationToken).ConfigureAwait(false);
         var access = await identity.IssueAccessTokenAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(access.InstanceId, connection.InstanceId, StringComparison.Ordinal) ||
@@ -95,6 +97,7 @@ public sealed partial class PersonalCloudSyncClient(
             if (_supportsWorkspacePaging) path += "&paged=1";
             if (_supportsLabelSpaces) path += "&labelSpaces=1";
             if (_supportsProjectMove) path += "&projectMove=1";
+            if (_supportsTaskTrash) path += "&taskTrash=1";
             using var request = CreateAuthorizedRequest(HttpMethod.Get, path, access.AccessToken);
             string pageJson;
             try { pageJson = await SendForJsonAsync(request, cancellationToken).ConfigureAwait(false); }
@@ -169,8 +172,12 @@ public sealed partial class PersonalCloudSyncClient(
             blockedCode ??= "pending_changes";
         if (labelsDeferred && blockedCode is null)
         {
-            blockedCode = !_supportsProjectMove && await store.HasDeferredProjectMovesAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
-                ? PersonalCloudSyncResult.ProjectMoveUpgradeCode : PersonalCloudSyncResult.LabelSpacesUpgradeCode;
+            blockedCode = !_supportsBulkTaskEdits && await store.HasDeferredBulkTaskEditsAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
+                ? PersonalCloudSyncResult.BulkTaskEditsUpgradeCode
+                : !_supportsTaskTrash && await store.HasDeferredTaskTrashAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
+                ? "upgrade_required"
+                : !_supportsProjectMove && await store.HasDeferredProjectMovesAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
+                    ? PersonalCloudSyncResult.ProjectMoveUpgradeCode : PersonalCloudSyncResult.LabelSpacesUpgradeCode;
             canContinueOtherWork = true;
         }
         if (blockedCode == "fanout_bound_exceeded" && PersonalCloudDispatchHttp.PolicyFor(http) is { } retryPolicy)

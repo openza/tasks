@@ -58,7 +58,7 @@ public sealed partial class SqliteTaskStore
             if (label.SpaceId is not null && removals.Count != 0)
             {
                 var command = connection.CreateCommand();
-                command.CommandText = "SELECT task_id FROM task_labels JOIN tasks ON tasks.id=task_id WHERE label_id=@id AND space_id<>@space";
+                command.CommandText = "SELECT task_id FROM task_labels JOIN tasks ON tasks.id=task_id WHERE label_id=@id AND space_id<>@space AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks r WHERE r.task_id=tasks.id)";
                 command.Parameters.AddWithValue("@id", label.Id);
                 command.Parameters.AddWithValue("@space", label.SpaceId);
                 var affectedTaskIds = new List<string>();
@@ -74,8 +74,10 @@ public sealed partial class SqliteTaskStore
         {
             await WorkspaceExecuteAsync(connection, """
                 UPDATE tasks SET revision=revision+1,updated_at=@now
-                WHERE space_id<>@space AND id IN(SELECT task_id FROM task_labels WHERE label_id=@id);
-                DELETE FROM task_labels WHERE label_id=@id AND task_id IN(SELECT id FROM tasks WHERE space_id<>@space);
+                WHERE space_id<>@space AND id IN(SELECT task_id FROM task_labels WHERE label_id=@id)
+                  AND id NOT IN(SELECT task_id FROM recently_deleted_tasks);
+                DELETE FROM task_labels WHERE label_id=@id AND task_id IN(SELECT id FROM tasks WHERE space_id<>@space)
+                  AND task_id NOT IN(SELECT task_id FROM recently_deleted_tasks);
                 """, cancellationToken, ("@now", ToDbDate(DateTimeOffset.UtcNow)), ("@space", label.SpaceId), ("@id", label.Id)).ConfigureAwait(false);
         }
         await UpsertLabelCoreAsync(connection, label, cancellationToken).ConfigureAwait(false);
@@ -92,6 +94,27 @@ public sealed partial class SqliteTaskStore
             new { label = new { name = label.Name, spaceId = label.SpaceId, allowRemoval } }, cancellationToken).ConfigureAwait(false);
     }
 
+    // Cloud labels at version 0 have no record of their own, so bootstrap and pull note them as "cloudLabels".
+    private static async Task<bool> CloudHasLabelAsync(SqliteConnection connection, string instanceId, string labelId,
+        CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM personal_cloud_workspace_records
+                    WHERE instance_id=@i AND kind='cloudLabels' AND entity_id=@l)
+                OR EXISTS(SELECT 1 FROM personal_cloud_workspace_records r, json_each(r.canonical_json,'$.labels') l
+                    WHERE r.instance_id=@i AND r.kind='tasks' AND json_extract(l.value,'$.id')=@l)
+                OR EXISTS(SELECT 1 FROM personal_cloud_outbox WHERE instance_id=@i AND acknowledged_at IS NOT NULL
+                    AND operation='task.addLabel' AND json_extract(canonical_json,'$.payload.label.id')=@l)
+                OR EXISTS(SELECT 1 FROM personal_cloud_outbox o, json_each(o.canonical_json,'$.payload.task.labels') l
+                    WHERE o.instance_id=@i AND o.acknowledged_at IS NOT NULL AND o.operation='task.createRich'
+                      AND json_extract(l.value,'$.id')=@l)
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@l", labelId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;
+    }
+
     public async Task QueueScopedLabelAsync(LabelItem label, PersonalCloudConnectionProfile cloud, CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -100,6 +123,7 @@ public sealed partial class SqliteTaskStore
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    // Tasks in Recently deleted are not counted or changed: restoring one removes labels outside its Space.
     private static async Task<IReadOnlyList<LabelScopeRemoval>> ReadLabelScopeRemovalsAsync(
         SqliteConnection connection, string labelId, string? spaceId, CancellationToken cancellationToken)
     {
@@ -109,6 +133,7 @@ public sealed partial class SqliteTaskStore
             SELECT spaces.name, count(*) FROM task_labels
             JOIN tasks ON tasks.id=task_labels.task_id JOIN spaces ON spaces.id=tasks.space_id
             WHERE label_id=@id AND tasks.space_id<>@space
+              AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks r WHERE r.task_id=tasks.id)
             GROUP BY spaces.id, spaces.name ORDER BY spaces.name, spaces.id
             """;
         command.Parameters.AddWithValue("@id", labelId);

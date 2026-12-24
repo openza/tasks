@@ -10,6 +10,7 @@ using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
+using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
@@ -784,13 +785,31 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.SpaceId == target);
         await context.Vm.SelectSpaceAsync(context.Vm.SpaceItems.Single(space => space.SpaceId == target));
         Row("Delete Control test 0").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Until(() => context.Window.OwnedWindows.OfType<ConfirmWindow>().Any());
-        Click(context.Window.OwnedWindows.OfType<ConfirmWindow>().Single(), "Cancel");
-        Assert.NotNull(await context.Store.GetTaskAsync("task-0"));
-        Row("Delete Control test 0").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Until(() => context.Window.OwnedWindows.OfType<ConfirmWindow>().Any());
-        Click(context.Window.OwnedWindows.OfType<ConfirmWindow>().Single(), "Delete");
         await UntilAsync(async () => await context.Store.GetTaskAsync("task-0") is null);
+        Assert.Empty(context.Window.OwnedWindows.OfType<ConfirmWindow>());
+        await Until(() => context.Vm.TaskDeletionUndoId == "task-0");
+        var undo = context.Window.FindControl<Button>("UndoTaskDeleteButton")!;
+        await Until(() => undo.IsVisible);
+        undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await UntilAsync(async () => await context.Store.GetTaskAsync("task-0") is not null);
+    });
+
+    [Fact]
+    public Task Restore_shows_the_archived_project_destination() => Run(async context =>
+    {
+        var project = new ProjectItem { Id = "garden", Name = "Garden" };
+        var task = new TaskItem { Id = "plant", Title = "Plant", ProjectId = project.Id, WorkflowStatus = TaskWorkflowStatus.Next };
+        await context.Store.UpsertProjectAsync(project);
+        await context.Store.UpsertTaskAsync(task);
+        await new TaskApplicationService(context.Store).DeleteTaskAsync(task.Id);
+        await context.Store.UpsertProjectAsync(project with { Status = ProjectLifecycleStates.Archived });
+
+        await context.Vm.ChangeRecentlyDeletedAsync(task.Id, permanently: false);
+
+        Assert.Equal("Restored to Garden (archived)", context.Vm.StatusMessage);
+        var restored = (await context.Store.GetTaskAsync(task.Id))!;
+        Assert.Equal(project.Id, restored.ProjectId);
+        Assert.Equal(TaskWorkflowStatus.Next, restored.WorkflowStatus);
     });
 
     [Fact]

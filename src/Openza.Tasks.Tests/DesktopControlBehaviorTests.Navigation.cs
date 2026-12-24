@@ -2125,7 +2125,8 @@ public sealed partial class DesktopControlBehaviorTests
         title.Text = "Focus saved after canceled click";
 
         var completion = context.Window.GetVisualDescendants().OfType<CheckBox>()
-            .Single(box => box.DataContext is TaskListItemViewModel item && item.Task.Id == task.Id);
+            .Single(box => AutomationProperties.GetName(box) == $"Complete {task.Title}" &&
+                box.DataContext is TaskListItemViewModel item && item.Task.Id == task.Id);
         var pointer = new Pointer(1, PointerType.Mouse, isPrimary: true);
         RaisePointerPressed(completion, context.Window, pointer);
         Assert.True(completion.Focus());
@@ -2147,7 +2148,8 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.True(title.IsFocused || title.Focus());
         title.Text = "Focus completed after one click";
         completion = context.Window.GetVisualDescendants().OfType<CheckBox>()
-            .Single(box => box.DataContext is TaskListItemViewModel item && item.Task.Id == task.Id);
+            .Single(box => box is not TaskSelectionCheckBox &&
+                box.DataContext is TaskListItemViewModel item && item.Task.Id == task.Id);
         RaisePointerPressed(completion, context.Window, pointer);
         Assert.True(completion.Focus());
         RaisePointerCaptureLost(completion, pointer);
@@ -2199,7 +2201,8 @@ public sealed partial class DesktopControlBehaviorTests
         title.Text = "Focus saved after handled release";
 
         var completion = context.Window.GetVisualDescendants().OfType<CheckBox>()
-            .Single(box => box.DataContext is TaskListItemViewModel item && item.Task.Id == task.Id);
+            .Single(box => box is not TaskSelectionCheckBox &&
+                box.DataContext is TaskListItemViewModel item && item.Task.Id == task.Id);
         var pointer = new Pointer(1, PointerType.Mouse, isPrimary: true);
         RaisePointerPressed(completion, context.Window, pointer);
         Assert.True(completion.Focus());
@@ -2547,6 +2550,10 @@ public sealed partial class DesktopControlBehaviorTests
         trigger.Flyout.Hide(); await Until(() => !context.Vm.IsBusy);
         await context.Vm.SelectSpaceAsync(destination);
         await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
+        await context.Store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "delete-child", Title = "Subtask", ParentId = "task-0", SpaceId = destination.SpaceId!,
+        });
         Click(pane, "Delete");
         await Until(() => context.Window.OwnedWindows.OfType<ConfirmWindow>().Any());
         Click(context.Window.OwnedWindows.OfType<ConfirmWindow>().Single(), "Cancel");

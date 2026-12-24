@@ -174,7 +174,7 @@ public sealed class ScheduleContractEdgeTests : IDisposable
         await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
         await store.UpsertTaskAsync(new TaskItem { Id = "task_parent", Title = "Parent" });
         await store.UpsertTaskAsync(new TaskItem { Id = "task_test", Title = "Child", ParentId = "task_parent" });
-        await new TaskApplicationService(store).DeleteTaskAsync("task_parent");
+        await store.DeleteTaskAsync("task_parent");
         var before = (await store.GetTaskAsync("task_test"))!;
         var updated = await Service(store).UpdateTaskAsync(new()
         {

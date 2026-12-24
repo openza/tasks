@@ -100,6 +100,7 @@ The current v1 columns are:
 | `task show` | `id`, `title`, `space_id`, `project_id`, `status`, `completed`, `priority`, `planned_on`, `deadline_on`, `notes`, `labels`, `revision` |
 | `task add`, `task update`, `task complete`, `task reopen` | same as `task show` |
 | `task delete` | `deleted`, `id` |
+| `task restore` | `id`, `restored` |
 | `space list`, `project list` | `id`, `name`, `detail` |
 | `label list` | `id`, `name`, `detail`, `space_id` |
 | `space create`, `space rename`, `space archive` | `id`, `name`, `color`, `icon`, `sort_order`, `is_archived` |
@@ -235,12 +236,30 @@ Personal Cloud.
 
 `task delete ID --dry-run` reports the task title and count of all subtasks
 (descendants, including nested levels) without changing data and does not
-require `--yes`. A real `task delete ID --yes` reports the task ID, title, and
+require `--yes`. `task delete ID` moves the task and its descendants to Recently
+deleted. With descendants, confirm with `--yes`. Use `--permanent --yes`
+to skip Recently deleted. Deletion reports the task ID, title, and
 deleted descendant count. Personal Cloud represents each task deletion with
 one `task.delete` mutation for that entity, so subtree deletion stages one per
 task. JSON uses `title`,
 `subtaskCount` for previews and `deletedSubtaskCount` for completed deletions;
 the TSV v1 `deleted`, `id` columns remain frozen.
+
+`task update`, `task complete`, `task reopen`, and `task delete` accept multiple
+IDs. Multi-ID results are in input order, and the first failed result determines
+the exit code. If an operation includes descendants, a selected descendant is
+covered by its selected ancestor rather than edited twice. `--revision` is
+single-ID only; multi-ID deletion requires `--yes` unless previewing.
+
+Multi-ID JSON returns an array of results with `id`, `exitCode`, `code`,
+`message`, `coveredBy`, `title`, and `subtaskCount`. TSV columns are
+`id`, `exit_code`, `code`, `message`, `covered_by`, `title`, and
+`subtask_count`. Single-ID output is unchanged.
+
+`task list --view deleted` lists tasks in Recently deleted. `task restore ID`
+restores the task and the subtasks deleted with it within 30 days and reports
+the ID and number of restored tasks. If their original project is gone, the
+affected tasks are restored to Inbox.
 
 Safety restore points created before restore, import, or migration retain the
 newest ten independently of event-backup retention. Failed provider writes are

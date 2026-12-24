@@ -27,7 +27,7 @@ public sealed partial class MainWindowViewModel
     public bool ShowGetStarted => _preferencesStore.Load().ShowGetStarted;
     private int _spaceTaskCount;
     public bool IsGetStartedVisible => ShowGetStarted && SelectedNavigation?.Kind == Openza.Tasks.Core.Data.TaskListKind.Inbox &&
-        SelectedProject is null && _spaceTaskCount == 0 && HasNoTasks && !HasConnectedTasks && !HasActiveListFilters;
+        SelectedProject is null && _spaceTaskCount == 0 && ShowEmptyState && !HasConnectedTasks && !HasActiveListFilters;
 
     public void CloseTaskDetails()
     {

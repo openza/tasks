@@ -27,7 +27,10 @@ public sealed record PersonalCloudBootstrapSnapshot
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record PersonalCloudBootstrapTask(string Id,string SpaceId,string? ProjectId,string? ParentId,string Title,string CompletionState,string WorkflowStatus,int Priority,string? PlannedOn,string? PlannedAt,string? Notes,string? DeadlineOn,string? CompletedAt,string CreatedAt,long EntityVersion,string? DeletedAt);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record PersonalCloudBootstrapLabel(string Id,string Name,string? DeletedAt);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record PersonalCloudBootstrapTaskLabel(string TaskId,string LabelId);
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record PersonalCloudBootstrapTombstone(string EntityKind,string EntityId,long EntityVersion,string DeletedAt,string? PurgeAfter);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record PersonalCloudBootstrapTombstone(string EntityKind,string EntityId,long EntityVersion,string DeletedAt,string? PurgeAfter)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Restorable { get; init; }
+}
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record PersonalCloudBootstrapSourceDescriptor(string TaskId,string IntegrationKind,string ExternalIdHash,string? SourceUrl,string Title,string? Description,string? ProjectName,int? Priority,string? PlannedOn,string? PlannedAt,string? DeadlineOn,string? DeadlineAt,string? RecurrenceRule,string RefreshedAt);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)] public sealed record PersonalCloudBootstrapExternalCommand(string TaskId,string Command,string State,long RequestedChangeSeq,string UpdatedAt,string? ErrorCode);
 

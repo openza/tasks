@@ -15,6 +15,7 @@ internal static class PersonalCloudMutationCost
         ["task.patch"] = 25, ["source.refreshSnapshot"] = 16,
         ["task.create"] = 50, ["task.createRich"] = 50, ["task.updateOpenzaFields"] = 50,
         ["task.complete"] = 50, ["task.reopen"] = 50, ["task.providerObservedReopen"] = 50, ["task.createHistoricalCompletion"] = 50, ["task.delete"] = 50,
+        ["task.restore"] = 50, ["task.purge"] = 50,
         ["task.setProject"] = 50, ["task.move"] = 50, ["task.addLabel"] = 50, ["task.removeLabel"] = 50, ["task.setParent"] = 50,
         ["space.put"] = 50, ["project.put"] = 50, ["provider.scope.put"] = 50, ["provider.catalog.put"] = 50,
         ["provider.intent.request"] = 50, ["provider.intent.start"] = 50, ["provider.intent.resolve"] = 50,
@@ -31,6 +32,19 @@ internal static class PersonalCloudMutationCost
         if (operation.GetString() == "label.put" && hasPayload && payload.TryGetProperty("label", out var label) &&
             label.ValueKind == JsonValueKind.Object && label.TryGetProperty("allowRemoval", out var removal) && removal.ValueKind == JsonValueKind.False)
             cost = 50;
+        if (operation.GetString() == "task.patch" && hasPayload)
+        {
+            var hasLabels = payload.TryGetProperty("labelIds", out var labelIds);
+            var hasBound = payload.TryGetProperty("priorLabelBound", out var bound);
+            if (hasLabels || hasBound)
+            {
+                // Without both valid sizes the write cost is unknown, never a smaller guess.
+                if (!hasLabels || !hasBound || labelIds.ValueKind != JsonValueKind.Array || labelIds.GetArrayLength() > 128 ||
+                    bound.ValueKind != JsonValueKind.Number || !bound.TryGetInt32(out var priorLabels) || priorLabels is < 0 or > 128)
+                    return UnknownOperationCredits;
+                cost += 10L * (labelIds.GetArrayLength() + priorLabels);
+            }
+        }
         if (operation.GetString() == "task.createRich")
         {
             if (!hasPayload || !payload.TryGetProperty("task", out var task) || task.ValueKind != JsonValueKind.Object ||

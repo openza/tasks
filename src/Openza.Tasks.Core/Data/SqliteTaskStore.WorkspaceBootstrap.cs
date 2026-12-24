@@ -94,11 +94,17 @@ public sealed partial class SqliteTaskStore
         }
         await EnsureNoPendingPersonalCloudIntentsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
         await CreateIncomingWorkspaceTasksAsync(connection, cancellationToken).ConfigureAwait(false);
+        var restorableIds = new HashSet<string>(StringComparer.Ordinal);
         for (var index = 0; index < pages; index++)
         {
             using var snapshot = await ReadStagedWorkspacePageAsync(connection, transferId, index, cancellationToken).ConfigureAwait(false);
             await AddIncomingWorkspaceTasksAsync(connection, snapshot.RootElement, cancellationToken).ConfigureAwait(false);
+            restorableIds.UnionWith(WorkspaceRestorableIds(snapshot.RootElement));
         }
+        await WorkspaceExecuteAsync(connection, """
+            INSERT OR IGNORE INTO incoming_workspace_tasks(id)
+            SELECT value FROM json_each(@restorable)
+            """, cancellationToken, ("@restorable", JsonSerializer.Serialize(restorableIds))).ConfigureAwait(false);
         await PrepareWorkspaceBootstrapReplacementAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
         // Read existing private fields once, rather than rereading the growing task
         // table for every page. Only one staged JSON page is materialized at a time.
@@ -106,7 +112,7 @@ public sealed partial class SqliteTaskStore
         for (var index = 0; index < pages; index++)
         {
             using var snapshot = await ReadStagedWorkspacePageAsync(connection, transferId, index, cancellationToken).ConfigureAwait(false);
-            await ApplyWorkspaceBootstrapSnapshotAsync(connection, instanceId, snapshot.RootElement, cancellationToken, prior).ConfigureAwait(false);
+            await ApplyWorkspaceBootstrapSnapshotAsync(connection, instanceId, snapshot.RootElement, cancellationToken, prior, restorableIds).ConfigureAwait(false);
         }
         await FinishWorkspaceBootstrapAsync(connection, instanceId, deviceId, checkpoint, cancellationToken).ConfigureAwait(false);
         await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_workspace_bootstraps WHERE id=@b", cancellationToken, ("@b", transferId)).ConfigureAwait(false);

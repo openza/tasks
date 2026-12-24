@@ -29,7 +29,11 @@ public sealed record PersonalCloudTaskDeletedChange : IPersonalCloudTaskChange
     public required PersonalCloudTaskDeletedPayload Payload { get; init; } public required string ServerAcceptedAt { get; init; }
 }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record PersonalCloudTaskDeletedPayload { public required PersonalCloudTaskDeletedRepresentation Task { get; init; } }
+public sealed record PersonalCloudTaskDeletedPayload
+{
+    public required PersonalCloudTaskDeletedRepresentation Task { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Restorable { get; init; }
+}
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record PersonalCloudTaskDeletedRepresentation { public required string Id { get; init; } public required string DeletedAt { get; init; } }
 
