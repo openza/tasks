@@ -17,6 +17,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
+    // Set only by the test project. The app and CLI never assign it, so their writes always wait for the disk.
+    internal static Func<string, bool>? SkipDiskFlushForTests { get; set; }
+
     public string DatabasePath { get; } = databasePath;
     public bool IsReadOnly { get; } = readOnly;
 
@@ -5644,12 +5647,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         if (!IsReadOnly)
         {
             await ExecutePragmaAsync(connection, "PRAGMA journal_mode = DELETE", cancellationToken).ConfigureAwait(false);
-            await ExecutePragmaAsync(connection, "PRAGMA synchronous = FULL", cancellationToken).ConfigureAwait(false);
+            await ExecutePragmaAsync(connection, SynchronousPragma(DatabasePath), cancellationToken).ConfigureAwait(false);
         }
         await ExecutePragmaAsync(connection, "PRAGMA busy_timeout = 5000", cancellationToken).ConfigureAwait(false);
         await ExecutePragmaAsync(connection, "PRAGMA foreign_keys = ON", cancellationToken).ConfigureAwait(false);
         return new ConnectionLease(connection, ownsConnection: true);
     }
+
+    internal static string SynchronousPragma(string path) =>
+        SkipDiskFlushForTests?.Invoke(path) == true ? "PRAGMA synchronous = OFF" : "PRAGMA synchronous = FULL";
 
     private static async Task CreateSchemaAsync(SqliteConnection connection, CancellationToken cancellationToken)
     {
