@@ -36,18 +36,32 @@ public sealed partial class MainWindowViewModel
     private bool _isResolvingPersonalCloudTaskConflict;
     public bool CanResolvePersonalCloudTaskConflicts => !_isResolvingPersonalCloudTaskConflict;
 
-    public async Task RefreshPersonalCloudTaskConflictsAsync()
+    /// <param name="onlyIfChanged">For background reads: with the same conflicts, leave a message about the user's last choice in place.</param>
+    public async Task RefreshPersonalCloudTaskConflictsAsync(bool onlyIfChanged = false)
     {
         var conflicts = await Task.Run(() => _taskService.ListPersonalCloudTaskConflictsAsync());
+        if (onlyIfChanged && conflicts.Count == PersonalCloudTaskConflicts.Count &&
+            conflicts.Zip(PersonalCloudTaskConflicts).All(pair => IsSameConflict(pair.First, pair.Second))) return;
         var hadConflicts = HasPersonalCloudTaskConflicts;
-        PersonalCloudTaskConflicts.Clear();
-        foreach (var conflict in conflicts) PersonalCloudTaskConflicts.Add(conflict);
+        // Unchanged cards stay in place, so a refresh does not take focus or a click away from a decision.
+        for (var index = PersonalCloudTaskConflicts.Count - 1; index >= 0; index--)
+            if (!conflicts.Any(conflict => IsSameConflict(conflict, PersonalCloudTaskConflicts[index])))
+                PersonalCloudTaskConflicts.RemoveAt(index);
+        for (var index = 0; index < conflicts.Count; index++)
+            if (index >= PersonalCloudTaskConflicts.Count || !IsSameConflict(conflicts[index], PersonalCloudTaskConflicts[index]))
+                PersonalCloudTaskConflicts.Insert(index, conflicts[index]);
+        while (PersonalCloudTaskConflicts.Count > conflicts.Count) PersonalCloudTaskConflicts.RemoveAt(conflicts.Count);
         OnPropertyChanged(nameof(HasPersonalCloudTaskConflicts));
         OnPropertyChanged(nameof(PersonalCloudStatusText));
         if (conflicts.Count > 0) PersonalCloudSummaryText = CurrentTaskConflictSummary(conflicts.Count);
         else if (hadConflicts && IsPersonalCloudConnected)
             PersonalCloudSummaryText = "This desktop is paired. Sync can continue.";
+        // A pause keeps its own explanation, with the conflicts after it.
+        if (onlyIfChanged && IsPersonalCloudPaused) ShowDispatchPause(_cloudDispatchStatus!);
     }
+
+    private static bool IsSameConflict(PersonalCloudTaskConflict left, PersonalCloudTaskConflict right) =>
+        left with { Fields = right.Fields } == right && left.Fields.SequenceEqual(right.Fields);
 
     public async Task ResolvePersonalCloudTaskConflictAsync(string taskId, bool keepDesktop, string? revisionToken = null)
     {

@@ -18,13 +18,15 @@ public sealed partial class MainWindowViewModel
         get
         {
             if (CloudChangesWaiting == 0 || IsPersonalCloudPaused || HasActiveInitialSyncProgress) return string.Empty;
-            if (_cloudWaiting.Ready == 0)
-                return $"{ChangeCount(_cloudWaiting.Held)} waiting for a Personal Cloud update. Choose Manage Personal Cloud to update it.";
-            var waiting = $"{ChangeCount(_cloudWaiting.Total)} waiting to upload.";
-            if (IsSyncing || _personalCloudBlockedCode is not null || HasPersonalCloudTaskConflicts) return waiting;
-            return waiting + (AutomaticSyncEnabled
-                ? " The next automatic sync sends them, or choose Sync now."
-                : " Choose Sync now, or turn on automatic sync.");
+            var held = _cloudWaiting.Held == 0 ? string.Empty
+                : $"{ChangeCount(_cloudWaiting.Held)} waiting for a Personal Cloud update. Choose Manage Personal Cloud to update it.";
+            if (_cloudWaiting.Ready == 0) return held;
+            var waiting = $"{ChangeCount(_cloudWaiting.Ready)} waiting to upload.";
+            if (!IsSyncing && _personalCloudBlockedCode is null && !HasPersonalCloudTaskConflicts)
+                waiting += AutomaticSyncEnabled
+                    ? " The next automatic sync sends them, or choose Sync now."
+                    : " Choose Sync now, or turn on automatic sync.";
+            return held.Length == 0 ? waiting : $"{waiting} {held}";
         }
     }
     public bool HasCloudChangesWaitingText => CloudChangesWaitingText.Length > 0;

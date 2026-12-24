@@ -178,9 +178,16 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
             await Vm.RunDeferredStartupAsync();
         }
 
-        public async Task QueueAsync(int count)
+        /// <summary>The upload was refused: the changes leave the queue and exist only on this computer.</summary>
+        public Task ParkQueuedChangesAsync() => ExecuteAsync("""
+            INSERT INTO personal_cloud_task_conflicts(mutation_id,instance_id,device_id,entity_id,device_sequence,canonical_json,rejection_code)
+              SELECT mutation_id,instance_id,device_id,entity_id,device_sequence,canonical_json,'version_conflict' FROM personal_cloud_outbox;
+            DELETE FROM personal_cloud_outbox;
+            """);
+
+        public async Task QueueAsync(int count, int first = 0)
         {
-            for (var index = 0; index < count; index++)
+            for (var index = first; index < first + count; index++)
                 await Store.CreateTaskWithPersonalCloudIntentAsync(
                     new() { Id = $"local_waiting_{index:D8}", Title = "Synthetic", SpaceId = SpaceIds.Default }, Instance, Device);
         }

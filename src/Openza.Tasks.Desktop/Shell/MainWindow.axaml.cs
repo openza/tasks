@@ -267,7 +267,17 @@ public sealed partial class MainWindow : Window
         try
         {
             await ViewModel.RefreshExternalTaskChangesAsync();
-            if (SettingsWorkspace.IsVisible) await ViewModel.RefreshCloudBacklogAsync();
+            if (SettingsWorkspace.IsVisible || SyncWorkspace.IsVisible)
+            {
+                // Conflicts first: an emptied queue alone would read as "Connected".
+                await ViewModel.RefreshPersonalCloudTaskConflictsAsync(onlyIfChanged: true);
+                await ViewModel.RefreshCloudBacklogAsync();
+            }
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException exception)
+        {
+            // The next change reads again.
+            System.Diagnostics.Trace.TraceWarning("Could not read Personal Cloud changes: {0}", exception.SqliteErrorCode);
         }
         finally
         {

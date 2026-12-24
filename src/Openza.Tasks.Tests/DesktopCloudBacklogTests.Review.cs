@@ -37,6 +37,77 @@ public sealed partial class DesktopCloudBacklogTests
         Assert.Equal("Sync complete", context.Vm.SyncNotice);
     });
 
+    [Theory]
+    [InlineData(false, "1 change waiting to upload. Choose Sync now, or turn on automatic sync.")]
+    [InlineData(true, "1 change waiting to upload. The next automatic sync sends them, or choose Sync now.")]
+    public Task Held_and_ready_changes_are_described_apart(bool automaticSync, string upload) => Run(async context =>
+    {
+        await context.QueueAsync(6);
+        await context.ExecuteAsync("""
+            UPDATE personal_cloud_outbox SET device_sequence=NULL
+            WHERE rowid IN (SELECT rowid FROM personal_cloud_outbox ORDER BY device_sequence DESC LIMIT 5)
+            """);
+        await context.StartAsync(automaticSync);
+        Assert.Equal(upload + " 5 changes waiting for a Personal Cloud update. Choose Manage Personal Cloud to update it.",
+            context.Vm.CloudChangesWaitingText);
+        Assert.True(context.Vm.CanSyncWaitingChanges);
+    });
+
+    [Theory]
+    [InlineData("Settings", "SettingsWorkspace")]
+    [InlineData("Sync", "SyncWorkspace")]
+    public Task Open_page_shows_a_conflict_left_by_an_outside_change(string page, string workspace) => Run(async context =>
+    {
+        await context.QueueAsync(1);
+        await OpenPageAsync(context, page, workspace, async _ =>
+        {
+            Assert.False(context.Vm.HasPersonalCloudTaskConflicts);
+            await context.ParkQueuedChangesAsync();
+            await Until(() => context.Vm.CloudChangesWaiting == 0 && context.Vm.HasPersonalCloudTaskConflicts);
+            Assert.Equal("Needs a decision", context.Vm.PersonalCloudStatusText);
+        });
+    });
+
+    [Fact]
+    public Task Outside_changes_leave_an_unchanged_conflict_card_in_place() => Run(async context =>
+    {
+        await context.QueueAsync(1);
+        await context.ParkQueuedChangesAsync();
+        await OpenPageAsync(context, "Settings", "SettingsWorkspace", async _ =>
+        {
+            await Until(() => context.Vm.HasPersonalCloudTaskConflicts);
+            var shown = Assert.Single(context.Vm.PersonalCloudTaskConflicts);
+            var changes = 0;
+            context.Vm.PersonalCloudTaskConflicts.CollectionChanged += (_, _) => changes++;
+
+            await context.QueueAsync(1, first: 1);
+            await Until(() => context.Vm.CloudChangesWaiting == 1);
+            Assert.Equal(0, changes);
+
+            // A second conflict is added without rebuilding the card the user may be reading.
+            await context.ParkQueuedChangesAsync();
+            await Until(() => context.Vm.PersonalCloudTaskConflicts.Count == 2);
+            Assert.Contains(context.Vm.PersonalCloudTaskConflicts, conflict => ReferenceEquals(conflict, shown));
+            Assert.Equal(1, changes);
+        });
+    });
+
+    private static async Task OpenPageAsync(Context context, string page, string workspace, Func<MainWindow, Task> test)
+    {
+        var window = new MainWindow(context.Vm) { Width = 1200, Height = 1000 };
+        try
+        {
+            window.Show();
+            await Until(() => context.Vm.SelectedNavigation is not null && !context.Vm.IsBusy && !context.Vm.IsFinishingStartup);
+            Click(window, page);
+            await Until(() => window.FindControl<ScrollViewer>(workspace)!.IsVisible);
+            // Let the page finish its own first read, so only the outside change can update it.
+            await Task.Delay(1500);
+            await test(window);
+        }
+        finally { window.Close(); await Task.Delay(100); }
+    }
+
     [Fact]
     public Task Provider_requests_that_cannot_be_sent_are_counted_apart_and_lead_to_sync() => Run(async context =>
     {
