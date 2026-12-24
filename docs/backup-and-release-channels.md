@@ -9,6 +9,8 @@ Openza Tasks is local-first. The working database lives on the user's device, an
 - **OneDrive backups**: durable app-folder backups. This is the recommended protection path for reinstall, reset, device loss, and new PC restore.
 - **User exports**: durable user-owned backup files created through explicit export. The user chooses the destination, such as Documents, OneDrive, Dropbox, or an external drive.
 
+To move to another computer, follow [Move to a new computer](move-to-a-new-computer.md). It covers restoring a backup and pairing with Personal Cloud, and lists what each one brings over.
+
 Do not fight MSIX AppData virtualization to place automatic files in `%LOCALAPPDATA%\Openza`. Packaged app data belongs in the package app data store; durable backups belong in OneDrive or user-selected files.
 
 ## Cloud Backup Lanes

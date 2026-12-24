@@ -1,0 +1,66 @@
+using Openza.Tasks.Core.Data;
+using Openza.Tasks.Core.Models;
+using Openza.Tasks.Desktop.ViewModels.Editing;
+
+namespace Openza.Tasks.Tests;
+
+// Repeating tasks alongside list switching.
+public sealed partial class DesktopListSwitchingTests
+{
+    [Fact]
+    public Task A_repeat_chosen_while_another_space_loads_is_saved_on_its_own_task() => Run(async context =>
+    {
+        var vm = context.Vm;
+        await vm.SelectNavigationAsync(context.List(TaskListKind.NextActions));
+        await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "next"));
+        context.Hold();
+        context.Picker.SelectedItem = context.Space("other");
+        await context.ReadStarted();
+        vm.DetailRepeat.KindIndex = RepeatPickerViewModel.Daily;
+        context.Release();
+        await Until(() => !vm.IsListPending && !vm.IsBusy);
+
+        await Until(() => context.Store.GetTaskAsync("next").Result!.RecurrenceRule is not null);
+        await context.Settled("other", TaskListKind.NextActions, []);
+        Assert.Null((await context.Store.GetTaskAsync("elsewhere"))!.RecurrenceRule);
+    });
+
+    [Fact]
+    public Task A_completed_repeating_task_stays_in_its_list_on_its_next_date() => Run(async context =>
+    {
+        var vm = context.Vm;
+        await vm.SelectNavigationAsync(context.List(TaskListKind.Open));
+        await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "next"));
+        await vm.SetSelectedRepeatAsync(RepeatRule.Daily(1).ToString());
+        var before = (await context.Store.GetTaskAsync("next"))!.PlannedOn;
+
+        Assert.True(await vm.ToggleSelectedCompletionAsync());
+
+        var after = (await context.Store.GetTaskAsync("next"))!;
+        Assert.True(after.IsOpen);
+        Assert.NotEqual(before, after.PlannedOn);
+        Assert.Equal(after.PlannedOn, vm.Tasks.Single(item => item.Task.Id == "next").Task.PlannedOn);
+
+        await vm.SelectNavigationAsync(context.List(TaskListKind.Waiting));
+        await vm.SelectNavigationAsync(context.List(TaskListKind.Open));
+        Assert.Equal(after.PlannedOn, vm.Tasks.Single(item => item.Task.Id == "next").Task.PlannedOn);
+    });
+
+    [Fact]
+    public Task Replacing_the_rows_leaves_the_repeat_picker_on_the_saved_repeat() => Run(async context =>
+    {
+        var vm = context.Vm;
+        await vm.SelectNavigationAsync(context.List(TaskListKind.Open));
+        await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "next"));
+        await vm.SetSelectedRepeatAsync(RepeatRule.Daily(1).ToString());
+        var saved = (await context.Store.GetTaskAsync("next"))!;
+
+        await vm.SelectNavigationAsync(context.List(TaskListKind.NextActions));
+        await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "next"));
+        await vm.RefreshExternalTaskChangesAsync();
+
+        Assert.Equal(RepeatPickerViewModel.Daily, vm.DetailRepeat.KindIndex);
+        Assert.Equal("next", vm.SelectedTask?.Task.Id);
+        Assert.Equal(saved.Revision, (await context.Store.GetTaskAsync("next"))!.Revision);
+    });
+}

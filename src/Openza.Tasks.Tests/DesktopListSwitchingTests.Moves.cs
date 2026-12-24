@@ -194,8 +194,11 @@ public sealed partial class DesktopListSwitchingTests
     {
         var vm = context.Vm;
         await SeedConnectedTasksAsync(context);
+        // Opening the pane reads the list again, which replaces its rows. Wait for that before looking.
+        var seeded = vm.FilteredConnectedTasks.Single();
         context.Window.FindControl<Button>("ConnectedTasksCommand")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Until(() => context.Window.FindControl<Border>("ConnectedPane")!.IsVisible);
+        await Until(() => context.Window.FindControl<Border>("ConnectedPane")!.IsVisible && !vm.IsBusy &&
+            vm.FilteredConnectedTasks.Count == 1 && !ReferenceEquals(vm.FilteredConnectedTasks[0], seeded));
         context.Window.UpdateLayout();
         context.Hold();
         context.Picker.SelectedItem = context.Space("other");

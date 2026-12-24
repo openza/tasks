@@ -430,6 +430,7 @@ internal static partial class OpenzaCli
         task.Subcommands.Add(BuildTaskUpdateCommand(format));
         task.Subcommands.Add(BuildTaskCompletionCommand("complete", true, format));
         task.Subcommands.Add(BuildTaskCompletionCommand("reopen", false, format));
+        task.Subcommands.Add(BuildTaskSkipCommand(format));
         task.Subcommands.Add(BuildTaskDeleteCommand(format));
         task.Subcommands.Add(BuildTaskRestoreCommand(format));
         return task;
@@ -573,12 +574,22 @@ internal static partial class OpenzaCli
         var clearSchedule = new Option<bool>("--clear-schedule") { Description = "Clear the scheduled start and duration." };
         var labels = new Option<string[]>("--label") { AllowMultipleArgumentsPerToken = true, Description = "Set task labels; repeat for multiple labels." };
         var clearLabels = new Option<bool>("--clear-labels") { Description = "Remove all task labels." };
+        var repeat = new Option<string?>("--repeat") { Description = "Repeat a local task, for example \"every weekday\", \"every 2 weeks on mon, thu\", \"every month on the 31st\", \"every month on the third saturday\" or \"every year on 24 dec\". A task without a date gets the first matching day." };
+        var repeatAfter = new Option<bool>("--repeat-after-completion") { Description = "Count the --repeat interval from the day the task is finished, for example \"every 3 days\"." };
+        var repeatUntil = CreateDateOption("--repeat-until");
+        var repeatTimes = new Option<int?>("--repeat-times") { Description = "How many more times the task comes back, counting this one." };
+        var clearRepeat = new Option<bool>("--clear-repeat") { Description = "Stop repeating; the task stays as it is." };
         var revision = new Option<long?>("--revision") { Description = "Expected task revision for conflict detection." };
         var command = new Command("update", "Update fields supported by task show editableFields. Use --date for Todoist due dates and --deadline for Microsoft To Do due dates on non-recurring tasks. Dates on recurring Microsoft To Do tasks are read-only. Provider-linked parent relationships are source-owned. Linked subtasks cannot move spaces alone.");
         command.Arguments.Add(id);
-        foreach (var option in new Option[] { title, notes, clearNotes, space, project, clearProject, parent, clearParent, status, priority, date, clearDate, deadline, clearDeadline, reminder, clearReminder, scheduledStart, duration, clearSchedule, labels, clearLabels, revision }) command.Options.Add(option);
+        foreach (var option in new Option[] { title, notes, clearNotes, space, project, clearProject, parent, clearParent, status, priority, date, clearDate, deadline, clearDeadline, reminder, clearReminder, scheduledStart, duration, clearSchedule, labels, clearLabels, repeat, repeatAfter, repeatUntil, repeatTimes, clearRepeat, revision }) command.Options.Add(option);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
+            EnsureNotBoth(parseResult, repeat, clearRepeat);
+            if (parseResult.GetResult(repeatUntil) is not null && parseResult.GetResult(repeatTimes) is not null)
+                throw new ArgumentException("Use --repeat-until or --repeat-times, not both.");
+            if (parseResult.GetResult(repeat) is null && (parseResult.GetValue(repeatAfter) || parseResult.GetResult(repeatUntil) is not null || parseResult.GetResult(repeatTimes) is not null))
+                throw new ArgumentException("--repeat-after-completion, --repeat-until and --repeat-times go with --repeat.");
             EnsureNotBoth(parseResult, project, clearProject); EnsureNotBoth(parseResult, notes, clearNotes); EnsureNotBoth(parseResult, date, clearDate);
             EnsureNotBoth(parseResult, reminder, clearReminder); EnsureNotBoth(parseResult, deadline, clearDeadline); EnsureNotBoth(parseResult, labels, clearLabels);
             EnsureNotBoth(parseResult, parent, clearParent); EnsureNotBoth(parseResult, scheduledStart, clearSchedule); EnsureNotBoth(parseResult, duration, clearSchedule);
@@ -598,6 +609,10 @@ internal static partial class OpenzaCli
                 DurationMinutes = FromOptionOrClear(parseResult, duration, clearSchedule),
                 Labels = parseResult.GetValue(clearLabels) ? OptionalValue<IReadOnlyList<string>>.Set([])
                     : parseResult.GetResult(labels) is null ? default : OptionalValue<IReadOnlyList<string>>.Set(parseResult.GetValue(labels) ?? []),
+                RecurrenceRule = parseResult.GetValue(clearRepeat) ? OptionalValue<string?>.Set(null)
+                    : parseResult.GetResult(repeat) is null ? default
+                    : OptionalValue<string?>.Set(ParseRepeat(parseResult.GetValue(repeat), parseResult.GetValue(repeatAfter),
+                        parseResult.GetValue(repeatUntil), parseResult.GetValue(repeatTimes))),
             };
             if (ids.Length > 1)
             {
@@ -608,6 +623,37 @@ internal static partial class OpenzaCli
                         taskId => context.Service.UpdateTaskInBatchAsync(coveredEdit with { TaskId = taskId }, cancellationToken));
             }
             var updated = await context.Service.UpdateTaskAsync(request, cancellationToken);
+            await WriteTaskDetailsAsync(context, updated, cancellationToken);
+            return Success;
+        }, cancellationToken));
+        return command;
+    }
+
+    private static string ParseRepeat(string? text, bool afterCompletion, DateOnly? until, int? times)
+    {
+        if (!RepeatRuleText.TryParse(text, afterCompletion, out var rule, out var error))
+            throw new ArgumentException(error);
+        try
+        {
+            if (until is not null) rule = rule.WithUntil(until);
+            if (times is not null) rule = rule.WithCount(times);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new ArgumentException(exception.Message);
+        }
+        return rule.ToString();
+    }
+
+    private static Command BuildTaskSkipCommand(Option<string> format)
+    {
+        var id = new Argument<string>("id");
+        var revision = new Option<long?>("--revision") { Description = "Expected task revision for conflict detection." };
+        var command = new Command("skip", "Move an open repeating task to its next date without finishing it.");
+        command.Arguments.Add(id); command.Options.Add(revision);
+        command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
+        {
+            var updated = await context.Service.SkipRoundAsync(parseResult.GetValue(id)!, parseResult.GetValue(revision), cancellationToken);
             await WriteTaskDetailsAsync(context, updated, cancellationToken);
             return Success;
         }, cancellationToken));
@@ -810,7 +856,8 @@ internal static partial class OpenzaCli
         output.WriteTaskDetails(
             row,
             textValues,
-            tsvValues, task.ReminderAt, task.ParentId, childCount, task.ScheduledStart, task.ScheduledEnd, task.DurationMinutes);
+            tsvValues, task.ReminderAt, task.ParentId, childCount, task.ScheduledStart, task.ScheduledEnd, task.DurationMinutes,
+            row.Repeat, row.NextRepeatOn);
     }
 
     private static TaskRow ToTaskRow(TaskItem task, int childCount) => new(
@@ -820,7 +867,9 @@ internal static partial class OpenzaCli
         task.EffectiveRecurrenceRule, task.Revision, task.ReminderAt, task.ParentId, childCount,
         task.ScheduledStart, task.ScheduledEnd, task.DurationMinutes,
         TaskFieldCapabilities.SourceName(task), TaskFieldCapabilities.EditableFields(task), task.CreatedAt,
-        task.UpdatedAt, task.CompletedAt, TaskFieldCapabilities.RecurrenceOwner(task));
+        task.UpdatedAt, task.CompletedAt, TaskFieldCapabilities.RecurrenceOwner(task),
+        RepeatRule.TryParse(task.RecurrenceRule, out var repeat) && TaskApplicationService.HasOpenzaRepeat(task) ? repeat.Describe() : null,
+        TaskApplicationService.PreviewNextRoundDate(task));
 
     private static ProjectRow ToProjectRow(ProjectItem project) => new(
         project.Id, project.SpaceId, project.Name, project.Description, project.Color, project.Icon, project.Status,
@@ -990,7 +1039,9 @@ internal static partial class OpenzaCli
         DateTimeOffset CreatedAt,
         DateTimeOffset? UpdatedAt,
         DateTimeOffset? CompletedAt,
-        string? RecurrenceOwner);
+        string? RecurrenceOwner,
+        string? Repeat,
+        DateOnly? NextRepeatOn);
 }
 
 internal sealed record CliDependencies(
@@ -1045,7 +1096,9 @@ internal sealed class CliOutput(string format)
         int childCount,
         DateTimeOffset? scheduledStart,
         DateTimeOffset? scheduledEnd,
-        int? durationMinutes)
+        int? durationMinutes,
+        string? repeat = null,
+        DateOnly? nextRepeatOn = null)
     {
         if (format == "json")
         {
@@ -1067,6 +1120,11 @@ internal sealed class CliOutput(string format)
         Console.WriteLine($"scheduled_start  {scheduledStart?.ToString("O") ?? ""}");
         Console.WriteLine($"scheduled_end  {scheduledEnd?.ToString("O") ?? ""}");
         Console.WriteLine($"duration_minutes  {durationMinutes?.ToString(CultureInfo.InvariantCulture) ?? ""}");
+        if (repeat is not null)
+        {
+            Console.WriteLine($"repeat  {repeat}");
+            Console.WriteLine($"next_repeat_on  {nextRepeatOn?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? ""}");
+        }
     }
 
     public void WriteError(int exitCode, string code, string message, object? partialData = null)

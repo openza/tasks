@@ -186,6 +186,15 @@ public sealed partial class TaskApplicationService(
     private async Task<TaskItem> UpdateTaskAsync(UpdateTaskRequest request, CancellationToken cancellationToken,
         DateTimeOffset? plannedAt, DateTimeOffset? deadlineAt, DateTimeOffset? completedAt)
     {
+        var before = await RequireTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false);
+        request = await PrepareRepeatEditAsync(request, before, cancellationToken).ConfigureAwait(false);
+        return await WithRepeatRoundsAsync(before, () =>
+            UpdateTaskWriteAsync(request, cancellationToken, plannedAt, deadlineAt, completedAt), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<TaskItem> UpdateTaskWriteAsync(UpdateTaskRequest request, CancellationToken cancellationToken,
+        DateTimeOffset? plannedAt, DateTimeOffset? deadlineAt, DateTimeOffset? completedAt)
+    {
         using var connectionLease = AcquirePersonalCloudAuthoringLease();
         var original = await RequireTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false);
         if (request.ParentId.IsSpecified && TaskFieldCapabilities.IsProviderLinked(original))
@@ -320,6 +329,22 @@ public sealed partial class TaskApplicationService(
                 {
                     await sqliteStore.PatchTaskWithPersonalCloudIntentAsync(
                         original.Id, scheduleFields, current.Revision, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
+                }
+                catch (PersonalCloudK0ContractException error) when (error.Code == "version_conflict")
+                {
+                    throw new TaskConflictException(original.Id);
+                }
+                entityVersion = checked(entityVersion + 1);
+                changed = true;
+            }
+            if (request.RecurrenceRule.IsSpecified && !string.Equals(original.RecurrenceRule, request.RecurrenceRule.Value, StringComparison.Ordinal))
+            {
+                var current = await RequireTaskAsync(original.Id, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await sqliteStore.PatchTaskWithPersonalCloudIntentAsync(original.Id,
+                        new Dictionary<string, object?> { ["recurrenceRule"] = request.RecurrenceRule.Value },
+                        current.Revision, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
                 }
                 catch (PersonalCloudK0ContractException error) when (error.Code == "version_conflict")
                 {
@@ -528,6 +553,7 @@ public sealed partial class TaskApplicationService(
                 : original.DeadlineAt,
             Labels = labels,
             LocalMetadataJson = request.LocalMetadataJson.IsSpecified ? request.LocalMetadataJson.Value : original.LocalMetadataJson,
+            RecurrenceRule = request.RecurrenceRule.IsSpecified ? request.RecurrenceRule.Value : original.RecurrenceRule,
             UpdatedAt = now,
         };
         var pendingCompletion = original.IsCompleted == completed
@@ -602,6 +628,13 @@ public sealed partial class TaskApplicationService(
     public async Task<TaskItem> SetCompletedAsync(string id, bool completed, long? expectedRevision = null, CancellationToken cancellationToken = default)
     {
         using var connectionLease = AcquirePersonalCloudAuthoringLease();
+        var before = await RequireTaskAsync(id, cancellationToken).ConfigureAwait(false);
+        return await WithRepeatRoundsAsync(before, () =>
+            SetCompletedWriteAsync(id, completed, expectedRevision, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<TaskItem> SetCompletedWriteAsync(string id, bool completed, long? expectedRevision, CancellationToken cancellationToken)
+    {
         var original = await RequireTaskAsync(id, cancellationToken).ConfigureAwait(false);
         if (original.IsCompleted == completed)
         {
@@ -789,7 +822,7 @@ public sealed partial class TaskApplicationService(
         request.PlannedOn.IsSpecified || request.Notes.IsSpecified || request.DeadlineOn.IsSpecified ||
         request.Completed.IsSpecified || request.Space.IsSpecified || request.Project.IsSpecified || request.Labels.IsSpecified ||
         request.ScheduledStart.IsSpecified || request.ScheduledEnd.IsSpecified || request.DurationMinutes.IsSpecified ||
-        request.ParentId.IsSpecified;
+        request.ParentId.IsSpecified || request.RecurrenceRule.IsSpecified;
 
     private static (DateTimeOffset? Start, DateTimeOffset? End, int? DurationMinutes) ResolveSchedule(UpdateTaskRequest request, TaskItem original)
     {
