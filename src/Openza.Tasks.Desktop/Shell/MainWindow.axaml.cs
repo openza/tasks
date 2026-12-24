@@ -32,6 +32,8 @@ public sealed partial class MainWindow : Window
     private NavigationItemViewModel? _suppressedNavigationItem;
     private NavigationItemViewModel? _pendingNavigationItem;
     private bool _changingTaskSelection;
+    private bool _reconcilingTaskRows;
+    private (TaskListKind? Kind, string? ProjectId, bool Timeline) _taskSelectionContext;
     private bool _calendarTodayCompletionPointerPending;
     private bool _calendarTodayCompletionAutosavePending;
     private int? _calendarTodayCompletionPointerId;
@@ -88,7 +90,12 @@ public sealed partial class MainWindow : Window
         DetailLabelsBox.TextFilter = FilterLabelSuggestion;
         DetailLabelsBox.TextSelector = SelectLabelSuggestion;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        ViewModel.PublishTaskRows = PublishTaskRows;
+        _taskSelectionContext = (ViewModel.SelectedNavigation?.Kind, ViewModel.SelectedProject?.Project.Id, ViewModel.IsCalendarTimelineView);
+        TaskList.SelectionCleared += OnTaskSelectionCleared;
         CalendarDayView.TaskSelected += OnCalendarTaskSelected;
+        CalendarDayView.TaskSelectionChanged += (_, _) => UpdateTaskSelectionLayout();
+        CalendarDayView.TaskSelectionCleared += OnTaskSelectionCleared;
         CalendarDayView.GoToProjectRequested += OnCalendarGoToProjectRequested;
         CalendarDayView.BlockPickerRequested += OnCalendarBlockPickerRequested;
         CalendarDayView.BlockPickerRequestFailed += OnCalendarBlockPickerRequestFailed;
@@ -100,6 +107,9 @@ public sealed partial class MainWindow : Window
         AddHandler(InputElement.PointerCaptureLostEvent, OnPointerCaptureLost, RoutingStrategies.Bubble, handledEventsToo: true);
         _automaticSyncTimer.Tick += OnAutomaticSyncTick;
         _statusHideTimer.Tick += OnStatusHideTick;
+        // The full time starts again when the pointer or focus leaves.
+        StatusOverlay.PointerExited += (_, _) => RestartStatusHideTimer();
+        StatusOverlay.LostFocus += (_, _) => RestartStatusHideTimer();
         _syncNoticeTimer.Tick += OnSyncNoticeTick;
         _taskSearchTimer.Tick += OnTaskSearchTick;
         _calendarClockTimer.Tick += OnCalendarClockTick;
@@ -167,7 +177,11 @@ public sealed partial class MainWindow : Window
         var continuityNotices = _preferencesStore.Load().WindowsContinuityNotices;
         if (continuityNotices.Count > 0) ViewModel.ReportError(string.Join(" ", continuityNotices));
         if (ViewModel.SessionCloudNotice is { } sessionNotice) ViewModel.ReportError(sessionNotice);
-        if (ViewModel.StartupView == "Settings") OnSettingsClicked(this, new RoutedEventArgs());
+        if (ViewModel.StartupView == "Settings")
+        {
+            // Opening Settings during startup also saves it as the last view. Do not open it again.
+            if (!SettingsWorkspace.IsVisible) OnSettingsClicked(this, new RoutedEventArgs());
+        }
         else if (ViewModel.StartupView == "Sync") OnSyncNavigationClicked(this, new RoutedEventArgs());
         await InitializeWhatsNewAsync();
         if (ViewModel.AutomaticSyncEnabled) OnAutomaticSyncTick(this, EventArgs.Empty);
@@ -305,15 +319,14 @@ public sealed partial class MainWindow : Window
 
         if (e.PropertyName is nameof(MainWindowViewModel.StatusMessage) or
             nameof(MainWindowViewModel.IsTaskActionBusy) or
+            nameof(MainWindowViewModel.CanUndoTaskDeletion) or
+            nameof(MainWindowViewModel.ShowUndoTaskBulkAction) or
             nameof(MainWindowViewModel.IsStatusMessagePersistent))
         {
             TaskStatusRow.IsVisible = ViewModel.IsTaskActionBusy || !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
+            UndoTaskDeleteButton.IsVisible = !ViewModel.IsTaskActionBusy && ViewModel.CanUndoTaskDeletion;
             UpdateStatusOverlay();
-            _statusHideTimer.Stop();
-            if (!ViewModel.IsTaskActionBusy && !ViewModel.IsStatusMessagePersistent && !string.IsNullOrWhiteSpace(ViewModel.StatusMessage))
-            {
-                _statusHideTimer.Start();
-            }
+            RestartStatusHideTimer();
         }
         if (e.PropertyName is nameof(MainWindowViewModel.SyncNotice) or nameof(MainWindowViewModel.IsSyncPhaseRunning))
         {
@@ -325,6 +338,21 @@ public sealed partial class MainWindow : Window
 
         if (e.PropertyName == nameof(MainWindowViewModel.IsStatusMessagePersistent))
             _ = UpdateWhatsNewBannerAsync();
+
+        if (e.PropertyName is nameof(MainWindowViewModel.SelectedNavigation) or
+            nameof(MainWindowViewModel.SelectedProject) or
+            nameof(MainWindowViewModel.IsCalendarTimelineView))
+        {
+            // A refresh raises these even when the view has not changed; the selection stays then.
+            var context = (ViewModel.SelectedNavigation?.Kind, ViewModel.SelectedProject?.Project.Id, ViewModel.IsCalendarTimelineView);
+            if (context != _taskSelectionContext)
+            {
+                _taskSelectionContext = context;
+                if (TaskList.IsSelectingTasks) TaskList.ResetTaskSelection();
+                CalendarDayView.ResetTaskSelection();
+                UpdateTaskSelectionLayout();
+            }
+        }
 
         if (e.PropertyName is nameof(MainWindowViewModel.SelectedNavigation) or
             nameof(MainWindowViewModel.SelectedProject) or
@@ -357,16 +385,28 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private bool StatusOffersUndo => ViewModel.CanUndoTaskDeletion || ViewModel.ShowUndoTaskBulkAction;
+
+    private void RestartStatusHideTimer()
+    {
+        _statusHideTimer.Stop();
+        if (ViewModel.IsTaskActionBusy || ViewModel.IsStatusMessagePersistent || string.IsNullOrWhiteSpace(ViewModel.StatusMessage)) return;
+        _statusHideTimer.Interval = TimeSpan.FromSeconds(StatusOffersUndo ? 10 : 4);
+        _statusHideTimer.Start();
+    }
+
     private void OnStatusHideTick(object? sender, EventArgs e)
     {
         _statusHideTimer.Stop();
-        if (!ViewModel.IsTaskActionBusy && !ViewModel.IsStatusMessagePersistent)
+        if (ViewModel.IsTaskActionBusy || ViewModel.IsStatusMessagePersistent) return;
+        // Undo stays while the pointer or keyboard focus is on its message.
+        if (StatusOffersUndo && (StatusOverlay.IsPointerOver || StatusOverlay.IsKeyboardFocusWithin))
         {
-            ViewModel.ExpireTaskConflictNotice();
-            TaskStatusRow.IsVisible = false;
-            UpdateStatusOverlay();
-            _statusHideTimer.Stop();
+            _statusHideTimer.Start();
+            return;
         }
+        // Cleared, not only hidden: a later change of view or busy state must not bring it back.
+        ViewModel.DismissStatusMessage();
     }
 
     private void OnSyncNoticeTick(object? sender, EventArgs e)
@@ -375,7 +415,8 @@ public sealed partial class MainWindow : Window
         if (!ViewModel.IsSyncPhaseRunning) ViewModel.ClearSyncNotice();
     }
 
-    private void UpdateStatusOverlay() => StatusOverlay.IsVisible = TaskStatusRow.IsVisible || SyncNoticeRow.IsVisible;
+    private void UpdateStatusOverlay() =>
+        StatusOverlay.IsVisible = !_globalSearchOpen && (TaskStatusRow.IsVisible || SyncNoticeRow.IsVisible);
 
     private void OnCalendarClockTick(object? sender, EventArgs e) => ViewModel.RefreshCalendarTime();
 
@@ -390,7 +431,8 @@ public sealed partial class MainWindow : Window
 
         var showProjects = TaskWorkspace.IsVisible &&
             (ViewModel.SelectedProject is not null || ViewModel.SelectedSidebarNavigation?.Kind == TaskListKind.Open);
-        var showDetails = TaskWorkspace.IsVisible && ViewModel.HasSelectedTask && !_connectedPaneOpen;
+        var showDetails = TaskWorkspace.IsVisible && ViewModel.HasSelectedTask && !_connectedPaneOpen &&
+            !ViewModel.IsRecentlyDeletedView && ActiveTaskListSelectionCount < 2;
         var narrow = width < 900;
         if (narrow && _showProjectJumpList)
             showDetails = false;
@@ -865,8 +907,10 @@ public sealed partial class MainWindow : Window
         UpdateWorkspaceNavigation();
         _connectedPaneOpen = false;
         ViewModel.LoadRestorePoints();
+        // Choosing to restore is an explicit request for the list, even with OneDrive backup off.
+        // Start before the first wait, so this cannot replace the result of a Refresh the user clicks.
+        var refreshBackups = showRestore ? ViewModel.RefreshCloudBackupsAsync() : ViewModel.RefreshCloudBackupsOnOpenAsync();
         await RefreshLabelsAsync();
-        var refreshBackups = ViewModel.RefreshCloudBackupsAsync();
         var preferences = _preferencesStore.Load();
         ShellThemePicker.SelectedIndex = preferences.Theme switch
         {
@@ -1291,10 +1335,53 @@ public sealed partial class MainWindow : Window
 
     private async void OnTaskEntrySelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (!_changingTaskSelection && sender is ListBox { SelectedItem: TaskListEntryViewModel { Task: { } task } })
+        if (sender is not TaskListBox list || e.Source != list) return;
+        UpdateTaskSelectionLayout();
+        // A multi-selection that drops to one task must show that task, not the one opened before it.
+        var droppedToOne = !_reconcilingTaskRows && e.RemovedItems.Count > 0 && list.SelectedTaskCount == 1;
+        if (!ViewModel.IsRecentlyDeletedView && !_changingTaskSelection && (!list.IsSelectingTasks || droppedToOne) &&
+            list.SelectedItem is TaskListEntryViewModel { Task: { } task })
         {
             await SelectTaskAfterSavingAsync(task);
         }
+    }
+
+    private void PublishTaskRows(Action update)
+    {
+        var selected = TaskList.SelectedTaskCount;
+        _reconcilingTaskRows = true;
+        try { update(); }
+        finally { _reconcilingTaskRows = false; }
+        // Rows are removed one at a time, so only the final selection counts. Load it once the refresh has finished.
+        if (selected > 1 && TaskList.SelectedTaskCount == 1) Dispatcher.UIThread.Post(LoadSoleSelectedTask);
+    }
+
+    private async void LoadSoleSelectedTask()
+    {
+        if (!ViewModel.IsRecentlyDeletedView && TaskList.SelectedTaskCount == 1 &&
+            TaskList.SelectedItem is TaskListEntryViewModel { Task: { } task })
+            await SelectTaskAfterSavingAsync(task);
+    }
+
+    private int ActiveTaskListSelectionCount => ViewModel.IsCalendarTimelineView
+        ? CalendarDayView.SelectedTaskCount
+        : TaskList.SelectedTaskCount;
+
+    private void UpdateTaskSelectionLayout()
+    {
+        if (DataContext is not MainWindowViewModel) return;
+        var count = ActiveTaskListSelectionCount;
+        TaskSelectionBar.IsVisible = count >= 2;
+        TaskBulkActions.IsVisible = !ViewModel.IsRecentlyDeletedView;
+        TaskSelectionCount.Text = count >= 2 ? $"{count} selected" : null;
+        UpdateWorkbenchLayout();
+    }
+
+    private async void OnTaskSelectionCleared(object? sender, EventArgs e)
+    {
+        if (await ViewModel.SaveSelectedAsync())
+            ViewModel.CloseTaskDetails();
+        UpdateTaskSelectionLayout();
     }
 
     private void OnTaskGroupHeaderClicked(object? sender, RoutedEventArgs e)
@@ -1308,14 +1395,15 @@ public sealed partial class MainWindow : Window
 
     private async void OnTaskRowTapped(object? sender, TappedEventArgs e)
     {
-        if (IsInteractiveElement(e.Source) ||
+        if (ViewModel.IsRecentlyDeletedView || (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) != 0 ||
+            IsInteractiveElement(e.Source) ||
             sender is not Border { DataContext: TaskListEntryViewModel { Task: { } task } entry })
         {
             return;
         }
 
         _changingTaskSelection = true;
-        TaskList.SelectedItem = entry;
+        TaskList.ActivateTask(entry);
         _changingTaskSelection = false;
         await SelectTaskAfterSavingAsync(task);
     }
@@ -1444,33 +1532,62 @@ public sealed partial class MainWindow : Window
         }
 
         e.Handled = true;
-        var dialog = new ConfirmWindow(
-            "Delete task?",
-            $"Delete “{item.Title}” from Openza? Tasks still linked to a provider must be deleted there first.");
-        if (await dialog.ShowDialog<bool>(this))
+        await ConfirmAndDeleteTaskAsync(item.Task, () => ViewModel.DeleteTaskFromRowAsync(item));
+    }
+
+    private async Task ConfirmAndDeleteTaskAsync(TaskItem task, Func<Task> delete)
+    {
+        try
         {
-            try
-            {
-                await ViewModel.DeleteTaskFromRowAsync(item);
-            }
-            catch (ProviderLinkedTaskDeleteException exception)
-            {
-                var alert = new ConfirmWindow(
-                    "Task is linked",
-                    exception.Message,
-                    "Close",
-                    showCancel: false);
-                await alert.ShowDialog<bool>(this);
-            }
-            catch (Exception exception)
-            {
-                var alert = new ConfirmWindow(
-                    "Could not delete task",
-                    exception.Message,
-                    "Close",
-                    showCancel: false);
-                await alert.ShowDialog<bool>(this);
-            }
+            var preview = await ViewModel.PreviewTaskDeletionAsync(task);
+            if (preview.SubtaskCount > 0 && !await new ConfirmWindow("Delete tasks?",
+                $"Delete “{task.Title}” and its {preview.SubtaskCount} subtask(s)?").ShowDialog<bool>(this))
+                return;
+            await delete();
+        }
+        catch (Exception exception)
+        {
+            var title = exception is ProviderLinkedTaskDeleteException ? "Task is linked" : "Could not delete task";
+            await new ConfirmWindow(title, exception.Message, "Close", showCancel: false).ShowDialog<bool>(this);
+        }
+    }
+
+    private async void OnRestoreDeletedTaskClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: TaskListEntryViewModel { Task.Task.Id: var id } })
+            await ChangeTrashAsync(id, permanently: false);
+    }
+
+    private async void OnPurgeDeletedTaskClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: TaskListEntryViewModel { Task.Task.Id: var id } })
+            await ChangeTrashAsync(id, permanently: true);
+    }
+
+    private async void OnEmptyRecentlyDeletedClicked(object? sender, RoutedEventArgs e) =>
+        await ChangeTrashAsync(null, permanently: true);
+
+    private async void OnUndoTaskDeleteClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { CanUndoTaskDeletion: true, TaskDeletionUndoId: { } id })
+            await ChangeTrashAsync(id, permanently: false);
+    }
+
+    private async Task ChangeTrashAsync(string? id, bool permanently)
+    {
+        var visibleIds = id is null && permanently
+            ? ViewModel.TaskEntries.Where(entry => entry.IsTask).Select(entry => entry.Task!.Task.Id).ToArray()
+            : null;
+        if (permanently && !await new ConfirmWindow(id is null ? "Empty Recently deleted?" : "Delete permanently?",
+            "This cannot be undone.").ShowDialog<bool>(this))
+            return;
+        try
+        {
+            await ViewModel.ChangeRecentlyDeletedAsync(id, permanently, visibleIds);
+        }
+        catch (Exception exception)
+        {
+            await new ConfirmWindow("Could not change Recently deleted", exception.Message, "Close", showCancel: false).ShowDialog<bool>(this);
         }
     }
 
@@ -1711,7 +1828,8 @@ public sealed partial class MainWindow : Window
     private static bool IsCalendarTodayCompletionTarget(object? source)
     {
         var checkBox = source as CheckBox ?? (source as Visual)?.GetVisualAncestors().OfType<CheckBox>().FirstOrDefault();
-        return checkBox?.GetVisualAncestors().OfType<CalendarDayView>().Any() == true;
+        return checkBox is not TaskSelectionCheckBox &&
+            checkBox?.GetVisualAncestors().OfType<CalendarDayView>().Any() == true;
     }
 
     private void OnDetailLabelBoxGotFocus(object? sender, RoutedEventArgs e) => DetailLabelsBox.IsDropDownOpen = true;
@@ -1841,34 +1959,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new ConfirmWindow(
-            "Delete task?",
-            $"Delete “{task.Title}” from Openza? Tasks still linked to a provider must be deleted there first.");
-        if (await dialog.ShowDialog<bool>(this))
-        {
-            try
-            {
-                await ViewModel.DeleteSelectedAsync(task);
-            }
-            catch (ProviderLinkedTaskDeleteException exception)
-            {
-                var alert = new ConfirmWindow(
-                    "Task is linked",
-                    exception.Message,
-                    "Close",
-                    showCancel: false);
-                await alert.ShowDialog<bool>(this);
-            }
-            catch (Exception exception)
-            {
-                var alert = new ConfirmWindow(
-                    "Could not delete task",
-                    exception.Message,
-                    "Close",
-                    showCancel: false);
-                await alert.ShowDialog<bool>(this);
-            }
-        }
+        await ConfirmAndDeleteTaskAsync(task, () => ViewModel.DeleteSelectedAsync(task));
     }
 
     private async void OnWindowKeyDown(object? sender, KeyEventArgs e)
@@ -1880,6 +1971,13 @@ public sealed partial class MainWindow : Window
 
         if (e.Key == Key.Escape)
         {
+            if (TaskWorkspace.IsVisible && ActiveTaskListSelectionCount >= 2)
+            {
+                e.Handled = true;
+                if (ViewModel.IsCalendarTimelineView) CalendarDayView.ClearTaskSelection();
+                else TaskList.ClearTaskSelection();
+                return;
+            }
             if (TaskWorkspace.IsVisible)
             {
                 if (!await ViewModel.SaveSelectedAsync())
@@ -1973,8 +2071,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var dialog = new GlobalSearchWindow(ViewModel.SearchGloballyAsync);
-        var result = await dialog.ShowDialog<GlobalSearchResult?>(this);
+        var dialog = new GlobalSearchWindow(ViewModel.SearchGloballyAsync, RunTaskBulkActionAsync, UndoTaskBulkActionAsync);
+        GlobalSearchResult? result;
+        _globalSearchOpen = true;
+        UpdateStatusOverlay();
+        try { result = await dialog.ShowDialog<GlobalSearchResult?>(this); }
+        finally
+        {
+            _globalSearchOpen = false;
+            UpdateStatusOverlay();
+        }
         if (result is null)
         {
             return;

@@ -11,7 +11,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore(string databasePath, bool readOnly = false, TimeProvider? timeProvider = null) : ITaskStore
 {
-    public const int CurrentSchemaVersion = 22;
+    public const int CurrentSchemaVersion = 23;
     public const int MinimumReadOnlySchemaVersion = 5;
 
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
@@ -49,6 +49,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await EnsureLegacySchemaCompatibilityAsync(connection, cancellationToken).ConfigureAwait(false);
         await CreateSchemaAsync(connection, cancellationToken).ConfigureAwait(false);
+        await PurgeExpiredRecentlyDeletedAsync(connection, cancellationToken).ConfigureAwait(false);
         await InsertDefaultDataAsync(connection, cancellationToken).ConfigureAwait(false);
         await connection.CloseAsync().ConfigureAwait(false);
         PrivateFilePermissions.EnsureFile(DatabasePath);
@@ -58,7 +59,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     {
         var localToday = DateOnly.FromDateTime(_timeProvider.GetUtcNow().LocalDateTime);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var tasks = await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false);
+        var tasks = query.Kind == TaskListKind.Deleted
+            ? await ReadRecentlyDeletedTasksAsync(connection, cancellationToken).ConfigureAwait(false)
+            : await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false);
         return TaskListProjection.Build(tasks, query, localToday);
     }
 
@@ -74,7 +77,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             IncludeSubtasks = true,
         }, localToday);
         return new TaskListRefreshSnapshot(
-            TaskListProjection.Build(tasks, query, localToday),
+            TaskListProjection.Build(query.Kind == TaskListKind.Deleted
+                ? await ReadRecentlyDeletedTasksAsync(connection, cancellationToken).ConfigureAwait(false)
+                : tasks, query, localToday),
             spaceTasks,
             TaskListProjection.Counts(tasks, query.SpaceId, localToday),
             TaskListProjection.CountProjectTasks(spaceTasks));
@@ -2605,11 +2610,11 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
 
     private async Task<PersonalCloudK1OutboxEntry> CreateTaskDeleteIntentCoreAsync(
         SqliteConnection connection, string taskId, DateTimeOffset deletedAt, long baseEntityVersion,
-        string instanceId, string deviceId, CancellationToken cancellationToken)
+        string instanceId, string deviceId, CancellationToken cancellationToken, bool restorable = false)
     {
         var normalized = DateTimeOffset.FromUnixTimeMilliseconds(deletedAt.ToUnixTimeMilliseconds());
         var timestamp = normalized.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
-        var mutationId = $"mutation_{Guid.NewGuid():N}";
+        var mutationId = restorable ? $"trash1_{Guid.NewGuid():N}" : $"mutation_{Guid.NewGuid():N}";
         var task = connection.CreateCommand();
         task.CommandText = "SELECT integration_id,provider_connection_id,source_integration_id,source_external_id FROM tasks WHERE id=@id";
         task.Parameters.AddWithValue("@id", taskId);
@@ -3034,6 +3039,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         if (!auxiliary)
             await UpsertPersonalCloudEntityVersionAsync(
                 connection, instanceId, entityId, receipt.EntityVersion, cancellationToken).ConfigureAwait(false);
+        if (operation == "task.delete" && !alreadyAcknowledged)
+        {
+            using var deletion = JsonDocument.Parse(canonicalJson!);
+            await SaveDeletedTaskRecordAsync(connection, instanceId, entityId, receipt.EntityVersion,
+                ParseProtocolTimestamp(deletion.RootElement.GetProperty("payload").GetProperty("deletedAt").GetString()!),
+                purged: false, cancellationToken).ConfigureAwait(false);
+        }
         if (operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation && !alreadyAcknowledged)
         {
             var observationBase = PersonalCloudProviderObservedReopenCodec.ParseMutation(canonicalJson!, instanceId).BaseEntityVersion;
@@ -3211,7 +3223,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             "task.setProject" or "task.move" or "task.addLabel" or "task.removeLabel" or "task.setParent" =>
                 checked(JsonDocument.Parse(canonicalJson).RootElement.GetProperty("baseEntityVersion").GetInt64() + 1),
             "source.refreshSnapshot" or "externalCommand.confirm" or "externalCommand.reject" or "externalCommand.cancel" => 0L,
-            "space.put" or "project.put" or "project.delete" or "project.move" or "label.put" or "task.patch" or "task.moveTree" or
+            "space.put" or "project.put" or "project.delete" or "project.move" or "label.put" or "task.patch" or "task.moveTree" or "task.restore" or "task.purge" or
             "provider.scope.put" or "provider.catalog.put" or "provider.intent.request" or "provider.intent.start" or "provider.intent.resolve" =>
                 WorkspaceMutationVersion(canonicalJson),
             _ => throw new PersonalCloudK0ContractException("invalid_request", "The local outbox operation is unsupported."),
@@ -3392,12 +3404,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await defer.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        if ((!isOwnEcho || isAuxiliaryChange) && !deferChange && !skipAuxiliaryTaskWrite)
+        if ((!isOwnEcho || isAuxiliaryChange || change is PersonalCloudTaskDeletedChange { Payload.Restorable: true }) && !deferChange && !skipAuxiliaryTaskWrite)
         {
         switch (change)
         {
             case PersonalCloudWorkspaceChange workspace:
-                await ApplyWorkspacePayloadAsync(connection, instanceId, workspace.Payload, cancellationToken).ConfigureAwait(false);
+                if (workspace.Payload.TryGetProperty("taskTrash", out _))
+                    await ApplyCloudTaskTrashAsync(connection, instanceId, workspace, cancellationToken).ConfigureAwait(false);
+                await ApplyWorkspacePayloadAsync(connection, instanceId, workspace.Payload, cancellationToken,
+                    ownEcho: isOwnEcho).ConfigureAwait(false);
                 break;
             case K0TaskCreatedChange created:
             {
@@ -3695,6 +3710,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             }
             case PersonalCloudTaskDeletedChange deleted:
             {
+                if (isOwnEcho && (await ReadPersonalCloudEntityVersionAsync(connection, instanceId, deleted.EntityId, cancellationToken).ConfigureAwait(false) ?? 0) > deleted.EntityVersion)
+                    break;
                 var existsCommand=connection.CreateCommand();existsCommand.CommandText="SELECT COUNT(*) FROM tasks WHERE id=@id";existsCommand.Parameters.AddWithValue("@id",deleted.EntityId);
                 if(Convert.ToInt64(await existsCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!=1)
                 {
@@ -3705,15 +3722,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     if (prior is null or DBNull || Convert.ToInt64(prior) != deleted.EntityVersion)
                         throw new PersonalCloudK0ContractException("entity_not_found", "The replica does not contain the task or matching tombstone to delete.");
                 }
-                var tombstone=connection.CreateCommand();tombstone.CommandText="""
-                  INSERT INTO personal_cloud_tombstones(instance_id,product,entity_id,entity_version,deleted_at,purge_after)
-                  VALUES(@i,'tasks',@e,@v,@a,NULL)
-                  ON CONFLICT(instance_id,product,entity_id) DO UPDATE SET
-                    entity_version=excluded.entity_version,deleted_at=excluded.deleted_at
-                  WHERE personal_cloud_tombstones.entity_version<=excluded.entity_version
-                  """;
-                tombstone.Parameters.AddWithValue("@i",instanceId);tombstone.Parameters.AddWithValue("@e",deleted.EntityId);tombstone.Parameters.AddWithValue("@v",deleted.EntityVersion);tombstone.Parameters.AddWithValue("@a",ParseProtocolTimestamp(deleted.Payload.Task.DeletedAt).ToUnixTimeMilliseconds());
-                await tombstone.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                await ApplyCloudTaskTombstoneAsync(connection, instanceId, deleted,
+                    recordTrash: (await ReadPersonalCloudEntityVersionAsync(connection, instanceId, deleted.EntityId, cancellationToken).ConfigureAwait(false) ?? 0) <= deleted.EntityVersion,
+                    cancellationToken).ConfigureAwait(false);
                 break;
             }
             case PersonalCloudTaskRelationshipChange relationship:
@@ -5336,7 +5347,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     private Task<IReadOnlyList<TaskItem>> ReadTasksAsync(SqliteConnection connection, CancellationToken cancellationToken) =>
         SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken);
 
-    private static async Task UpsertTaskCoreAsync(SqliteConnection connection, TaskItem task, CancellationToken cancellationToken, bool retainReminder = false)
+    private static async Task UpsertTaskCoreAsync(SqliteConnection connection, TaskItem task, CancellationToken cancellationToken,
+        bool retainReminder = false, bool preserveRevision = false)
     {
         task = await RetainDeviceReminderAsync(connection, task, retainReminder, cancellationToken).ConfigureAwait(false);
         var (plannedOn, plannedAt) = NormalizeDatePair(task.PlannedOn, task.PlannedAt);
@@ -5393,9 +5405,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 local_metadata = excluded.local_metadata,
                 updated_at = excluded.updated_at,
                 completed_at = excluded.completed_at,
-                revision = tasks.revision + 1
+                revision = tasks.revision + @revision_increment
             """;
         command.Parameters.AddWithValue("@id", task.Id);
+        command.Parameters.AddWithValue("@revision_increment", preserveRevision ? 0 : 1);
         command.Parameters.AddWithValue("@external_id", ToDbValue(task.ExternalId));
         command.Parameters.AddWithValue("@space_id", task.SpaceId);
         command.Parameters.AddWithValue("@integration_id", task.IntegrationId);
@@ -5751,6 +5764,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0022_deferred_label_mutations.sql")
                 ?? throw new InvalidOperationException("The deferred label mutations migration script is missing.");
+            using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (!await TableExistsAsync(connection, "recently_deleted_tasks", cancellationToken).ConfigureAwait(false))
+        {
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0023_recently_deleted.sql")
+                ?? throw new InvalidOperationException("The Recently deleted migration script is missing.");
             using var reader = new StreamReader(source);
             await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);

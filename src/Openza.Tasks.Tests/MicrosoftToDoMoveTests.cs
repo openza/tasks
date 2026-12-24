@@ -16,6 +16,8 @@ public sealed class MicrosoftToDoMoveTests : IDisposable
     [Fact]
     public async Task Move_links_lists_imports_only_waiting_open_tasks_and_disconnect_keeps_them()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (store, viewModel, provider) = await CreateAsync();
         await store.UpsertSpaceAsync(new SpaceItem { Id = "work", Name = "Work" });
         var service = new TaskApplicationService(store);
@@ -72,6 +74,8 @@ public sealed class MicrosoftToDoMoveTests : IDisposable
     [Fact]
     public async Task Move_Stop_keeps_committed_tasks_and_resuming_reuses_the_project()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (store, viewModel, provider) = await CreateAsync();
         provider.Tasks = Enumerable.Range(0, 43).Select(index => Source($"task-{index}", "list1")).ToArray();
         await viewModel.RunTodoistSyncAsync();

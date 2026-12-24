@@ -469,12 +469,13 @@ internal static partial class OpenzaCli
         task.Subcommands.Add(BuildTaskCompletionCommand("complete", true, format));
         task.Subcommands.Add(BuildTaskCompletionCommand("reopen", false, format));
         task.Subcommands.Add(BuildTaskDeleteCommand(format));
+        task.Subcommands.Add(BuildTaskRestoreCommand(format));
         return task;
     }
 
     private static Command BuildTaskListCommand(Option<string> format)
     {
-        var view = new Option<string>("--view") { Description = "View: open, inbox, next (alias next-actions), waiting, someday, today, calendar, overdue, completed, no-project, or all. Open matches Projects > All tasks on desktop; no-project lists open tasks without a project. Inbox is intake; next is actionable, waiting is blocked, someday is deferred.", DefaultValueFactory = _ => "open" };
+        var view = new Option<string>("--view") { Description = "View: open, inbox, next (alias next-actions), waiting, someday, today, calendar, overdue, completed, deleted, no-project, or all. Open matches Projects > All tasks on desktop; no-project lists open tasks without a project. Inbox is intake; next is actionable, waiting is blocked, someday is deferred.", DefaultValueFactory = _ => "open" };
         var space = new Option<string?>("--space") { Description = "Space exact ID or unique name." };
         var project = new Option<string?>("--project") { Description = "Project exact ID or unique name." };
         var label = new Option<string?>("--label") { Description = "Label exact ID or unique name." };
@@ -508,7 +509,7 @@ internal static partial class OpenzaCli
                 ? await context.Service.ListLabelsAsync(cancellationToken)
                 : await context.Service.ListVisibleLabelsAsync(labelSpaceId, cancellationToken), x => x.Id, x => x.Name, "label");
             var kind = ParseView(parseResult.GetValue(view));
-            var includeNestedTasks = kind == TaskListKind.NoProject || parseResult.GetValue(includeSubtasks);
+            var includeNestedTasks = kind is TaskListKind.NoProject or TaskListKind.Deleted || parseResult.GetValue(includeSubtasks);
             var tasks = await context.Service.ListTasksAsync(new TaskQuery
             {
                 Kind = kind,
@@ -588,7 +589,7 @@ internal static partial class OpenzaCli
 
     private static Command BuildTaskUpdateCommand(Option<string> format)
     {
-        var id = new Argument<string>("id");
+        var id = TaskIdsArgument();
         var title = new Option<string?>("--title") { Description = "Set a task title; Todoist and Microsoft To Do title changes are queued for sync." };
         var notes = new Option<string?>("--notes") { Description = "Set Openza task notes." };
         var clearNotes = new Option<bool>("--clear-notes") { Description = "Clear Openza task notes." };
@@ -619,9 +620,10 @@ internal static partial class OpenzaCli
             EnsureNotBoth(parseResult, project, clearProject); EnsureNotBoth(parseResult, notes, clearNotes); EnsureNotBoth(parseResult, date, clearDate);
             EnsureNotBoth(parseResult, reminder, clearReminder); EnsureNotBoth(parseResult, deadline, clearDeadline); EnsureNotBoth(parseResult, labels, clearLabels);
             EnsureNotBoth(parseResult, parent, clearParent); EnsureNotBoth(parseResult, scheduledStart, clearSchedule); EnsureNotBoth(parseResult, duration, clearSchedule);
-            var updated = await context.Service.UpdateTaskAsync(new UpdateTaskRequest
+            var ids = parseResult.GetValue(id)!;
+            var request = new UpdateTaskRequest
             {
-                TaskId = parseResult.GetValue(id)!, ExpectedRevision = parseResult.GetValue(revision),
+                TaskId = ids[0], ExpectedRevision = parseResult.GetValue(revision),
                 Title = FromOption(parseResult, title), Notes = FromOptionOrClear(parseResult, notes, clearNotes), Space = FromOption(parseResult, space),
                 Project = FromOptionOrClear(parseResult, project, clearProject),
                 ParentId = FromOptionOrClear(parseResult, parent, clearParent),
@@ -634,7 +636,16 @@ internal static partial class OpenzaCli
                 DurationMinutes = FromOptionOrClear(parseResult, duration, clearSchedule),
                 Labels = parseResult.GetValue(clearLabels) ? OptionalValue<IReadOnlyList<string>>.Set([])
                     : parseResult.GetResult(labels) is null ? default : OptionalValue<IReadOnlyList<string>>.Set(parseResult.GetValue(labels) ?? []),
-            }, cancellationToken);
+            };
+            if (ids.Length > 1)
+            {
+                var coveredEdit = request with { Space = default };
+                return await WriteTaskBatchAsync(context, ids, request.ExpectedRevision, request.Space.IsSpecified,
+                    taskId => context.Service.UpdateTaskInBatchAsync(request with { TaskId = taskId }, cancellationToken), cancellationToken,
+                    coveredEdit == new UpdateTaskRequest { TaskId = ids[0] } ? null :
+                        taskId => context.Service.UpdateTaskInBatchAsync(coveredEdit with { TaskId = taskId }, cancellationToken));
+            }
+            var updated = await context.Service.UpdateTaskAsync(request, cancellationToken);
             await WriteTaskDetailsAsync(context, updated, cancellationToken);
             return Success;
         }, cancellationToken));
@@ -643,13 +654,18 @@ internal static partial class OpenzaCli
 
     private static Command BuildTaskCompletionCommand(string name, bool completed, Option<string> format)
     {
-        var id = new Argument<string>("id");
+        var id = TaskIdsArgument();
         var revision = new Option<long?>("--revision");
         var command = new Command(name, completed ? "Complete a task." : "Reopen a task.");
         command.Arguments.Add(id); command.Options.Add(revision);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
-            var updated = await context.Service.SetCompletedAsync(parseResult.GetValue(id)!, completed, parseResult.GetValue(revision), cancellationToken);
+            var ids = parseResult.GetValue(id)!;
+            var expected = parseResult.GetValue(revision);
+            if (ids.Length > 1)
+                return await WriteTaskBatchAsync(context, ids, expected, false,
+                    async taskId => { await context.Service.SetCompletedAsync(taskId, completed, null, cancellationToken); }, cancellationToken);
+            var updated = await context.Service.SetCompletedAsync(ids[0], completed, expected, cancellationToken);
             await WriteTaskDetailsAsync(context, updated, cancellationToken);
             return Success;
         }, cancellationToken));
@@ -658,18 +674,24 @@ internal static partial class OpenzaCli
 
     private static Command BuildTaskDeleteCommand(Option<string> format)
     {
-        var id = new Argument<string>("id");
+        var id = TaskIdsArgument();
         var yes = new Option<bool>("--yes");
+        var permanent = new Option<bool>("--permanent") { Description = "Delete permanently instead of moving to Recently deleted." };
         var dryRun = new Option<bool>("--dry-run") { Description = "Show the task title and count of all descendant subtasks without deleting; does not require --yes." };
         var revision = new Option<long?>("--revision") { Description = "Expected task revision for conflict detection." };
-        var command = new Command("delete", "Permanently delete a local task.");
+        var command = new Command("delete", "Delete a task and its subtasks.");
         command.Arguments.Add(id);
         command.Options.Add(yes);
+        command.Options.Add(permanent);
         command.Options.Add(dryRun);
         command.Options.Add(revision);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
-            var taskId = parseResult.GetValue(id)!;
+            var ids = parseResult.GetValue(id)!;
+            if (ids.Length > 1)
+                return await DeleteTaskBatchAsync(context, ids, parseResult.GetValue(revision),
+                    parseResult.GetValue(yes), parseResult.GetValue(permanent), parseResult.GetValue(dryRun), cancellationToken);
+            var taskId = ids[0];
             var preview = await context.Service.GetTaskDeletionPreviewAsync(taskId, parseResult.GetValue(revision), cancellationToken);
             if (parseResult.GetValue(dryRun))
             {
@@ -678,17 +700,40 @@ internal static partial class OpenzaCli
                     ["deleted", "id"], [["false", preview.Id]]);
                 return Success;
             }
-            if (!parseResult.GetValue(yes))
+            if ((parseResult.GetValue(permanent) || preview.SubtaskCount > 0) && !parseResult.GetValue(yes))
             {
                 context.Output.WriteError(ConfirmationRequired, "confirmation_required", "Deletion requires --yes.");
                 return ConfirmationRequired;
             }
-            var deleted = await context.Service.DeleteTaskSubtreeWithSummaryAsync(taskId, parseResult.GetValue(revision), cancellationToken);
+            var deleted = await context.Service.DeleteTaskSubtreeWithSummaryAsync(taskId, parseResult.GetValue(revision), cancellationToken, parseResult.GetValue(permanent));
             context.Output.Write(new { deleted = true, id = deleted.Id, deleted.Title, deletedSubtaskCount = deleted.SubtaskCount },
                 [["id", deleted.Id], ["title", deleted.Title], ["deleted subtask count", deleted.SubtaskCount.ToString(CultureInfo.InvariantCulture)]],
                 ["deleted", "id"], [["true", deleted.Id]]);
             return Success;
         }, cancellationToken, readOnlyOverride: parseResult.GetValue(dryRun)));
+        return command;
+    }
+
+    private static Command BuildTaskRestoreCommand(Option<string> format)
+    {
+        var id = new Argument<string>("id");
+        var command = new Command("restore", "Restore a task and its subtasks from Recently deleted.");
+        command.Arguments.Add(id);
+        command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
+        {
+            var taskId = parseResult.GetValue(id)!;
+            var (count, notice) = await context.Service.RestoreRecentlyDeletedTaskAsync(taskId, cancellationToken);
+            var restored = count.ToString(CultureInfo.InvariantCulture);
+            if (notice is not null)
+                context.Output.Write(new { id = taskId, restored = count, notice },
+                    [["id", taskId], ["restored", restored], ["notice", notice]],
+                    ["id", "restored"], [[taskId, restored]]);
+            else
+                context.Output.Write(new { id = taskId, restored = count },
+                    [["id", taskId], ["restored", restored]],
+                    ["id", "restored"], [[taskId, restored]]);
+            return Success;
+        }, cancellationToken));
         return command;
     }
 
@@ -734,7 +779,10 @@ internal static partial class OpenzaCli
             var service = new TaskApplicationService(store, connectionStore.Load);
             if (initializeStore)
                 await service.InitializeAsync(cancellationToken);
-            return await action(new CliContext(runtime, store, service, connectionStore, new CliOutput(formatValue)));
+            var exitCode = await action(new CliContext(runtime, store, service, connectionStore, new CliOutput(formatValue)));
+            // A failed command writes its own structured error to stderr; the next command repeats this warning.
+            if (exitCode == 0 && store.StartupWarning is { } warning) Console.Error.WriteLine($"Warning: {warning}");
+            return exitCode;
         }
         catch (TaskConflictException exception) { WriteError(formatValue, Conflict, "conflict", exception.Message); return Conflict; }
         catch (ProviderLinkedTaskDeleteException exception) { WriteError(formatValue, OperationRestricted, "operation_restricted", exception.Message); return OperationRestricted; }
@@ -832,7 +880,7 @@ internal static partial class OpenzaCli
 
     private static TaskListKind ParseView(string? value) => value?.ToLowerInvariant() switch
     { "inbox" => TaskListKind.Inbox, "next" or "next-actions" => TaskListKind.NextActions, "waiting" => TaskListKind.Waiting, "someday" => TaskListKind.Someday,
-      "today" => TaskListKind.Today, "calendar" => TaskListKind.Calendar, "overdue" => TaskListKind.Overdue, "completed" => TaskListKind.Completed, "all" => TaskListKind.All,
+      "today" => TaskListKind.Today, "calendar" => TaskListKind.Calendar, "overdue" => TaskListKind.Overdue, "completed" => TaskListKind.Completed, "deleted" => TaskListKind.Deleted, "all" => TaskListKind.All,
       "no-project" => TaskListKind.NoProject, "open" or null => TaskListKind.Open, _ => throw new ArgumentException($"Unknown task view '{value}'.") };
     private static TaskWorkflowStatus ParseStatus(string? value) => value?.ToLowerInvariant() switch
     { "none" => TaskWorkflowStatus.None, "inbox" => TaskWorkflowStatus.Inbox, "next" => TaskWorkflowStatus.Next, "waiting" => TaskWorkflowStatus.Waiting, "someday" => TaskWorkflowStatus.Someday,

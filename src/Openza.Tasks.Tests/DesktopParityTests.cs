@@ -131,6 +131,8 @@ public sealed class DesktopParityTests : IDisposable
     [Fact]
     public async Task Sync_attempts_Microsoft_when_Todoist_fails_and_retains_result_after_edit()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var store = await StoreAsync();
         await store.UpsertTaskAsync(TaskIn("task"));
         var credentials = new InMemoryCredentialStore();

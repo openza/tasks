@@ -71,6 +71,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string _calendarListSubtitle = SubtitleFor(TaskListKind.Calendar);
     private string _statusMessage = "Ready";
     private bool _isStatusMessagePersistent;
+    private bool _canUndoTaskDeletion;
     private bool _isBusy;
     private string _detailTitle = string.Empty;
     private string _detailNotes = string.Empty;
@@ -241,6 +242,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         new("Someday", TaskListKind.Someday, Icon.ClockAlarm),
         new("Projects", TaskListKind.Open, Icon.Folder),
         new("Completed", TaskListKind.Completed, Icon.CheckmarkCircle),
+        new("Recently deleted", TaskListKind.Deleted, Icon.Delete),
     ];
 
     public ObservableCollection<ProjectNavigationItemViewModel> ProjectItems { get; } = [];
@@ -318,7 +320,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsCalendarListView));
                 OnPropertyChanged(nameof(SelectedProjectPaneRow));
                 OnPropertyChanged(nameof(IsNoProjectView));
+                OnPropertyChanged(nameof(IsRecentlyDeletedView));
                 OnPropertyChanged(nameof(SelectedSidebarNavigation));
+                ClearRowsOfOtherView();
             }
         }
     }
@@ -347,6 +351,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 OnPropertyChanged(nameof(CanGoToSelectedTaskProject));
                 OnPropertyChanged(nameof(IsGetStartedVisible));
                 OnPropertyChanged(nameof(SelectedProjectPaneRow));
+                ClearRowsOfOtherView();
             }
         }
     }
@@ -386,6 +391,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool HasNoSelectedTask => !HasSelectedTask;
     public string CompletionActionText => SelectedTask?.Task.IsCompleted == true ? "Reopen" : "Complete";
     public bool HasNoTasks => Tasks.Count == 0;
+    public bool ShowEmptyState => HasNoTasks && !_taskListPending;
+
+    // Recently deleted rows and ordinary rows offer different actions, so neither is ever shown under the
+    // other's buttons while the new list loads.
+    private void ClearRowsOfOtherView()
+    {
+        if (SelectedNavigation is null || _rowsAreDeleted == IsRecentlyDeletedView) return;
+        _rowsAreDeleted = IsRecentlyDeletedView;
+        _taskListPending = true;
+        Tasks.Clear();
+        BuildTaskEntries(_projects);
+        OnPropertyChanged(nameof(HasNoTasks));
+        OnPropertyChanged(nameof(ShowEmptyState));
+        OnPropertyChanged(nameof(IsGetStartedVisible));
+    }
     public string EmptyStateTitle => HasActiveListFilters ? "No matching tasks" : SelectedNavigation?.Kind switch
     {
         TaskListKind.Inbox => "Inbox is clear",
@@ -396,6 +416,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TaskListKind.Someday => "No someday tasks",
         TaskListKind.NoProject => "No open tasks without a project",
         TaskListKind.Completed => "No completed tasks yet",
+        TaskListKind.Deleted => "No recently deleted tasks",
         _ => "Nothing here",
     };
     public string EmptyStateMessage => HasActiveListFilters
@@ -412,6 +433,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TaskListKind.Someday => "Ideas you may want later will appear here.",
         TaskListKind.NoProject => "Open tasks without a project will appear here.",
         TaskListKind.Completed => "Completed tasks will appear here.",
+        TaskListKind.Deleted => "Deleted tasks can be restored for 30 days.",
         _ => "Create a task to start filling this list.",
     };
     public string EmptyStateActionText => HasActiveListFilters ? "Clear filters" : "Add task";
@@ -712,16 +734,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             _isSyncError = false;
             _movedProject = null;
+            CanUndoTaskDeletion = false;
             IsStatusMessagePersistent = false;
+            if (value != _taskBulkUndoStatus) DropTaskBulkUndo();
             SetProperty(ref _statusMessage, value);
             OnPropertyChanged(nameof(CanOpenMovedProject));
+            NotifyTaskBulkStatus();
         }
     }
 
     public bool IsStatusMessagePersistent
     {
         get => _isStatusMessagePersistent;
-        private set => SetProperty(ref _isStatusMessagePersistent, value);
+        private set
+        {
+            if (SetProperty(ref _isStatusMessagePersistent, value)) OnPropertyChanged(nameof(ShowStatusWarning));
+        }
     }
 
     public bool IsBusy
@@ -733,6 +761,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _isBusy = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsTaskActionBusy));
+            NotifyTaskBulkStatus();
         }
     }
 
@@ -1180,6 +1209,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await RefreshAsyncCore();
             StatusMessage = _continuitySession?.CloudAccessInhibited == true ? Openza.Tasks.Desktop.Services.Continuity.WindowsContinuitySession.CloudAccessNotice
                 : $"Local data · {_store.GetType().Name.Replace("TaskStore", string.Empty, StringComparison.Ordinal)}";
+            if ((_store as SqliteTaskStore)?.StartupWarning is { } warning)
+                SetPersistentStatusMessage(_continuitySession?.CloudAccessInhibited == true ? $"{StatusMessage} {warning}" : warning);
         });
         Trace.TraceInformation("Desktop workspace startup: {0} ms", timer.ElapsedMilliseconds);
         return initialized;
@@ -2158,11 +2189,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         StatusMessage = string.Empty;
     }
 
-    internal void ExpireTaskConflictNotice()
-    {
-        if (StatusMessage == TaskRefreshedMessage) DismissStatusMessage();
-    }
-
     private async Task<TodoistFilingResult> TryApplyTodoistPostImportFilingAsync(
         ProviderSourceItem source,
         IReadOnlyList<SyncRouteInfo>? routes = null,
@@ -2632,10 +2658,61 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(async () =>
         {
             await _taskService.DeleteTaskFromSnapshotAsync(item.Task);
-            StatusMessage = "Task deleted";
+            ShowTaskDeletionUndo(item.Task.Id);
             await RefreshAsyncCore(string.Equals(selectedId, item.Task.Id, StringComparison.Ordinal) ? null : selectedId);
         }, rethrow: true, reportError: false);
     }
+
+    public bool IsRecentlyDeletedView => SelectedNavigation?.Kind == TaskListKind.Deleted && SelectedProject is null;
+    public string? TaskDeletionUndoId { get; private set; }
+
+    /// <summary>True only while the current status message reports the deletion that Undo reverses.</summary>
+    public bool CanUndoTaskDeletion
+    {
+        get => _canUndoTaskDeletion;
+        private set => SetProperty(ref _canUndoTaskDeletion, value);
+    }
+
+    private void ShowTaskDeletionUndo(string taskId)
+    {
+        TaskDeletionUndoId = taskId;
+        StatusMessage = "Task deleted";
+        CanUndoTaskDeletion = true;
+    }
+
+    public Task<TaskDeletionPreview> PreviewTaskDeletionAsync(TaskItem task) =>
+        _taskService.GetTaskDeletionPreviewAsync(task.Id, task.Revision);
+
+    public Task ChangeRecentlyDeletedAsync(string? taskId, bool permanently, IReadOnlyList<string>? visibleIds = null) => RunBusyAsync(async () =>
+    {
+        string? destinationNotice = null;
+        var kept = new List<string>();
+        var count = 0;
+        try
+        {
+            if (!permanently && taskId is not null)
+                (count, destinationNotice) = await _taskService.RestoreRecentlyDeletedTaskAsync(taskId);
+            else
+                count = await _taskService.ChangeRecentlyDeletedAsync(taskId, permanently, visibleIds: visibleIds, keptIds: kept);
+        }
+        catch (KeyNotFoundException) when (taskId is not null && taskId == TaskDeletionUndoId)
+        {
+            TaskDeletionUndoId = null;
+            CanUndoTaskDeletion = false;
+            throw;
+        }
+        TaskDeletionUndoId = null;
+        const string keptReason = "with unsynced changes or a sync conflict.";
+        StatusMessage = !permanently ? destinationNotice ?? "Task restored"
+            : (count, kept.Count) switch
+            {
+                (0, 0) => "Nothing was deleted",
+                (_, 0) => "Permanently deleted",
+                (0, var skipped) => $"Nothing was deleted. Kept {skipped} {(skipped == 1 ? "task" : "tasks")} {keptReason}",
+                var (removed, skipped) => $"Permanently deleted {removed} {(removed == 1 ? "task" : "tasks")}. Kept {skipped} {keptReason}",
+            };
+        await RefreshAsyncCore();
+    }, rethrow: true, reportError: false);
 
     private Task UpdateTaskFromRowAsync(TaskListItemViewModel item, UpdateTaskRequest request, string statusMessage) =>
         UpdateTaskFromRowAsync(() => item.Task, request, statusMessage);
@@ -2762,7 +2839,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(async () =>
         {
             await _taskService.DeleteTaskFromSnapshotAsync(task);
-            StatusMessage = "Task deleted";
+            ShowTaskDeletionUndo(task.Id);
             var selectedId = SelectedTask?.Task.Id;
             await RefreshAsyncCore(selectedId == task.Id ? null : selectedId);
         }, rethrow: true, reportError: false);
@@ -2972,6 +3049,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 _ => TaskRepeatScope.Include,
             },
             LabelId = _restoredLabelFilterId,
+            IncludeSubtasks = IsRecentlyDeletedView,
         };
         var projectJumpTaskId = _projectJump?.TaskId;
         var (snapshot, projects, visibleRows, subtaskProgress, matchingSubtasks) = await Task.Run(async () =>
@@ -2981,7 +3059,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var projectNames = projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
             var subtaskProgress = BuildSubtaskProgress(snapshot.AllSpaceTasks);
             var matchingSubtasks = BuildMatchingSubtaskText(snapshot.VisibleTasks, query.SearchText);
-            var visibleRows = snapshot.VisibleTasks.Where(task => query.Kind == TaskListKind.NoProject ||
+            var visibleRows = snapshot.VisibleTasks.Where(task => query.Kind is TaskListKind.NoProject or TaskListKind.Deleted ||
                     string.IsNullOrWhiteSpace(task.ParentId) || task.Id == projectJumpTaskId)
                 .Select(task => new TaskListItemViewModel(
                     task,
@@ -3039,7 +3117,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ReconcileItems(Tasks, visibleRows, row => row.Task.Id,
             (existing, updated) => existing.HasSameContent(updated) ? existing : updated);
         BuildTaskEntries(projects);
+        _rowsAreDeleted = viewKind == TaskListKind.Deleted;
+        _taskListPending = false;
         OnPropertyChanged(nameof(HasNoTasks));
+        OnPropertyChanged(nameof(ShowEmptyState));
         var taskCountText = $"{Tasks.Count} task{(Tasks.Count == 1 ? string.Empty : "s")}";
         _calendarListSubtitle = viewKind == TaskListKind.Inbox ? $"{taskCountText} · {SubtitleFor(viewKind)}" : taskCountText;
         PageSubtitle = CalendarDay.IsTimelineView && viewKind == TaskListKind.Calendar
@@ -3808,6 +3889,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         TaskListKind.Open => "All open tasks in this space.",
         TaskListKind.NoProject => "Open tasks without a project.",
         TaskListKind.Completed => "A record of finished work.",
+        TaskListKind.Deleted => "Restore tasks or delete them permanently.",
         _ => "Capture first. Organize when it helps.",
     };
 
@@ -3842,11 +3924,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _ => TaskSortMode.PriorityThenDate,
     };
 
-    private void BuildTaskEntries(IReadOnlyList<ProjectItem> projects)
-    {
+    // The window wraps row updates so a half-reconciled selection is not acted on.
+    internal Action<Action> PublishTaskRows { get; set; } = update => update();
+
+    private void BuildTaskEntries(IReadOnlyList<ProjectItem> projects) => PublishTaskRows(() =>
         ReconcileItems(TaskEntries, EnumerateTaskEntries(projects),
-            entry => (entry.GroupKey, entry.Task?.Task.Id), (existing, updated) => existing.UpdateFrom(updated));
-    }
+            entry => (entry.GroupKey, entry.Task?.Task.Id), (existing, updated) => existing.UpdateFrom(updated)));
 
     private IEnumerable<TaskListEntryViewModel> EnumerateTaskEntries(IReadOnlyList<ProjectItem> projects)
     {
@@ -3892,7 +3975,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private static void ReconcileItems<T, TKey>(
+    internal static void ReconcileItems<T, TKey>(
         ObservableCollection<T> current,
         IEnumerable<T> desired,
         Func<T, TKey> key,

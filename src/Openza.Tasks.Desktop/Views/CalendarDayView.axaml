@@ -2,7 +2,8 @@
     x:Class="Openza.Tasks.Desktop.Views.CalendarDayView"
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:ic="using:FluentIcons.Avalonia">
+    xmlns:ic="using:FluentIcons.Avalonia"
+    xmlns:views="using:Openza.Tasks.Desktop.Views">
     <UserControl.Styles>
         <Style Selector="TextBlock.calendar-hour-label">
             <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
@@ -165,14 +166,19 @@
                 <TextBox Grid.Row="1" Margin="16,16,16,8" Height="38" AutomationProperties.Name="Search today's tasks" PlaceholderText="Search this list" Text="{Binding TodaySearchText, Mode=TwoWay}" />
                 <Grid Grid.Row="2" Margin="16,0,16,12">
                     <ScrollViewer x:Name="TodayScrollViewer" VerticalScrollBarVisibility="Auto">
-                        <ItemsControl ItemsSource="{Binding FilteredTodayTasks}">
+                        <views:TaskListBox x:Name="TodayTaskList" ItemsSource="{Binding FilteredTodayTasks}"
+                                           AutomationProperties.Name="Today's tasks" SelectionChanged="OnTodayTaskSelectionChanged"
+                                           KeyboardNavigation.TabNavigation="Continue">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border Classes="calendar-today-row" MinHeight="78" Padding="8,12" ContextRequested="OnTodayTaskContextRequested">
-                                        <Grid ColumnDefinitions="28,*" ColumnSpacing="8">
+                                        <Grid ColumnDefinitions="28,*,24" ColumnSpacing="8">
                                             <CheckBox VerticalAlignment="Center" AutomationProperties.Name="{Binding CalendarPanelCompletionName}" IsChecked="{Binding IsCompleted, Mode=OneWay}" Click="OnTodayTaskCompletionClicked" />
                                             <StackPanel Grid.Column="1" Spacing="3">
-                                                <Button MinHeight="42" Padding="4,2" Background="Transparent" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" AutomationProperties.Name="{Binding CalendarPanelAccessibleName}" ToolTip.Tip="Click to open details, or drag onto the timeline to schedule" Click="OnTodayTaskClicked">
+                                                <Button Classes="task-selection-activator" MinHeight="42" Padding="4,2" Background="Transparent" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" AutomationProperties.Name="{Binding CalendarPanelAccessibleName}" ToolTip.Tip="Click to open details, or drag onto the timeline to schedule" Click="OnTodayTaskClicked">
                                                     <StackPanel Spacing="5">
                                                         <TextBlock FontSize="14" FontWeight="SemiBold" MaxLines="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                                         <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding CalendarPanelRowMetadataText}" TextWrapping="Wrap" />
@@ -182,11 +188,12 @@
                                                     <TextBlock MaxWidth="160" Text="{Binding ProjectName}" TextTrimming="CharacterEllipsis" />
                                                 </Button>
                                             </StackPanel>
+                                            <views:TaskSelectionCheckBox Grid.Column="2" Classes="task-selection" Width="24" VerticalAlignment="Center" AutomationProperties.Name="{Binding Title, StringFormat='Select {0}'}" IsChecked="{Binding $parent[ListBoxItem].IsSelected, Mode=OneWay}" />
                                         </Grid>
                                     </Border>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        </views:TaskListBox>
                     </ScrollViewer>
                     <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding TodayEmptyText}" IsVisible="{Binding HasNoTodayTasks}" />
                 </Grid>

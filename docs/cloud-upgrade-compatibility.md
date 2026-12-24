@@ -46,6 +46,7 @@ and artifact labels stay opaque. See [Desktop publish validation](personal-cloud
 | 24 paging | Paging protocol 1 only on 24–26. |
 | 25 updatedAt | Validate health/capability relationships and current payload/store semantics. |
 | 26 current catch-up | Optional catchupStatus protocol 1; guarded-fanout protocol 1 is also capability-negotiated. No new endpoint calls without its matching capability. |
+| 31 Recently deleted | Optional taskTrash protocol 1; requires workspace and schema 31 or newer. Desktop then requests `taskTrash=1` on change and bootstrap reads. Without it, restore and permanent-delete changes, and later changes to the same task, stay pending on this device while other work syncs; they are sent after a later health check advertises it. A Desktop without this support stops at the first restore or purge change instead of advancing past it. |
 
 Schema acceptance and feature negotiation are separate. The current Worker
 requires its complete D1 footprint; it must not run against an older incomplete

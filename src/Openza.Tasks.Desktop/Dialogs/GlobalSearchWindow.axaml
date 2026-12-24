@@ -2,6 +2,7 @@
     x:Class="Openza.Tasks.Desktop.Dialogs.GlobalSearchWindow"
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:Openza.Tasks.Desktop.Views"
     Width="680"
     Height="620"
     MinWidth="520"
@@ -10,7 +11,7 @@
     Title="Search Openza Tasks"
     WindowStartupLocation="CenterOwner"
     Opened="OnOpened">
-    <Grid Margin="24" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="14">
+    <Grid Margin="24" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" RowSpacing="14">
         <StackPanel Spacing="4">
             <TextBlock Classes="dialog-title" Text="Search" />
             <TextBlock x:Name="ScopeDescription" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" TextWrapping="Wrap" />
@@ -30,20 +31,23 @@
             <StackPanel Spacing="16">
                 <StackPanel x:Name="TaskResultsSection" Spacing="6" IsVisible="False">
                     <TextBlock FontWeight="SemiBold" Text="Tasks" />
-                    <ListBox x:Name="TaskResultsList"
+                    <views:TaskListBox x:Name="TaskResultsList"
                              AutomationProperties.Name="Task search results"
                              DoubleTapped="OnResultsDoubleTapped"
                              SelectionChanged="OnTaskSelectionChanged">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
+                                <Grid ColumnDefinitions="*,24">
                                 <StackPanel Margin="8" Spacing="4">
                                     <TextBlock FontWeight="SemiBold" Text="{Binding Title}" TextWrapping="Wrap" />
                                     <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding Subtitle}" TextWrapping="Wrap" IsVisible="{Binding Subtitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                     <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" IsVisible="{Binding Snippet, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding Snippet}" TextWrapping="Wrap" />
                                 </StackPanel>
+                                <views:TaskSelectionCheckBox Grid.Column="1" Classes="task-selection" Width="24" VerticalAlignment="Center" AutomationProperties.Name="{Binding Title, StringFormat='Select {0}'}" IsChecked="{Binding $parent[ListBoxItem].IsSelected, Mode=OneWay}" />
+                                </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
-                    </ListBox>
+                    </views:TaskListBox>
                 </StackPanel>
                 <StackPanel x:Name="ProjectResultsSection" Spacing="6" IsVisible="False">
                     <TextBlock FontWeight="SemiBold" Text="Projects" />
@@ -69,5 +73,17 @@
             <Button Grid.Column="1" Click="OnCancelClicked" Content="Cancel" IsCancel="True" />
             <Button x:Name="OpenResultButton" Grid.Column="2" Classes="accent" IsEnabled="False" Click="OnOpenClicked" Content="Open selected" />
         </Grid>
+        <Border x:Name="SearchSelectionBar" Grid.Row="5" Padding="12,8" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="{DynamicResource OpenzaControlCornerRadius}" IsVisible="False">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                <TextBlock x:Name="SearchSelectionCount" AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center" />
+                <views:TaskBulkActionBar x:Name="SearchBulkActions" Grid.Column="1" ActionRequested="OnBulkActionRequested" IsVisible="False" />
+            </Grid>
+        </Border>
+        <Border x:Name="SearchBulkStatus" Grid.Row="6" Padding="12,8" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="{DynamicResource OpenzaControlCornerRadius}" IsVisible="False">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock x:Name="SearchBulkStatusText" AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <Button x:Name="SearchBulkUndo" Grid.Column="1" Classes="quiet" Content="Undo" Click="OnBulkUndoClicked" />
+            </Grid>
+        </Border>
     </Grid>
 </Window>

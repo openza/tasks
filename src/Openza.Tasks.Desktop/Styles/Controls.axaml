@@ -153,6 +153,12 @@
     <Style Selector="Border.task-row, Border.navigation-row">
         <Setter Property="Background" Value="Transparent" />
     </Style>
+    <Style Selector="ListBoxItem CheckBox.task-selection">
+        <Setter Property="Opacity" Value="0" />
+    </Style>
+    <Style Selector="ListBoxItem:pointerover CheckBox.task-selection, ListBoxItem:focus-within CheckBox.task-selection, ListBoxItem:selected CheckBox.task-selection">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
     <Style Selector="Border.task-row:pointerover, Border.navigation-row:pointerover">
         <Setter Property="Background" Value="{DynamicResource OpenzaRowHoverBrush}" />
     </Style>

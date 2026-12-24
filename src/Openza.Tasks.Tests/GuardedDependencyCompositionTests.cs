@@ -69,6 +69,8 @@ public sealed class GuardedDependencyCompositionTests : IDisposable
     [Fact]
     public async Task Inhibited_dependencies_block_underlying_vault_and_network_but_preserve_local_work_and_pairing()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var fixture = await CreateAsync(inhibited: true);
         var preferences = await File.ReadAllBytesAsync(fixture.SettingsPath);
         var pairing = await File.ReadAllBytesAsync(fixture.PairingPath);
@@ -110,6 +112,8 @@ public sealed class GuardedDependencyCompositionTests : IDisposable
     [Fact]
     public async Task Healthy_dependencies_still_reach_both_providers_and_cloud_for_manual_and_automatic_sync()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var fixture = await CreateAsync(inhibited: false);
         var preferences = await File.ReadAllBytesAsync(fixture.SettingsPath);
         var pairing = await File.ReadAllBytesAsync(fixture.PairingPath);

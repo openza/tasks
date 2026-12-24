@@ -432,16 +432,17 @@ public sealed class CalendarDayViewModel : ObservableObject
         RebuildFilteredTodayTasks();
     }
 
+    // The view wraps row updates so the Today selection survives a refresh.
+    internal Action<Action> PreserveTodaySelection { get; set; } = update => update();
+
     private void RebuildFilteredTodayTasks()
     {
-        FilteredTodayTasks.Clear();
         var search = TodaySearchText.Trim();
-        foreach (var task in _todayTasks.Where(task => string.IsNullOrWhiteSpace(search) ||
-                     task.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
-                     task.CalendarPanelMetadataText.Contains(search, StringComparison.CurrentCultureIgnoreCase)))
-        {
-            FilteredTodayTasks.Add(task);
-        }
+        var matches = _todayTasks.Where(task => string.IsNullOrWhiteSpace(search) ||
+            task.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
+            task.CalendarPanelMetadataText.Contains(search, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+        PreserveTodaySelection(() => MainWindowViewModel.ReconcileItems(FilteredTodayTasks, matches, task => task.Task.Id,
+            (existing, updated) => existing.HasSameContent(updated) ? existing : updated));
         OnPropertyChanged(nameof(HasNoTodayTasks));
         OnPropertyChanged(nameof(TodayEmptyText));
     }

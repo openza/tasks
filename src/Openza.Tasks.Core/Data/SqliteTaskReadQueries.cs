@@ -47,6 +47,12 @@ internal static class SqliteTaskReadQueries
               AND (@space_id IS NULL OR space_id = @space_id)
               AND parent_id IS NULL
             """;
+        var activeFilter = "";
+        if (await TableExistsAsync(connection, "recently_deleted_tasks", cancellationToken).ConfigureAwait(false))
+            activeFilter += "\nAND NOT EXISTS (SELECT 1 FROM recently_deleted_tasks trash WHERE trash.task_id = tasks.id)";
+        if (await TableExistsAsync(connection, "personal_cloud_tombstones", cancellationToken).ConfigureAwait(false))
+            activeFilter += "\nAND NOT EXISTS (SELECT 1 FROM personal_cloud_tombstones pct WHERE pct.product = 'tasks' AND pct.entity_id = tasks.id)";
+        command.CommandText += activeFilter;
         command.Parameters.AddWithValue("@space_id", ToDbValue(spaceId));
         command.Parameters.AddWithValue("@today_date", TaskDateValues.ToStorageValue(todayDate));
         command.Parameters.AddWithValue("@today_start", todayStart);
@@ -89,8 +95,8 @@ internal static class SqliteTaskReadQueries
             WHERE integration_id = 'openza_tasks' AND completion_state = 'open' AND project_id IS NOT NULL
               AND (@space_id IS NULL OR space_id = @space_id)
               AND parent_id IS NULL
-            GROUP BY project_id
             """;
+        byProjectCommand.CommandText += activeFilter + "\nGROUP BY project_id";
         byProjectCommand.Parameters.AddWithValue("@space_id", ToDbValue(spaceId));
 
         var byProject = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -111,7 +117,7 @@ internal static class SqliteTaskReadQueries
         return new TaskCountSummary(inbox, nextActions, waiting, someday, today, calendar, overdue, open, all, completed, byProject, nextByProject);
     }
 
-    public static async Task<IReadOnlyList<TaskItem>> ReadTasksAsync(SqliteConnection connection, CancellationToken cancellationToken, string? filterTaskId = null)
+    public static async Task<IReadOnlyList<TaskItem>> ReadTasksAsync(SqliteConnection connection, CancellationToken cancellationToken, string? filterTaskId = null, DateTimeOffset? deletedSince = null)
     {
         var labelsByTask = await ReadLabelsByTaskAsync(connection, cancellationToken, filterTaskId).ConfigureAwait(false);
         var taskColumns = await GetColumnNamesAsync(connection, "tasks", cancellationToken).ConfigureAwait(false);
@@ -133,10 +139,22 @@ internal static class SqliteTaskReadQueries
             """.Replace("@revision_projection", revisionProjection, StringComparison.Ordinal)
                 .Replace("@reminder_projection", reminderProjection, StringComparison.Ordinal);
         var hasTombstones = await TableExistsAsync(connection, "personal_cloud_tombstones", cancellationToken).ConfigureAwait(false);
-        if (hasTombstones)
+        var hasTrash = await TableExistsAsync(connection, "recently_deleted_tasks", cancellationToken).ConfigureAwait(false);
+        if (deletedSince is not null && !hasTrash)
+            return [];
+        if (hasTrash)
         {
-            command.CommandText += "\n" + """
-                WHERE NOT EXISTS (
+            const string deleted = "SELECT 1 FROM recently_deleted_tasks trash WHERE trash.task_id = t.id";
+            command.CommandText += deletedSince is not null
+                ? $"\nWHERE EXISTS ({deleted} AND trash.deleted_at > @deleted_since)"
+                : $"\nWHERE NOT EXISTS ({deleted})";
+            if (deletedSince is { } cutoff)
+                command.Parameters.AddWithValue("@deleted_since", cutoff.ToUnixTimeMilliseconds());
+        }
+        if (hasTombstones && deletedSince is null)
+        {
+            command.CommandText += (hasTrash ? "\nAND " : "\nWHERE ") + """
+                NOT EXISTS (
                   SELECT 1 FROM personal_cloud_tombstones pct
                   WHERE pct.product = 'tasks' AND pct.entity_id = t.id
                 )
@@ -145,7 +163,7 @@ internal static class SqliteTaskReadQueries
 
         if (filterTaskId is not null)
         {
-            command.CommandText += hasTombstones ? " AND t.id = @task_id" : " WHERE t.id = @task_id";
+            command.CommandText += hasTrash || hasTombstones ? " AND t.id = @task_id" : " WHERE t.id = @task_id";
             command.Parameters.AddWithValue("@task_id", filterTaskId);
         }
 

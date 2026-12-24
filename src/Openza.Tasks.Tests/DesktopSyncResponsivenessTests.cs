@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Sync;
 using Openza.Tasks.Desktop.ViewModels;
 using Openza.Tasks.Application.Tasks;
@@ -13,6 +14,8 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     [Fact]
     public async Task Sync_rebinds_renamed_and_new_spaces_without_losing_all_spaces_scope()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (store, vm, provider) = await CreateAsync();
         await vm.InitializeAsync();
         await vm.SelectSpaceAsync(vm.SpaceItems.Single(item => item.SpaceId is null));
@@ -35,6 +38,8 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     [Fact]
     public async Task Sync_preserves_unsaved_editor_and_rejects_duplicate_requests()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (store, vm, provider) = await CreateAsync();
         vm.SetAutomaticSyncEnabled(true);
         await vm.SelectNavigationAsync(vm.NavigationItems.Single(x => x.Kind == TaskListKind.Open));
@@ -89,6 +94,8 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     [Fact]
     public async Task Failed_sync_releases_guard_and_can_retry()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (_, vm, provider) = await CreateAsync();
         provider.Release.TrySetException(new InvalidOperationException("Offline test"));
         await vm.RunTodoistSyncAsync();
@@ -138,6 +145,8 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     [Fact]
     public async Task Navigation_and_saving_finish_while_provider_is_waiting()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (store, vm, provider) = await CreateAsync();
         var sync = vm.RunTodoistSyncAsync();
         await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -155,6 +164,8 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     [Fact]
     public async Task Provider_refresh_updates_the_open_task_and_preserves_selection()
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (store, vm, provider) = await CreateAsync();
         var source = new ProviderSourceItem
         {
@@ -194,6 +205,8 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     [InlineData(true)]
     public async Task Complete_or_delete_accepts_a_disjoint_write_while_provider_is_waiting(bool delete)
     {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
         var (store, vm, provider) = await CreateAsync();
         await vm.SelectNavigationAsync(vm.NavigationItems.Single(x => x.Kind == TaskListKind.Open));
         await vm.SelectTaskAsync(Assert.Single(vm.Tasks));
@@ -210,6 +223,7 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
                 await vm.DeleteSelectedAsync();
                 Assert.Null(await store.GetTaskAsync(task.Id));
                 Assert.Equal("Task deleted", vm.StatusMessage);
+                Assert.True(vm.CanUndoTaskDeletion);
             }
             else
             {
@@ -221,6 +235,67 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
             }
         }
         finally { provider.Release.TrySetResult(); await sync; }
+    }
+
+    [Fact]
+    public async Task Undo_follows_the_latest_deletion_and_ends_with_its_message_or_a_missing_task()
+    {
+        var (store, vm, _) = await CreateAsync();
+        await store.UpsertTaskAsync(new TaskItem { Id = "second", Title = "Second" });
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(x => x.Kind == TaskListKind.Open));
+
+        await vm.DeleteTaskFromRowAsync(vm.Tasks.Single(item => item.Task.Id == "task"));
+        await vm.DeleteTaskFromRowAsync(vm.Tasks.Single(item => item.Task.Id == "second"));
+        Assert.Equal("second", vm.TaskDeletionUndoId);
+        Assert.True(vm.CanUndoTaskDeletion);
+        await vm.ChangeRecentlyDeletedAsync(vm.TaskDeletionUndoId, permanently: false);
+        Assert.NotNull(await store.GetTaskAsync("second"));
+        Assert.Null(await store.GetTaskAsync("task"));
+        Assert.False(vm.CanUndoTaskDeletion);
+
+        await vm.DeleteTaskFromRowAsync(vm.Tasks.Single(item => item.Task.Id == "second"));
+        await vm.CreateSpaceAsync("Unrelated");
+        Assert.NotEqual("Task deleted", vm.StatusMessage);
+        Assert.False(vm.CanUndoTaskDeletion);
+
+        await store.UpsertTaskAsync(new TaskItem { Id = "third", Title = "Third" });
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(x => x.Kind == TaskListKind.Open));
+        await vm.DeleteTaskFromRowAsync(vm.Tasks.Single(item => item.Task.Id == "third"));
+        Assert.True(vm.CanUndoTaskDeletion);
+        await store.ChangeRecentlyDeletedAsync("third", permanently: true);
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => vm.ChangeRecentlyDeletedAsync("third", permanently: false));
+        Assert.False(vm.CanUndoTaskDeletion);
+        Assert.Null(vm.TaskDeletionUndoId);
+    }
+
+    [Fact]
+    public async Task Empty_reports_kept_tasks_and_never_claims_a_deletion_that_did_not_happen()
+    {
+        var (store, vm, _) = await CreateAsync();
+        await store.UpsertTaskAsync(new TaskItem { Id = "second", Title = "Second" });
+        var service = new TaskApplicationService(store);
+        await service.DeleteTaskAsync("task");
+        await service.DeleteTaskAsync("second");
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO personal_cloud_task_conflicts(mutation_id,instance_id,device_id,entity_id,device_sequence,canonical_json)
+                VALUES('synthetic','i','d','second',1,'{"operation":"task.patch","payload":{"fields":{}}}')
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await vm.ChangeRecentlyDeletedAsync(null, permanently: true, visibleIds: ["task", "second"]);
+        Assert.Equal("Permanently deleted 1 task. Kept 1 with unsynced changes or a sync conflict.", vm.StatusMessage);
+        await vm.ChangeRecentlyDeletedAsync(null, permanently: true, visibleIds: ["second"]);
+        Assert.Equal("Nothing was deleted. Kept 1 task with unsynced changes or a sync conflict.", vm.StatusMessage);
+        await vm.ChangeRecentlyDeletedAsync(null, permanently: true, visibleIds: ["task"]);
+        Assert.Equal("Nothing was deleted", vm.StatusMessage);
+        await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => vm.ChangeRecentlyDeletedAsync("second", permanently: true));
+        Assert.DoesNotContain("Permanently", vm.StatusMessage, StringComparison.Ordinal);
+        Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted }));
     }
 
     [Theory]
