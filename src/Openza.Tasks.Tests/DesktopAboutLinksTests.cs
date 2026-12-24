@@ -113,10 +113,15 @@ public sealed class DesktopAboutLinksTests(EditorTestSession fixture)
             });
             var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), preferencesStore: preferences);
             var window = new MainWindow(vm) { Width = 920, Height = 640, WindowState = WindowState.Normal };
+            var closed = new TaskCompletionSource();
+            window.Closed += (_, _) => closed.TrySetResult();
             try
             {
                 ApplyTheme(window, theme);
                 window.Show();
+                // Startup keeps using the database after the window appears, and reopens the last view when
+                // it ends. Opening Settings before then leaves that work running into the cleanup below.
+                await WaitForAsync(() => vm.SelectedNavigation is not null && !vm.IsBusy && !vm.IsFinishingStartup);
                 window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var settings = window.FindControl<ScrollViewer>("SettingsWorkspace")!;
                 await WaitForAsync(() => settings.IsVisible && !vm.IsBusy);
@@ -189,8 +194,9 @@ public sealed class DesktopAboutLinksTests(EditorTestSession fixture)
             }
             finally
             {
+                // Closing saves first, so the window closes later than this call.
                 window.Close();
-                await Task.Delay(100);
+                await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 TestDirectory.Delete(directory);
             }
 
