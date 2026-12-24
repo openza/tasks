@@ -81,7 +81,9 @@ public static class TaskDetailEditPlanner
     // could otherwise turn a second keystroke into replacement of untouched fields.
     public static TaskItem Rebase(TaskItem baseline, TaskDetailDraft draft) => baseline with
     {
-        Title = draft.Title, Notes = draft.Notes,
+        // Titles and notes are written trimmed, with empty notes as none, so track exactly that.
+        // Tracking the raw text would make the next save think they were changed elsewhere.
+        Title = SavedTitle(baseline, draft.Title), Notes = SameNotes(draft.Notes, baseline.Notes) ? baseline.Notes : NullIfEmpty(draft.Notes),
         WorkflowStatus = draft.Status == TaskItemStatus.Completed ? baseline.WorkflowStatus : draft.Status.ToWorkflowStatus(),
         CompletionState = draft.PreserveCompletion ? baseline.CompletionState : draft.Status.ToCompletionState(),
         Priority = draft.Priority, ProjectId = draft.ProjectId,
@@ -100,6 +102,18 @@ public static class TaskDetailEditPlanner
         Labels = draft.Labels,
         LocalMetadataJson = TaskSourceDateChoice.WithAcknowledgement(baseline.LocalMetadataJson, draft.SourceDateMismatchAcknowledgementKey),
     };
+
+    // Matches how a title is written: trimmed, and left as it was when it has not changed.
+    private static string SavedTitle(TaskItem baseline, string title)
+    {
+        var unchanged = TaskFieldCapabilities.IsProviderLinked(baseline)
+            ? string.Equals(title.Trim(), baseline.Title.Trim(), StringComparison.Ordinal)
+            : string.Equals(title.Trim(), baseline.Title, StringComparison.Ordinal);
+        return unchanged ? baseline.Title : title.Trim();
+    }
+
+    /// <summary>Whether two notes are saved as the same text.</summary>
+    public static bool SameNotes(string? left, string? right) => NullIfEmpty(left) == NullIfEmpty(right);
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

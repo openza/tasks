@@ -3197,11 +3197,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 ? new TaskListItemViewModel(movedTask, projectNames.GetValueOrDefault(movedTask.ProjectId ?? string.Empty), viewKind, isProjectView)
                 : editorTask;
         SelectedTask = selectedTask;
-        if (before is not null && editorDraft is not null && draftRequest is not null && SelectedTask?.Task is { } current && current.Id == before.Id)
-            RestoreEditedFields(before, current, editorDraft, draftRequest, editorTitle);
+        if (before is not null && editorDraft is not null && SelectedTask?.Task is { } current && current.Id == before.Id)
+        {
+            if (draftRequest is not null) RestoreEditedFields(before, current, editorDraft, draftRequest, editorTitle);
+            KeepTypedText(current, editorDraft, editorTitle);
+        }
         if (draftConflicted)
             StatusMessage = TaskRefreshedMessage;
         return true;
+    }
+
+    // A title or notes saved trimmed stays as typed, so a space typed just before the
+    // editor reloads is not taken away and the next letter still starts a new word.
+    private void KeepTypedText(TaskItem current, TaskDetailDraft draft, string rawTitle)
+    {
+        if (rawTitle != current.Title && rawTitle.Trim() == current.Title) DetailTitle = rawTitle;
+        if (draft.Notes != DetailNotes && TaskDetailEditPlanner.SameNotes(draft.Notes, current.Notes)) DetailNotes = draft.Notes;
     }
 
     private void RestoreEditedFields(TaskItem before, TaskItem current, TaskDetailDraft draft, UpdateTaskRequest request, string rawTitle)
