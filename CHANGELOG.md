@@ -4,6 +4,16 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Tasks that Todoist no longer has are listed on the Sync page. Keep them in Openza or delete them; they are no longer unlinked without telling you.
+- Dismiss a waiting request to a connected app on the Sync page.
+
+### Fixed
+- A task completed in Todoist is also completed in Personal Cloud, on your other computers and on the web. Finishing one occurrence of a repeating task still only moves its date.
+- After a long time offline, tasks completed in Todoist are completed in Openza instead of losing their link.
+- Requests for a task that Todoist already completed, or no longer has, are settled instead of waiting forever, and they no longer block restoring a backup after Personal Cloud is disconnected.
+- Personal Cloud uploads continue after the cloud refuses a connected task's details, or when two computers create a label with the same name.
+
 ## [1.8.1] - 2026-12-19
 
 ### Changed

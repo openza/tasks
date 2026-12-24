@@ -296,6 +296,48 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
     }
 
     [Fact]
+    public async Task Tasks_no_longer_in_Todoist_are_reviewed_on_the_sync_page()
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "openza-missing-provider-task", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
+                await store.InitializeAsync();
+                var todoist = new FakeTodoist();
+                todoist.Add("keep", "Synthetic keep"); todoist.Add("delete", "Synthetic delete");
+                await new TaskSyncEngine(store).SyncAsync(todoist.Provider);
+                foreach (var source in await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist))
+                    await store.AdoptProviderSourceItemAsync(source.Id);
+                todoist.Add("keep", "Synthetic keep").Deleted = true; todoist.Add("delete", "Synthetic delete").Deleted = true;
+                await new TaskSyncEngine(store).SyncAsync(todoist.Provider);
+
+                var viewModel = new MainWindowViewModel(store, new InMemoryCredentialStore());
+                await viewModel.RefreshMissingProviderTasksAsync();
+                Assert.Equal(2, viewModel.MissingProviderTasks.Count);
+                Assert.True(viewModel.HasMissingProviderTasks);
+
+                var kept = viewModel.MissingProviderTasks.Single(task => task.Title == "Synthetic keep");
+                await viewModel.ReviewMissingProviderTaskAsync(kept.TaskId, delete: false);
+                Assert.Equal("Task kept in Openza.", viewModel.StatusMessage);
+                Assert.Null((await store.GetTaskAsync(kept.TaskId))!.SourceExternalId);
+
+                var deleted = Assert.Single(viewModel.MissingProviderTasks);
+                await viewModel.ReviewMissingProviderTaskAsync(deleted.TaskId, delete: true);
+                Assert.Empty(viewModel.MissingProviderTasks);
+                Assert.False(viewModel.HasMissingProviderTasks);
+                Assert.True(viewModel.CanUndoTaskDeletion);
+                Assert.Equal(deleted.TaskId, Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted })).Id);
+                Assert.Empty(todoist.Writes);
+                return true;
+            }
+            finally { TestDirectory.Delete(directory); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task Queued_provider_authorization_errors_are_visible_and_discard_removes_the_pending_write()
     {
         await fixture.Session.Dispatch(async () =>

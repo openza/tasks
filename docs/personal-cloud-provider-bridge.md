@@ -6,6 +6,10 @@ Provider delivery requires protocol 1, cloud schema 20, a desktop paired with th
 
 Before claiming, Desktop fetches a fresh snapshot through the configured provider. It checks the exact source hash and provider connection and records a local account binding. A missing connection, failed refresh, changed account, duplicate provider source, or multiple Openza tasks for the same provider item prevents dispatch. The cloud also enforces source uniqueness and exclusive ownership transactionally.
 
+A completion request whose Todoist task is already completed is confirmed without calling Todoist. When the snapshot does not contain the task, Desktop looks it up: a completed task confirms the request, a missing one cancels it with `missing_source`, and any other answer leaves it waiting. A claim answered with `command_superseded` closes the local request, because the cloud no longer has it. **Dismiss** on the Sync page cancels a request with `cancelled_attempt` as long as no attempt has started. Requests to the connected app do not block restoring a backup after Personal Cloud is disconnected.
+
+What Desktop sees in the connected app travels the other way as an observation (`task.providerObservedReopen`, `task.providerObservedCompletion`, `source.unlink`) and never creates a request. Each needs its capability in `/health`; without it the observation waits on this device and does not hold back other uploads.
+
 ## Durable attempt states
 
 The local schema 9 journal preserves commands, source descriptors, claims, and results independently of task-row deletion. Additive SQL is in `src/Openza.Tasks.Core/Data/Migrations/0009_personal_cloud_provider_bridge.sql`; normal store initialization creates these tables. The provider command journal is separate from the legacy completion queue.

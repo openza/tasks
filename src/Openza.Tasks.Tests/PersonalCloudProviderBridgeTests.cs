@@ -27,6 +27,102 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task Request_for_a_task_already_completed_in_the_app_is_confirmed_without_calling_it()
+    {
+        var store = await StoreAsync("already-completed.db");
+        var provider = new FakeProvider { Tasks = [], CompletedTasks = [ProviderTask with { CompletionState = TaskCompletionState.Completed }] };
+        var result = await (await BridgeAsync(store, new DeliveryHandler())).RunAsync([new(provider, "synthetic-account")]);
+
+        Assert.Equal(1, result.Confirmed);
+        Assert.Equal(0, provider.Actions);
+        Assert.Contains(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), entry => entry.Operation == "externalCommand.confirm");
+    }
+
+    [Fact]
+    public async Task Request_for_a_repeating_task_uses_its_open_entry()
+    {
+        var store = await StoreAsync("repeating.db");
+        var provider = new FakeProvider { CompletedTasks = [ProviderTask with { CompletionState = TaskCompletionState.Completed }] };
+
+        Assert.Equal(1, (await (await BridgeAsync(store, new DeliveryHandler())).RunAsync([new(provider, "synthetic-account")])).Confirmed);
+        Assert.Equal(1, provider.Actions);
+    }
+
+    [Theory]
+    [InlineData(ProviderTaskState.Completed)]
+    [InlineData(ProviderTaskState.Gone)]
+    [InlineData(ProviderTaskState.Open)]
+    [InlineData(ProviderTaskState.Unknown)]
+    public async Task Request_for_a_task_outside_the_snapshot_follows_what_the_app_says_about_it(ProviderTaskState state)
+    {
+        var store = await StoreAsync("lookup.db");
+        await store.UpsertProviderSourceItemAsync(new ProviderSourceItem
+        {
+            Id = "source_lookup", IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
+            ExternalId = "private-id", ProviderTaskId = "private-id", Title = "Provider title",
+        });
+        var provider = new FakeProvider { Tasks = [], Lookup = state };
+        var result = await (await BridgeAsync(store, new DeliveryHandler())).RunAsync([new(provider, "synthetic-account")]);
+
+        Assert.Equal(0, provider.Actions);
+        Assert.Equal(state == ProviderTaskState.Completed ? 1 : 0, result.Confirmed);
+        Assert.Equal(state == ProviderTaskState.Gone ? 1 : 0, result.Cancelled);
+        Assert.Equal(state is ProviderTaskState.Open or ProviderTaskState.Unknown ? 1 : 0, result.Pending);
+        Assert.Equal(TaskCompletionState.Completed, (await store.GetTaskAsync(TaskId))!.CompletionState);
+        if (state != ProviderTaskState.Gone) return;
+        Assert.Contains("1 cancelled because the task is no longer in the connected app.", result.Summary);
+        Assert.Empty(await store.GetPersonalCloudProviderRequestStatusAsync(Instance));
+        await store.PrepareProviderCommandCancellationsAsync(Instance, Device, "test");
+        var cancel = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal("externalCommand.cancel", cancel.Operation);
+        Assert.Contains("missing_source", cancel.CanonicalJson);
+    }
+
+    [Fact]
+    public async Task Waiting_request_can_be_dismissed_and_is_not_sent_later()
+    {
+        var store = await StoreAsync("dismiss.db");
+        var status = Assert.Single(await store.GetPersonalCloudProviderRequestStatusAsync(Instance));
+        Assert.Equal((true, false, "Waiting to complete this task in Todoist."), (status.CanDismiss, status.CanRetry, status.Status));
+        var bridge = await BridgeAsync(store, new DeliveryHandler());
+
+        await bridge.DismissAsync(TaskId);
+
+        Assert.Empty(await store.GetPersonalCloudProviderRequestStatusAsync(Instance));
+        Assert.Equal(TaskCompletionState.Completed, (await store.GetTaskAsync(TaskId))!.CompletionState);
+        var provider = new FakeProvider();
+        await bridge.RunAsync([new(provider, "synthetic-account")]);
+        Assert.Equal(0, provider.Actions);
+        Assert.Equal("invalid_transition", (await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => bridge.DismissAsync(TaskId))).Code);
+    }
+
+    [Fact]
+    public async Task Request_the_cloud_no_longer_has_is_closed_without_calling_the_app()
+    {
+        var store = await StoreAsync("superseded.db");
+        var handler = new DeliveryHandler { Superseded = true };
+        var bridge = await BridgeAsync(store, handler);
+        var provider = new FakeProvider();
+
+        for (var pass = 0; pass < 2; pass++) await bridge.RunAsync([new(provider, "synthetic-account")]);
+
+        Assert.Equal((0, 1), (provider.Actions, handler.Claims));
+        Assert.Empty(await store.GetPersonalCloudProviderRequestStatusAsync(Instance));
+        Assert.DoesNotContain(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), entry => entry.Operation.StartsWith("externalCommand"));
+    }
+
+    [Fact]
+    public async Task Request_with_an_unknown_result_cannot_be_dismissed()
+    {
+        var store = await StoreAsync("dismiss-uncertain.db");
+        var bridge = await BridgeAsync(store, new DeliveryHandler());
+        Assert.Equal(1, (await bridge.RunAsync([new(new FakeProvider { FailureAfterEffect = true }, "synthetic-account")])).Uncertain);
+
+        Assert.False(Assert.Single(await store.GetPersonalCloudProviderRequestStatusAsync(Instance)).CanDismiss);
+        await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => bridge.DismissAsync(TaskId));
+    }
+
+    [Fact]
     public async Task Provider_bridge_lock_contention_returns_stable_sync_busy_code()
     {
         var store = await StoreAsync("sync-busy.db");
@@ -605,8 +701,12 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
         } },
     });
 
-    private sealed class FakeProvider : ISyncProvider
+    private sealed class FakeProvider : ITaskLookupProvider
     {
+        public TaskItem[] CompletedTasks { get; set; } = [];
+        public ProviderTaskState Lookup { get; set; }
+        public Task<IReadOnlyDictionary<string, ProviderTaskState>> LookUpTasksAsync(IReadOnlyList<ProviderTaskLookup> tasks, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, ProviderTaskState>>(tasks.ToDictionary(task => task.ExternalId, _ => Lookup));
         public string IntegrationId => "todoist";
         public TaskItem[] Tasks { get; set; } = [ProviderTask];
         public int Actions { get; private set; }
@@ -614,7 +714,7 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
         public bool FailureAfterEffect { get; set; }
         public HttpStatusCode? FailureStatus { get; set; }
         public HttpStatusCode? Rejection { get; set; }
-        public Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default) => Task.FromResult(new ProviderSnapshot(Tasks, [], []));
+        public Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default) => Task.FromResult(new ProviderSnapshot(Tasks, [], []) { CompletedTasks = CompletedTasks });
         public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default)
         {
             Assert.Equal("private-id", completion.ProviderTaskId); Actions++; ActionAt = DateTimeOffset.UtcNow;
@@ -636,6 +736,7 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
         public bool LoseStartResponse { get; set; }
         public bool LoseClaimResponse { get; set; }
         public bool LoseRetryResponse { get; set; }
+        public bool Superseded { get; set; }
         public bool BridgeCapability { get; set; } = true;
         public List<string> RetryIds { get; } = [];
         public void Release() => _claim = null;
@@ -650,6 +751,7 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
             {
                 case "/v1/provider/commands/claim":
                     Claims++;
+                    if (Superseded) return Error("command_superseded");
                     if (_claim is not null && _claim.ClaimId != body.GetProperty("claimId").GetString()) return Error("delivery_busy");
                     _claim ??= new(body.GetProperty("claimId").GetString()!, TaskId, body.GetProperty("requestedChangeSeq").GetInt64(), device,
                         "complete", "todoist", Source.ExternalIdHash, "reserved");

@@ -32,9 +32,10 @@ public sealed partial class SqliteTaskStore
     internal async Task<bool> ParkRejectedPersonalCloudTaskAsync(PersonalCloudK1OutboxEntry rejected, string code, CancellationToken cancellationToken,
         string? artifactVersion = null)
     {
-        if (rejected.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation &&
+        if (PersonalCloudProviderObservationCodec.IsObservation(rejected.Operation) &&
             code is "invalid_request" or "unsupported_protocol" or "upgrade_required" && !string.IsNullOrWhiteSpace(artifactVersion))
             return await DeferRejectedProviderObservedReopenAsync(rejected.InstanceId, rejected.DeviceId, rejected.MutationId, artifactVersion, cancellationToken).ConfigureAwait(false);
+        if (await ResolveRefusedUploadAsync(rejected, code, cancellationToken).ConfigureAwait(false)) return true;
         // These are semantic rejections, not transport failures or indications that the
         // server's sequence/idempotency state differs from ours.
         if (rejected.Operation == "project.put" ? code != "version_conflict" :

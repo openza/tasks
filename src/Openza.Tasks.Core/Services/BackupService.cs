@@ -545,16 +545,8 @@ public sealed class BackupService(
             }
         }
 
-        if (await HasTableAsync(connection, "personal_cloud_provider_commands", cancellationToken).ConfigureAwait(false))
-        {
-            if (!await HasColumnAsync(connection, "personal_cloud_provider_commands", "state", cancellationToken).ConfigureAwait(false))
-                throw CreateUncertainPersonalCloudStateException();
-            var command = connection.CreateCommand();
-            command.CommandText = "SELECT EXISTS(SELECT 1 FROM personal_cloud_provider_commands WHERE state IN ('pending_desktop','rejected'))";
-            if (Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0)
-                throw CreateUncertainPersonalCloudStateException();
-        }
-
+        // Requests to a connected app belong to the cloud, which keeps them. Restore needs Personal Cloud
+        // disconnected, so a request that is still waiting or was refused must not block it.
         return new PersonalCloudRestoreState(instanceIds, identities);
     }
 

@@ -863,8 +863,44 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
 
     public void Dispose() => TestDirectory.Delete(_directory);
 
+    [Theory]
+    [InlineData("completed", "task.providerObservedCompletion")]
+    [InlineData("unlink", "source.unlink")]
+    public async Task Observation_waits_for_a_cloud_that_supports_it_and_is_sent_once(string observation, string operation)
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = true;
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE personal_cloud_provider_observed_reopens SET observation=@o,observation_id='mutation_observation_test';
+                UPDATE tasks SET completion_state='completed',completed_at=@at;
+                """;
+            command.Parameters.AddWithValue("@o", observation);
+            command.Parameters.AddWithValue("@at", DateTimeOffset.UtcNow.AddSeconds(-30).ToUnixTimeMilliseconds());
+            await command.ExecuteNonQueryAsync();
+        }
+
+        // An older cloud never receives it, and the task stays as the connected app left it.
+        for (var pass = 0; pass < 2; pass++) Assert.Null((await client.SyncAsync()).BlockedCode);
+        Assert.Empty(handler.SingleOperations);
+        Assert.Equal(TaskCompletionState.Completed, (await store.GetTaskAsync(taskId))!.CompletionState);
+        Assert.Equal(1, await CountAsync(store, "SELECT COUNT(*) FROM personal_cloud_provider_observed_reopens WHERE task_id=@task_id", taskId));
+
+        handler.SupportsObservations = true;
+        handler.ArtifactVersion = "test-newer";
+        for (var pass = 0; pass < 2; pass++) Assert.Null((await client.SyncAsync()).BlockedCode);
+        Assert.Equal(operation, Assert.Single(handler.SingleOperations));
+        Assert.Equal(2, Assert.Single(handler.SingleBaseEntityVersions));
+        Assert.Equal(0, await CountAsync(store, "SELECT COUNT(*) FROM personal_cloud_provider_observed_reopens WHERE task_id=@task_id", taskId));
+        Assert.Equal(TaskCompletionState.Completed, (await store.GetTaskAsync(taskId))!.CompletionState);
+    }
+
     private sealed class TestHandler : HttpMessageHandler
     {
+        public bool SupportsObservations { get; set; }
         private long _changeSequence = 1;
         public string ArtifactVersion { get; set; } = "test";
         public bool SupportsObserved { get; set; }
@@ -900,6 +936,7 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
             {
                 var capabilities = new Dictionary<string, object>();
                 if (SupportsObserved) capabilities["providerObservedReopen"] = new { protocolVersion = 1 };
+                if (SupportsObservations) capabilities["providerObservedCompletion"] = capabilities["sourceUnlink"] = new { protocolVersion = 1 };
                 if (SupportsBatch) capabilities["mutationBatch"] = new { protocolVersion = 1, path = "/v1/tasks/mutations/batch", maxMutations = 2, maxRequestUtf8Bytes = 16384 };
                 if (SupportsCancellation) capabilities["providerCommandCancellation"] = new { protocolVersion = 1 };
                 if (SupportsHistoricalCompletionImport)

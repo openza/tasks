@@ -17,6 +17,8 @@ public sealed partial class PersonalCloudSyncClient
     private bool _supportsProviderScopes;
     private bool _supportsFanoutBudget;
     private bool _supportsProviderObservedReopen;
+    private bool _supportsProviderObservedCompletion;
+    private bool _supportsSourceUnlink;
     private bool _supportsProviderCommandCancellation;
     private bool _supportsHistoricalCompletionImport;
     private string? _cloudArtifactVersion;
@@ -49,10 +51,10 @@ public sealed partial class PersonalCloudSyncClient
                     cancellationToken: cancellationToken).ConfigureAwait(false);
                 return (pushed, null, true);
             }
-            if (pending[pushed].Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation && !_supportsProviderObservedReopen)
+            if (PersonalCloudProviderObservationCodec.IsObservation(operation) && !SupportsObservation(operation))
             {
                 await store.DeferRejectedProviderObservedReopenAsync(connection.InstanceId, connection.DeviceId,
-                    pending[pushed].MutationId, ProviderObservedReopenCapabilityKey(), cancellationToken).ConfigureAwait(false);
+                    pending[pushed].MutationId, ObservationCapabilityKey(operation), cancellationToken).ConfigureAwait(false);
                 return (pushed, null, true);
             }
             if (!_supportsWorkspace && IsWorkspaceOperation(pending[pushed].Operation)) return (pushed, "upgrade_required", false);
@@ -136,10 +138,10 @@ public sealed partial class PersonalCloudSyncClient
                         mutation.MutationId, _cloudArtifactVersion ?? "unknown", cancellationToken: cancellationToken).ConfigureAwait(false);
                     return (pushed, null, true);
                 }
-                if (mutation.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation && exception.IsDefinitiveMutationRejection)
+                if (PersonalCloudProviderObservationCodec.IsObservation(mutation.Operation) && exception.IsDefinitiveMutationRejection)
                 {
                     await store.DeferRejectedProviderObservedReopenAsync(connection.InstanceId, connection.DeviceId,
-                        mutation.MutationId, ProviderObservedReopenCapabilityKey(), cancellationToken).ConfigureAwait(false);
+                        mutation.MutationId, ObservationCapabilityKey(mutation.Operation), cancellationToken).ConfigureAwait(false);
                     return (pushed, null, true);
                 }
                 if (exception.IsDefinitiveMutationRejection && await store.ParkRejectedPersonalCloudTaskAsync(mutation, exception.Code, cancellationToken, _cloudArtifactVersion).ConfigureAwait(false))
@@ -159,7 +161,7 @@ public sealed partial class PersonalCloudSyncClient
             await store.AcknowledgePersonalCloudMutationAsync(connection.InstanceId, connection.DeviceId, receiptJson, cancellationToken).ConfigureAwait(false);
             pushed++;
             if (progress is not null) await progress(PersonalCloudInitialSyncPhase.Uploading, cancellationToken).ConfigureAwait(false);
-            if (mutation.Operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation)
+            if (PersonalCloudProviderObservationCodec.IsObservation(mutation.Operation))
                 return (pushed, null, true);
         }
         return (pushed, null, false);
@@ -210,6 +212,8 @@ public sealed partial class PersonalCloudSyncClient
         _supportsFanoutBudget = false;
         _supportsCatchupStatus = false;
         _supportsProviderObservedReopen = false;
+        _supportsProviderObservedCompletion = false;
+        _supportsSourceUnlink = false;
         _supportsProviderCommandCancellation = false;
         _supportsHistoricalCompletionImport = false;
         _cloudArtifactVersion = null;
@@ -230,6 +234,8 @@ public sealed partial class PersonalCloudSyncClient
             _supportsFanoutBudget = health.SupportsFanoutBudget;
             _supportsCatchupStatus = health.SupportsCatchupStatus;
             _supportsProviderObservedReopen = health.SupportsProviderObservedReopen;
+            _supportsProviderObservedCompletion = health.SupportsProviderObservedCompletion;
+            _supportsSourceUnlink = health.SupportsSourceUnlink;
             _supportsProviderCommandCancellation = health.SupportsProviderCommandCancellation;
             _supportsHistoricalCompletionImport = health.SupportsHistoricalCompletionImport;
             _cloudArtifactVersion = health.ArtifactVersion;
@@ -239,7 +245,13 @@ public sealed partial class PersonalCloudSyncClient
                     health.ArtifactVersion, cancellationToken).ConfigureAwait(false);
             if (_supportsProviderObservedReopen)
                 await store.PrepareProviderObservedReopensAsync(connection.InstanceId, connection.DeviceId,
-                    ProviderObservedReopenCapabilityKey(), cancellationToken).ConfigureAwait(false);
+                    ObservationCapabilityKey(PersonalCloudK0Protocol.ProviderObservedReopenOperation), cancellationToken).ConfigureAwait(false);
+            if (_supportsProviderObservedCompletion)
+                await store.PrepareProviderObservedCompletionsAsync(connection.InstanceId, connection.DeviceId,
+                    ObservationCapabilityKey(PersonalCloudK0Protocol.ProviderObservedCompletionOperation), cancellationToken).ConfigureAwait(false);
+            if (_supportsSourceUnlink)
+                await store.PrepareSourceUnlinksAsync(connection.InstanceId, connection.DeviceId,
+                    ObservationCapabilityKey(PersonalCloudK0Protocol.SourceUnlinkOperation), cancellationToken).ConfigureAwait(false);
             if (_supportsProviderCommandCancellation)
                 await store.PrepareProviderCommandCancellationsAsync(connection.InstanceId, connection.DeviceId,
                     health.ArtifactVersion, cancellationToken).ConfigureAwait(false);
@@ -253,8 +265,15 @@ public sealed partial class PersonalCloudSyncClient
 
     private static bool IsWorkspaceOperation(string operation) => operation is "space.put" or "project.put" or "project.delete" or "project.move" or "label.put" or "task.createRich" or "task.patch" or "task.moveTree" or "task.restore" or "task.purge" || operation.StartsWith("provider.", StringComparison.Ordinal);
 
-    private string ProviderObservedReopenCapabilityKey() =>
-        $"{(_supportsProviderObservedReopen ? "supported" : "unsupported")}:{_cloudArtifactVersion ?? "unknown"}";
+    private bool SupportsObservation(string operation) => operation switch
+    {
+        PersonalCloudK0Protocol.ProviderObservedReopenOperation => _supportsProviderObservedReopen,
+        PersonalCloudK0Protocol.ProviderObservedCompletionOperation => _supportsProviderObservedCompletion,
+        _ => _supportsSourceUnlink,
+    };
+
+    private string ObservationCapabilityKey(string operation) =>
+        $"{(SupportsObservation(operation) ? "supported" : "unsupported")}:{_cloudArtifactVersion ?? "unknown"}";
 
     private static bool IsScopedProviderOperation(PersonalCloudK1OutboxEntry entry)
     {
@@ -269,7 +288,7 @@ public sealed partial class PersonalCloudSyncClient
     {
         if (_batchCapability is not { } capability) return null;
         if (pending[start].MutationId == _singleAttemptMutationId) return null;
-        if (pending[start].Operation is PersonalCloudK0Protocol.ProviderObservedReopenOperation or
+        if (PersonalCloudProviderObservationCodec.IsObservation(pending[start].Operation) || pending[start].Operation is
             PersonalCloudK0Protocol.ExternalCommandCancelOperation or PersonalCloudK0Protocol.TaskHistoricalCompletionImportOperation) return null;
         if (PersonalCloudDispatchHttp.PolicyFor(http) is not null && PersonalCloudMutationCost.IsFanout(pending[start].Operation))
             return null; // A failed route probe must not double-reserve a fanout attempt.
@@ -280,7 +299,7 @@ public sealed partial class PersonalCloudSyncClient
             if (!_supportsWorkspace && IsWorkspaceOperation(pending[index].Operation)) break;
             if (!_supportsLabelSpaces && pending[index].Operation == "label.put") break;
             if (!_supportsProjectMove && pending[index].Operation == "project.move") break;
-            if (pending[index].Operation is PersonalCloudK0Protocol.ProviderObservedReopenOperation or
+            if (PersonalCloudProviderObservationCodec.IsObservation(pending[index].Operation) || pending[index].Operation is
                 PersonalCloudK0Protocol.ExternalCommandCancelOperation or PersonalCloudK0Protocol.TaskHistoricalCompletionImportOperation) break;
             if (items.Count > 0 && PersonalCloudMutationCost.IsFanout(pending[index].Operation)) break;
             if (!_supportsProviderScopes && IsScopedProviderOperation(pending[index])) break;

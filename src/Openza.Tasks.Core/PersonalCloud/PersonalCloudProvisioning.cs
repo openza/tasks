@@ -145,6 +145,14 @@ public sealed partial class PersonalCloudSetupService(
         await EnsureDispatchAvailableAsync(cancellationToken).ConfigureAwait(false);
         await CreateProviderBridge().RetryAsync(taskId, cancellationToken).ConfigureAwait(false);
     }
+
+    // Local until the next sync, so it also works offline and while uploads are paused.
+    public async Task DismissProviderCommandAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        using var lease = taskStore is null ? null : PersonalCloudConnectionLease.AcquireAuthoring(taskStore.DatabasePath);
+        await CreateProviderBridge().DismissAsync(taskId, cancellationToken).ConfigureAwait(false);
+    }
+
     public bool IsConfigured => artifactSlot is not null || !string.IsNullOrWhiteSpace(artifactVersion);
     private PersonalCloudConnectionProfile? _currentConnection = connectionStore?.Load();
     public PersonalCloudConnectionProfile? CurrentConnection

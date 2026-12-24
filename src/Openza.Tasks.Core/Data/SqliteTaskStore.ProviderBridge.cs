@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
+using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 
 namespace Openza.Tasks.Core.Data;
@@ -11,7 +12,11 @@ public sealed record PersonalCloudProviderCommand(string TaskId, long RequestedC
 public sealed record PersonalCloudProviderAttempt(string ClaimId, string TaskId, long RequestedChangeSeq,
     string DeviceId, string AccountBinding, string Command, string State, K0SafeSourceDescriptor Source);
 
-public sealed record PersonalCloudProviderRequestStatus(string TaskId, string Title, string Status, bool CanRetry);
+public sealed record PersonalCloudProviderRequestStatus(string TaskId, string Title, string Status, bool CanRetry)
+{
+    /// <summary>The request is still waiting and nothing was sent, so the user may drop it.</summary>
+    public bool CanDismiss { get; init; }
+}
 
 public sealed partial class SqliteTaskStore
 {
@@ -60,8 +65,9 @@ public sealed partial class SqliteTaskStore
                 : attempt == "outcome" ? "Provider result saved locally; awaiting cloud sync."
                 : ambiguous ? "Multiple Openza tasks reference this provider item. Delivery is blocked."
                 : state == "rejected" ? $"Rejected ({(reader.IsDBNull(4) ? "provider_rejected" : reader.GetString(4))})."
-                : $"{reader.GetString(2)} · {state}";
-            result.Add(new(reader.GetString(0), reader.GetString(1), status, state == "rejected" && attempt is null && !ambiguous));
+                : $"Waiting to {(reader.GetString(2) == "complete" ? "complete" : "reopen")} this task in {IntegrationIds.DisplayName(source?.IntegrationKind ?? string.Empty)}.";
+            result.Add(new(reader.GetString(0), reader.GetString(1), status, state == "rejected" && attempt is null && !ambiguous)
+                { CanDismiss = state == "pending_desktop" && attempt is null or "claiming" or "reserved" });
         }
         foreach (var intent in await GetPersonalCloudWorkspaceRecordsAsync(instanceId, "intents", cancellationToken).ConfigureAwait(false))
         {
@@ -151,6 +157,11 @@ public sealed partial class SqliteTaskStore
             await SaveBridgeSourceAsync(connection, instanceId, change.EntityId, refreshed.Payload.Task.Source, cancellationToken).ConfigureAwait(false);
         if (change is PersonalCloudTaskCompletedChange or PersonalCloudTaskReopenedChange)
         {
+            await ForgetObservedCompletionConfirmationAsync(connection, change.EntityId, cancellationToken).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, """
+                DELETE FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND task_id=@t AND observation='completed'
+                  AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.mutation_id=personal_cloud_provider_observed_reopens.observation_id)
+                """, cancellationToken, ("@i", instanceId), ("@t", change.EntityId)).ConfigureAwait(false);
             // Completion is also replicated for Openza-owned tasks. Only a linked source
             // needs an external delivery; never manufacture a provider request for local work.
             var sourceExists = connection.CreateCommand();

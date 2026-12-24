@@ -30,7 +30,12 @@ public sealed class TaskSyncEngine(ITaskStore store)
             var providerWriteFailed = dateUpdateOutcome.HasFailures || titleUpdateOutcome.HasFailures || completionOutcome.HasFailures;
             var providerReadStartedAt = DateTimeOffset.UtcNow;
             var snapshot = await provider.FetchSnapshotAsync(cancellationToken).ConfigureAwait(false);
-            if (store is not SqliteTaskStore sqlite)
+            var sqlite = store as SqliteTaskStore;
+            // Null: the provider cannot look up single tasks, so a missing one is unlinked as before.
+            var lookups = sqlite is not null && provider is ITaskLookupProvider lookupProvider
+                ? await LookUpAbsentTasksAsync(sqlite, lookupProvider, snapshot, cancellationToken).ConfigureAwait(false)
+                : null;
+            if (sqlite is null)
                 return await ApplySnapshotAsync().ConfigureAwait(false);
 
             ExceptionDispatchInfo? applyFailure = null;
@@ -141,6 +146,21 @@ public sealed class TaskSyncEngine(ITaskStore store)
                     t.AdoptionState != ProviderSourceAdoptionStates.Ignored &&
                     !remoteExternalIds.Contains(t.ExternalId)))
                 {
+                    if (orphan.AdoptionState == ProviderSourceAdoptionStates.Adopted && lookups is not null)
+                    {
+                        switch (lookups.GetValueOrDefault(orphan.ExternalId))
+                        {
+                            case ProviderTaskState.Completed:
+                                await SaveSourceAsync(orphan with { CompletionState = TaskCompletionState.Completed }).ConfigureAwait(false);
+                                sourceItemsUpdated++;
+                                break;
+                            case ProviderTaskState.Gone:
+                                await sqlite!.MarkProviderSourceItemMissingAsync(orphan.Id, providerReadStartedAt, cancellationToken).ConfigureAwait(false);
+                                break;
+                        }
+                        continue;
+                    }
+
                     if (orphan.AdoptionState == ProviderSourceAdoptionStates.Adopted)
                     {
                         // Keep the local wrapper; detach the stale source link so local cleanup can proceed.
@@ -170,6 +190,8 @@ public sealed class TaskSyncEngine(ITaskStore store)
                     TitleUpdatesSynced: titleUpdateOutcome.Synced)
                 {
                     ReopensSynced = completionOutcome.ReopensSynced,
+                    MissingTasks = sqlite is null ? 0 : (await sqlite.GetMissingProviderTasksAsync(cancellationToken).ConfigureAwait(false))
+                        .Count(task => task.Provider == provider.IntegrationId),
                     MicrosoftToDoListIds = provider.IntegrationId == IntegrationIds.MicrosoftToDo
                         ? snapshot.Projects.Select(project => project.Id).ToArray()
                         : [],
@@ -186,6 +208,21 @@ public sealed class TaskSyncEngine(ITaskStore store)
                 TitleUpdatesSynced = titleUpdateOutcome.Synced,
             };
         }
+    }
+
+    // Asks about linked open tasks that are in neither list of the snapshot: completed long ago, deleted, or archived with their project.
+    private static async Task<IReadOnlyDictionary<string, ProviderTaskState>> LookUpAbsentTasksAsync(SqliteTaskStore store,
+        ITaskLookupProvider provider, ProviderSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        var present = snapshot.Tasks.Concat(snapshot.CompletedTasks).Select(task => task.ExternalId).ToHashSet(StringComparer.Ordinal);
+        var underReview = (await store.GetMissingProviderTasksAsync(cancellationToken).ConfigureAwait(false)).Select(task => task.SourceItemId).ToHashSet(StringComparer.Ordinal);
+        var absent = (await store.GetProviderSourceItemsAsync(provider.IntegrationId, includeAdopted: true, cancellationToken: cancellationToken).ConfigureAwait(false))
+            .Where(item => item.AdoptionState == ProviderSourceAdoptionStates.Adopted && item.CompletionState == TaskCompletionState.Open &&
+                ProviderConnectionMatches(item.ProviderConnectionId, provider.ProviderConnectionId, provider.IntegrationId) &&
+                !present.Contains(item.ExternalId) && !underReview.Contains(item.Id))
+            .Select(item => new ProviderTaskLookup(item.ExternalId, item.LastSeenAt)).ToArray();
+        return absent.Length == 0 ? new Dictionary<string, ProviderTaskState>()
+            : await provider.LookUpTasksAsync(absent, cancellationToken).ConfigureAwait(false);
     }
 
     private static TaskItem MergeCompletedTask(TaskItem completedTask, ProviderSourceItem existingSource, string providerConnectionId)

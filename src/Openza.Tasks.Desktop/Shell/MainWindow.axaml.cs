@@ -958,6 +958,24 @@ public sealed partial class MainWindow : Window
             await ViewModel.RetryProviderRequestAsync(request.TaskId);
     }
 
+    private async void OnDismissProviderRequestClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: Openza.Tasks.Core.Data.PersonalCloudProviderRequestStatus request } && request.CanDismiss)
+            await ViewModel.DismissProviderRequestAsync(request.TaskId);
+    }
+
+    private async void OnKeepMissingTaskClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: Openza.Tasks.Core.Data.MissingProviderTask task })
+            await ViewModel.ReviewMissingProviderTaskAsync(task.TaskId, delete: false);
+    }
+
+    private async void OnDeleteMissingTaskClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: Openza.Tasks.Core.Data.MissingProviderTask task })
+            await ViewModel.ReviewMissingProviderTaskAsync(task.TaskId, delete: true);
+    }
+
     private async void OnDiscardFailedProviderWriteClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is Control { DataContext: Openza.Tasks.Core.Models.FailedProviderWrite write })
@@ -969,6 +987,7 @@ public sealed partial class MainWindow : Window
         if (!await ViewModel.SaveSelectedAsync()) return;
         await ViewModel.SaveLastViewAsync("Sync");
         await ViewModel.RefreshFailedProviderWritesAsync();
+        await ViewModel.RefreshMissingProviderTasksAsync();
         TaskWorkspace.IsVisible = false;
         SettingsWorkspace.IsVisible = false;
         _oneDriveCheckTimer.Stop();

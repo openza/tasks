@@ -251,6 +251,41 @@ public sealed partial class MainWindowViewModel
         finally { IsSyncing = false; _syncGate.Release(); }
     }
 
+    public System.Collections.ObjectModel.ObservableCollection<Openza.Tasks.Core.Data.MissingProviderTask> MissingProviderTasks { get; } = [];
+    public bool HasMissingProviderTasks => MissingProviderTasks.Count > 0;
+
+    public async Task RefreshMissingProviderTasksAsync()
+    {
+        if (_store is not Openza.Tasks.Core.Data.SqliteTaskStore store) return;
+        var items = await Task.Run(() => store.GetMissingProviderTasksAsync());
+        MissingProviderTasks.Clear();
+        foreach (var item in items) MissingProviderTasks.Add(item);
+        OnPropertyChanged(nameof(HasMissingProviderTasks));
+    }
+
+    public async Task ReviewMissingProviderTaskAsync(string taskId, bool delete)
+    {
+        if (!await _syncGate.WaitAsync(0)) return;
+        IsSyncing = true;
+        try
+        {
+            var selectedId = SelectedTask?.Task.Id;
+            if (await _taskService.KeepMissingProviderTaskAsync(taskId) is { } task)
+            {
+                StatusMessage = "Task kept in Openza.";
+                if (delete)
+                {
+                    await _taskService.DeleteTaskFromSnapshotAsync(task);
+                    ShowTaskDeletionUndo(task.Id);
+                }
+            }
+            await RefreshMissingProviderTasksAsync();
+            await RefreshAsyncCore(delete && selectedId == taskId ? null : selectedId, preserveEditor: true);
+        }
+        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
+        finally { IsSyncing = false; _syncGate.Release(); }
+    }
+
     private async Task UpsertSpaceWithCloudAsync(Openza.Tasks.Core.Models.SpaceItem space)
     {
         if (_store is Openza.Tasks.Core.Data.SqliteTaskStore sqlite && _personalCloudSetup?.CurrentConnection is { } cloud &&
@@ -299,6 +334,21 @@ public sealed partial class MainWindowViewModel
         catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
         finally { IsSyncing = false; _syncGate.Release(); }
     }
+
+    public async Task DismissProviderRequestAsync(string taskId)
+    {
+        if (_personalCloudSetup is not IPersonalCloudProviderBridgeService bridge || !await _syncGate.WaitAsync(0)) return;
+        IsSyncing = true;
+        try
+        {
+            await bridge.DismissProviderCommandAsync(taskId);
+            await RefreshProviderRequestStatusAsync();
+            StatusMessage = "Request dismissed. The task stays as it is in Openza.";
+        }
+        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
+        finally { IsSyncing = false; _syncGate.Release(); }
+    }
+
     public string PersonalCloudStatusText
     {
         get => _personalCloudStatusText;

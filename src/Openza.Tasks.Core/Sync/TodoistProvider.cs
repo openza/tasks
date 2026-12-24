@@ -7,10 +7,15 @@ using Openza.Tasks.Core.Models;
 
 namespace Openza.Tasks.Core.Sync;
 
-public sealed class TodoistProvider(HttpClient httpClient, string accessToken, string providerConnectionId = "todoist_default") : ITaskDateUpdateProvider, ITaskTitleUpdateProvider, ITaskProjectMoveProvider
+public sealed class TodoistProvider(HttpClient httpClient, string accessToken, string providerConnectionId = "todoist_default") : ITaskDateUpdateProvider, ITaskTitleUpdateProvider, ITaskProjectMoveProvider, ITaskLookupProvider
 {
     private const string BaseUrl = "https://api.todoist.com/api/v1";
     private const int PageSize = 200;
+    // Todoist answers at most three months of completed tasks per request.
+    private const int CompletedWindowDays = 89;
+    // Later syncs check the rest, so one long absence cannot use up Todoist's request limit.
+    private const int MaxLookupsPerSync = 100;
+    private const int MaxCompletedWindows = 20;
     public string IntegrationId => IntegrationIds.Todoist;
     public string ProviderConnectionId => providerConnectionId;
 
@@ -24,7 +29,7 @@ public sealed class TodoistProvider(HttpClient httpClient, string accessToken, s
     public async Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default)
     {
         using var tasksJson = await SendPagedJsonAsync("/tasks", cancellationToken).ConfigureAwait(false);
-        using var completedTasksJson = await SendPagedJsonAsync(BuildCompletedTasksPath(), cancellationToken).ConfigureAwait(false);
+        using var completedTasksJson = await SendPagedJsonAsync(BuildCompletedTasksPath(DateTimeOffset.UtcNow), cancellationToken).ConfigureAwait(false);
         using var projectsJson = await SendPagedJsonAsync("/projects", cancellationToken).ConfigureAwait(false);
         using var labelsJson = await SendPagedJsonAsync("/labels", cancellationToken).ConfigureAwait(false);
 
@@ -38,6 +43,49 @@ public sealed class TodoistProvider(HttpClient httpClient, string accessToken, s
         {
             CompletedTasks = completedTasks,
         };
+    }
+
+    public async Task<IReadOnlyDictionary<string, ProviderTaskState>> LookUpTasksAsync(IReadOnlyList<ProviderTaskLookup> tasks,
+        CancellationToken cancellationToken = default)
+    {
+        var states = new Dictionary<string, ProviderTaskState>(StringComparer.Ordinal);
+        var notFound = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var task in tasks.Take(MaxLookupsPerSync))
+            {
+                using var request = CreateRequest(HttpMethod.Get, $"/tasks/{Uri.EscapeDataString(task.ExternalId)}");
+                using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                if (response.StatusCode == HttpStatusCode.NotFound) { notFound[task.ExternalId] = task.LastSeenAt; continue; }
+                if (response.StatusCode == HttpStatusCode.TooManyRequests) break;
+                if (!response.IsSuccessStatusCode) continue;
+                await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+                if (json.RootElement.ValueKind != JsonValueKind.Object || GetString(json.RootElement, "id") != task.ExternalId) continue;
+                states[task.ExternalId] = GetBool(json.RootElement, "is_deleted") ? ProviderTaskState.Gone
+                    : GetBool(json.RootElement, "checked") || GetBool(json.RootElement, "is_completed") ? ProviderTaskState.Completed
+                    : ProviderTaskState.Open;
+            }
+
+            // Todoist documents the single-task request for active tasks only, so "not found" alone does not
+            // prove a deletion. A completed task is still listed in the period in which it was completed.
+            var until = DateTimeOffset.UtcNow.AddDays(1 - CompletedWindowDays);
+            for (var window = 0; window < MaxCompletedWindows && notFound.Values.Any(seen => seen < until); window++)
+            {
+                using var completed = await SendPagedJsonAsync(BuildCompletedTasksPath(until), cancellationToken).ConfigureAwait(false);
+                foreach (var item in completed.RootElement.EnumerateArray())
+                    if ((GetString(item, "task_id") ?? GetString(item, "id")) is { } id && notFound.Remove(id))
+                        states[id] = ProviderTaskState.Completed;
+                until = until.AddDays(1 - CompletedWindowDays);
+            }
+            foreach (var id in notFound.Keys) states[id] = ProviderTaskState.Gone;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException ||
+            exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            // Tasks without an answer keep their link. The next sync asks again.
+        }
+        return states;
     }
 
     public async Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default)
@@ -358,10 +406,9 @@ public sealed class TodoistProvider(HttpClient httpClient, string accessToken, s
 
     private static string? PrefixOrNull(string prefix, string? value) => string.IsNullOrWhiteSpace(value) ? null : $"{prefix}{value}";
 
-    private static string BuildCompletedTasksPath()
+    private static string BuildCompletedTasksPath(DateTimeOffset until)
     {
-        var until = DateTimeOffset.UtcNow;
-        var since = until.AddDays(-89);
+        var since = until.AddDays(-CompletedWindowDays);
         return string.Create(
             CultureInfo.InvariantCulture,
             $"/tasks/completed/by_completion_date?since={Uri.EscapeDataString(since.ToString("O", CultureInfo.InvariantCulture))}&until={Uri.EscapeDataString(until.ToString("O", CultureInfo.InvariantCulture))}");

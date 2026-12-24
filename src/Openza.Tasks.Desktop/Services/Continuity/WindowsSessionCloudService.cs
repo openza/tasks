@@ -27,6 +27,8 @@ internal sealed class WindowsSessionCloudService(WindowsContinuitySession sessio
         Run(() => ((IPersonalCloudProviderBridgeService)inner).RunProviderBridgeAsync(providers, cancellationToken));
     public Task RetryProviderCommandAsync(string taskId, CancellationToken cancellationToken = default) =>
         Run(() => ((IPersonalCloudProviderBridgeService)inner).RetryProviderCommandAsync(taskId, cancellationToken));
+    public Task DismissProviderCommandAsync(string taskId, CancellationToken cancellationToken = default) =>
+        Run(() => ((IPersonalCloudProviderBridgeService)inner).DismissProviderCommandAsync(taskId, cancellationToken));
     public event Action<PersonalCloudInitialSyncProgress>? InitialSyncProgressChanged
     {
         add { if (inner is IPersonalCloudInitialSyncProgressService progress) progress.InitialSyncProgressChanged += value; }
