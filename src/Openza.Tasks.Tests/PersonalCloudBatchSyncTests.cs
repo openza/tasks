@@ -896,6 +896,7 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
         public bool ConflictRetryable { get; set; }
         public string? SingleError { get; set; }
         public string? ConflictEntity { get; set; }
+        public string? ConflictUnless { get; set; }
         public string? ChangePageJson { get; set; }
         public string? WorkspaceBootstrapJson { get; set; }
         public bool StrictSequencing { get; set; }
@@ -1017,7 +1018,7 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
             return Json(HttpStatusCode.OK, JsonSerializer.Serialize(result));
         }
 
-        private bool Rejects(JsonElement mutation) => mutation.GetProperty("entityId").GetString() == ConflictEntity &&
+        private bool Rejects(JsonElement mutation) => (ConflictUnless is null || !mutation.GetRawText().Contains(ConflictUnless)) && mutation.GetProperty("entityId").GetString() == ConflictEntity &&
             (ConflictOperation is null || mutation.GetProperty("operation").GetString() == ConflictOperation);
 
         private object Accept(JsonElement mutation)

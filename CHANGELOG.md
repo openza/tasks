@@ -5,6 +5,8 @@ All notable changes to Openza Tasks will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- Tasks that Todoist no longer has are listed on the Sync page. Keep them in Openza or delete them; they are no longer unlinked without telling you.
+- Dismiss a waiting request to a connected app on the Sync page.
 - Pairing with an existing Personal Cloud lists what comes over to this computer and what doesn't. Afterwards, Settings shows a short list of what is left to set up, with a button for each setting.
 - A guide for moving to a new computer, with or without Personal Cloud.
 
@@ -13,6 +15,12 @@ All notable changes to Openza Tasks will be documented in this file.
 - Settings and Sync show how many changes wait to upload and how many wait for Todoist or Microsoft To Do, or are stopped and need a look in Sync. Settings also says when automatic sync is off on a computer connected to Personal Cloud.
 
 ### Fixed
+- A task completed in Todoist is also completed in Personal Cloud, on your other computers and on the web. Finishing one occurrence of a repeating task still only moves its date.
+- After a long time offline, tasks completed in Todoist are completed in Openza instead of losing their link.
+- Requests for a task that Todoist already completed, or no longer has, are settled instead of waiting forever, and they no longer block restoring a backup after Personal Cloud is disconnected.
+- After you dismiss a request to reopen a task, or Todoist refuses it, the task stays open instead of being completed again.
+- Signing in to another Todoist account no longer makes tasks of the first account look deleted.
+- Personal Cloud uploads continue after the cloud refuses a connected task's details or a label. When a label's name or Space had to change, the Sync page tells you.
 - Personal Cloud no longer says "Connected" while changes still wait to upload, or while conflicting edits need a decision. Reaching a daily limit shows when uploads resume instead of an error code.
 - Backups from a computer that used Personal Cloud can be restored on a new computer. Openza restores the data without the old computer's cloud connection and says what to connect again.
 - A backup from another computer can be restored when it has changes waiting for Todoist or Microsoft To Do. Openza keeps those changes under Failed provider changes in Sync and never sends them by itself. Use Send or Discard for each one, or `openza sync failed send` and `discard`.

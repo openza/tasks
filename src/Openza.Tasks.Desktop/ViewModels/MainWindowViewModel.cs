@@ -2101,15 +2101,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 await LoadConnectedTasksCoreAsync();
                 await RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: true);
                 await LoadTodoistRoutingRulesCoreAsync();
+                await RefreshMissingProviderTasksAsync();
+                await RefreshSyncChangeNoticesAsync();
             });
             var resultMessages = summaries.Select(summary => summary.Success
-                ? $"{IntegrationIds.DisplayName(summary.Provider)} synced · {summary.TasksAdded} new, {summary.TasksUpdated} updated, {summary.CompletionsSynced} completions, {summary.DateUpdatesSynced} date changes, {summary.TitleUpdatesSynced} title changes"
+                ? $"{IntegrationIds.DisplayName(summary.Provider)} synced · {summary.TasksAdded} new, {summary.TasksUpdated} updated, {summary.CompletionsSynced} completions, {summary.DateUpdatesSynced} date changes, {summary.TitleUpdatesSynced} title changes" + MissingTasksText(summary)
                 : $"{IntegrationIds.DisplayName(summary.Provider)} sync failed: {summary.Error}").ToList();
             if (personalCloud is not null)
                 resultMessages.Add(CloudSyncSummary(personalCloud, $"Personal Cloud synced · {personalCloud.PushedMutations} uploaded, {personalCloud.PulledChanges} downloaded"));
             if (personalCloudError is not null)
                 resultMessages.Add(_cloudDispatchStatus is { IsPaused: true } pause ? pause.Summary : $"Personal Cloud sync failed: {personalCloudError}");
             if (bridgeResult is not null) resultMessages.Add(bridgeResult.Summary);
+            if (SyncChangeNotices.Count > 0)
+                resultMessages.Add(SyncChangeNotices.Count == 1 ? "1 label change is waiting for your review on the Sync page"
+                    : $"{SyncChangeNotices.Count} label changes are waiting for your review on the Sync page");
             LastSyncResult = $"{DateTimeOffset.Now:g} · " + string.Join("; ", resultMessages);
             var timedOut = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.TimedOut);
             var failed = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.Failed) || personalCloudError is not null;
@@ -2129,6 +2134,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         finally { IsSyncing = false; OnPropertyChanged(nameof(CanRetryInitialSync)); _syncGate.Release(); }
     }
+
+    private static string MissingTasksText(SyncSummary summary) => summary.MissingTasks == 0 ? string.Empty
+        : $" · {summary.MissingTasks} {(summary.MissingTasks == 1 ? "task is" : "tasks are")} no longer in {IntegrationIds.DisplayName(summary.Provider)}. Review on the Sync page";
 
     private async Task MarkWindowsCloudRecoveryAsync(string? errorCode)
     {

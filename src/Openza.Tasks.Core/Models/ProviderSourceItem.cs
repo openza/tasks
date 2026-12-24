@@ -27,6 +27,8 @@ public sealed record ProviderSourceItem
     public DateTimeOffset FirstSeenAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset LastSeenAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? UpdatedAt { get; init; }
+    /// <summary>A hash of the account that last returned this item. Null when it is not known.</summary>
+    public string? SourceAccount { get; init; }
 
     public string SourceName => IntegrationIds.DisplayName(IntegrationId);
 

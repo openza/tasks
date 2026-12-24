@@ -2,9 +2,11 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed record PersonalCloudPersistedFailure(string Area, string Code, long Count);
 
-/// <summary>Local changes the cloud has not confirmed: ready to send, or held until the cloud supports them.</summary>
+/// <summary>Local changes the cloud has not confirmed: ready to send, or held until the cloud can take them.</summary>
 public sealed record PersonalCloudWaitingChanges(long Ready, long Held)
 {
+    /// <summary>The part of <see cref="Held"/> that waits until a deleted task's link to a connected app can be removed.</summary>
+    public long HeldForTaskLink { get; init; }
     public static PersonalCloudWaitingChanges None { get; } = new(0, 0);
     public long Total => Ready + Held;
 }
@@ -28,6 +30,8 @@ public sealed partial class SqliteTaskStore
         string instanceId, string deviceId, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        // Both counts come from one snapshot, so a sync in between can't make them disagree.
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
         command.CommandText = """
             SELECT COUNT(device_sequence),COUNT(*)-COUNT(device_sequence) FROM personal_cloud_outbox
@@ -35,9 +39,16 @@ public sealed partial class SqliteTaskStore
             """;
         command.Parameters.AddWithValue("@i", instanceId);
         command.Parameters.AddWithValue("@d", deviceId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-        return new(reader.GetInt64(0), reader.GetInt64(1));
+        PersonalCloudWaitingChanges changes;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            changes = new(reader.GetInt64(0), reader.GetInt64(1));
+        }
+        return changes.Held == 0 ? changes : changes with
+        {
+            HeldForTaskLink = await CountHeldForTaskLinkAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false),
+        };
     }
 
     /// <summary>
@@ -49,8 +60,9 @@ public sealed partial class SqliteTaskStore
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
-        command.CommandText = """
-            WITH bindings AS (
+        command.CommandText = $"""
+            WITH links AS (SELECT task_id FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND {UnlinkWaits}),
+            bindings AS (
               SELECT s.task_id,json_extract(s.source_json,'$.integrationKind') AS kind,json_extract(s.source_json,'$.externalIdHash') AS item
               FROM personal_cloud_provider_sources s
               WHERE s.instance_id=@i AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones t
@@ -58,7 +70,7 @@ public sealed partial class SqliteTaskStore
                 AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=s.instance_id
                   AND o.entity_id=s.task_id AND o.operation='task.delete' AND o.acknowledged_at IS NULL)),
             requests AS (
-              SELECT b.kind,c.state,
+              SELECT b.task_id,b.kind,c.state,
                 (SELECT a.state FROM personal_cloud_provider_attempts a WHERE a.instance_id=c.instance_id AND a.task_id=c.task_id
                   AND a.state NOT IN ('settled','cancelled') ORDER BY a.requested_seq LIMIT 1) AS attempt,
                 (SELECT COUNT(*) FROM bindings other WHERE other.kind=b.kind AND other.item=b.item)>1 AS ambiguous
@@ -69,7 +81,9 @@ public sealed partial class SqliteTaskStore
                 WHEN attempt='outcome' THEN NULL
                 WHEN state NOT IN ('pending_desktop','rejected') THEN NULL
                 WHEN ambiguous OR state='rejected' THEN 'blocked' ELSE 'waiting' END AS result
-              FROM requests)
+              FROM requests WHERE task_id NOT IN (SELECT task_id FROM links)
+              -- Nothing is sent for a task whose link waits to be removed.
+              UNION ALL SELECT kind,'blocked' FROM bindings WHERE kind IS NOT NULL AND task_id IN (SELECT task_id FROM links))
             SELECT kind,SUM(result='waiting'),SUM(result='blocked') FROM classified WHERE result IS NOT NULL GROUP BY kind
             """;
         command.Parameters.AddWithValue("@i", instanceId);

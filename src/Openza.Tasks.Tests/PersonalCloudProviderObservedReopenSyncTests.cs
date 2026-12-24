@@ -863,8 +863,193 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
 
     public void Dispose() => TestDirectory.Delete(_directory);
 
+    [Theory]
+    [InlineData("completed", "task.providerObservedCompletion")]
+    [InlineData("unlink", "source.unlink")]
+    public async Task Observation_waits_for_a_cloud_that_supports_it_and_is_sent_once(string observation, string operation)
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = true;
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE personal_cloud_provider_observed_reopens SET observation=@o,observation_id='mutation_observation_test';
+                UPDATE tasks SET completion_state='completed',completed_at=@at;
+                """;
+            command.Parameters.AddWithValue("@o", observation);
+            command.Parameters.AddWithValue("@at", DateTimeOffset.UtcNow.AddSeconds(-30).ToUnixTimeMilliseconds());
+            await command.ExecuteNonQueryAsync();
+        }
+
+        // An older cloud never receives it, and the task stays as the connected app left it.
+        for (var pass = 0; pass < 2; pass++) Assert.Null((await client.SyncAsync()).BlockedCode);
+        Assert.Empty(handler.SingleOperations);
+        Assert.Equal(TaskCompletionState.Completed, (await store.GetTaskAsync(taskId))!.CompletionState);
+        Assert.Equal(1, await CountAsync(store, "SELECT COUNT(*) FROM personal_cloud_provider_observed_reopens WHERE task_id=@task_id", taskId));
+
+        handler.SupportsObservations = true;
+        handler.ArtifactVersion = "test-newer";
+        for (var pass = 0; pass < 2; pass++) Assert.Null((await client.SyncAsync()).BlockedCode);
+        Assert.Equal(operation, Assert.Single(handler.SingleOperations));
+        Assert.Equal(2, Assert.Single(handler.SingleBaseEntityVersions));
+        Assert.Equal(0, await CountAsync(store, "SELECT COUNT(*) FROM personal_cloud_provider_observed_reopens WHERE task_id=@task_id", taskId));
+        Assert.Equal(TaskCompletionState.Completed, (await store.GetTaskAsync(taskId))!.CompletionState);
+    }
+
+    [Fact]
+    public async Task Reopen_after_a_corrected_completion_reaches_the_cloud()
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = handler.SupportsObservations = true;
+        await ExecuteAsync(store, $"""
+            DELETE FROM provider_completion_confirmations;
+            DELETE FROM personal_cloud_outbox WHERE operation='externalCommand.confirm';
+            UPDATE personal_cloud_provider_observed_reopens SET observation='completed',observed_at={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()};
+            UPDATE tasks SET completion_state='completed',completed_at={DateTimeOffset.UtcNow.AddSeconds(-30).ToUnixTimeMilliseconds()};
+            """);
+        await client.SyncAsync();
+        Assert.Equal("task.providerObservedCompletion", Assert.Single(handler.SingleOperations));
+
+        await ExecuteAsync(store, $"""
+            UPDATE tasks SET completion_state='open',completed_at=NULL;
+            INSERT INTO personal_cloud_provider_observed_reopens(instance_id,task_id,observation_id,observed_at,observation)
+            VALUES('{Instance}','{taskId}','mutation_later_reopen',{DateTimeOffset.UtcNow.AddSeconds(5).ToUnixTimeMilliseconds()},'reopen');
+            """);
+        await client.SyncAsync();
+
+        Assert.Equal(["task.providerObservedCompletion", "task.providerObservedReopen"], handler.SingleOperations);
+    }
+
+    [Fact]
+    public async Task Unlink_that_was_refused_because_of_a_running_request_is_sent_again_at_the_next_sync()
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = handler.SupportsObservations = handler.RejectUnlinkAsBusy = true;
+        await ExecuteAsync(store, "UPDATE personal_cloud_provider_observed_reopens SET observation='unlink'");
+        await AddUnrelatedTaskAsync(store, "behind_busy_unlink");
+
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+        Assert.Single(handler.SingleOperations, "source.unlink");
+        await client.SyncAsync();
+        Assert.Contains("behind_busy_unlink", handler.SingleEntityIds);
+        var tries = handler.SingleOperations.Count(operation => operation == "source.unlink");
+        Assert.Equal(2, tries);
+
+        handler.RejectUnlinkAsBusy = false;
+        await client.SyncAsync();
+        Assert.Equal(3, handler.SingleOperations.Count(operation => operation == "source.unlink"));
+        Assert.Equal(0, await CountAsync(store, "SELECT COUNT(*) FROM personal_cloud_provider_observed_reopens WHERE task_id=@task_id", taskId));
+    }
+
+    [Theory]
+    [InlineData("command_busy", false)]
+    [InlineData("command_busy", true)]
+    [InlineData("unauthorized", false)]
+    [InlineData("unauthorized", true)]
+    public async Task Deletion_waits_with_an_unlink_the_cloud_refuses_for_now_while_other_tasks_upload(string refusal, bool syncAfterKeeping)
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = handler.SupportsObservations = true;
+        handler.RefuseUnlinkWith = refusal;
+        var profile = new PersonalCloudConnectionProfile
+        {
+            ServiceOrigin = new Uri("https://personal-cloud.example.test"), InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow,
+        };
+        var service = new Openza.Tasks.Application.Tasks.TaskApplicationService(store, () => profile);
+        await ExecuteAsync(store, "UPDATE personal_cloud_provider_observed_reopens SET observation='unlink'");
+        await client.SyncAsync();
+        handler.SingleOperations.Clear();
+        if (syncAfterKeeping) Assert.Null((await client.SyncAsync()).BlockedCode);
+
+        await service.DeleteTaskFromSnapshotAsync((await store.GetTaskAsync(taskId))!);
+        await AddUnrelatedTaskAsync(store, "behind_refused_unlink");
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var waiting = await client.SyncAsync();
+            Assert.DoesNotContain("task.delete", handler.SingleOperations);
+            Assert.Equal(PersonalCloudSyncResult.TaskLinkWaitingCode, waiting.BlockedCode);
+            Assert.True(waiting.CanContinueOtherWork);
+        }
+        Assert.Contains("behind_refused_unlink", handler.SingleEntityIds);
+        var shown = Assert.Single(await store.GetPersonalCloudProviderRequestStatusAsync(Instance), request => request.TaskId == taskId);
+        Assert.Equal("Synthetic provider-linked task", shown.Title);
+        Assert.Contains(refusal == "command_busy" ? "on another computer" : "does not let this computer", shown.Status);
+
+        handler.RefuseUnlinkWith = null;
+        handler.SingleOperations.Clear();
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+        Assert.Equal(["source.unlink", "task.delete"], handler.SingleOperations);
+        Assert.DoesNotContain(await store.GetPersonalCloudProviderRequestStatusAsync(Instance), request => request.TaskId == taskId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deletion_waits_with_an_unlink_the_cloud_refused_until_the_cloud_is_updated(bool refusedBeforeDeleting)
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = handler.SupportsObservations = true;
+        handler.RefuseUnlinkWith = "invalid_request";
+        await ExecuteAsync(store, "UPDATE personal_cloud_provider_observed_reopens SET observation='unlink'");
+        if (refusedBeforeDeleting) await client.SyncAsync();
+        await DeleteAsync(store, taskId);
+        await AddUnrelatedTaskAsync(store, "behind_refused_unlink");
+        for (var pass = 0; pass < 2; pass++)
+        {
+            Assert.Equal(PersonalCloudSyncResult.TaskLinkWaitingCode, (await client.SyncAsync()).BlockedCode);
+            Assert.DoesNotContain("task.delete", handler.SingleOperations);
+        }
+        Assert.Contains("behind_refused_unlink", handler.SingleEntityIds);
+        // The same cloud version is not asked again and again.
+        Assert.Equal(refusedBeforeDeleting ? 2 : 1, handler.SingleOperations.Count(operation => operation == "source.unlink"));
+        Assert.Equal(2, (await store.GetPersonalCloudWaitingChangesAsync(Instance, Device)).HeldForTaskLink);
+        Assert.Contains("tries again after Personal Cloud is updated",
+            Assert.Single(await store.GetPersonalCloudProviderRequestStatusAsync(Instance), request => request.TaskId == taskId).Status);
+
+        handler.RefuseUnlinkWith = null;
+        handler.ArtifactVersion = "newer";
+        handler.SingleOperations.Clear();
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+        Assert.Equal(["source.unlink", "task.delete"], handler.SingleOperations);
+    }
+
+    [Fact]
+    public async Task Deletion_is_not_held_when_the_cloud_no_longer_has_the_task()
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = handler.SupportsObservations = true;
+        handler.RefuseUnlinkWith = "entity_not_found";
+        await ExecuteAsync(store, "UPDATE personal_cloud_provider_observed_reopens SET observation='unlink'");
+        await DeleteAsync(store, taskId);
+        await client.SyncAsync();
+        Assert.Contains("task.delete", handler.SingleOperations);
+    }
+
+    private static async Task DeleteAsync(SqliteTaskStore store, string taskId)
+    {
+        var profile = new PersonalCloudConnectionProfile
+        {
+            ServiceOrigin = new Uri("https://personal-cloud.example.test"), InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow,
+        };
+        await new Openza.Tasks.Application.Tasks.TaskApplicationService(store, () => profile).DeleteTaskFromSnapshotAsync((await store.GetTaskAsync(taskId))!);
+    }
+
+    private static async Task ExecuteAsync(SqliteTaskStore store, string sql)
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath}");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
     private sealed class TestHandler : HttpMessageHandler
     {
+        public bool RejectUnlinkAsBusy { get => RefuseUnlinkWith == "command_busy"; set => RefuseUnlinkWith = value ? "command_busy" : null; }
+        public string? RefuseUnlinkWith { get; set; }
+        public bool SupportsObservations { get; set; }
         private long _changeSequence = 1;
         public string ArtifactVersion { get; set; } = "test";
         public bool SupportsObserved { get; set; }
@@ -900,6 +1085,7 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
             {
                 var capabilities = new Dictionary<string, object>();
                 if (SupportsObserved) capabilities["providerObservedReopen"] = new { protocolVersion = 1 };
+                if (SupportsObservations) capabilities["providerObservedCompletion"] = capabilities["sourceUnlink"] = new { protocolVersion = 1 };
                 if (SupportsBatch) capabilities["mutationBatch"] = new { protocolVersion = 1, path = "/v1/tasks/mutations/batch", maxMutations = 2, maxRequestUtf8Bytes = 16384 };
                 if (SupportsCancellation) capabilities["providerCommandCancellation"] = new { protocolVersion = 1 };
                 if (SupportsHistoricalCompletionImport)
@@ -944,6 +1130,8 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
                     ObservedPosts++;
                     if (RejectObserved) return Json(HttpStatusCode.BadRequest, """{"error":{"code":"invalid_request","retryable":false}}""");
                 }
+                if (operation == "source.unlink" && RefuseUnlinkWith is { } refusal)
+                    return Json(refusal == "unauthorized" ? HttpStatusCode.Unauthorized : HttpStatusCode.Conflict, $$$"""{"error":{"code":"{{{refusal}}}","retryable":false}}""");
                 if (operation == PersonalCloudK0Protocol.UpdateOpenzaFieldsOperation &&
                     ServerEntityVersions.TryGetValue(entityId, out var serverVersion) &&
                     body.RootElement.GetProperty("baseEntityVersion").GetInt64() != serverVersion)
@@ -979,7 +1167,7 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
                 PersonalCloudK0Protocol.UpdateOpenzaFieldsOperation => mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
                 PersonalCloudK0Protocol.ProviderObservedReopenOperation => ProviderObservedReceiptEntityVersion ??
                     mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
-                "task.delete" => mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
+                "task.delete" or "task.providerObservedCompletion" or "source.unlink" => mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
                 PersonalCloudK0Protocol.TaskHistoricalCompletionImportOperation =>
                     mutation.GetProperty("baseEntityVersion").ValueKind == JsonValueKind.Number
                         ? mutation.GetProperty("baseEntityVersion").GetInt64() + 1 : 1,

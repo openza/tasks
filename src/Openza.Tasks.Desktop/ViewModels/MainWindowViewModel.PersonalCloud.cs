@@ -19,6 +19,8 @@ public sealed partial class MainWindowViewModel
             ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage + ". " + TaskConflictSummary(count) :
         _personalCloudBlockedCode == PersonalCloudSyncResult.ProjectMoveUpgradeCode
             ? PersonalCloudSyncResult.ProjectMoveUpgradeMessage + ". " + TaskConflictSummary(count) :
+        _personalCloudBlockedCode == PersonalCloudSyncResult.TaskLinkWaitingCode
+            ? PersonalCloudSyncResult.TaskLinkWaitingMessage + ". " + TaskConflictSummary(count) :
         _personalCloudBlockedCode == PersonalCloudSyncResult.BulkTaskEditsUpgradeCode
             ? PersonalCloudSyncResult.BulkTaskEditsUpgradeMessage + ". " + TaskConflictSummary(count) :
         _personalCloudBlockedCode is { } code ? $"Personal Cloud sync blocked ({code}). " + TaskConflictSummary(count, false) :
@@ -28,6 +30,7 @@ public sealed partial class MainWindowViewModel
         var summary = result.BlockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage :
             result.BlockedCode == PersonalCloudSyncResult.ProjectMoveUpgradeCode ? PersonalCloudSyncResult.ProjectMoveUpgradeMessage :
             result.BlockedCode == PersonalCloudSyncResult.BulkTaskEditsUpgradeCode ? PersonalCloudSyncResult.BulkTaskEditsUpgradeMessage :
+            result.BlockedCode == PersonalCloudSyncResult.TaskLinkWaitingCode ? PersonalCloudSyncResult.TaskLinkWaitingMessage :
             result.BlockedCode == PersonalCloudSyncResult.ProjectMoveConflictCode ? PersonalCloudSyncResult.ProjectMoveConflictMessage :
             result.BlockedCode is { } code ? $"Personal Cloud sync blocked ({code}). Pending edits are preserved." :
             result.InitialSyncProgress is { IsComplete: false } progress ? progress.Summary : success;
@@ -55,13 +58,23 @@ public sealed partial class MainWindowViewModel
 
     /// <summary>Unchanged entries stay in place, so a refresh does not take focus or a click away from a choice.</summary>
     private static void UpdateInPlace<T>(System.Collections.ObjectModel.ObservableCollection<T> shown, IReadOnlyList<T> latest,
-        Func<T, T, bool> same)
+        Func<T, T, bool>? same = null)
     {
+        same ??= EqualityComparer<T>.Default.Equals;
         for (var index = shown.Count - 1; index >= 0; index--)
             if (!latest.Any(item => same(item, shown[index]))) shown.RemoveAt(index);
         for (var index = 0; index < latest.Count; index++)
             if (index >= shown.Count || !same(latest[index], shown[index])) shown.Insert(index, latest[index]);
         while (shown.Count > latest.Count) shown.RemoveAt(latest.Count);
+    }
+
+    /// <summary>Reads every list on the Sync page again, for example after another program changed the data.</summary>
+    public async Task RefreshSyncPageAsync()
+    {
+        await RefreshFailedProviderWritesAsync();
+        await RefreshMissingProviderTasksAsync();
+        await RefreshSyncChangeNoticesAsync();
+        await RefreshShownProviderRequestsAsync();
     }
 
     private static bool IsSameConflict(PersonalCloudTaskConflict left, PersonalCloudTaskConflict right) =>
@@ -238,7 +251,7 @@ public sealed partial class MainWindowViewModel
 
     private async Task RefreshPersonalCloudSyncResultAsync(PersonalCloudSyncResult? result)
     {
-        var writesWereDeferred = _personalCloudBlockedCode is PersonalCloudSyncResult.LabelSpacesUpgradeCode or PersonalCloudSyncResult.ProjectMoveUpgradeCode or PersonalCloudSyncResult.BulkTaskEditsUpgradeCode;
+        var writesWereDeferred = _personalCloudBlockedCode is PersonalCloudSyncResult.LabelSpacesUpgradeCode or PersonalCloudSyncResult.ProjectMoveUpgradeCode or PersonalCloudSyncResult.BulkTaskEditsUpgradeCode or PersonalCloudSyncResult.TaskLinkWaitingCode;
         if (result is not null)
         {
             _personalCloudBlockedCode = result.BlockedCode;
@@ -264,11 +277,7 @@ public sealed partial class MainWindowViewModel
     public async Task RefreshFailedProviderWritesAsync()
     {
         var items = await Task.Run(() => new ProviderWriteFailureApplicationService(_store).ListAsync());
-        // Rebuilding an unchanged list would move the keyboard focus out of it.
-        if (FailedProviderWrites.SequenceEqual(items)) return;
-        FailedProviderWrites.Clear();
-        foreach (var item in items)
-            FailedProviderWrites.Add(item);
+        UpdateInPlace(FailedProviderWrites, items);
         OnPropertyChanged(nameof(HasFailedProviderWrites));
     }
 
@@ -281,6 +290,60 @@ public sealed partial class MainWindowViewModel
             if (!await new ProviderWriteFailureApplicationService(_store).DiscardAsync(id)) return;
             await RefreshFailedProviderWritesAsync();
             StatusMessage = "Failed provider change discarded.";
+        }
+        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
+        finally { IsSyncing = false; _syncGate.Release(); }
+    }
+
+    public System.Collections.ObjectModel.ObservableCollection<Openza.Tasks.Core.Data.MissingProviderTask> MissingProviderTasks { get; } = [];
+    public bool HasMissingProviderTasks => MissingProviderTasks.Count > 0;
+
+    public async Task RefreshMissingProviderTasksAsync()
+    {
+        if (_store is not Openza.Tasks.Core.Data.SqliteTaskStore store) return;
+        var items = await Task.Run(() => store.GetMissingProviderTasksAsync());
+        UpdateInPlace(MissingProviderTasks, items);
+        OnPropertyChanged(nameof(HasMissingProviderTasks));
+    }
+
+    public System.Collections.ObjectModel.ObservableCollection<Openza.Tasks.Core.Data.SyncNotice> SyncChangeNotices { get; } = [];
+    public bool HasSyncChangeNotices => SyncChangeNotices.Count > 0;
+
+    public async Task RefreshSyncChangeNoticesAsync()
+    {
+        if (_store is not Openza.Tasks.Core.Data.SqliteTaskStore store) return;
+        var items = await Task.Run(() => store.GetSyncNoticesAsync());
+        UpdateInPlace(SyncChangeNotices, items);
+        OnPropertyChanged(nameof(HasSyncChangeNotices));
+    }
+
+    public async Task DismissSyncChangeNoticeAsync(long id)
+    {
+        if (_store is not Openza.Tasks.Core.Data.SqliteTaskStore store) return;
+        try
+        {
+            await Task.Run(() => store.DismissSyncNoticeAsync(id));
+            await RefreshSyncChangeNoticesAsync();
+        }
+        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
+    }
+
+    public async Task ReviewMissingProviderTaskAsync(string taskId, bool delete)
+    {
+        if (!await _syncGate.WaitAsync(0)) return;
+        IsSyncing = true;
+        try
+        {
+            var selectedId = SelectedTask?.Task.Id;
+            if (delete)
+            {
+                if (await _taskService.DeleteMissingProviderTaskAsync(taskId)) ShowTaskDeletionUndo(taskId);
+            }
+            else if (await _taskService.KeepMissingProviderTaskAsync(taskId) is not null) StatusMessage = "Task kept in Openza.";
+            // Keeping the task also drops its unsent changes for the app.
+            await RefreshSyncPageAsync();
+            await RefreshCloudBacklogAsync();
+            await RefreshAsyncCore(delete && selectedId == taskId ? null : selectedId, preserveEditor: true);
         }
         catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
         finally { IsSyncing = false; _syncGate.Release(); }
@@ -336,7 +399,7 @@ public sealed partial class MainWindowViewModel
         }
         var statuses = await Task.Run(() => store.GetPersonalCloudProviderRequestStatusAsync(current.InstanceId));
         if (turn != _providerRequestsTurn || _personalCloudSetup.CurrentConnection?.InstanceId != current.InstanceId) return;
-        UpdateInPlace(ProviderRequests, statuses, EqualityComparer<Openza.Tasks.Core.Data.PersonalCloudProviderRequestStatus>.Default.Equals);
+        UpdateInPlace(ProviderRequests, statuses);
     }
 
     /// <summary>For the Sync page, where a read that fails is tried again with the next change.</summary>
@@ -369,6 +432,21 @@ public sealed partial class MainWindowViewModel
         catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
         finally { IsSyncing = false; _syncGate.Release(); }
     }
+
+    public async Task DismissProviderRequestAsync(string taskId)
+    {
+        if (_personalCloudSetup is not IPersonalCloudProviderBridgeService bridge || !await _syncGate.WaitAsync(0)) return;
+        IsSyncing = true;
+        try
+        {
+            await bridge.DismissProviderCommandAsync(taskId);
+            await RefreshProviderRequestStatusAsync();
+            StatusMessage = "Request dismissed. The task stays as it is in Openza.";
+        }
+        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
+        finally { IsSyncing = false; _syncGate.Release(); }
+    }
+
     public string PersonalCloudStatusText
     {
         // "Connected" alone would read as up to date while changes exist only on this computer.

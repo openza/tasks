@@ -296,6 +296,84 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
     }
 
     [Fact]
+    public async Task Tasks_no_longer_in_Todoist_are_reviewed_on_the_sync_page()
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "openza-missing-provider-task", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
+                await store.InitializeAsync();
+                var todoist = new FakeTodoist();
+                todoist.Add("keep", "Synthetic keep"); todoist.Add("delete", "Synthetic delete");
+                await new TaskSyncEngine(store).SyncAsync(todoist.Provider);
+                foreach (var source in await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist))
+                    await store.AdoptProviderSourceItemAsync(source.Id);
+                todoist.Add("keep", "Synthetic keep").Deleted = true; todoist.Add("delete", "Synthetic delete").Deleted = true;
+                await new TaskSyncEngine(store).SyncAsync(todoist.Provider);
+
+                var viewModel = new MainWindowViewModel(store, new InMemoryCredentialStore());
+                await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+                {
+                    await connection.OpenAsync();
+                    var notice = connection.CreateCommand();
+                    notice.CommandText = "INSERT INTO sync_notices(kind,entity_id,message) VALUES('label-name','label_synthetic','Synthetic notice')";
+                    await notice.ExecuteNonQueryAsync();
+                }
+                await viewModel.RefreshSyncChangeNoticesAsync();
+                Assert.True(viewModel.HasSyncChangeNotices);
+                await viewModel.DismissSyncChangeNoticeAsync(Assert.Single(viewModel.SyncChangeNotices, item => item.Message == "Synthetic notice").Id);
+                Assert.False(viewModel.HasSyncChangeNotices);
+
+                await viewModel.RefreshMissingProviderTasksAsync();
+                Assert.Equal(2, viewModel.MissingProviderTasks.Count);
+                Assert.True(viewModel.HasMissingProviderTasks);
+
+                var kept = viewModel.MissingProviderTasks.Single(task => task.Title == "Synthetic keep");
+                await viewModel.ReviewMissingProviderTaskAsync(kept.TaskId, delete: false);
+                Assert.Equal("Task kept in Openza.", viewModel.StatusMessage);
+                Assert.Null((await store.GetTaskAsync(kept.TaskId))!.SourceExternalId);
+
+                var deleted = Assert.Single(viewModel.MissingProviderTasks);
+                // A subtask that is still in Todoist stops the deletion, which then changes nothing.
+                todoist.Add("child", "Synthetic child");
+                await new TaskSyncEngine(store).SyncAsync(todoist.Provider);
+                var child = (await store.AdoptProviderSourceItemAsync((await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist)).Single(source => source.ExternalId == "child").Id))!;
+                await SetParentAsync(deleted.TaskId);
+                await viewModel.ReviewMissingProviderTaskAsync(deleted.TaskId, delete: true);
+                Assert.Contains("still linked to Todoist", viewModel.StatusMessage);
+                Assert.Equal("delete", (await store.GetTaskAsync(deleted.TaskId))!.SourceExternalId);
+                await viewModel.RefreshMissingProviderTasksAsync();
+                Assert.Equal(deleted.TaskId, Assert.Single(viewModel.MissingProviderTasks).TaskId);
+                Assert.False(viewModel.CanUndoTaskDeletion);
+                await SetParentAsync(null);
+
+                async Task SetParentAsync(string? parent)
+                {
+                    await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath};Pooling=False");
+                    await connection.OpenAsync();
+                    var command = connection.CreateCommand();
+                    command.CommandText = "UPDATE tasks SET parent_id=$parent WHERE id=$id";
+                    command.Parameters.AddWithValue("$parent", (object?)parent ?? DBNull.Value);
+                    command.Parameters.AddWithValue("$id", child.Id);
+                    await command.ExecuteNonQueryAsync();
+                }
+
+                await viewModel.ReviewMissingProviderTaskAsync(deleted.TaskId, delete: true);
+                Assert.Empty(viewModel.MissingProviderTasks);
+                Assert.False(viewModel.HasMissingProviderTasks);
+                Assert.True(viewModel.CanUndoTaskDeletion);
+                Assert.Equal(deleted.TaskId, Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted })).Id);
+                Assert.Empty(todoist.Writes);
+                return true;
+            }
+            finally { TestDirectory.Delete(directory); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task Send_and_discard_name_the_change_and_the_task()
     {
         await fixture.Session.Dispatch(async () =>
@@ -322,14 +400,15 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 await store.QueueCompletionAsync(completion);
                 Assert.True(await store.MovePendingCompletionToFailedAsync(completion, RestoredProviderWrites.Marker, DateTimeOffset.UtcNow));
                 var preferences = new Openza.Tasks.Desktop.Services.DesktopPreferencesStore(Path.Combine(directory, "settings.json"));
-                await preferences.SaveAsync(new() { ShowGetStarted = false, AutomaticSyncEnabled = false, AutomaticRestorePointsEnabled = false });
+                // Startup opens the page. A click during startup would open it twice, and the second time could outlast the test.
+                await preferences.SaveAsync(new() { ShowGetStarted = false, AutomaticSyncEnabled = false, AutomaticRestorePointsEnabled = false, LastView = "Sync" });
                 var viewModel = new MainWindowViewModel(store, new InMemoryCredentialStore(), preferencesStore: preferences);
                 window = new MainWindow(viewModel) { Width = 1100, Height = 800 };
                 window.Show();
-                window.FindControl<Button>("SyncNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var workspace = window.FindControl<ScrollViewer>("SyncWorkspace")!;
                 List<string?> names = [];
-                for (var attempt = 0; attempt < 200 && names.Count < 2; attempt++)
+                // The page shows only after all its lists are read.
+                for (var attempt = 0; attempt < 200 && (names.Count < 2 || !workspace.IsVisible); attempt++)
                 {
                     await Task.Delay(25);
                     if (!viewModel.HasFailedProviderWrites) await viewModel.RefreshFailedProviderWritesAsync();
@@ -337,6 +416,7 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                     names = workspace.GetVisualDescendants().OfType<Button>().Where(button => button.Content is "Send" or "Discard" && button.IsVisible)
                         .Select(Avalonia.Automation.AutomationProperties.GetName).ToList();
                 }
+                Assert.True(workspace.IsVisible);
                 Assert.Equal(["Send reopening for Synthetic task", "Discard reopening for Synthetic task"], names);
                 return true;
             }

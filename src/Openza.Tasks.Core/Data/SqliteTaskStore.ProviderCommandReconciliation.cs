@@ -60,44 +60,85 @@ public sealed partial class SqliteTaskStore
                 if (!reader.IsDBNull(2)) candidates.Add((reader.GetString(0), reader.GetInt64(1), reader.GetString(2)));
 
         foreach (var candidate in candidates)
-        {
-            var update = connection.CreateCommand();
-            update.CommandText = """
-                UPDATE personal_cloud_provider_commands SET state='cancelled',error_code=@reason
-                WHERE instance_id=@i AND task_id=@t AND requested_seq=@q AND state='pending_desktop'
-                """;
-            update.Parameters.AddWithValue("@i", instanceId);
-            update.Parameters.AddWithValue("@t", candidate.TaskId);
-            update.Parameters.AddWithValue("@q", candidate.RequestedSequence);
-            update.Parameters.AddWithValue("@reason", candidate.Reason);
-            if (await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1) continue;
-
-            var cancelAttempts = connection.CreateCommand();
-            cancelAttempts.CommandText = """
-                UPDATE personal_cloud_provider_attempts SET state='cancelled'
-                WHERE instance_id=@i AND task_id=@t AND requested_seq=@q AND state IN ('claiming','reserved')
-                """;
-            cancelAttempts.Parameters.AddWithValue("@i", instanceId);
-            cancelAttempts.Parameters.AddWithValue("@t", candidate.TaskId);
-            cancelAttempts.Parameters.AddWithValue("@q", candidate.RequestedSequence);
-            await cancelAttempts.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-
-            var insert = connection.CreateCommand();
-            insert.CommandText = """
-                INSERT OR IGNORE INTO personal_cloud_provider_command_cancellations
-                    (instance_id,device_id,task_id,requested_seq,reason,created_at)
-                VALUES(@i,@d,@t,@q,@reason,@created)
-                """;
-            insert.Parameters.AddWithValue("@i", instanceId);
-            insert.Parameters.AddWithValue("@d", deviceId);
-            insert.Parameters.AddWithValue("@t", candidate.TaskId);
-            insert.Parameters.AddWithValue("@q", candidate.RequestedSequence);
-            insert.Parameters.AddWithValue("@reason", candidate.Reason);
-            insert.Parameters.AddWithValue("@created", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-            await insert.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        }
+            await CancelProviderCommandAsync(connection, instanceId, deviceId, candidate.TaskId, candidate.RequestedSequence,
+                candidate.Reason, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return candidates.Count;
+    }
+
+    /// <summary>Closes a request that the cloud says is no longer waiting. A newer request replaces it as usual.</summary>
+    internal async Task CloseSupersededProviderCommandAsync(string instanceId, PersonalCloudProviderCommand request, string? endedAs, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken, immediate: true).ConfigureAwait(false);
+        if (request.Command == "reopen" && endedAs is "cancelled" or "rejected" && await IsPendingAsync().ConfigureAwait(false))
+            await IgnoreProviderCompletionAsync(connection, instanceId, request.TaskId, request.RequestedChangeSeq, cancellationToken).ConfigureAwait(false);
+        await WorkspaceExecuteAsync(connection, """
+            UPDATE personal_cloud_provider_commands SET state='cancelled'
+            WHERE instance_id=@i AND task_id=@t AND requested_seq=@q AND state='pending_desktop'
+            """, cancellationToken, ("@i", instanceId), ("@t", request.TaskId), ("@q", request.RequestedChangeSeq)).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        async Task<bool> IsPendingAsync()
+        {
+            var read = connection.CreateCommand();
+            read.CommandText = "SELECT 1 FROM personal_cloud_provider_commands WHERE instance_id=@i AND task_id=@t AND requested_seq=@q AND state='pending_desktop'";
+            read.Parameters.AddWithValue("@i", instanceId);
+            read.Parameters.AddWithValue("@t", request.TaskId);
+            read.Parameters.AddWithValue("@q", request.RequestedChangeSeq);
+            return await read.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
+        }
+    }
+
+    /// <summary>Cancels a waiting request and tells the cloud at the next sync. False when it already started or changed.</summary>
+    internal async Task<bool> CancelPendingProviderCommandAsync(string instanceId, string deviceId, string taskId, long requestedSequence,
+        string reason, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken, immediate: true).ConfigureAwait(false);
+        var started = connection.CreateCommand();
+        started.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM personal_cloud_provider_attempts WHERE instance_id=@i AND task_id=@t AND requested_seq=@q
+              AND state NOT IN ('claiming','reserved','cancelled'))
+            """;
+        started.Parameters.AddWithValue("@i", instanceId);
+        started.Parameters.AddWithValue("@t", taskId);
+        started.Parameters.AddWithValue("@q", requestedSequence);
+        if (Convert.ToInt64(await started.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0) return false;
+        var cancelled = await CancelProviderCommandAsync(connection, instanceId, deviceId, taskId, requestedSequence, reason, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return cancelled;
+    }
+
+    private static async Task<bool> CancelProviderCommandAsync(SqliteConnection connection, string instanceId, string deviceId, string taskId,
+        long requestedSequence, string reason, CancellationToken cancellationToken)
+    {
+        var update = connection.CreateCommand();
+        update.CommandText = """
+            UPDATE personal_cloud_provider_commands SET state='cancelled',error_code=@reason
+            WHERE instance_id=@i AND task_id=@t AND requested_seq=@q AND state='pending_desktop'
+            """;
+        update.Parameters.AddWithValue("@i", instanceId);
+        update.Parameters.AddWithValue("@t", taskId);
+        update.Parameters.AddWithValue("@q", requestedSequence);
+        update.Parameters.AddWithValue("@reason", reason);
+        if (await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1) return false;
+
+        await WorkspaceExecuteAsync(connection, """
+            UPDATE personal_cloud_provider_attempts SET state='cancelled'
+            WHERE instance_id=@i AND task_id=@t AND requested_seq=@q AND state IN ('claiming','reserved');
+            INSERT OR IGNORE INTO personal_cloud_provider_command_cancellations
+                (instance_id,device_id,task_id,requested_seq,reason,created_at)
+            VALUES(@i,@d,@t,@q,@reason,@created);
+            """, cancellationToken, ("@i", instanceId), ("@d", deviceId), ("@t", taskId), ("@q", requestedSequence), ("@reason", reason),
+            ("@created", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = "SELECT command FROM personal_cloud_provider_commands WHERE instance_id=@i AND task_id=@t";
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@t", taskId);
+        if ((string?)await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) == "reopen")
+            await IgnoreProviderCompletionAsync(connection, instanceId, taskId, requestedSequence, cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     public async Task RetireDeferredPersonalCloudMutationAsync(string instanceId, string deviceId, string mutationId,
