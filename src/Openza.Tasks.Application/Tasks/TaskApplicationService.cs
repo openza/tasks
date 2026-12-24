@@ -889,6 +889,19 @@ public sealed partial class TaskApplicationService(
         return await RequireTaskAsync(taskId, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Deletes a task that the connected app no longer has. If it can't be deleted, it stays linked and in review.</summary>
+    public async Task<bool> DeleteMissingProviderTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        if (Store is not SqliteTaskStore sqlite) return false;
+        using var lease = AcquirePersonalCloudAuthoringLease();
+        return await sqlite.ExecuteInTransactionAsync(async () =>
+        {
+            if (await KeepMissingProviderTaskAsync(taskId, cancellationToken).ConfigureAwait(false) is not { } task) return false;
+            await DeleteTaskFromSnapshotAsync(task, cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken, immediate: true).ConfigureAwait(false);
+    }
+
     private PersonalCloudConnectionProfile? PersonalCloudTarget() => personalCloudConnection?.Invoke();
 
     private PersonalCloudConnectionLease? AcquirePersonalCloudAuthoringLease() => Store is SqliteTaskStore sqlite

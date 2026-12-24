@@ -285,7 +285,7 @@ public sealed partial class SqliteTaskStore
         foreach (var row in await ReadWaitingUploadsAsync(connection, queue, cancellationToken).ConfigureAwait(false))
         {
             if (!row.Json.ToJsonString().Contains(from, StringComparison.Ordinal)) continue;
-            ReplaceLabel(row.Json["payload"], from, to, name);
+            ReplaceLabel(row.Json["payload"]!, from, to, name);
             if (row.Operation == "label.put" && row.EntityId == from)
             {
                 row.Json["entityId"] = to;

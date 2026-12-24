@@ -2113,8 +2113,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 resultMessages.Add(_cloudDispatchStatus is { IsPaused: true } pause ? pause.Summary : $"Personal Cloud sync failed: {personalCloudError}");
             if (bridgeResult is not null) resultMessages.Add(bridgeResult.Summary);
             if (SyncChangeNotices.Count > 0)
-                resultMessages.Add(SyncChangeNotices.Count == 1 ? "1 label was changed by sync. Review on the Sync page"
-                    : $"{SyncChangeNotices.Count} label changes were made by sync. Review on the Sync page");
+                resultMessages.Add(SyncChangeNotices.Count == 1 ? "1 label change is waiting for your review on the Sync page"
+                    : $"{SyncChangeNotices.Count} label changes are waiting for your review on the Sync page");
             LastSyncResult = $"{DateTimeOffset.Now:g} · " + string.Join("; ", resultMessages);
             var timedOut = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.TimedOut);
             var failed = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.Failed) || personalCloudError is not null;

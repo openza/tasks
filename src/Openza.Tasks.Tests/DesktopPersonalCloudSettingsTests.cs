@@ -337,6 +337,30 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 Assert.Null((await store.GetTaskAsync(kept.TaskId))!.SourceExternalId);
 
                 var deleted = Assert.Single(viewModel.MissingProviderTasks);
+                // A subtask that is still in Todoist stops the deletion, which then changes nothing.
+                todoist.Add("child", "Synthetic child");
+                await new TaskSyncEngine(store).SyncAsync(todoist.Provider);
+                var child = (await store.AdoptProviderSourceItemAsync((await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist)).Single(source => source.ExternalId == "child").Id))!;
+                await SetParentAsync(deleted.TaskId);
+                await viewModel.ReviewMissingProviderTaskAsync(deleted.TaskId, delete: true);
+                Assert.Contains("still linked to Todoist", viewModel.StatusMessage);
+                Assert.Equal("delete", (await store.GetTaskAsync(deleted.TaskId))!.SourceExternalId);
+                await viewModel.RefreshMissingProviderTasksAsync();
+                Assert.Equal(deleted.TaskId, Assert.Single(viewModel.MissingProviderTasks).TaskId);
+                Assert.False(viewModel.CanUndoTaskDeletion);
+                await SetParentAsync(null);
+
+                async Task SetParentAsync(string? parent)
+                {
+                    await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath};Pooling=False");
+                    await connection.OpenAsync();
+                    var command = connection.CreateCommand();
+                    command.CommandText = "UPDATE tasks SET parent_id=$parent WHERE id=$id";
+                    command.Parameters.AddWithValue("$parent", (object?)parent ?? DBNull.Value);
+                    command.Parameters.AddWithValue("$id", child.Id);
+                    await command.ExecuteNonQueryAsync();
+                }
+
                 await viewModel.ReviewMissingProviderTaskAsync(deleted.TaskId, delete: true);
                 Assert.Empty(viewModel.MissingProviderTasks);
                 Assert.False(viewModel.HasMissingProviderTasks);
@@ -376,14 +400,15 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 await store.QueueCompletionAsync(completion);
                 Assert.True(await store.MovePendingCompletionToFailedAsync(completion, RestoredProviderWrites.Marker, DateTimeOffset.UtcNow));
                 var preferences = new Openza.Tasks.Desktop.Services.DesktopPreferencesStore(Path.Combine(directory, "settings.json"));
-                await preferences.SaveAsync(new() { ShowGetStarted = false, AutomaticSyncEnabled = false, AutomaticRestorePointsEnabled = false });
+                // Startup opens the page. A click during startup would open it twice, and the second time could outlast the test.
+                await preferences.SaveAsync(new() { ShowGetStarted = false, AutomaticSyncEnabled = false, AutomaticRestorePointsEnabled = false, LastView = "Sync" });
                 var viewModel = new MainWindowViewModel(store, new InMemoryCredentialStore(), preferencesStore: preferences);
                 window = new MainWindow(viewModel) { Width = 1100, Height = 800 };
                 window.Show();
-                window.FindControl<Button>("SyncNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var workspace = window.FindControl<ScrollViewer>("SyncWorkspace")!;
                 List<string?> names = [];
-                for (var attempt = 0; attempt < 200 && names.Count < 2; attempt++)
+                // The page shows only after all its lists are read.
+                for (var attempt = 0; attempt < 200 && (names.Count < 2 || !workspace.IsVisible); attempt++)
                 {
                     await Task.Delay(25);
                     if (!viewModel.HasFailedProviderWrites) await viewModel.RefreshFailedProviderWritesAsync();
@@ -391,6 +416,7 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                     names = workspace.GetVisualDescendants().OfType<Button>().Where(button => button.Content is "Send" or "Discard" && button.IsVisible)
                         .Select(Avalonia.Automation.AutomationProperties.GetName).ToList();
                 }
+                Assert.True(workspace.IsVisible);
                 Assert.Equal(["Send reopening for Synthetic task", "Discard reopening for Synthetic task"], names);
                 return true;
             }

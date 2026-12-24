@@ -26,6 +26,8 @@ public sealed record PersonalCloudSyncResult(int PushedMutations, int PulledChan
     /// <summary>Changes that were ready to upload when this Sync stopped, for example because its time was used up.</summary>
     public long RemainingChanges { get; init; }
     public PersonalCloudInitialSyncProgress? InitialSyncProgress { get; init; }
+    /// <summary>A refused label was settled, but the caller's limit left the uploads behind it for later.</summary>
+    internal bool StoppedByLimit { get; init; }
 }
 
 public sealed partial class PersonalCloudSyncClient(
@@ -47,7 +49,9 @@ public sealed partial class PersonalCloudSyncClient(
     private (PersonalCloudK1OutboxEntry Entry, string Code)? _refusedLabel;
     private int _earlierPushed, _earlierPulled;
 
-    public async Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
+    public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default) => SyncAsync(null, cancellationToken);
+
+    internal async Task<PersonalCloudSyncResult> SyncAsync(Func<bool>? mayStartPass, CancellationToken cancellationToken)
     {
         (_earlierPushed, _earlierPulled) = (0, 0);
         var result = await SyncOnceAsync(cancellationToken).ConfigureAwait(false);
@@ -55,6 +59,8 @@ public sealed partial class PersonalCloudSyncClient(
         for (var settled = 0; settled < LabelRefusalLimit && _refusedLabel is { } refused &&
             await store.SettleRefusedLabelAsync(refused.Entry, refused.Code, cancellationToken).ConfigureAwait(false); settled++)
         {
+            if (mayStartPass?.Invoke() == false)
+                return result with { BlockedCode = result.BlockedCode == refused.Code ? null : result.BlockedCode, StoppedByLimit = true };
             (_earlierPushed, _earlierPulled) = (result.PushedMutations, result.PulledChanges);
             var next = await SyncOnceAsync(cancellationToken).ConfigureAwait(false);
             result = next with { PushedMutations = _earlierPushed + next.PushedMutations, PulledChanges = _earlierPulled + next.PulledChanges };

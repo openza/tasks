@@ -99,7 +99,9 @@ public sealed partial class SqliteTaskStore
                 AND o.operation='task.delete' AND o.acknowledged_at IS NULL)
             FROM personal_cloud_provider_observed_reopens q LEFT JOIN tasks t ON t.id=q.task_id
             LEFT JOIN personal_cloud_provider_sources s ON s.instance_id=q.instance_id AND s.task_id=q.task_id
-            WHERE q.instance_id=@i AND {UnlinkWaits} ORDER BY q.observed_at,q.task_id LIMIT 100
+            WHERE q.instance_id=@i AND q.observation='unlink' AND q.blocked_artifact_version IS NOT NULL
+              AND (q.blocked_artifact_version IN('{UnlinkWaitsForRequest}','{UnlinkWaitsForPermission}')
+                OR EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.mutation_id=q.observation_id AND o.acknowledged_at IS NULL)) ORDER BY q.observed_at,q.task_id LIMIT 100
             """;
         command.Parameters.AddWithValue("@i", instanceId);
         var result = new List<PersonalCloudProviderRequestStatus>();
@@ -110,6 +112,8 @@ public sealed partial class SqliteTaskStore
             var status = $"Personal Cloud can't remove this task's link to {app} yet. " + (
                 reader.GetString(2) == UnlinkWaitsForPermission
                     ? "It does not let this computer remove links. Update Personal Cloud, then sync again."
+                : reader.GetString(2) != UnlinkWaitsForRequest
+                    ? "It refused to remove the link. Openza tries again after Personal Cloud is updated."
                 : reader.GetInt64(4) != 0
                     ? "This computer's earlier request has no known result. Openza ends it at the next sync."
                     : "A request that started on another computer has no known result. Sync that computer. " +

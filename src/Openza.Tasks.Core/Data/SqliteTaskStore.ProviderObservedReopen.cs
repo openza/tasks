@@ -364,10 +364,14 @@ public sealed partial class SqliteTaskStore
     internal const string UnlinkWaitsForRequest = "waiting:request", UnlinkWaitsForPermission = "waiting:permission";
     private const string UnlinkWaits = "observation='unlink' AND blocked_artifact_version IN('" + UnlinkWaitsForRequest + "','" + UnlinkWaitsForPermission + "')";
 
+    // Any refused unlink that is still in the queue is there because a deletion waits behind it.
+    private const string UnlinkIsHeld = "observation='unlink' AND blocked_artifact_version IS NOT NULL AND EXISTS(SELECT 1 FROM personal_cloud_outbox held" +
+        " WHERE held.mutation_id=personal_cloud_provider_observed_reopens.observation_id AND held.acknowledged_at IS NULL)";
+
     private static async Task<HashSet<string>> ReadWaitingSourceUnlinksAsync(SqliteConnection connection, string instanceId, CancellationToken cancellationToken)
     {
         var command = connection.CreateCommand();
-        command.CommandText = $"SELECT observation_id FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND {UnlinkWaits}";
+        command.CommandText = $"SELECT observation_id FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND {UnlinkIsHeld}";
         command.Parameters.AddWithValue("@i", instanceId);
         var result = new HashSet<string>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -375,13 +379,13 @@ public sealed partial class SqliteTaskStore
         return result;
     }
 
-    /// <summary>A deletion is held behind an unlink that the cloud refuses for now.</summary>
+    /// <summary>A deletion is held behind an unlink that the cloud refused.</summary>
     internal async Task<bool> HasWaitingSourceUnlinksAsync(string instanceId, string deviceId, CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         return await ScalarExistsAsync(connection, $"""
             SELECT 1 FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL AND device_sequence IS NULL
-              AND mutation_id IN(SELECT observation_id FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND {UnlinkWaits})
+              AND mutation_id IN(SELECT observation_id FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND {UnlinkIsHeld})
             """, cancellationToken, ("@i", instanceId), ("@d", deviceId)).ConfigureAwait(false);
     }
 
@@ -404,8 +408,8 @@ public sealed partial class SqliteTaskStore
                   WHERE i.adopted_task_id=personal_cloud_provider_observed_reopens.task_id AND i.adoption_state='adopted'))
             """, cancellationToken, ("@i", instanceId)).ConfigureAwait(false);
         if (artifactVersion is not null)
-            await WorkspaceExecuteAsync(connection, $"UPDATE personal_cloud_provider_observed_reopens SET blocked_artifact_version=NULL WHERE instance_id=@i AND {UnlinkWaits}",
-                cancellationToken, ("@i", instanceId)).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, "UPDATE personal_cloud_provider_observed_reopens SET blocked_artifact_version=NULL WHERE instance_id=@i AND observation='unlink' AND blocked_artifact_version<>@v",
+                cancellationToken, ("@i", instanceId), ("@v", artifactVersion)).ConfigureAwait(false);
         var read = connection.CreateCommand();
         read.CommandText = """
             SELECT q.task_id,q.observation_id,q.observed_at,s.source_json
@@ -422,10 +426,15 @@ public sealed partial class SqliteTaskStore
                 entries.Add((reader.GetString(0), reader.GetString(1), SqliteReadValues.ReadDate(reader, 2)!.Value,
                     PersonalCloudK0Codec.Deserialize<K0SafeSourceDescriptor>(reader.GetString(3))));
         foreach (var entry in entries)
+        {
             await AppendProviderObservationAsync(connection, instanceId, deviceId, entry.Id, entry.TaskId,
                 PersonalCloudK0Protocol.SourceUnlinkOperation, (sequence, version, now) =>
                     PersonalCloudProviderObservationCodec.CreateUnlink(instanceId, deviceId, entry.Id, sequence, entry.TaskId, version,
                         entry.Source, PersonalCloudK0Mapper.FormatTimestamp(entry.ObservedAt), now), cancellationToken).ConfigureAwait(false);
+            // It is tried once more ahead of the deletion, even if this cloud version refused it before.
+            await WorkspaceExecuteAsync(connection, $"UPDATE personal_cloud_provider_observed_reopens SET blocked_artifact_version=NULL WHERE instance_id=@i AND observation_id=@m AND NOT({UnlinkWaits})",
+                cancellationToken, ("@i", instanceId), ("@m", entry.Id)).ConfigureAwait(false);
+        }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -519,7 +528,7 @@ public sealed partial class SqliteTaskStore
     }
 
     public async Task<bool> DeferRejectedProviderObservedReopenAsync(string instanceId, string deviceId, string mutationId,
-        string artifactVersion, CancellationToken cancellationToken = default)
+        string artifactVersion, CancellationToken cancellationToken = default, bool taskIsGone = false)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -556,7 +565,7 @@ public sealed partial class SqliteTaskStore
         blocked.Parameters.AddWithValue("@v", artifactVersion); blocked.Parameters.AddWithValue("@i", instanceId); blocked.Parameters.AddWithValue("@m", mutationId);
         await blocked.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         // The cloud can't restore a task that was linked when it was deleted, so a deletion behind this unlink keeps it in the queue.
-        if (artifactVersion is UnlinkWaitsForRequest or UnlinkWaitsForPermission && await ScalarExistsAsync(connection, """
+        if (!taskIsGone && await ScalarExistsAsync(connection, """
                 SELECT 1 FROM personal_cloud_outbox u JOIN personal_cloud_outbox d ON d.instance_id=u.instance_id AND d.device_id=u.device_id
                   AND d.entity_id=u.entity_id AND d.operation='task.delete' AND d.acknowledged_at IS NULL AND d.local_sequence>u.local_sequence
                 WHERE u.mutation_id=@m AND u.operation='source.unlink'

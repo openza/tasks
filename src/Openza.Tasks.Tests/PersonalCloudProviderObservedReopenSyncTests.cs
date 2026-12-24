@@ -984,6 +984,58 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
         Assert.DoesNotContain(await store.GetPersonalCloudProviderRequestStatusAsync(Instance), request => request.TaskId == taskId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deletion_waits_with_an_unlink_the_cloud_refused_until_the_cloud_is_updated(bool refusedBeforeDeleting)
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = handler.SupportsObservations = true;
+        handler.RefuseUnlinkWith = "invalid_request";
+        await ExecuteAsync(store, "UPDATE personal_cloud_provider_observed_reopens SET observation='unlink'");
+        if (refusedBeforeDeleting) await client.SyncAsync();
+        await DeleteAsync(store, taskId);
+        await AddUnrelatedTaskAsync(store, "behind_refused_unlink");
+        for (var pass = 0; pass < 2; pass++)
+        {
+            Assert.Equal(PersonalCloudSyncResult.TaskLinkWaitingCode, (await client.SyncAsync()).BlockedCode);
+            Assert.DoesNotContain("task.delete", handler.SingleOperations);
+        }
+        Assert.Contains("behind_refused_unlink", handler.SingleEntityIds);
+        // The same cloud version is not asked again and again.
+        Assert.Equal(refusedBeforeDeleting ? 2 : 1, handler.SingleOperations.Count(operation => operation == "source.unlink"));
+        Assert.Equal(2, (await store.GetPersonalCloudWaitingChangesAsync(Instance, Device)).HeldForTaskLink);
+        Assert.Contains("tries again after Personal Cloud is updated",
+            Assert.Single(await store.GetPersonalCloudProviderRequestStatusAsync(Instance), request => request.TaskId == taskId).Status);
+
+        handler.RefuseUnlinkWith = null;
+        handler.ArtifactVersion = "newer";
+        handler.SingleOperations.Clear();
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+        Assert.Equal(["source.unlink", "task.delete"], handler.SingleOperations);
+    }
+
+    [Fact]
+    public async Task Deletion_is_not_held_when_the_cloud_no_longer_has_the_task()
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = handler.SupportsObservations = true;
+        handler.RefuseUnlinkWith = "entity_not_found";
+        await ExecuteAsync(store, "UPDATE personal_cloud_provider_observed_reopens SET observation='unlink'");
+        await DeleteAsync(store, taskId);
+        await client.SyncAsync();
+        Assert.Contains("task.delete", handler.SingleOperations);
+    }
+
+    private static async Task DeleteAsync(SqliteTaskStore store, string taskId)
+    {
+        var profile = new PersonalCloudConnectionProfile
+        {
+            ServiceOrigin = new Uri("https://personal-cloud.example.test"), InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow,
+        };
+        await new Openza.Tasks.Application.Tasks.TaskApplicationService(store, () => profile).DeleteTaskFromSnapshotAsync((await store.GetTaskAsync(taskId))!);
+    }
+
     private static async Task ExecuteAsync(SqliteTaskStore store, string sql)
     {
         await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath}");

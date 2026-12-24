@@ -50,20 +50,27 @@ public sealed partial class SqliteTaskStore
         return null;
     }
 
-    private static void ReplaceLabel(JsonNode? node, string from, string to, string name)
+    // Only the places that name a label. A title or note may hold the same text.
+    private static void ReplaceLabel(JsonNode payload, string from, string to, string name)
     {
-        if (node is JsonObject item)
+        if (IsId(payload["labelId"])) payload["labelId"] = to;
+        ReplaceItem(payload["label"]);
+        ReplaceList(payload["labelIds"] as JsonArray);
+        ReplaceList((payload["task"] as JsonObject)?["labels"] as JsonArray);
+
+        void ReplaceItem(JsonNode? node)
         {
-            if ((item["id"] as JsonValue)?.TryGetValue<string>(out var id) == true && id == from && item.ContainsKey("name")) item["name"] = name;
-            foreach (var key in item.Select(pair => pair.Key).ToArray())
-                if (IsId(item[key])) item[key] = to;
-                else ReplaceLabel(item[key], from, to, name);
+            if (node is not JsonObject item || !IsId(item["id"])) return;
+            item["id"] = to;
+            if (item.ContainsKey("name")) item["name"] = name;
         }
-        else if (node is JsonArray list)
+
+        void ReplaceList(JsonArray? list)
         {
+            if (list is null) return;
             for (var index = 0; index < list.Count; index++)
                 if (IsId(list[index])) list[index] = to;
-                else ReplaceLabel(list[index], from, to, name);
+                else ReplaceItem(list[index]);
             // A task can already carry the cloud's label.
             var seen = new HashSet<string>(StringComparer.Ordinal);
             for (var index = list.Count - 1; index >= 0; index--)

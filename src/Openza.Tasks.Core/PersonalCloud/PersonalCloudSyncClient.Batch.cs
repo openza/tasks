@@ -148,7 +148,7 @@ public sealed partial class PersonalCloudSyncClient
                     // Other refusals wait for a new cloud version.
                     var retryWith = exception.Code == "command_busy" ? SqliteTaskStore.UnlinkWaitsForRequest : ObservationCapabilityKey(mutation.Operation);
                     await store.DeferRejectedProviderObservedReopenAsync(connection.InstanceId, connection.DeviceId,
-                        mutation.MutationId, retryWith, cancellationToken).ConfigureAwait(false);
+                        mutation.MutationId, retryWith, cancellationToken, taskIsGone: exception.Code == "entity_not_found").ConfigureAwait(false);
                     return (pushed, null, true);
                 }
                 if (exception.IsDefinitiveMutationRejection && await WaitForCloudLabelsAsync(mutation, exception.Code, cancellationToken).ConfigureAwait(false))

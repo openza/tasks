@@ -335,15 +335,11 @@ public sealed partial class MainWindowViewModel
         try
         {
             var selectedId = SelectedTask?.Task.Id;
-            if (await _taskService.KeepMissingProviderTaskAsync(taskId) is { } task)
+            if (delete)
             {
-                StatusMessage = "Task kept in Openza.";
-                if (delete)
-                {
-                    await _taskService.DeleteTaskFromSnapshotAsync(task);
-                    ShowTaskDeletionUndo(task.Id);
-                }
+                if (await _taskService.DeleteMissingProviderTaskAsync(taskId)) ShowTaskDeletionUndo(taskId);
             }
+            else if (await _taskService.KeepMissingProviderTaskAsync(taskId) is not null) StatusMessage = "Task kept in Openza.";
             // Keeping the task also drops its unsent changes for the app.
             await RefreshSyncPageAsync();
             await RefreshCloudBacklogAsync();

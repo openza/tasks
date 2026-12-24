@@ -161,6 +161,53 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Equal("label_cloud", Assert.Single((await store.GetTaskAsync("local_labelled"))!.Labels).Id);
     }
 
+    [Fact]
+    public async Task Joining_a_label_leaves_task_text_that_looks_the_same_alone()
+    {
+        var (store, client, handler) = await CreateAsync(0);
+        await UseWorkspaceAsync(store, handler, batch: false);
+        var mine = await NewLabelAsync(store, null);
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(new TaskItem { Id = "local_labelled", Title = "label_mine", Notes = "label_mine",
+            SpaceId = SpaceIds.Default, Labels = [mine] }, Instance, Device);
+        CloudHasLabel(handler, null);
+
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+
+        using var created = JsonDocument.Parse(handler.Envelopes.Single(json => json.Contains("task.createRich")));
+        var sent = created.RootElement.GetProperty("payload").GetProperty("task");
+        Assert.Equal(("label_mine", "label_mine"), (sent.GetProperty("title").GetString(), sent.GetProperty("notes").GetString()));
+        Assert.Equal("label_cloud", Assert.Single(sent.GetProperty("labels").EnumerateArray()).GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task One_pass_sync_settles_a_refused_label_and_leaves_the_rest_for_the_next_sync()
+    {
+        var (store, _, handler) = await CreateAsync(0);
+        await UseWorkspaceAsync(store, handler, batch: false);
+        var mine = await NewLabelAsync(store, SpaceIds.Default);
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(new TaskItem { Id = "local_labelled", Title = "Synthetic", SpaceId = SpaceIds.Default, Labels = [mine] }, Instance, Device);
+        CloudHasLabel(handler, SpaceIds.Default);
+        var http = new HttpClient(handler);
+        var identity = new PersonalCloudDeviceIdentityClient(http, new Openza.Tasks.Core.Credentials.InMemoryCredentialStore());
+        await identity.PairAsync(Cloud.ServiceOrigin, "synthetic-one-time-grant-123456789", "Synthetic desktop", false);
+        var service = new PersonalCloudSetupService(null!, "test", connectionStore: new CloudConnection(), deviceIdentity: identity, syncHttp: http, taskStore: store);
+
+        var first = await service.SyncAsync(new PersonalCloudDrainLimit(FirstPassOnly: true), CancellationToken.None);
+
+        Assert.Equal((null, 1, 1L), (first.BlockedCode, handler.CheckpointRequests, first.RemainingChanges));
+        Assert.DoesNotContain(handler.Envelopes, json => json.Contains("local_labelled"));
+        var next = await service.SyncAsync();
+        Assert.Equal((null, 0L), (next.BlockedCode, next.RemainingChanges));
+        Assert.Contains(handler.Envelopes, json => json.Contains("local_labelled") && json.Contains("label_cloud"));
+    }
+
+    private sealed class CloudConnection : IPersonalCloudConnectionStore
+    {
+        public PersonalCloudConnectionProfile? Load() => Cloud;
+        public Task SaveAsync(PersonalCloudConnectionProfile connection, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ClearAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
     private static readonly PersonalCloudConnectionProfile Cloud = new() { ServiceOrigin = new("https://synthetic.example.test/"), InstanceId = Instance,
         DeviceId = Device, ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow };
 

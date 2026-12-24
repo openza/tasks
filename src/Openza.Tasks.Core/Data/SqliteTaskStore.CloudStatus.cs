@@ -30,6 +30,8 @@ public sealed partial class SqliteTaskStore
         string instanceId, string deviceId, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        // Both counts come from one snapshot, so a sync in between can't make them disagree.
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
         command.CommandText = """
             SELECT COUNT(device_sequence),COUNT(*)-COUNT(device_sequence) FROM personal_cloud_outbox
