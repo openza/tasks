@@ -150,7 +150,7 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
         return true;
     }, CancellationToken.None);
 
-    private sealed class Context
+    private sealed partial class Context
     {
         private readonly string _databasePath;
         public Context(string directory, bool paired)

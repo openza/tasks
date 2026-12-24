@@ -101,7 +101,8 @@ internal static class PersonalCloudBackupDetachment
                 SELECT entity_id,operation,local_sequence FROM personal_cloud_outbox WHERE acknowledged_at IS NULL
                   AND (operation GLOB 'task.*' OR operation GLOB 'project.*' OR operation GLOB 'space.*' OR operation GLOB 'label.*')
                 UNION ALL SELECT entity_id,json_extract(canonical_json,'$.operation'),0 FROM personal_cloud_task_conflicts
-                UNION ALL SELECT entity_id,'task.complete',0 FROM personal_cloud_deferred_historical_completions),
+                UNION ALL SELECT entity_id,'task.complete',0 FROM personal_cloud_deferred_historical_completions
+                UNION ALL SELECT task_id,'source.unlink',0 FROM personal_cloud_provider_observed_reopens WHERE observation='unlink'),
               latest AS (SELECT entity_id,COALESCE(operation,'') GLOB '*.delete' OR COALESCE(operation,'')='task.purge' AS deleted,
                   MAX(sequence) FROM changes GROUP BY entity_id),
               restored AS (SELECT entity_id FROM latest WHERE deleted=0 AND entity_id IN (SELECT entity_id FROM changes WHERE operation='task.restore'))

@@ -357,6 +357,7 @@ public sealed class PersonalCloudTodoistMismatchTests(PersonalCloudTodoistMismat
             var behind = await _linked.Service.CreateTaskAsync(new CreateTaskRequest { Title = "Synthetic behind " + id });
             Assert.Equal(PersonalCloudSyncResult.TaskLinkWaitingCode, (await _linked.Client.SyncAsync()).BlockedCode);
             Assert.Equal("Synthetic behind " + id, (await WebTaskAsync(behind.Id)).GetProperty("title").GetString());
+            Assert.Equal(new(0, 2) { HeldForTaskLink = 2 }, await _linked.Store.GetPersonalCloudWaitingChangesAsync(_linked.Profile.InstanceId, _linked.Profile.DeviceId));
             await _linked.Service.RestoreRecentlyDeletedTaskAsync(task.Id);
             Assert.Equal(PersonalCloudSyncResult.TaskLinkWaitingCode, (await _linked.Client.SyncAsync()).BlockedCode);
         }

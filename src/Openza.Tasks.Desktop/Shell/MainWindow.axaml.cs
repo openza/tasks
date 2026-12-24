@@ -274,6 +274,7 @@ public sealed partial class MainWindow : Window
                 await ViewModel.RefreshPersonalCloudTaskConflictsAsync(onlyIfChanged: true);
                 await ViewModel.RefreshCloudBacklogAsync();
             }
+            if (SyncWorkspace.IsVisible) await ViewModel.RefreshSyncPageAsync();
         }
         catch (Microsoft.Data.Sqlite.SqliteException exception)
         {
@@ -1085,9 +1086,7 @@ public sealed partial class MainWindow : Window
     {
         if (!await ViewModel.SaveSelectedAsync()) return;
         await ViewModel.SaveLastViewAsync("Sync");
-        await ViewModel.RefreshFailedProviderWritesAsync();
-        await ViewModel.RefreshMissingProviderTasksAsync();
-        await ViewModel.RefreshSyncChangeNoticesAsync();
+        await ViewModel.RefreshSyncPageAsync();
         await ViewModel.RefreshCloudBacklogAsync();
         TaskWorkspace.IsVisible = false;
         SettingsWorkspace.IsVisible = false;

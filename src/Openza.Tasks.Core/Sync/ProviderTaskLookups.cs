@@ -14,7 +14,8 @@ internal static class ProviderTaskLookups
         IReadOnlyList<ProviderSourceItem> items, CancellationToken cancellationToken)
     {
         var asked = items.Where(item => IsConnectedAccount(item, snapshot) != false)
-            .Select(item => new ProviderTaskLookup(item.ExternalId, item.LastSeenAt)).ToArray();
+            // A restore clears when the task was last seen. It was there when it was first seen.
+            .Select(item => new ProviderTaskLookup(item.ExternalId, item.LastSeenAt > DateTimeOffset.UnixEpoch ? item.LastSeenAt : item.FirstSeenAt)).ToArray();
         if (asked.Length == 0) return new Dictionary<string, ProviderTaskState>();
         var states = await provider.LookUpTasksAsync(asked, cancellationToken).ConfigureAwait(false);
         var owned = items.Where(item => IsConnectedAccount(item, snapshot) == true).Select(item => item.ExternalId).ToHashSet(StringComparer.Ordinal);

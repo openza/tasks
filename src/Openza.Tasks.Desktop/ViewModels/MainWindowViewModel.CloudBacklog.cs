@@ -18,8 +18,12 @@ public sealed partial class MainWindowViewModel
         get
         {
             if (CloudChangesWaiting == 0 || IsPersonalCloudPaused || HasActiveInitialSyncProgress) return string.Empty;
-            var held = _cloudWaiting.Held == 0 ? string.Empty
-                : $"{ChangeCount(_cloudWaiting.Held)} waiting for a Personal Cloud update. Choose Manage Personal Cloud to update it.";
+            var lines = new List<string>();
+            var forUpdate = _cloudWaiting.Held - _cloudWaiting.HeldForTaskLink;
+            if (forUpdate > 0) lines.Add($"{ChangeCount(forUpdate)} waiting for a Personal Cloud update. Choose Manage Personal Cloud to update it.");
+            if (_cloudWaiting.HeldForTaskLink > 0)
+                lines.Add($"{ChangeCount(_cloudWaiting.HeldForTaskLink)} waiting until a deleted task's link to its connected app can be removed. The reason is under Personal Cloud provider requests on the Sync page.");
+            var held = string.Join(" ", lines);
             if (_cloudWaiting.Ready == 0) return held;
             var waiting = $"{ChangeCount(_cloudWaiting.Ready)} waiting to upload.";
             if (!IsSyncing && _personalCloudBlockedCode is null && !HasPersonalCloudTaskConflicts)

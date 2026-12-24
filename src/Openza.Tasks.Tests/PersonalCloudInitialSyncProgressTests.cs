@@ -334,6 +334,11 @@ public sealed partial class PersonalCloudInitialSyncProgressTests : IDisposable
         public string ConflictCode { get; set; } = "version_conflict";
         public int Mutations { get; private set; }
         public bool BatchEnabled { get; set; }
+        /// <summary>Offers to remove task links, and refuses each attempt while <see cref="UnlinkIsBusy"/> is set.</summary>
+        public bool SupportsUnlink { get; set; }
+        public bool UnlinkIsBusy { get; set; }
+        public int RefusedUnlinks { get; private set; }
+        public List<string> Operations { get; } = [];
         public int MutationPosts { get; private set; }
         public int HealthRequests { get; private set; }
         public HttpStatusCode HealthStatus { get; set; } = HttpStatusCode.OK;
@@ -359,6 +364,12 @@ public sealed partial class PersonalCloudInitialSyncProgressTests : IDisposable
                     if (BatchEnabled) capabilities["mutationBatch"] = new { protocolVersion = 1, path = "/v1/tasks/mutations/batch", maxMutations = 2, maxRequestUtf8Bytes = 16384 };
                     return Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { status = "ok", protocolVersion = 1, product = "tasks", artifactVersion = "test", schemaVersion = 23, capabilities }));
                 }
+                if (SupportsUnlink)
+                {
+                    var capabilities = new Dictionary<string, object> { ["sourceUnlink"] = new { protocolVersion = 1 } };
+                    if (BatchEnabled) capabilities["mutationBatch"] = new { protocolVersion = 1, path = "/v1/tasks/mutations/batch", maxMutations = 2, maxRequestUtf8Bytes = 16384 };
+                    return Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { status = "ok", protocolVersion = 1, product = "tasks", artifactVersion = "test", schemaVersion = 26, capabilities }));
+                }
                 return Json(HttpStatusCode.OK, BatchEnabled
                     ? """{"status":"ok","protocolVersion":1,"product":"tasks","artifactVersion":"test","schemaVersion":22,"capabilities":{"mutationBatch":{"protocolVersion":1,"path":"/v1/tasks/mutations/batch","maxMutations":2,"maxRequestUtf8Bytes":16384}}}"""
                     : """{"status":"ok","protocolVersion":1,"product":"tasks","artifactVersion":"test","schemaVersion":21}""");
@@ -383,6 +394,11 @@ public sealed partial class PersonalCloudInitialSyncProgressTests : IDisposable
                 if (Conflict) return Json(HttpStatusCode.Conflict, JsonSerializer.Serialize(new { error = new { code = ConflictCode } }));
                 if (FailAfterMutations is { } limit && Mutations >= limit) throw new HttpRequestException("Synthetic offline");
                 using var document = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+                if (UnlinkIsBusy && document.RootElement.GetProperty("operation").GetString() == "source.unlink")
+                {
+                    RefusedUnlinks++;
+                    return Json(HttpStatusCode.Conflict, """{"error":{"code":"command_busy","retryable":false}}""");
+                }
                 if (OnMutation is not null) await OnMutation(Mutations + 1);
                 cancellationToken.ThrowIfCancellationRequested();
                 return Json(HttpStatusCode.Created, JsonSerializer.Serialize(Accept(document.RootElement)));
@@ -421,6 +437,7 @@ public sealed partial class PersonalCloudInitialSyncProgressTests : IDisposable
         private object Accept(JsonElement mutation)
         {
             Mutations++;
+            Operations.Add(mutation.GetProperty("operation").GetString()!);
             return new { protocolVersion = 1, product = "tasks", mutationId = mutation.GetProperty("mutationId").GetString(),
                 outcome = "accepted", entityId = mutation.GetProperty("entityId").GetString(),
                 entityVersion = (mutation.GetProperty("baseEntityVersion").ValueKind == JsonValueKind.Null ? 0 : mutation.GetProperty("baseEntityVersion").GetInt64()) + 1,
