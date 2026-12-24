@@ -2018,14 +2018,17 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.K)
+        // Windows reports AltGr as Ctrl+Alt, so those keys are typed characters, not shortcuts.
+        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+
+        if (ctrl && e.Key == Key.K)
         {
             await OpenGlobalSearchAsync();
             e.Handled = true;
             return;
         }
 
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.N)
+        if (ctrl && e.Key == Key.N)
         {
             if (!TaskWorkspace.IsVisible)
             {
@@ -2038,7 +2041,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.F)
+        if (ctrl && e.Key == Key.F)
         {
             if (TaskWorkspace.IsVisible)
             {
@@ -2049,7 +2052,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.S)
+        if (ctrl && e.Key == Key.S)
         {
             if (TaskWorkspace.IsVisible && ViewModel.HasSelectedTask)
             {
