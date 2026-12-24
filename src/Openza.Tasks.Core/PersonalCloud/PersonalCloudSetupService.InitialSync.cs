@@ -81,23 +81,24 @@ public sealed partial class PersonalCloudSetupService
             var checkpoint = firstPass.Checkpoint;
             var blockedCode = firstPass.BlockedCode;
             var canContinueOtherWork = firstPass.CanContinueOtherWork;
-            // A restarted initial seed is already staged; one retry must drain its remaining batches too.
-            if (staged > 0 || tracking)
+            // One Sync drains the whole queue, not only its first batch. A pass that is blocked, out of budget
+            // or makes no progress ends the loop; the remaining changes stay queued and are counted for the user.
+            var remaining = (await taskStore.GetPendingPersonalCloudOutboxAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false)).Count;
+            var canDrain = staged > 0 || tracking || firstPass.BlockedCode is null || firstPass.PushedMutations > 0;
+            while (canDrain && remaining > 0)
             {
-                while ((await taskStore.GetPendingPersonalCloudOutboxAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false)).Count > 0)
-                {
-                    var pass = await client.SyncAsync(cancellationToken).ConfigureAwait(false);
-                    pushed = checked(pushed + pass.PushedMutations);
-                    pulled = checked(pulled + pass.PulledChanges);
-                    uploaded = pushed;
-                    downloaded = pulled;
-                    checkpoint = pass.Checkpoint;
-                    blockedCode = pass.BlockedCode;
-                    canContinueOtherWork = pass.CanContinueOtherWork;
-                    if (pass.BlockedCode is not null && (!pass.CanContinueOtherWork || pass.PushedMutations == 0))
-                        return await FinishAsync(new(pushed, pulled, checkpoint)
-                            { BlockedCode = pass.BlockedCode, CanContinueOtherWork = pass.CanContinueOtherWork }).ConfigureAwait(false);
-                }
+                var pass = await client.SyncAsync(cancellationToken).ConfigureAwait(false);
+                pushed = checked(pushed + pass.PushedMutations);
+                pulled = checked(pulled + pass.PulledChanges);
+                uploaded = pushed;
+                downloaded = pulled;
+                checkpoint = pass.Checkpoint;
+                blockedCode = pass.BlockedCode;
+                canContinueOtherWork = pass.CanContinueOtherWork;
+                if (pass.BlockedCode is not null && (!pass.CanContinueOtherWork || pass.PushedMutations == 0)) break;
+                var before = remaining;
+                remaining = (await taskStore.GetPendingPersonalCloudOutboxAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false)).Count;
+                canDrain = pass.PushedMutations > 0 || remaining < before;
             }
             return await FinishAsync(new(pushed, pulled, checkpoint)
                 { BlockedCode = blockedCode, CanContinueOtherWork = canContinueOtherWork }).ConfigureAwait(false);

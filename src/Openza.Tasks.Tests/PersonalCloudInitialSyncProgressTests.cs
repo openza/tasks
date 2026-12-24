@@ -8,7 +8,7 @@ using Openza.Tasks.Core.PersonalCloud;
 
 namespace Openza.Tasks.Tests;
 
-public sealed class PersonalCloudInitialSyncProgressTests : IDisposable
+public sealed partial class PersonalCloudInitialSyncProgressTests : IDisposable
 {
     [Fact]
     public async Task Unready_health_blocks_optional_reports_as_well_as_task_delivery_without_changing_pending_work()
@@ -298,13 +298,14 @@ public sealed class PersonalCloudInitialSyncProgressTests : IDisposable
         Assert.Equal(progress, await store.GetPersonalCloudInitialSyncProgressAsync(Instance, Device));
     }
 
-    private async Task<(SqliteTaskStore, PersonalCloudSetupService, Handler, PersonalCloudDeviceIdentityClient, Connections)> CreateAsync(bool beginInitialSync = true)
+    private async Task<(SqliteTaskStore, PersonalCloudSetupService, Handler, PersonalCloudDeviceIdentityClient, Connections)> CreateAsync(
+        bool beginInitialSync = true, PersonalCloudDispatchPolicy? dispatch = null)
     {
         Directory.CreateDirectory(_directory);
         var store = new SqliteTaskStore(Path.Combine(_directory, "tasks.db"));
         await store.InitializeAsync();
         var handler = new Handler();
-        var http = new HttpClient(handler);
+        var http = dispatch is null ? new HttpClient(handler) : PersonalCloudDispatchHttp.Create(dispatch, handler);
         var identity = new PersonalCloudDeviceIdentityClient(http, new InMemoryCredentialStore());
         var origin = new Uri("https://synthetic.example.test/");
         await identity.PairAsync(origin, "synthetic-one-time-grant-123456789", "Synthetic desktop", false);

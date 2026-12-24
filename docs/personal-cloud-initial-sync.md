@@ -6,7 +6,7 @@ New connections record a durable initial-sync marker in local schema 10, scoped 
 
 Initial sync completes only after the seed is acknowledged and the sync pass finishes downloading changes, acknowledging its checkpoint, and checking for unresolved deferred changes. The existing upload batch limits and automatic-sync cadence are retained. A paused or interrupted pass preserves progress for restart/retry. An older connection without an authoritative marker reports progress unavailable rather than inferring first-sync status from normal queued edits.
 
-Desktop setup, the task header and Settings show the same state: preparing, uploading, downloading, complete, interrupted or blocked. Retry uses the existing serialized Sync path. The Windows host retains its current layout; the shared setup-service interface remains compatible.
+Desktop setup, the task header and Settings show the same state: preparing, uploading, downloading, complete, interrupted or blocked. After the first sync, every Sync drains the ordinary queue the same way: passes of at most 100 changes repeat until nothing is left, a pass is blocked or out of budget, or a pass makes no progress. Remaining changes stay queued and Settings shows how many. Retry uses the existing serialized Sync path. The Windows host retains its current layout; the shared setup-service interface remains compatible.
 
 ## Sync efficiency
 
