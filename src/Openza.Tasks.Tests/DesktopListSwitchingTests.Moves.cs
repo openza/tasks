@@ -167,6 +167,51 @@ public sealed partial class DesktopListSwitchingTests
     });
 
     [Fact]
+    public Task A_space_archived_under_a_pick_that_fails_leaves_an_existing_space_current() => Run(async context =>
+    {
+        var vm = context.Vm;
+        await vm.SelectSpaceAsync(context.Space("third"));
+        context.HoldCall(nameof(ITaskStore.GetSpacesAsync));
+        var archiving = vm.ArchiveSpaceAsync(context.Space("third"));
+        await context.ReadStarted();
+        context.Picker.SelectedItem = context.Space("other");
+        context.FailReadsOf("other");
+        context.Release();
+        await archiving;
+
+        await context.Settled(SpaceIds.Default, TaskListKind.Inbox, ["captured"]);
+        context.AssertCurrentSpace(SpaceIds.Default);
+        await context.AssertAddsTo(SpaceIds.Default);
+    });
+
+    [Fact]
+    public Task A_space_lost_in_a_restore_under_a_pick_that_fails_leaves_an_existing_space_current() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var folder = Directory.CreateTempSubdirectory("openza-restore-source-");
+        var source = Path.Combine(folder.FullName, "source.db");
+        var other = new SqliteTaskStore(source);
+        await other.InitializeAsync();
+        await other.UpsertSpaceAsync(new SpaceItem { Id = "other", Name = "Other" });
+        await other.UpsertTaskAsync(new TaskItem { Id = "restored", Title = "Restored" });
+        await vm.SelectSpaceAsync(context.Space("third"));
+        context.HoldCall(nameof(ITaskStore.InitializeAsync));
+        var restoring = vm.RestoreDatabaseAsync(source);
+        await context.ReadStarted();
+        context.Picker.SelectedItem = context.Space("other");
+        context.FailReadsOf("other");
+        context.Release();
+        Assert.True(await restoring);
+
+        await context.Settled(SpaceIds.Default, TaskListKind.Inbox, ["restored"]);
+        context.AssertCurrentSpace(SpaceIds.Default);
+        await context.AssertAddsTo(SpaceIds.Default);
+        // Left in the temp folder if SQLite still holds the file.
+        try { folder.Delete(recursive: true); }
+        catch (IOException) { }
+    });
+
+    [Fact]
     public Task A_sidebar_click_during_startup_changes_nothing()
     {
         return Run(async context =>
@@ -271,6 +316,23 @@ public sealed partial class DesktopListSwitchingTests
                 await call;
                 return true;
             }
+        }
+
+        /// <summary>Makes every later list read for one space fail, on top of whatever is held.</summary>
+        public void FailReadsOf(string spaceId)
+        {
+            var held = Proxy.Intercept!;
+            Proxy.Intercept = (method, args) =>
+                method.Name == nameof(ITaskStore.GetTaskListRefreshSnapshotAsync) && ((TaskQuery)args![0]!).SpaceId == spaceId
+                    ? Task.FromException<TaskListRefreshSnapshot>(new IOException("disk unavailable"))
+                    : held(method, args);
+        }
+
+        public async Task AssertAddsTo(string spaceId)
+        {
+            await Vm.CreateTaskAsync(new("Added after", string.Empty, null, 0, 2, null, string.Empty, false));
+            Assert.Equal(spaceId, Assert.Single(await Store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Open }),
+                task => task.Title == "Added after").SpaceId);
         }
 
         public void AssertCurrentSpace(string? spaceId) => Assert.Equal(spaceId, typeof(MainWindowViewModel)

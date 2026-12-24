@@ -104,6 +104,16 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(IsListPending));
     }
 
+    // The shown space can be archived, or lost in a restore, before another list has loaded in its
+    // place. It stops being the current one at once, so that nothing is added to it if that load fails.
+    private void LeaveMissingSpace(string? fallbackSpaceId)
+    {
+        if (SpaceItems.Any(item => item.SpaceId == _currentSpaceId)) return;
+        _currentSpaceId = fallbackSpaceId;
+        SelectedProject = null;
+        SelectedTask = null;
+    }
+
     // A list the app moves to by itself, from inside an operation that already holds the gate.
     // False means it was not shown: a pick is waiting, one arrived during the read, or the read failed.
     private async Task<bool> ShowListAsync(ListTarget target, string? selectTaskId = null, bool selectFromSpace = false)

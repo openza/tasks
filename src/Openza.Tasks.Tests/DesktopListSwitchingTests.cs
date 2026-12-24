@@ -12,6 +12,7 @@ using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.Services;
 using Openza.Tasks.Desktop.Services;
 using Openza.Tasks.Desktop.Shell;
 using Openza.Tasks.Desktop.ViewModels;
@@ -387,7 +388,9 @@ public sealed partial class DesktopListSwitchingTests(EditorTestSession fixture)
                 AutomaticSyncEnabled = false, AutomaticRestorePointsEnabled = false, ShowGetStarted = false,
                 SelectedSpaceId = SpaceIds.Default, HasSelectedSpace = true,
             });
-            var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), preferencesStore: preferences);
+            var backups = new BackupService(Path.Combine(directory.FullName, "tasks.db"), Path.Combine(directory.FullName, "backups"));
+            var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), preferencesStore: preferences,
+                backupService: backups);
             var window = new MainWindow(vm)
             {
                 Width = 1600, Height = 900, WindowState = WindowState.Normal,

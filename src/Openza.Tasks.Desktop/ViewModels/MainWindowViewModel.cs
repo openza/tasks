@@ -1561,6 +1561,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 ?? SpaceItems.FirstOrDefault(item => item.Space is not null)
                 ?? SpaceItems[0];
             if (_asked is { SpaceId: { } wantedId } && SpaceItems.All(item => item.SpaceId != wantedId)) CancelAskedList();
+            LeaveMissingSpace(restoredSpace.SpaceId);
+            SelectedProject = null;
             SelectedTask = null;
             StatusMessage = "Database restored; a safety restore point was created";
             await ShowListAsync(new ListTarget(restoredSpace.SpaceId, NavigationItems[0], null));
@@ -3551,6 +3553,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         LoadSpaceCollections(spaces);
         var shown = SpaceItems.FirstOrDefault(item => item.SpaceId == selectedSpaceId) ?? SpaceItems[0];
         if (commit) _currentSpaceId = shown.SpaceId;
+        else LeaveMissingSpace(shown.SpaceId);
         // A space the user has asked for and not yet seen stays in the picker, unless it has gone.
         var wanted = _asked is { } asked ? SpaceItems.FirstOrDefault(item => item.SpaceId == asked.SpaceId) : null;
         if (_asked is not null && wanted is null) CancelAskedList();
