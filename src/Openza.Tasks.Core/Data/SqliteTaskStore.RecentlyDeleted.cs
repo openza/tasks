@@ -326,7 +326,17 @@ public sealed partial class SqliteTaskStore
             // The cloud answers with its own copy, which would replace edits made since the restore.
             var edits = canPatch && tasks.TryGetValue(id, out var task) ? ChangedTaskFields(task, record) : [];
             if (edits.Count > 0)
-                await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.patch", id, version + 1, new { fields = edits }, cancellationToken).ConfigureAwait(false);
+                await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.patch", id, ++version, new { fields = edits }, cancellationToken).ConfigureAwait(false);
+            // Finishing a repeating task also made its next round here, so the cloud must not reopen the finished one.
+            // The connected app decides for a linked task.
+            if (!tasks.TryGetValue(id, out var current) || current.SourceIntegrationId is not null) continue;
+            var completedInCloud = WText(JsonSerializer.SerializeToElement(record), "completionState");
+            if (current.IsCompleted && completedInCloud == "open")
+                await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.complete", id, version + 1,
+                    new { completedAt = PersonalCloudK0Mapper.FormatTimestamp(current.CompletedAt ?? DateTimeOffset.UtcNow) }, cancellationToken).ConfigureAwait(false);
+            else if (current.IsOpen && completedInCloud == "completed")
+                await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.reopen", id, version + 1,
+                    new { reopenedAt = PersonalCloudK0Mapper.FormatTimestamp(DateTimeOffset.UtcNow) }, cancellationToken).ConfigureAwait(false);
         }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return records.Count;

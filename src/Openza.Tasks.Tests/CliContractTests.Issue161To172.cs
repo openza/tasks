@@ -96,7 +96,7 @@ public sealed partial class CliContractTests
             Assert.Equal("local", task.GetProperty("source").GetString());
             Assert.Contains("title", task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()));
             Assert.Equal(
-                ["title", "spaceId", "projectId", "parentId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"],
+                ["title", "spaceId", "projectId", "parentId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed", "recurrenceRule"],
                 task.GetProperty("editableFields").EnumerateArray().Select(x => x.GetString()!).ToArray());
             Assert.Equal("local", task.GetProperty("recurrenceOwner").GetString());
             Assert.Equal(JsonValueKind.Null, task.GetProperty("updatedAt").ValueKind);

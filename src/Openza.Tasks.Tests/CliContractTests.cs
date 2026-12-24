@@ -1767,6 +1767,10 @@ public sealed partial class CliContractTests : IDisposable
         public PersonalCloudConnectionProfile? CurrentConnection => connection;
         public int SyncCalls { get; private set; }
         public int BridgeCalls { get; private set; }
+        public int RemainingChanges { get; init; }
+        public int TaskConflictCount { get; init; }
+        public string? BridgeError { get; init; }
+        public string? FollowUpError { get; init; }
 
         public Task<PersonalCloudInitialSyncProgress?> GetInitialSyncProgressAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<PersonalCloudInitialSyncProgress?>(null);
@@ -1777,7 +1781,9 @@ public sealed partial class CliContractTests : IDisposable
         public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
         {
             SyncCalls++;
-            return Task.FromResult(new PersonalCloudSyncResult(0, 0, SyncCalls) { BlockedCode = blockedCode });
+            if (SyncCalls > 1 && FollowUpError is not null) throw new InvalidOperationException(FollowUpError);
+            return Task.FromResult(new PersonalCloudSyncResult(0, 0, SyncCalls)
+            { BlockedCode = blockedCode, RemainingChanges = RemainingChanges, TaskConflictCount = TaskConflictCount });
         }
 
         public Task<PersonalCloudProviderBridgeResult> RunProviderBridgeAsync(
@@ -1785,6 +1791,7 @@ public sealed partial class CliContractTests : IDisposable
             CancellationToken cancellationToken = default)
         {
             BridgeCalls++;
+            if (BridgeError is not null) throw new InvalidOperationException(BridgeError);
             return Task.FromResult(new PersonalCloudProviderBridgeResult(1, 0, 0, 0));
         }
 

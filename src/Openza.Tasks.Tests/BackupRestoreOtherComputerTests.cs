@@ -1183,6 +1183,128 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
         Assert.Equal("task.createRich", Assert.Single(cloud.Mutations, mutation => mutation.GetProperty("entityId").GetString() == "task_replicated").GetProperty("operation").GetString());
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Repeating_task_restored_without_a_connection_keeps_its_rule_and_its_rounds(bool finish, bool hasBaseline)
+    {
+        var store = await CreateStoreWithDeletedTaskAsync(hasBaseline);
+        var tasks = new TaskApplicationService(store);
+        await tasks.RestoreRecentlyDeletedTaskAsync("task_replicated");
+        var rule = RepeatRule.Weekly([DayOfWeek.Monday, DayOfWeek.Thursday], 2).WithCount(5);
+        var restored = await tasks.UpdateTaskAsync(new UpdateTaskRequest { TaskId = "task_replicated", RecurrenceRule = OptionalValue<string?>.Set(rule.ToString()) });
+        if (finish) await tasks.SetCompletedAsync("task_replicated", true);
+        var nextId = TaskApplicationService.NextRoundId("task_replicated");
+        var next = await store.GetTaskAsync(nextId);
+        var cloud = CloudWithDeletedTask();
+
+        Assert.Null((await PairAndSyncAsync(store, cloud)).BlockedCode);
+
+        var sent = cloud.Mutations.Where(mutation => mutation.GetProperty("entityId").GetString() == "task_replicated").ToArray();
+        Assert.Equal(finish ? ["task.restore", "task.patch", "task.complete"] : ["task.restore", "task.patch"],
+            sent.Select(mutation => mutation.GetProperty("operation").GetString()));
+        Assert.Equal([2L, 3L, 4L], sent.Select(mutation => mutation.GetProperty("baseEntityVersion").GetInt64()).Concat(finish ? [] : [4L]));
+        Assert.Equal(rule.ToString(), sent[1].GetProperty("payload").GetProperty("fields").GetProperty("recurrenceRule").GetString());
+        var round = (await store.GetTaskAsync("task_replicated"))!;
+        Assert.Equal((rule.ToString(), restored.PlannedOn, finish), (round.RecurrenceRule, round.PlannedOn, round.IsCompleted));
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(OldInstance));
+
+        // One round is open: the restored one, or the one that finishing it made.
+        var created = cloud.Mutations.Where(mutation => mutation.GetProperty("operation").GetString() == "task.createRich").ToArray();
+        var open = Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Open }), task => RepeatRule.IsOpenzaRule(task.RecurrenceRule));
+        Assert.Equal(finish ? nextId : "task_replicated", open.Id);
+        if (!finish) { Assert.Null(next); Assert.DoesNotContain(created, mutation => mutation.GetProperty("entityId").GetString() == nextId); return; }
+        Assert.Equal((rule.ForNextRound().ToString(), next!.PlannedOn), (open.RecurrenceRule, open.PlannedOn));
+        Assert.Equal(rule.ForNextRound().ToString(), Assert.Single(created, mutation => mutation.GetProperty("entityId").GetString() == nextId)
+            .GetProperty("payload").GetProperty("task").GetProperty("recurrenceRule").GetString());
+    }
+
+    [Fact]
+    public async Task Finished_task_restored_and_reopened_without_a_connection_is_reopened_in_the_cloud()
+    {
+        var store = await CreateOldComputerStoreAsync("live.db");
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(OldInstance, true, false);
+        var finished = CloudTask("task_finished", "Finished", 1, ("completionState", "completed"), ("completedAt", Stamp));
+        await store.ApplyPersonalCloudChangePageAsync(OldInstance, OldDevice, PersonalCloudWorkspaceTests.Page(2, tasks: [finished]));
+        await store.ApplyPersonalCloudChangePageAsync(OldInstance, OldDevice, DeletedPage(3, "task_finished", DateTimeOffset.UtcNow));
+        var tasks = new TaskApplicationService(store);
+        await tasks.RestoreRecentlyDeletedTaskAsync("task_finished");
+        await tasks.SetCompletedAsync("task_finished", false);
+        var cloud = new Cloud(CloudTask("task_replicated", "Replicated", 1), CloudTask("task_deleted_later", "Deleted later", 1),
+            With(finished, ("entityVersion", 2), ("deletedAt", Stamp)))
+        {
+            Checkpoint = 3, SupportsTrash = true,
+            Tombstones = [new { entityKind = "task", entityId = "task_finished", entityVersion = 2, deletedAt = Stamp, purgeAfter = (string?)null, restorable = true }],
+        };
+
+        Assert.Null((await PairAndSyncAsync(store, cloud)).BlockedCode);
+
+        Assert.Equal([("task.restore", 2L), ("task.reopen", 3L)], cloud.Mutations.Where(mutation => mutation.GetProperty("entityId").GetString() == "task_finished")
+            .Select(mutation => (mutation.GetProperty("operation").GetString()!, mutation.GetProperty("baseEntityVersion").GetInt64())));
+        Assert.True((await store.GetTaskAsync("task_finished"))!.IsOpen);
+    }
+
+    [Fact]
+    public async Task Repeating_task_from_another_computers_backup_repeats_once_on_both_computers()
+    {
+        var rule = RepeatRule.Daily(2).ToString();
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var old = await CreateOldComputerStoreAsync();
+        await old.ApplyPersonalCloudChangePageAsync(OldInstance, OldDevice, PersonalCloudWorkspaceTests.Page(2,
+            tasks: [CloudTask("task_replicated", "Replicated", 2, ("recurrenceRule", rule), ("plannedAt", null), ("plannedOn", today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)))]));
+        SqliteConnection.ClearAllPools();
+        var live = await CreateStoreAsync("live.db", null);
+        await CreateService(live.DatabasePath).RestoreBackupAsync(old.DatabasePath);
+        var restored = (await live.GetTaskAsync("task_replicated"))!;
+        Assert.Equal((rule, today), (restored.RecurrenceRule, restored.PlannedOn));
+
+        // Both computers finish the round: this one before it is connected, the old one through the cloud.
+        await new TaskApplicationService(live).SetCompletedAsync("task_replicated", true);
+        var nextId = TaskApplicationService.NextRoundId("task_replicated");
+        Assert.Equal((rule, today.AddDays(2)), ((await live.GetTaskAsync(nextId))!.RecurrenceRule, (await live.GetTaskAsync(nextId))!.PlannedOn));
+        var cloud = new Cloud(CloudTask("task_deleted_later", "Deleted later", 1),
+            CloudTask("task_replicated", "Replicated", 3, ("recurrenceRule", rule), ("completionState", "completed"), ("completedAt", Stamp)),
+            CloudTask(nextId, "Replicated", 1, ("recurrenceRule", rule), ("plannedAt", null), ("plannedOn", today.AddDays(2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))));
+
+        Assert.Null((await PairAndSyncAsync(live, cloud)).BlockedCode);
+
+        Assert.Equal(nextId, Assert.Single(await live.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Open }), task => RepeatRule.IsOpenzaRule(task.RecurrenceRule)).Id);
+        Assert.DoesNotContain(cloud.Mutations, mutation => mutation.GetProperty("entityId").GetString() is { } id && (id == nextId || id == "task_replicated"));
+        Assert.Empty(await live.GetPersonalCloudTaskConflictsAsync(OldInstance));
+    }
+
+    [Fact]
+    public async Task Restores_are_all_sent_when_they_need_more_than_one_upload_pass()
+    {
+        // 60 restores with one edit each are 120 changes; one pass sends at most 100.
+        var store = await CreateOldComputerStoreAsync("live.db");
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(OldInstance, true, false);
+        var ids = Enumerable.Range(0, 60).Select(index => $"task_many_{index:00}").ToArray();
+        await store.ApplyPersonalCloudChangePageAsync(OldInstance, OldDevice, PersonalCloudWorkspaceTests.Page(2, tasks: [.. ids.Select(id => CloudTask(id, id, 1))]));
+        for (var index = 0; index < ids.Length; index++)
+            await store.ApplyPersonalCloudChangePageAsync(OldInstance, OldDevice, DeletedPage(3 + index, ids[index], DateTimeOffset.UtcNow));
+        var tasks = new TaskApplicationService(store);
+        foreach (var id in ids)
+        {
+            await tasks.RestoreRecentlyDeletedTaskAsync(id);
+            await store.UpsertTaskAsync((await store.GetTaskAsync(id))! with { Title = $"Edited {id}" });
+        }
+        var cloud = new Cloud([CloudTask("task_replicated", "Replicated", 1), CloudTask("task_deleted_later", "Deleted later", 1),
+            .. ids.Select(id => CloudTask(id, id, 2, ("deletedAt", Stamp)))])
+        {
+            Checkpoint = 62, SupportsTrash = true,
+            Tombstones = [.. ids.Select(id => (object)new { entityKind = "task", entityId = id, entityVersion = 2, deletedAt = Stamp, purgeAfter = (string?)null, restorable = true })],
+        };
+
+        Assert.Null((await PairAndSyncAsync(store, cloud)).BlockedCode);
+
+        Assert.Equal(60, cloud.Mutations.Count(mutation => mutation.GetProperty("operation").GetString() == "task.restore"));
+        Assert.Equal(60, cloud.Mutations.Count(mutation => mutation.GetProperty("operation").GetString() == "task.patch"));
+        Assert.Empty(await DeletedTasksAsync(store));
+        foreach (var id in ids) Assert.Equal($"Edited {id}", (await store.GetTaskAsync(id))?.Title);
+    }
+
     private async Task<SqliteTaskStore> CreateStoreWithDeletedTaskAsync(bool hasBaseline = false)
     {
         var store = await CreateOldComputerStoreAsync("live.db");
@@ -1512,6 +1634,13 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
                             var fields = mutation.GetProperty("payload").GetProperty("fields").EnumerateObject().Select(field => (field.Name, (object?)field.Value.Clone()))
                                 .Append(("entityVersion", mutation.GetProperty("baseEntityVersion").GetInt64() + 1)).ToArray();
                             _tasks = [.. _tasks.Select(task => ((Dictionary<string, object?>)task)["id"]!.ToString() == id ? With(task, fields) : task)];
+                        }
+                        if (mutation.GetProperty("operation").GetString() is "task.complete" or "task.reopen")
+                        {
+                            var id = mutation.GetProperty("entityId").GetString();
+                            var completedAt = mutation.GetProperty("payload").TryGetProperty("completedAt", out var at) ? at.GetString() : null;
+                            _tasks = [.. _tasks.Select(task => ((Dictionary<string, object?>)task)["id"]!.ToString() == id ? With(task, ("completionState", completedAt is null ? "open" : "completed"),
+                                ("completedAt", completedAt), ("entityVersion", mutation.GetProperty("baseEntityVersion").GetInt64() + 1)) : task)];
                         }
                         var version = mutation.GetProperty("baseEntityVersion");
                         return Json(JsonSerializer.Serialize(new
