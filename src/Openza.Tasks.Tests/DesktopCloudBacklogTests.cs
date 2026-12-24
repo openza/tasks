@@ -163,8 +163,9 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
         }
 
         public MainWindowViewModel Restart() =>
-            new(Store, new InMemoryCredentialStore(), preferencesStore: Preferences, personalCloudSetup: Service);
+            new(Store, Credentials, preferencesStore: Preferences, personalCloudSetup: Service);
 
+        public InMemoryCredentialStore Credentials { get; } = new();
         public SqliteTaskStore Store { get; }
         public DesktopPreferencesStore Preferences { get; }
         public PairedService Service { get; }
@@ -195,6 +196,12 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
                 Id = taskId, Title = "Synthetic source", SourceIntegrationId = app, SourceExternalId = taskId,
             })!)));
 
+        public Task AddAttemptAsync(string taskId, string state) => ExecuteAsync("""
+            INSERT INTO personal_cloud_provider_attempts(claim_id,instance_id,task_id,requested_seq,device_id,account_binding,command,source_json,state)
+              SELECT 'claim-'||$task,c.instance_id,c.task_id,c.requested_seq,$device,'synthetic','complete',s.source_json,$state
+              FROM personal_cloud_provider_commands c JOIN personal_cloud_provider_sources s ON s.task_id=c.task_id WHERE c.task_id=$task
+            """, ("$task", taskId), ("$device", Device), ("$state", state));
+
         public async Task ExecuteAsync(string sql, params (string Name, string Value)[] parameters)
         {
             await using var connection = new SqliteConnection($"Data Source={_databasePath}");
@@ -206,7 +213,7 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
         }
     }
 
-    private sealed class PairedService(bool paired) : IPersonalCloudSetupService
+    private sealed class PairedService(bool paired) : IPersonalCloudSetupService, IPersonalCloudDispatchStatusService
     {
         private static PersonalCloudConnectionProfile Profile => new()
         {
@@ -216,6 +223,9 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
         public bool IsConfigured => true;
         public PersonalCloudConnectionProfile? CurrentConnection { get; private set; } = paired ? Profile : null;
         public int SyncCalls { get; private set; }
+        public PersonalCloudDispatchStatus? Pause { get; set; }
+        public Task<PersonalCloudDispatchStatus?> GetDispatchStatusAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(Pause is { ResumeAt: { } resume } && resume > DateTimeOffset.UtcNow ? Pause : null);
         public Func<Task>? OnSync { get; set; }
         public Func<Task>? OnPair { get; set; }
 

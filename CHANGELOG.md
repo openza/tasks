@@ -9,11 +9,11 @@ All notable changes to Openza Tasks will be documented in this file.
 - A guide for moving to a new computer, with or without Personal Cloud.
 
 ### Changed
-- One Sync now uploads every waiting Personal Cloud change, unless a daily limit is reached or the cloud blocks a change. Previously each Sync sent at most 100 ordinary changes.
-- Settings and Sync show how many changes wait to upload and how many wait for Todoist or Microsoft To Do. Settings also says when automatic sync is off on a computer connected to Personal Cloud.
+- One Sync now uploads every waiting Personal Cloud change, unless a daily limit is reached or the cloud blocks a change. Previously each Sync sent at most 100 ordinary changes. A single Sync with many changes can therefore use the whole daily upload allowance. Changes for Todoist and Microsoft To Do are sent before the rest of a long queue, and a very long upload continues with the next Sync instead of timing out.
+- Settings and Sync show how many changes wait to upload and how many wait for Todoist or Microsoft To Do, or are stopped and need a look in Sync. Settings also says when automatic sync is off on a computer connected to Personal Cloud.
 
 ### Fixed
-- Personal Cloud no longer says "Connected" while changes still wait to upload. Reaching a daily limit shows when uploads resume instead of an error code.
+- Personal Cloud no longer says "Connected" while changes still wait to upload, or while conflicting edits need a decision. Reaching a daily limit shows when uploads resume instead of an error code.
 
 ## [1.8.1] - 2026-12-19
 

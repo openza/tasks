@@ -43,6 +43,7 @@ public sealed partial class MainWindowViewModel
         PersonalCloudTaskConflicts.Clear();
         foreach (var conflict in conflicts) PersonalCloudTaskConflicts.Add(conflict);
         OnPropertyChanged(nameof(HasPersonalCloudTaskConflicts));
+        OnPropertyChanged(nameof(PersonalCloudStatusText));
         if (conflicts.Count > 0) PersonalCloudSummaryText = CurrentTaskConflictSummary(conflicts.Count);
         else if (hadConflicts && IsPersonalCloudConnected)
             PersonalCloudSummaryText = "This desktop is paired. Sync can continue.";
@@ -159,6 +160,7 @@ public sealed partial class MainWindowViewModel
             return;
         }
         var wasPaused = IsPersonalCloudPaused;
+        var pauseCode = _cloudDispatchStatus?.Code;
         _cloudDispatchStatus = _personalCloudSetup is IPersonalCloudDispatchStatusService dispatch
             ? await Task.Run(() => dispatch.GetDispatchStatusAsync()) : null;
         OnPropertyChanged(nameof(IsPersonalCloudPaused));
@@ -174,6 +176,8 @@ public sealed partial class MainWindowViewModel
         }
         if (wasPaused && IsPersonalCloudConnected)
         {
+            // The pause was the reason; after it ends the next step is an ordinary Sync.
+            if (_personalCloudBlockedCode == pauseCode) _personalCloudBlockedCode = null;
             PersonalCloudStatusText = "Connected";
             PersonalCloudSummaryText = "This desktop is paired. Sync can continue.";
         }
@@ -188,11 +192,13 @@ public sealed partial class MainWindowViewModel
         else if (HasPersonalCloudTaskConflicts) PersonalCloudSummaryText = CurrentTaskConflictSummary(PersonalCloudTaskConflicts.Count);
     }
 
-    private async Task<PersonalCloudSyncResult> SyncPersonalCloudWithProgressAsync(CancellationToken cancellationToken = default)
+    private async Task<PersonalCloudSyncResult> SyncPersonalCloudWithProgressAsync(CancellationToken cancellationToken = default,
+        PersonalCloudDrainLimit? limit = null)
     {
         try
         {
-            var result = await _personalCloudSetup!.SyncAsync(cancellationToken);
+            var result = limit is null ? await _personalCloudSetup!.SyncAsync(cancellationToken)
+                : await _personalCloudSetup!.SyncAsync(limit, cancellationToken);
             await RefreshExternalTaskChangesAsync();
             await RefreshPersonalCloudSyncResultAsync(result);
             return result;
@@ -296,7 +302,8 @@ public sealed partial class MainWindowViewModel
         try
         {
             await bridge.RetryProviderCommandAsync(taskId);
-            await SyncPersonalCloudWithProgressAsync();
+            // The next Sync delivers the retry, so a long queue must not use up the day's budget here.
+            await SyncPersonalCloudWithProgressAsync(limit: new(FirstPassOnly: true));
             await RefreshProviderRequestStatusAsync();
             StatusMessage = "Provider retry requested. Sync to deliver it through the connected account.";
         }
@@ -310,8 +317,10 @@ public sealed partial class MainWindowViewModel
     }
     public string PersonalCloudStatusText
     {
-        // "Connected" alone would read as up to date while changes still wait to leave this computer.
-        get => _personalCloudStatusText == ConnectedStatusText && CloudChangesWaiting > 0 ? "Changes waiting" : _personalCloudStatusText;
+        // "Connected" alone would read as up to date while changes exist only on this computer.
+        get => _personalCloudStatusText != ConnectedStatusText ? _personalCloudStatusText
+            : IsPersonalCloudConnected && HasPersonalCloudTaskConflicts ? "Needs a decision"
+            : CloudChangesWaiting > 0 ? "Changes waiting" : _personalCloudStatusText;
         private set => SetProperty(ref _personalCloudStatusText, value);
     }
 
@@ -650,6 +659,7 @@ public sealed partial class MainWindowViewModel
             {
                 await _personalCloudSetup.DisconnectAsync(cancellationToken);
                 SetDisconnected("This desktop is disconnected. Your local tasks and Personal Cloud remain available.");
+                await DismissSetupChecklistAsync();
             });
     }
 
@@ -663,6 +673,7 @@ public sealed partial class MainWindowViewModel
             {
                 await _personalCloudSetup.RemoveAsync(cancellationToken);
                 SetDisconnected("Personal Cloud was removed. Your local Openza tasks remain on this desktop.");
+                await DismissSetupChecklistAsync();
             });
     }
 

@@ -8,7 +8,7 @@ public sealed partial class MainWindowViewModel
 {
     private const string ConnectedStatusText = "Connected";
     private PersonalCloudWaitingChanges _cloudWaiting = PersonalCloudWaitingChanges.None;
-    private IReadOnlyDictionary<string, long> _providerRequestsWaiting = new Dictionary<string, long>();
+    private IReadOnlyDictionary<string, PersonalCloudProviderRequestCounts> _providerRequests = new Dictionary<string, PersonalCloudProviderRequestCounts>();
 
     public long CloudChangesWaiting => IsPersonalCloudConnected ? _cloudWaiting.Total : 0;
 
@@ -39,22 +39,34 @@ public sealed partial class MainWindowViewModel
         get
         {
             if (!IsPersonalCloudConnected) return string.Empty;
-            return string.Join(Environment.NewLine, new[] { IntegrationIds.Todoist, IntegrationIds.MicrosoftToDo }
-                .Where(app => _providerRequestsWaiting.GetValueOrDefault(app) > 0)
-                .Select(app =>
-                {
-                    var count = _providerRequestsWaiting[app];
-                    var name = IntegrationIds.DisplayName(app);
-                    return $"{ChangeCount(count)} waiting for {name}. {(count == 1 ? "It is" : "They are")} sent when a computer connected to {name} syncs.";
-                }));
+            var lines = new List<string>();
+            foreach (var app in new[] { IntegrationIds.Todoist, IntegrationIds.MicrosoftToDo })
+            {
+                if (!_providerRequests.TryGetValue(app, out var counts)) continue;
+                var name = IntegrationIds.DisplayName(app);
+                if (counts.Waiting > 0)
+                    lines.Add($"{ChangeCount(counts.Waiting)} waiting for {name}. {(counts.Waiting == 1 ? "It is" : "They are")} sent when a computer connected to {name} syncs.");
+                if (counts.Blocked > 0)
+                    lines.Add($"{ChangeCount(counts.Blocked)} for {name} {(counts.Blocked == 1 ? "is" : "are")} stopped. The Sync page shows why.");
+            }
+            return string.Join(Environment.NewLine, lines);
         }
     }
     public bool HasProviderRequestsWaiting => ProviderRequestsWaitingText.Length > 0;
 
+    /// <summary>When a pause may end, so an open window can read the state again.</summary>
+    public DateTimeOffset? PersonalCloudPauseEndsAt => IsPersonalCloudPaused ? _cloudDispatchStatus?.ResumeAt : null;
+
+    public async Task RefreshPersonalCloudPauseAsync()
+    {
+        // A running Sync reports its own result.
+        if (IsPersonalCloudPaused && !IsSyncing && !IsConnectingPersonalCloud) await RefreshInitialSyncProgressAsync();
+    }
+
     public async Task RefreshCloudBacklogAsync()
     {
         var waiting = PersonalCloudWaitingChanges.None;
-        IReadOnlyDictionary<string, long> requests = new Dictionary<string, long>();
+        IReadOnlyDictionary<string, PersonalCloudProviderRequestCounts> requests = new Dictionary<string, PersonalCloudProviderRequestCounts>();
         if (_store is SqliteTaskStore store && _personalCloudSetup?.CurrentConnection is { } current)
         {
             try
@@ -72,7 +84,7 @@ public sealed partial class MainWindowViewModel
             if (_personalCloudSetup.CurrentConnection?.InstanceId != current.InstanceId) return;
         }
         _cloudWaiting = waiting;
-        _providerRequestsWaiting = requests;
+        _providerRequests = requests;
         NotifyCloudBacklogChanged();
     }
 

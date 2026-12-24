@@ -9,6 +9,10 @@ public sealed record PersonalCloudWaitingChanges(long Ready, long Held)
     public long Total => Ready + Held;
 }
 
+/// <summary>Completions and reopenings for one app: <paramref name="Waiting"/> are sent by the next connected computer,
+/// <paramref name="Blocked"/> are not sent until the user acts.</summary>
+public sealed record PersonalCloudProviderRequestCounts(long Waiting, long Blocked);
+
 public sealed partial class SqliteTaskStore
 {
     public async Task<long> GetPendingPersonalCloudProviderCommandCountAsync(string instanceId, CancellationToken cancellationToken = default)
@@ -36,24 +40,43 @@ public sealed partial class SqliteTaskStore
         return new(reader.GetInt64(0), reader.GetInt64(1));
     }
 
-    /// <summary>Counts completions and reopenings that wait for a desktop connected to each app.</summary>
-    public async Task<IReadOnlyDictionary<string, long>> GetPendingPersonalCloudProviderCommandCountsAsync(
+    /// <summary>
+    /// Counts requests per app with the same delivery rules as <see cref="GetPersonalCloudProviderRequestStatusAsync"/>.
+    /// A result that is saved here and only waits for the cloud is in neither count.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, PersonalCloudProviderRequestCounts>> GetPendingPersonalCloudProviderCommandCountsAsync(
         string instanceId, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT json_extract(s.source_json,'$.integrationKind') AS kind,COUNT(*)
-            FROM personal_cloud_provider_commands c
-            JOIN personal_cloud_provider_sources s ON s.instance_id=c.instance_id AND s.task_id=c.task_id
-            WHERE c.instance_id=@i AND c.state='pending_desktop'
-            GROUP BY kind HAVING kind IS NOT NULL
+            WITH bindings AS (
+              SELECT s.task_id,json_extract(s.source_json,'$.integrationKind') AS kind,json_extract(s.source_json,'$.externalIdHash') AS item
+              FROM personal_cloud_provider_sources s
+              WHERE s.instance_id=@i AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones t
+                  WHERE t.instance_id=s.instance_id AND t.entity_id=s.task_id)
+                AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=s.instance_id
+                  AND o.entity_id=s.task_id AND o.operation='task.delete' AND o.acknowledged_at IS NULL)),
+            requests AS (
+              SELECT b.kind,c.state,
+                (SELECT a.state FROM personal_cloud_provider_attempts a WHERE a.instance_id=c.instance_id AND a.task_id=c.task_id
+                  AND a.state NOT IN ('settled','cancelled') ORDER BY a.requested_seq LIMIT 1) AS attempt,
+                (SELECT COUNT(*) FROM bindings other WHERE other.kind=b.kind AND other.item=b.item)>1 AS ambiguous
+              FROM personal_cloud_provider_commands c JOIN bindings b ON b.task_id=c.task_id
+              WHERE c.instance_id=@i AND b.kind IS NOT NULL),
+            classified AS (
+              SELECT kind,CASE WHEN attempt IN ('starting','dispatching','uncertain') THEN 'blocked'
+                WHEN attempt='outcome' THEN NULL
+                WHEN state NOT IN ('pending_desktop','rejected') THEN NULL
+                WHEN ambiguous OR state='rejected' THEN 'blocked' ELSE 'waiting' END AS result
+              FROM requests)
+            SELECT kind,SUM(result='waiting'),SUM(result='blocked') FROM classified WHERE result IS NOT NULL GROUP BY kind
             """;
         command.Parameters.AddWithValue("@i", instanceId);
-        var counts = new Dictionary<string, long>(StringComparer.Ordinal);
+        var counts = new Dictionary<string, PersonalCloudProviderRequestCounts>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            counts[reader.GetString(0)] = reader.GetInt64(1);
+            counts[reader.GetString(0)] = new(reader.GetInt64(1), reader.GetInt64(2));
         return counts;
     }
 
