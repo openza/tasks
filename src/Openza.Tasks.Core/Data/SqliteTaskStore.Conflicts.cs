@@ -133,6 +133,8 @@ public sealed partial class SqliteTaskStore
         public string RevisionToken { get; init; } = string.Empty;
         public bool IsProjectMove => Operations.Contains("project.move");
         public bool IsProjectEdit { get; init; }
+        /// <summary>The task a parked <c>task.createRich</c> would have created.</summary>
+        public JsonObject? CreatedTask { get; init; }
     }
 
     private static string ConflictRecordKind(string operation) => operation.Split('.')[0] switch
@@ -183,7 +185,7 @@ public sealed partial class SqliteTaskStore
         foreach (var group in rows.GroupBy(r => r.Id))
         {
             var fields = new JsonObject(); var supported = true; var operations = new List<string>();
-            var isProjectEdit = false;
+            var isProjectEdit = false; JsonObject? createdTask = null;
             foreach (var row in group)
             {
                 var mutation = JsonNode.Parse(row.Json)!;
@@ -195,6 +197,7 @@ public sealed partial class SqliteTaskStore
                         if (field.Key is not ("spaceId" or "createdAt")) fields[field.Key] = field.Value?.DeepClone();
                     continue;
                 }
+                if (operation == "task.createRich") createdTask = mutation["payload"]?["task"]?.DeepClone() as JsonObject;
                 if (operation is not ("task.patch" or "task.updateOpenzaFields")) { supported = false; operations.Add(operation); continue; }
                 if (operation == "task.patch" && IsBulkTaskPatch(row.Json)) { supported = false; operations.Add(operation); continue; }
                 var patch = (operation == "task.patch" ? mutation["payload"]!["fields"]! : mutation["payload"]!).AsObject();
@@ -208,7 +211,7 @@ public sealed partial class SqliteTaskStore
             var first = group.First();
             var cloud = await ReadWorkspaceRecordAsync(connection, instanceId, ConflictRecordKind(JsonNode.Parse(first.Json)!["operation"]!.GetValue<string>()), group.Key, cancellationToken).ConfigureAwait(false);
             conflicts.Add(new(group.Key, first.Device, first.Base is null ? null : JsonNode.Parse(first.Base)!.AsObject(), cloud is { } value ? JsonNode.Parse(value.GetRawText())!.AsObject() : null, fields, supported, operations)
-            { RejectionCode = group.FirstOrDefault(r => r.Code is not null).Code, IsProjectEdit = isProjectEdit });
+            { RejectionCode = group.FirstOrDefault(r => r.Code is not null).Code, IsProjectEdit = isProjectEdit, CreatedTask = createdTask });
         }
         var indirect = await ReadConflictIndirectTasksAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
         var allIndirect = conflicts.Any(c => c.IsProjectMove)
@@ -411,6 +414,11 @@ public sealed partial class SqliteTaskStore
         var resolved = 0;
         foreach (var conflict in await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false))
         {
+            if (IsDuplicateRepeatFinish(conflict) && !await HasConflictUploadsAsync(connection, instanceId, conflict.TaskIds, cancellationToken).ConfigureAwait(false))
+            {
+                await ResolveTaskConflictAsync(connection, instanceId, conflict, false, cancellationToken).ConfigureAwait(false); resolved++;
+                continue;
+            }
             if (conflict.Cloud is null || await HasConflictUploadsAsync(connection, instanceId, conflict.TaskIds, cancellationToken).ConfigureAwait(false) ||
                 await ConflictReplayRestrictionAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false) is not null ||
                 !conflict.Fields.All(f => JsonNode.DeepEquals(f.Value, conflict.Cloud[f.Key]) || conflict.Base is not null && JsonNode.DeepEquals(conflict.Base[f.Key], conflict.Cloud[f.Key]))) continue;
@@ -418,6 +426,25 @@ public sealed partial class SqliteTaskStore
         }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return resolved;
+    }
+
+    /// <summary>
+    /// Two computers finished the same Openza repeating round: Personal Cloud already has the
+    /// finished round, or the next round with the same derived ID, and this computer's copy of
+    /// that change was refused. Nothing of this computer's would be lost, so the cloud copy is kept.
+    /// </summary>
+    private static bool IsDuplicateRepeatFinish(ConflictState conflict)
+    {
+        if (conflict.Cloud is not { } cloud || cloud["deletedAt"] is not null || conflict.Dependents.Count > 0 || conflict.Fields.Count > 0 ||
+            conflict.IsProjectEdit || conflict.IsProjectMove || !RepeatRule.IsOpenzaRule(Text(cloud["recurrenceRule"])))
+            return false;
+        if (conflict.Operations.Count > 0 && conflict.Operations.All(operation => operation == "task.complete"))
+            return conflict.RejectionCode is "invalid_transition" or "version_conflict" or null && Text(cloud["completionState"]) == "completed";
+        return conflict.Operations is ["task.createRich"] && conflict.RejectionCode == "entity_exists" &&
+            conflict.CreatedTask is { } created &&
+            Text(created["recurrenceRule"]) == Text(cloud["recurrenceRule"]) && Text(created["title"]) == Text(cloud["title"]);
+
+        static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
     }
 
     public async Task ResolvePersonalCloudTaskConflictAsync(string instanceId, string taskId, bool keepDesktop, CancellationToken cancellationToken = default, string? expectedRevision = null)

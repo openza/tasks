@@ -263,6 +263,61 @@ public sealed class RepeatingTaskServiceTests : IDisposable
         Assert.Equal(Today.AddDays(1), again.PlannedOn);
     }
 
+    [Fact]
+    public async Task Two_computers_finishing_the_same_round_offline_keep_one_next_round_without_a_conflict()
+    {
+        const string instance = "instance_repeat", device = "device_b";
+        Directory.CreateDirectory(_directory);
+        var store = new SqliteTaskStore(Path.Combine(_directory, "second-computer.db"));
+        await store.InitializeAsync();
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(instance, true, true);
+        var rule = RepeatRule.Daily().ToString();
+        var today = Today.ToString("yyyy-MM-dd");
+        await store.ApplyPersonalCloudChangePageAsync(instance, device, PersonalCloudWorkspaceTests.Page(1, [PersonalCloudWorkspaceTests.Space()],
+            tasks: [CloudTask("task_round", 1, today, rule)]));
+        var cloud = new Openza.Tasks.Core.PersonalCloud.PersonalCloudConnectionProfile
+        {
+            InstanceId = instance, DeviceId = device, ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow, ServiceOrigin = new Uri("https://synthetic.invalid"),
+        };
+        var service = new TaskApplicationService(store, () => cloud);
+
+        // This computer finishes the round while offline.
+        await service.SetCompletedAsync("task_round", true);
+        var nextId = TaskApplicationService.NextRoundId("task_round");
+
+        // The other computer finished it first; its changes arrive.
+        await store.ApplyPersonalCloudChangePageAsync(instance, device, PersonalCloudWorkspaceTests.Page(2,
+            tasks: [CloudTask("task_round", 2, today, rule, completedAt: "2026-12-24T06:00:00.000Z"),
+                CloudTask(nextId, 1, Today.AddDays(1).ToString("yyyy-MM-dd"), rule, createdAt: "2026-12-24T06:00:00.000Z")]));
+
+        // Personal Cloud refuses this computer's copies of the same changes.
+        var pending = await store.GetPendingPersonalCloudOutboxAsync(instance, device);
+        Assert.True(await store.ParkRejectedPersonalCloudTaskAsync(pending.Single(entry => entry.Operation == "task.complete"), "invalid_transition", CancellationToken.None));
+        pending = await store.GetPendingPersonalCloudOutboxAsync(instance, device);
+        Assert.True(await store.ParkRejectedPersonalCloudTaskAsync(pending.Single(entry => entry.Operation == "task.createRich"), "entity_exists", CancellationToken.None));
+
+        await store.AutoResolvePersonalCloudTaskConflictsAsync(instance);
+
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(instance));
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(instance, device));
+        Assert.True((await store.GetTaskAsync("task_round"))!.IsCompleted);
+        var open = await OpenRoundsAsync(service, "Round");
+        Assert.Equal([nextId], open.Select(round => round.Id));
+        Assert.Equal(Today.AddDays(1), open[0].PlannedOn);
+    }
+
+    private static Dictionary<string, object?> CloudTask(string id, long version, string plannedOn, string rule,
+        string? completedAt = null, string createdAt = "2026-12-20T00:00:00.000Z") => new()
+    {
+        ["id"] = id, ["spaceId"] = "space_test", ["projectId"] = null, ["parentId"] = null, ["title"] = "Round",
+        ["completionState"] = completedAt is null ? "open" : "completed", ["workflowStatus"] = "inbox", ["priority"] = 3,
+        ["plannedOn"] = plannedOn, ["plannedAt"] = null, ["deadlineOn"] = null, ["deadlineAt"] = null,
+        ["scheduledStart"] = null, ["scheduledEnd"] = null, ["durationMinutes"] = null, ["recurrenceRule"] = rule,
+        ["notes"] = null, ["completedAt"] = completedAt, ["createdAt"] = createdAt, ["entityVersion"] = version,
+        ["deletedAt"] = null, ["labels"] = Array.Empty<object>(), ["source"] = null, ["sourceOwnerDeviceId"] = null,
+    };
+
     private static async Task<TaskItem> CreateRepeatingAsync(TaskApplicationService service, RepeatRule rule, DateOnly date, DateOnly? deadline = null)
     {
         var task = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Repeat me", PlannedOn = date, DeadlineOn = deadline });
