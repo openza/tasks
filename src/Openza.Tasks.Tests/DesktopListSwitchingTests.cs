@@ -361,7 +361,7 @@ public sealed partial class DesktopListSwitchingTests(EditorTestSession fixture)
         Assert.Equal(21, Actions().Length);
     });
 
-    private Task Run(Func<Context, Task> action, Func<Context, Task>? beforeShow = null) => fixture.Session.Dispatch(async () =>
+    private Task Run(Func<Context, Task> action, Func<Context, Task>? beforeShow = null, bool realStore = false) => fixture.Session.Dispatch(async () =>
     {
         var directory = Directory.CreateTempSubdirectory("openza-list-switching-");
         try
@@ -389,7 +389,8 @@ public sealed partial class DesktopListSwitchingTests(EditorTestSession fixture)
                 SelectedSpaceId = SpaceIds.Default, HasSelectedSpace = true,
             });
             var backups = new BackupService(Path.Combine(directory.FullName, "tasks.db"), Path.Combine(directory.FullName, "backups"));
-            var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), preferencesStore: preferences,
+            // Some of what the store does, such as making the next round of a repeat, needs the real one.
+            var vm = new MainWindowViewModel(realStore ? sqlite : store, new InMemoryCredentialStore(), preferencesStore: preferences,
                 backupService: backups);
             var window = new MainWindow(vm)
             {

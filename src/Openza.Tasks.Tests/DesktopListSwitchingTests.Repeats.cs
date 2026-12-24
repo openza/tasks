@@ -1,3 +1,4 @@
+using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Desktop.ViewModels.Editing;
@@ -26,7 +27,7 @@ public sealed partial class DesktopListSwitchingTests
     });
 
     [Fact]
-    public Task A_completed_repeating_task_stays_in_its_list_on_its_next_date() => Run(async context =>
+    public Task A_completed_repeating_task_is_followed_by_its_next_round_in_the_list() => Run(async context =>
     {
         var vm = context.Vm;
         await vm.SelectNavigationAsync(context.List(TaskListKind.Open));
@@ -34,17 +35,17 @@ public sealed partial class DesktopListSwitchingTests
         await vm.SetSelectedRepeatAsync(RepeatRule.Daily(1).ToString());
         var before = (await context.Store.GetTaskAsync("next"))!.PlannedOn;
 
-        Assert.True(await vm.ToggleSelectedCompletionAsync());
+        Assert.True(await vm.ToggleSelectedCompletionAsync(), vm.StatusMessage);
 
-        var after = (await context.Store.GetTaskAsync("next"))!;
-        Assert.True(after.IsOpen);
-        Assert.NotEqual(before, after.PlannedOn);
-        Assert.Equal(after.PlannedOn, vm.Tasks.Single(item => item.Task.Id == "next").Task.PlannedOn);
+        var round = TaskApplicationService.NextRoundId("next");
+        Assert.True((await context.Store.GetTaskAsync(round))!.PlannedOn > before);
+        Assert.Contains(vm.Tasks, item => item.Task.Id == round);
+        Assert.DoesNotContain(vm.Tasks, item => item.Task.Id == "next");
 
         await vm.SelectNavigationAsync(context.List(TaskListKind.Waiting));
         await vm.SelectNavigationAsync(context.List(TaskListKind.Open));
-        Assert.Equal(after.PlannedOn, vm.Tasks.Single(item => item.Task.Id == "next").Task.PlannedOn);
-    });
+        Assert.Contains(vm.Tasks, item => item.Task.Id == round);
+    }, realStore: true);
 
     [Fact]
     public Task Replacing_the_rows_leaves_the_repeat_picker_on_the_saved_repeat() => Run(async context =>
