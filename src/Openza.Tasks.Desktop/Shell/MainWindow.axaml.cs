@@ -275,6 +275,7 @@ public sealed partial class MainWindow : Window
                 await ViewModel.RefreshCloudBacklogAsync();
                 // Another window or the CLI may have made a kept change sendable.
                 await ViewModel.RefreshFailedProviderWritesAsync();
+                if (SyncWorkspace.IsVisible) await ViewModel.RefreshShownProviderRequestsAsync();
             }
         }
         catch (Microsoft.Data.Sqlite.SqliteException exception)
@@ -1065,6 +1066,7 @@ public sealed partial class MainWindow : Window
         await ViewModel.SaveLastViewAsync("Sync");
         await ViewModel.RefreshFailedProviderWritesAsync();
         await ViewModel.RefreshCloudBacklogAsync();
+        await ViewModel.RefreshShownProviderRequestsAsync();
         TaskWorkspace.IsVisible = false;
         SettingsWorkspace.IsVisible = false;
         _oneDriveCheckTimer.Stop();

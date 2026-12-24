@@ -92,6 +92,48 @@ public sealed partial class DesktopCloudBacklogTests
         });
     });
 
+    [Fact]
+    public Task Open_sync_page_follows_provider_requests_changed_outside() => Run(async context =>
+    {
+        await OpenPageAsync(context, "Sync", "SyncWorkspace", async _ =>
+        {
+            Assert.Empty(context.Vm.ProviderRequests);
+            await context.AddProviderRequestAsync("todoist-1", IntegrationIds.Todoist, "rejected");
+            await Until(() => context.Vm.ProviderRequests.Count == 1);
+            var shown = context.Vm.ProviderRequests[0];
+            var changes = 0;
+            context.Vm.ProviderRequests.CollectionChanged += (_, _) => changes++;
+
+            await context.QueueAsync(1);
+            await Until(() => context.Vm.CloudChangesWaiting == 1);
+            Assert.Equal(0, changes);
+
+            // A second request is added without rebuilding the row the user may be about to retry.
+            await context.AddProviderRequestAsync("todoist-2", IntegrationIds.Todoist, "rejected");
+            await Until(() => context.Vm.ProviderRequests.Count == 2);
+            Assert.Same(shown, context.Vm.ProviderRequests[0]);
+            Assert.Equal(1, changes);
+        });
+    });
+
+    [Fact]
+    public Task Opening_the_sync_page_reads_provider_requests_again() => Run(async context =>
+    {
+        var window = new MainWindow(context.Vm) { Width = 1200, Height = 1000 };
+        try
+        {
+            window.Show();
+            await Until(() => context.Vm.SelectedNavigation is not null && !context.Vm.IsBusy && !context.Vm.IsFinishingStartup);
+            await context.AddProviderRequestAsync("todoist-1", IntegrationIds.Todoist, "rejected");
+            // The outside change is noticed while the page is hidden, so only opening the page can read it.
+            await Task.Delay(2500);
+            Assert.Empty(context.Vm.ProviderRequests);
+            Click(window, "Sync");
+            await Until(() => context.Vm.ProviderRequests.Count == 1);
+        }
+        finally { window.Close(); await Task.Delay(100); }
+    });
+
     private static async Task OpenPageAsync(Context context, string page, string workspace, Func<MainWindow, Task> test)
     {
         var window = new MainWindow(context.Vm) { Width = 1200, Height = 1000 };

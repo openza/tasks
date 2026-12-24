@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.PersonalCloud;
+using Openza.Tasks.Desktop.Services;
 
 namespace Openza.Tasks.Desktop.ViewModels;
 
@@ -16,17 +18,28 @@ public sealed partial class MainWindowViewModel
     private bool _todoistConnectionLoaded;
     private bool _todoistRulesLoaded;
     private bool _gitHubConnectionLoaded;
+    private int _setupChecklistTurn;
 
     public ObservableCollection<SetupChecklistItem> SetupChecklist { get; } = [];
     public bool HasSetupChecklist => IsPersonalCloudConnected && SetupChecklist.Count > 0;
 
     public async Task RefreshSetupChecklistAsync()
     {
-        var preferences = _preferencesStore.Load();
+        // A later read, Done or another connection makes this one outdated.
+        var turn = ++_setupChecklistTurn;
+        DesktopPreferences preferences;
+        try { preferences = _preferencesStore.Load(); }
+        catch (Exception exception) when (IsSettingsStorageError(exception))
+        {
+            TraceSetupChecklistStorage(exception);
+            return;
+        }
         var items = new List<SetupChecklistItem>();
         if (preferences.ShowSetupChecklist && _personalCloudSetup?.CurrentConnection is { } current)
         {
             var (linked, allKnown) = await ReadLinkedAppsAsync(current.InstanceId, current.DeviceId);
+            var connected = _personalCloudSetup.CurrentConnection;
+            if (turn != _setupChecklistTurn || connected?.InstanceId != current.InstanceId || connected.DeviceId != current.DeviceId) return;
             if (!AutomaticSyncEnabled)
                 items.Add(new(SetupChecklistTarget.AutomaticSync, "Automatic sync is off on this computer.", "Go to automatic sync"));
             if (linked.Contains(IntegrationIds.Todoist))
@@ -44,7 +57,7 @@ public sealed partial class MainWindowViewModel
                 items.Add(new(SetupChecklistTarget.OneDriveBackup, "OneDrive backup is off on this computer.", "Go to OneDrive backup"));
             // Set up once is enough: turning something off later is a choice, not unfinished setup.
             if (items.Count == 0 && allKnown && _todoistConnectionLoaded && _todoistRulesLoaded && _gitHubConnectionLoaded)
-                await _preferencesStore.UpdateAsync(value => value with { ShowSetupChecklist = false });
+                await TrySaveSetupChecklistAsync(show: false);
         }
         if (!SetupChecklist.SequenceEqual(items))
         {
@@ -60,12 +73,9 @@ public sealed partial class MainWindowViewModel
         if (_store is not SqliteTaskStore store) return (new HashSet<string>(), false);
         try
         {
-            return await Task.Run(async () =>
-            {
-                var apps = await store.GetPersonalCloudLinkedAppsAsync(instanceId);
-                var firstSync = await store.GetPersonalCloudInitialSyncProgressAsync(instanceId, deviceId);
-                return (apps, firstSync is not { IsComplete: false });
-            });
+            return await Task.Run(() => ReadLinkedAppsAsync(
+                () => store.GetPersonalCloudLinkedAppsAsync(instanceId),
+                () => store.GetPersonalCloudInitialSyncProgressAsync(instanceId, deviceId)));
         }
         catch (Microsoft.Data.Sqlite.SqliteException exception)
         {
@@ -75,9 +85,45 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    internal static async Task<(IReadOnlySet<string> Apps, bool AllKnown)> ReadLinkedAppsAsync(
+        Func<Task<IReadOnlySet<string>>> readApps, Func<Task<PersonalCloudInitialSyncProgress?>> readFirstSync)
+    {
+        // Progress first: a first sync that finishes in between cannot then count missing apps as known.
+        var firstSync = await readFirstSync();
+        var apps = await readApps();
+        return (apps, firstSync is not { IsComplete: false });
+    }
+
     public async Task DismissSetupChecklistAsync()
     {
-        await _preferencesStore.UpdateAsync(value => value with { ShowSetupChecklist = false });
-        await RefreshSetupChecklistAsync();
+        if (!await EndSetupChecklistAsync())
+            SetPersistentStatusMessage("Could not hide the setup list because settings could not be saved.");
     }
+
+    private async Task<bool> EndSetupChecklistAsync()
+    {
+        var saved = await TrySaveSetupChecklistAsync(show: false);
+        await RefreshSetupChecklistAsync();
+        return saved;
+    }
+
+    /// <summary>The list is only a reminder, so a settings file that cannot be written never fails the action around it.</summary>
+    private async Task<bool> TrySaveSetupChecklistAsync(bool show)
+    {
+        try
+        {
+            await _preferencesStore.UpdateAsync(value => value with { ShowSetupChecklist = show });
+            return true;
+        }
+        catch (Exception exception) when (IsSettingsStorageError(exception))
+        {
+            TraceSetupChecklistStorage(exception);
+            return false;
+        }
+    }
+
+    private static bool IsSettingsStorageError(Exception exception) => exception is IOException or UnauthorizedAccessException;
+
+    private static void TraceSetupChecklistStorage(Exception exception) =>
+        System.Diagnostics.Trace.TraceWarning("Could not use the setup list setting: {0}", exception.GetType().Name);
 }

@@ -153,17 +153,27 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
     private sealed class Context
     {
         private readonly string _databasePath;
+        private readonly string _settingsPath;
         public Context(string directory, bool paired)
         {
             _databasePath = Path.Combine(directory, "tasks.db");
+            _settingsPath = Path.Combine(directory, "settings.json");
             Store = new(_databasePath);
-            Preferences = new(Path.Combine(directory, "settings.json"));
+            Preferences = new(_settingsPath);
             Service = new(paired);
             Vm = Restart();
         }
 
         public MainWindowViewModel Restart() =>
             new(Store, Credentials, preferencesStore: Preferences, personalCloudSetup: Service);
+
+        /// <summary>A folder where the settings file belongs: what was read stays, and every save fails.</summary>
+        public void BlockSettingsSaves()
+        {
+            Preferences.Load();
+            File.Delete(_settingsPath);
+            Directory.CreateDirectory(_settingsPath);
+        }
 
         public InMemoryCredentialStore Credentials { get; } = new();
         public SqliteTaskStore Store { get; }
@@ -252,7 +262,7 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
 
         public Task OpenAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task DisconnectAsync(CancellationToken cancellationToken = default) { CurrentConnection = null; return Task.CompletedTask; }
-        public Task RemoveAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task RemoveAsync(CancellationToken cancellationToken = default) { CurrentConnection = null; return Task.CompletedTask; }
         public Task<CloudflareD1Export> ExportAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<PersonalCloudUpgradeResult> UpgradeAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<PersonalCloudProvisioningResult> ConnectAsync(CancellationToken cancellationToken = default,
