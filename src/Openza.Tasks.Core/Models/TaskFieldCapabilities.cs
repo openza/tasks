@@ -3,7 +3,7 @@ namespace Openza.Tasks.Core.Models;
 public static class TaskFieldCapabilities
 {
     private static readonly string[] LocalFields =
-    ["title", "spaceId", "projectId", "parentId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"];
+    ["title", "spaceId", "projectId", "parentId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed", "recurrenceRule"];
     private static readonly string[] ProviderLinkedFields =
     ["spaceId", "projectId", "notes", "status", "priority", "plannedOn", "deadlineOn", "reminderAt", "scheduledStart", "durationMinutes", "labels", "completed"];
     private static readonly string[] ProviderLinkedSubtaskFields =

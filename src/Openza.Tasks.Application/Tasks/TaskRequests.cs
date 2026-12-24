@@ -40,6 +40,8 @@ public sealed record UpdateTaskRequest
     public OptionalValue<int?> DurationMinutes { get; init; }
     public OptionalValue<IReadOnlyList<string>> Labels { get; init; }
     public OptionalValue<string?> LocalMetadataJson { get; init; }
+    /// <summary>An Openza repeat (<see cref="RepeatRule"/> text), or null to stop repeating.</summary>
+    public OptionalValue<string?> RecurrenceRule { get; init; }
 
     public bool OverlapsChanges(TaskItem baseline, TaskItem current) =>
         (Title.IsSpecified && baseline.Title != current.Title) ||
@@ -59,7 +61,8 @@ public sealed record UpdateTaskRequest
          (current.ScheduledStart, current.ScheduledEnd, current.DurationMinutes)) ||
         (Labels.IsSpecified && !baseline.Labels.Select(label => label.Name).ToHashSet(StringComparer.CurrentCultureIgnoreCase)
             .SetEquals(current.Labels.Select(label => label.Name))) ||
-        (LocalMetadataJson.IsSpecified && baseline.LocalMetadataJson != current.LocalMetadataJson);
+        (LocalMetadataJson.IsSpecified && baseline.LocalMetadataJson != current.LocalMetadataJson) ||
+        (RecurrenceRule.IsSpecified && baseline.RecurrenceRule != current.RecurrenceRule);
 }
 
 public sealed record UpdateProjectRequest

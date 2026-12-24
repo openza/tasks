@@ -653,6 +653,10 @@
                                             LostFocus="OnDetailEditorLostFocus"/>
                                     </StackPanel>
                                     <Grid ColumnDefinitions="72,*" ColumnSpacing="12">
+                                        <TextBlock Classes="field-label" VerticalAlignment="Top" Margin="0,8,0,0" Text="Repeat"/>
+                                        <views:RepeatPicker x:Name="DetailRepeatPicker" Grid.Column="1" DataContext="{Binding DetailRepeat}"/>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="72,*" ColumnSpacing="12">
                                         <TextBlock Classes="field-label" VerticalAlignment="Top" Margin="0,8,0,0" Text="Schedule"/>
                                         <StackPanel Grid.Column="1" Spacing="6">
                                             <CalendarDatePicker x:Name="DetailScheduleDatePicker" AutomationProperties.Name="Scheduled date" HorizontalAlignment="Stretch" PlaceholderText="Choose a date" SelectedDate="{Binding DetailScheduleDate, Mode=TwoWay}" SelectedDateChanged="OnScheduleDateChanged"/>

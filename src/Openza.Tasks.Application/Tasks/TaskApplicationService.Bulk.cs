@@ -257,7 +257,7 @@ public sealed partial class TaskApplicationService
         using var lease = AcquirePersonalCloudAuthoringLease();
         edit = edit with { TaskId = task.Id, ExpectedRevision = task.Revision };
         if (Store is not SqliteTaskStore sqlite || PersonalCloudTarget() is not { } cloud ||
-            TaskFieldCapabilities.IsProviderLinked(task) || edit.Space.IsSpecified || edit.Completed.IsSpecified ||
+            TaskFieldCapabilities.IsProviderLinked(task) || edit.Space.IsSpecified || edit.Completed.IsSpecified || edit.RecurrenceRule.IsSpecified ||
             await sqlite.IsPersonalCloudTaskRecoveryCopyAsync(cloud.InstanceId, task.Id, cancellationToken))
         {
             await UpdateTaskAsync(edit, cancellationToken, plannedAt, deadlineAt, completedAt);
