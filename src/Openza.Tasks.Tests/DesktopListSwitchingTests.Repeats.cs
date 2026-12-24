@@ -48,6 +48,28 @@ public sealed partial class DesktopListSwitchingTests
     });
 
     [Fact]
+    public Task A_skip_after_a_save_works_from_the_saved_task_when_the_selection_has_moved() => Run(async context =>
+    {
+        var vm = context.Vm;
+        await vm.SelectNavigationAsync(context.List(TaskListKind.NextActions));
+        await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "next"));
+        await vm.SetSelectedRepeatAsync(RepeatRule.Daily(1).ToString());
+        var before = (await context.Store.GetTaskAsync("next"))!.PlannedOn;
+        vm.DetailTitle = "Renamed";
+        context.HoldCall(nameof(ITaskStore.TryUpsertTaskWithPendingUpdatesAsync));
+        var skipping = vm.SkipSelectedRoundAsync();
+        await context.ReadStarted();
+        var selecting = vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "loose"));
+        context.Release();
+        await selecting;
+        await skipping;
+
+        var after = (await context.Store.GetTaskAsync("next"))!;
+        Assert.True(after.PlannedOn > before, vm.StatusMessage);
+        Assert.Equal("Renamed", after.Title);
+    });
+
+    [Fact]
     public Task A_completed_repeating_task_is_followed_by_its_next_round_in_the_list() => Run(async context =>
     {
         var vm = context.Vm;
