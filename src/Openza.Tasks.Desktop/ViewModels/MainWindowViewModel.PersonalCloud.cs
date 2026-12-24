@@ -334,7 +334,6 @@ public sealed partial class MainWindowViewModel
         IsSyncing = true;
         try
         {
-            var selectedId = SelectedTask?.Task.Id;
             if (delete)
             {
                 if (await _taskService.DeleteMissingProviderTaskAsync(taskId)) ShowTaskDeletionUndo(taskId);
@@ -343,7 +342,9 @@ public sealed partial class MainWindowViewModel
             // Keeping the task also drops its unsent changes for the app.
             await RefreshSyncPageAsync();
             await RefreshCloudBacklogAsync();
-            await RefreshAsyncCore(delete && selectedId == taskId ? null : selectedId, preserveEditor: true);
+            // In turn with list loads, so that one which read before this change is not what stays on screen.
+            await RunBusyAsync(() => RefreshAsyncCore(delete && SelectedTask?.Task.Id == taskId ? null : SelectedTask?.Task.Id,
+                preserveEditor: true), showBusy: false);
         }
         catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
         finally { IsSyncing = false; _syncGate.Release(); }

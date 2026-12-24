@@ -28,9 +28,6 @@ public sealed partial class MainWindow : Window
     private const double CompactNavigationWidth = 64;
     private bool _initialized;
     private bool _changingNavigation;
-    private bool _suppressNavigationSelection;
-    private NavigationItemViewModel? _suppressedNavigationItem;
-    private NavigationItemViewModel? _pendingNavigationItem;
     private bool _changingTaskSelection;
     private bool _reconcilingTaskRows;
     private (TaskListKind? Kind, string? ProjectId, bool Timeline) _taskSelectionContext;
@@ -59,6 +56,8 @@ public sealed partial class MainWindow : Window
         Interval = TimeSpan.FromSeconds(4),
     };
     private readonly DispatcherTimer _syncNoticeTimer = new() { Interval = TimeSpan.FromSeconds(4) };
+    // A quick read shows nothing; only a slow one gets the progress line.
+    private readonly DispatcherTimer _listProgressTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly DispatcherTimer _taskSearchTimer = new()
     {
         Interval = TimeSpan.FromMilliseconds(250),
@@ -112,6 +111,7 @@ public sealed partial class MainWindow : Window
         StatusOverlay.PointerExited += (_, _) => RestartStatusHideTimer();
         StatusOverlay.LostFocus += (_, _) => RestartStatusHideTimer();
         _syncNoticeTimer.Tick += OnSyncNoticeTick;
+        _listProgressTimer.Tick += OnListProgressTick;
         _taskSearchTimer.Tick += OnTaskSearchTick;
         _calendarClockTimer.Tick += OnCalendarClockTick;
         _cloudPauseTimer.Tick += OnCloudPauseTick;
@@ -160,6 +160,8 @@ public sealed partial class MainWindow : Window
         if (!await ViewModel.InitializeAsync()) return;
         AutomaticSyncToggle.IsChecked = ViewModel.AutomaticSyncEnabled;
         _initialized = true;
+        // A click made during startup moved a highlight and nothing else.
+        ShowWantedInControls();
         if (File.Exists(ViewModel.DatabasePath))
         {
             _databaseChangeMonitor = new TaskDatabaseChangeMonitor(ViewModel.DatabasePath);
@@ -247,6 +249,8 @@ public sealed partial class MainWindow : Window
         _statusHideTimer.Tick -= OnStatusHideTick;
         _syncNoticeTimer.Stop();
         _syncNoticeTimer.Tick -= OnSyncNoticeTick;
+        _listProgressTimer.Stop();
+        _listProgressTimer.Tick -= OnListProgressTick;
         _taskSearchTimer.Stop();
         _taskSearchTimer.Tick -= OnTaskSearchTick;
         _calendarClockTimer.Stop();
@@ -383,6 +387,17 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName == nameof(MainWindowViewModel.IsStatusMessagePersistent))
             _ = UpdateWhatsNewBannerAsync();
 
+        if (e.PropertyName == nameof(MainWindowViewModel.IsListPending))
+        {
+            if (!ViewModel.IsListPending)
+            {
+                _listProgressTimer.Stop();
+                ListProgressBar.IsVisible = false;
+            }
+            else if (!_listProgressTimer.IsEnabled)
+                _listProgressTimer.Start();
+        }
+
         if (e.PropertyName is nameof(MainWindowViewModel.SelectedNavigation) or
             nameof(MainWindowViewModel.SelectedProject) or
             nameof(MainWindowViewModel.IsCalendarTimelineView))
@@ -459,6 +474,12 @@ public sealed partial class MainWindow : Window
         if (!ViewModel.IsSyncPhaseRunning) ViewModel.ClearSyncNotice();
     }
 
+    private void OnListProgressTick(object? sender, EventArgs e)
+    {
+        _listProgressTimer.Stop();
+        ListProgressBar.IsVisible = ViewModel.IsListPending;
+    }
+
     private void UpdateStatusOverlay() =>
         StatusOverlay.IsVisible = !_globalSearchOpen && (TaskStatusRow.IsVisible || SyncNoticeRow.IsVisible);
 
@@ -474,7 +495,8 @@ public sealed partial class MainWindow : Window
         }
 
         var showProjects = TaskWorkspace.IsVisible &&
-            (ViewModel.SelectedProject is not null || ViewModel.SelectedSidebarNavigation?.Kind == TaskListKind.Open);
+            (ViewModel.SelectedProject is not null ||
+                ViewModel.SelectedNavigation?.Kind is TaskListKind.Open or TaskListKind.NoProject);
         var showDetails = TaskWorkspace.IsVisible && ViewModel.HasSelectedTask && !_connectedPaneOpen &&
             !ViewModel.IsRecentlyDeletedView && ActiveTaskListSelectionCount < 2;
         var narrow = width < 900;
@@ -651,31 +673,13 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // A pick only records what is wanted; ShowWantedListAsync is the one place that loads it. The
+    // controls follow the view model, so a selection that already matches it is the app's own change.
     private async void OnNavigationSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (!_initialized || NavigationList.SelectedItem is not NavigationItemViewModel item)
+        if (!_initialized || NavigationList.SelectedItem is not NavigationItemViewModel item ||
+            TaskWorkspace.IsVisible && ReferenceEquals(ViewModel.SelectedSidebarNavigation, item))
         {
-            return;
-        }
-
-        if (_suppressNavigationSelection && ReferenceEquals(item, _suppressedNavigationItem))
-        {
-            return;
-        }
-
-        if (TaskWorkspace.IsVisible && ReferenceEquals(ViewModel.SelectedSidebarNavigation, item))
-        {
-            return;
-        }
-
-        if (_changingNavigation)
-        {
-            if (ReferenceEquals(ViewModel.SelectedSidebarNavigation, item))
-            {
-                return;
-            }
-
-            _pendingNavigationItem = item;
             return;
         }
 
@@ -684,111 +688,88 @@ public sealed partial class MainWindow : Window
 
     private async void OnNavigationItemTapped(object? sender, TappedEventArgs e)
     {
-        if (sender is not Control { DataContext: NavigationItemViewModel item } ||
-            !ReferenceEquals(NavigationList.SelectedItem, item))
+        // Choosing the highlighted list again changes no selection: Tasks leaves a project this way.
+        if (_initialized && sender is Control { DataContext: NavigationItemViewModel item } &&
+            ReferenceEquals(NavigationList.SelectedItem, item))
         {
-            return;
+            await NavigateToAsync(item);
         }
-
-        if (_changingNavigation)
-        {
-            _pendingNavigationItem = item;
-            return;
-        }
-
-        if (IsCurrentNavigationDestination(item))
-        {
-            return;
-        }
-
-        await NavigateToAsync(item);
     }
 
     private async Task NavigateToAsync(NavigationItemViewModel item)
     {
-        if (_changingNavigation)
-        {
-            _pendingNavigationItem = item;
-            return;
-        }
-
-        _changingNavigation = true;
-        try
+        var leavingAnotherPage = !TaskWorkspace.IsVisible;
+        if (leavingAnotherPage)
         {
             if (!await ViewModel.SaveSelectedAsync())
             {
-                NavigationList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedSidebarNavigation);
+                ShowWantedInControls();
                 return;
             }
 
             ShowTaskWorkspace();
-            await ViewModel.SelectNavigationAsync(item);
-            UpdateConnectedPaneForCurrentView(autoOpen: true);
-            UpdateWorkbenchLayout();
-        }
-        finally
-        {
-            _changingNavigation = false;
         }
 
-        await DrainPendingNavigationAsync();
+        if (!ViewModel.Want(navigation: item, evenIfShown: leavingAnotherPage))
+            return;
+
+        ShowWantedInControls();
+        await ShowWantedListAsync();
     }
 
     private async void OnSpaceSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (!_initialized || _changingNavigation || SpacePicker.SelectedItem is not SpaceNavigationItemViewModel item)
+        if (!_initialized || SpacePicker.SelectedItem is not SpaceNavigationItemViewModel item ||
+            ReferenceEquals(ViewModel.SelectedSpace, item) || !ViewModel.Want(space: item))
         {
             return;
         }
 
+        ShowWantedInControls();
+        await ShowWantedListAsync();
+    }
+
+    private void ShowWantedInControls()
+    {
+        NavigationList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedSidebarNavigation);
+        ProjectList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedProjectPaneRow);
+        SpacePicker.SetCurrentValue(ComboBox.SelectedItemProperty, ViewModel.SelectedSpace);
+    }
+
+    // One loop at a time. Picks made while it runs change what is wanted, and it goes round again.
+    private async Task ShowWantedListAsync()
+    {
+        if (_changingNavigation)
+            return;
+
         _changingNavigation = true;
         try
         {
-            if (!await ViewModel.SaveSelectedAsync())
+            while (ViewModel.IsListPending)
             {
-                SpacePicker.SelectedItem = ViewModel.SelectedSpace;
-                return;
-            }
+                if (!await ViewModel.SaveSelectedAsync())
+                {
+                    ViewModel.CancelAskedList();
+                    ShowWantedInControls();
+                    break;
+                }
 
-            _suppressedNavigationItem = ViewModel.SelectedProject is not null
-                ? ViewModel.NavigationItems.FirstOrDefault(navigation => navigation.Kind == TaskListKind.Open)
-                : null;
-            _suppressNavigationSelection = true;
-            try
-            {
-                await ViewModel.SelectSpaceAsync(item);
+                await ViewModel.LoadWantedListAsync();
+                UpdateConnectedPaneForCurrentView(autoOpen: true);
+                UpdateWorkbenchLayout();
             }
-            finally
-            {
-                _suppressNavigationSelection = false;
-                _suppressedNavigationItem = null;
-            }
-
-            UpdateConnectedPaneForCurrentView(autoOpen: true);
-            UpdateWorkbenchLayout();
-            await _preferencesStore.UpdateAsync(preferences => preferences with { SelectedSpaceId = item.SpaceId });
+        }
+        catch (Exception exception)
+        {
+            ViewModel.CancelAskedList();
+            ShowWantedInControls();
+            ViewModel.ReportError($"Could not open the list: {exception.Message}");
         }
         finally
         {
             _changingNavigation = false;
         }
-
-        await DrainPendingNavigationAsync();
     }
-
-    private async Task DrainPendingNavigationAsync()
-    {
-        var pendingItem = _pendingNavigationItem;
-        _pendingNavigationItem = null;
-        if (pendingItem is not null && !IsCurrentNavigationDestination(pendingItem))
-        {
-            await NavigateToAsync(pendingItem);
-        }
-    }
-
-    private bool IsCurrentNavigationDestination(NavigationItemViewModel item) =>
-        TaskWorkspace.IsVisible && ReferenceEquals(ViewModel.SelectedNavigation, item) &&
-        (item.Kind != TaskListKind.Open || ViewModel.SelectedProject is null);
 
     private void OnCompactSpaceSelected(object? sender, RoutedEventArgs e)
     {
@@ -803,35 +784,15 @@ public sealed partial class MainWindow : Window
 
     private async void OnProjectSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (!_initialized || _changingNavigation || ViewModel.IsRebuildingProjects ||
+        if (!_initialized || ViewModel.IsRebuildingProjects ||
             ProjectList.SelectedItem is not ProjectPaneRow item ||
-            ReferenceEquals(ViewModel.SelectedProjectPaneRow, item))
+            ReferenceEquals(ViewModel.SelectedProjectPaneRow, item) || !ViewModel.Want(item))
         {
             return;
         }
 
-        _changingNavigation = true;
-        var previousProject = ViewModel.SelectedProject;
-        var previousNavigation = ViewModel.SelectedNavigation;
-        try
-        {
-            if (!await ViewModel.SaveSelectedAsync())
-            {
-                ProjectList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedProjectPaneRow);
-                return;
-            }
-            await ViewModel.SelectProjectPaneRowAsync(item);
-        }
-        catch (Exception exception)
-        {
-            ViewModel.SelectedProject = previousProject;
-            ViewModel.SelectedNavigation = previousNavigation;
-            ProjectList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedProjectPaneRow);
-            NavigationList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedSidebarNavigation);
-            ViewModel.ReportError($"Could not open project: {exception.Message}");
-        }
-        finally { _changingNavigation = false; }
-        await DrainPendingNavigationAsync();
+        ShowWantedInControls();
+        await ShowWantedListAsync();
     }
 
     private async void OnProjectSortClicked(object? sender, RoutedEventArgs e)
@@ -1486,6 +1447,24 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.ToggleTaskGroup(header.GroupKey);
         }
+    }
+
+    private void OnTaskRowPointerEntered(object? sender, RoutedEventArgs e) => BuildRowActions(sender);
+
+    // The row itself takes the focus when arrowing through the list, and its contents when tabbing.
+    private void OnTaskListGotFocus(object? sender, RoutedEventArgs e) =>
+        BuildRowActions((e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true));
+
+    // Seven buttons and their menus on every row made a change of list slow, so a row gets them when it
+    // is first pointed at or focused. A recycled row keeps them, bound to its new task.
+    private void BuildRowActions(object? row)
+    {
+        if (row is not Control control ||
+            control.GetVisualDescendants().OfType<StackPanel>().FirstOrDefault(panel => panel.Classes.Contains("quick-actions"))
+                is not { Children.Count: 0 } host)
+            return;
+        var template = (Avalonia.Controls.Templates.IDataTemplate)Resources["TaskRowActions"]!;
+        host.Children.Add(template.Build(host.DataContext)!);
     }
 
     private async void OnTaskRowTapped(object? sender, TappedEventArgs e)
