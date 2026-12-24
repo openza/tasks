@@ -139,6 +139,8 @@ The sync engine is C# in `Openza.Tasks.Core`. Historical Rust FFI work is preser
 
 The last Flutter-era mainline is preserved on the [`legacy-flutter-app`](https://github.com/openza/tasks/tree/legacy-flutter-app) branch. Current development targets Avalonia for Linux Snap and Windows MSIX in `src/Openza.Tasks.Desktop/`, keeping shared code cross-platform. The frozen WinUI project in `src/Openza.Tasks/` remains as the final Store baseline and continuity reference.
 
+To switch computers, follow [Move to a new computer](docs/move-to-a-new-computer.md).
+
 See [docs/architecture.md](docs/architecture.md) for architecture and the task model, [docs/data-access.md](docs/data-access.md) for safe external access to the SQLite data, [behavior contracts](docs/behavior-contracts.md) for product semantics, and [docs/TODO.md](docs/TODO.md) for the ordered follow-up work.
 See [docs/design-guidelines.md](docs/design-guidelines.md) for the built-in Avalonia Fluent baseline and historical WinUI design reference.
 
