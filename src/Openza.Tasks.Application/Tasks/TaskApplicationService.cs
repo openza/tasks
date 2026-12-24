@@ -670,10 +670,7 @@ public sealed partial class TaskApplicationService(
             try
             {
                 await sqliteStore.DeleteTaskSubtreeWithPersonalCloudIntentAsync(
-                    id, plan.Tasks, entityVersions, DateTimeOffset.UtcNow, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
-                if (permanently)
-                    await sqliteStore.ChangeRecentlyDeletedAsync(null, true, target.InstanceId, target.DeviceId, cancellationToken,
-                        visibleIds: plan.Tasks.Select(task => task.Id).ToArray()).ConfigureAwait(false);
+                    id, plan.Tasks, entityVersions, DateTimeOffset.UtcNow, target.InstanceId, target.DeviceId, cancellationToken, permanently).ConfigureAwait(false);
             }
             catch (PersonalCloudK0ContractException exception) when (exception.Code == "version_conflict")
             {
@@ -702,12 +699,12 @@ public sealed partial class TaskApplicationService(
     }
 
     public async Task<int> ChangeRecentlyDeletedAsync(string? id, bool permanently, CancellationToken cancellationToken = default,
-        IReadOnlyList<string>? visibleIds = null)
+        IReadOnlyList<string>? visibleIds = null, ICollection<string>? keptIds = null)
     {
         using var connectionLease = AcquirePersonalCloudAuthoringLease();
         if (Store is not SqliteTaskStore sqlite) throw new NotSupportedException("Recently deleted requires the Tasks database.");
         var target = PersonalCloudTarget();
-        var count = await sqlite.ChangeRecentlyDeletedAsync(id, permanently, target?.InstanceId, target?.DeviceId, cancellationToken, visibleIds).ConfigureAwait(false);
+        var count = await sqlite.ChangeRecentlyDeletedAsync(id, permanently, target?.InstanceId, target?.DeviceId, cancellationToken, visibleIds, keptIds).ConfigureAwait(false);
         if (id is not null && count == 0)
             throw new KeyNotFoundException($"Task '{id}' is not in Recently deleted.");
         return count;

@@ -71,6 +71,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string _calendarListSubtitle = SubtitleFor(TaskListKind.Calendar);
     private string _statusMessage = "Ready";
     private bool _isStatusMessagePersistent;
+    private bool _canUndoTaskDeletion;
     private bool _isBusy;
     private string _detailTitle = string.Empty;
     private string _detailNotes = string.Empty;
@@ -716,6 +717,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             _isSyncError = false;
             _movedProject = null;
+            CanUndoTaskDeletion = false;
             IsStatusMessagePersistent = false;
             if (value != _taskBulkUndoStatus) DropTaskBulkUndo();
             if (value != _taskBulkCleanStatus) _taskBulkCleanStatus = null;
@@ -1191,6 +1193,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await RefreshAsyncCore();
             StatusMessage = _continuitySession?.CloudAccessInhibited == true ? Openza.Tasks.Desktop.Services.Continuity.WindowsContinuitySession.CloudAccessNotice
                 : $"Local data · {_store.GetType().Name.Replace("TaskStore", string.Empty, StringComparison.Ordinal)}";
+            if ((_store as SqliteTaskStore)?.StartupWarning is { } warning)
+                SetPersistentStatusMessage(_continuitySession?.CloudAccessInhibited == true ? $"{StatusMessage} {warning}" : warning);
         });
         Trace.TraceInformation("Desktop workspace startup: {0} ms", timer.ElapsedMilliseconds);
         return initialized;
@@ -2641,8 +2645,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(async () =>
         {
             await _taskService.DeleteTaskFromSnapshotAsync(item.Task);
-            TaskDeletionUndoId = item.Task.Id;
-            StatusMessage = "Task deleted";
+            ShowTaskDeletionUndo(item.Task.Id);
             await RefreshAsyncCore(string.Equals(selectedId, item.Task.Id, StringComparison.Ordinal) ? null : selectedId);
         }, rethrow: true, reportError: false);
     }
@@ -2650,18 +2653,51 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool IsRecentlyDeletedView => SelectedNavigation?.Kind == TaskListKind.Deleted && SelectedProject is null;
     public string? TaskDeletionUndoId { get; private set; }
 
+    /// <summary>True only while the current status message reports the deletion that Undo reverses.</summary>
+    public bool CanUndoTaskDeletion
+    {
+        get => _canUndoTaskDeletion;
+        private set => SetProperty(ref _canUndoTaskDeletion, value);
+    }
+
+    private void ShowTaskDeletionUndo(string taskId)
+    {
+        TaskDeletionUndoId = taskId;
+        StatusMessage = "Task deleted";
+        CanUndoTaskDeletion = true;
+    }
+
     public Task<TaskDeletionPreview> PreviewTaskDeletionAsync(TaskItem task) =>
         _taskService.GetTaskDeletionPreviewAsync(task.Id, task.Revision);
 
     public Task ChangeRecentlyDeletedAsync(string? taskId, bool permanently, IReadOnlyList<string>? visibleIds = null) => RunBusyAsync(async () =>
     {
         string? destinationNotice = null;
-        if (!permanently && taskId is not null)
-            (_, destinationNotice) = await _taskService.RestoreRecentlyDeletedTaskAsync(taskId);
-        else
-            await _taskService.ChangeRecentlyDeletedAsync(taskId, permanently, visibleIds: visibleIds);
+        var kept = new List<string>();
+        var count = 0;
+        try
+        {
+            if (!permanently && taskId is not null)
+                (count, destinationNotice) = await _taskService.RestoreRecentlyDeletedTaskAsync(taskId);
+            else
+                count = await _taskService.ChangeRecentlyDeletedAsync(taskId, permanently, visibleIds: visibleIds, keptIds: kept);
+        }
+        catch (KeyNotFoundException) when (taskId is not null && taskId == TaskDeletionUndoId)
+        {
+            TaskDeletionUndoId = null;
+            CanUndoTaskDeletion = false;
+            throw;
+        }
         TaskDeletionUndoId = null;
-        StatusMessage = permanently ? "Permanently deleted" : destinationNotice ?? "Task restored";
+        const string keptReason = "with unsynced changes or a sync conflict.";
+        StatusMessage = !permanently ? destinationNotice ?? "Task restored"
+            : (count, kept.Count) switch
+            {
+                (0, 0) => "Nothing was deleted",
+                (_, 0) => "Permanently deleted",
+                (0, var skipped) => $"Nothing was deleted. Kept {skipped} {(skipped == 1 ? "task" : "tasks")} {keptReason}",
+                var (removed, skipped) => $"Permanently deleted {removed} {(removed == 1 ? "task" : "tasks")}. Kept {skipped} {keptReason}",
+            };
         await RefreshAsyncCore();
     }, rethrow: true, reportError: false);
 
@@ -2790,8 +2826,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(async () =>
         {
             await _taskService.DeleteTaskFromSnapshotAsync(task);
-            TaskDeletionUndoId = task.Id;
-            StatusMessage = "Task deleted";
+            ShowTaskDeletionUndo(task.Id);
             var selectedId = SelectedTask?.Task.Id;
             await RefreshAsyncCore(selectedId == task.Id ? null : selectedId);
         }, rethrow: true, reportError: false);

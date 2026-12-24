@@ -311,11 +311,11 @@ public sealed partial class MainWindow : Window
 
         if (e.PropertyName is nameof(MainWindowViewModel.StatusMessage) or
             nameof(MainWindowViewModel.IsTaskActionBusy) or
+            nameof(MainWindowViewModel.CanUndoTaskDeletion) or
             nameof(MainWindowViewModel.IsStatusMessagePersistent))
         {
             TaskStatusRow.IsVisible = ViewModel.IsTaskActionBusy || !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
-            UndoTaskDeleteButton.IsVisible = !ViewModel.IsTaskActionBusy &&
-                ViewModel.StatusMessage == "Task deleted" && ViewModel.TaskDeletionUndoId is not null;
+            UndoTaskDeleteButton.IsVisible = !ViewModel.IsTaskActionBusy && ViewModel.CanUndoTaskDeletion;
             UpdateStatusOverlay();
             _statusHideTimer.Stop();
             if (!ViewModel.IsTaskActionBusy && !ViewModel.IsStatusMessagePersistent && !string.IsNullOrWhiteSpace(ViewModel.StatusMessage))

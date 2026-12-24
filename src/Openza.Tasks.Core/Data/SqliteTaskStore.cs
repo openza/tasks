@@ -3036,6 +3036,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         if (!auxiliary)
             await UpsertPersonalCloudEntityVersionAsync(
                 connection, instanceId, entityId, receipt.EntityVersion, cancellationToken).ConfigureAwait(false);
+        if (operation == "task.delete" && !alreadyAcknowledged)
+        {
+            using var deletion = JsonDocument.Parse(canonicalJson!);
+            await SaveDeletedTaskRecordAsync(connection, instanceId, entityId, receipt.EntityVersion,
+                ParseProtocolTimestamp(deletion.RootElement.GetProperty("payload").GetProperty("deletedAt").GetString()!),
+                purged: false, cancellationToken).ConfigureAwait(false);
+        }
         if (operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation && !alreadyAcknowledged)
         {
             var observationBase = PersonalCloudProviderObservedReopenCodec.ParseMutation(canonicalJson!, instanceId).BaseEntityVersion;
@@ -3400,17 +3407,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         {
             case PersonalCloudWorkspaceChange workspace:
                 if (workspace.Payload.TryGetProperty("taskTrash", out _))
-                {
-                    if (PersonalCloudWorkspaceCodec.Text(workspace.Payload, "taskTrash") == "restored")
-                        await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks' AND entity_id=@id AND entity_version<@v",
-                            cancellationToken, ("@i", instanceId), ("@id", workspace.EntityId), ("@v", workspace.EntityVersion)).ConfigureAwait(false);
-                    await WorkspaceExecuteAsync(connection, "DELETE FROM recently_deleted_tasks WHERE task_id=@id",
-                        cancellationToken, ("@id", workspace.EntityId)).ConfigureAwait(false);
-                    if (PersonalCloudWorkspaceCodec.Text(workspace.Payload, "taskTrash") == "purged")
-                        await WorkspaceExecuteAsync(connection, "DELETE FROM tasks WHERE id=@id",
-                            cancellationToken, ("@id", workspace.EntityId)).ConfigureAwait(false);
-                    await UpsertPersonalCloudEntityVersionAsync(connection, instanceId, workspace.EntityId, workspace.EntityVersion, cancellationToken).ConfigureAwait(false);
-                }
+                    await ApplyCloudTaskTrashAsync(connection, instanceId, workspace, cancellationToken).ConfigureAwait(false);
                 await ApplyWorkspacePayloadAsync(connection, instanceId, workspace.Payload, cancellationToken,
                     ownEcho: isOwnEcho).ConfigureAwait(false);
                 break;
