@@ -178,7 +178,7 @@ these fields; nullable values are `null`, and `labels` is an array:
 | `notes` | Optional task notes; editable when listed in `editableFields`. |
 | `labels` | Label names attached to the task; editable when listed in `editableFields`. |
 | `isRecurring` | True when the effective recurrence rule is non-empty; read-only derived value. |
-| `recurrenceRule` | Effective recurrence rule; read-only through the CLI. Provider rules are source-owned. |
+| `recurrenceRule` | Effective recurrence rule. Local unlinked tasks list it in `editableFields` and set it with `--repeat`; provider rules are source-owned. |
 | `revision` | Optimistic-concurrency revision; read-only. |
 | `reminderAt` | Optional reminder instant with an explicit UTC offset; editable when listed in `editableFields`. |
 | `parentId` | Optional parent task ID; editable for local tasks and source-owned for provider-linked tasks. |
@@ -192,6 +192,8 @@ these fields; nullable values are `null`, and `labels` is an array:
 | `updatedAt` | Nullable timestamp of the last stored task update; read-only. |
 | `completedAt` | Nullable Openza-stored completion timestamp; for provider-linked tasks it may record when sync observed completion, not the provider's original completion time; null when unset. Read-only. |
 | `recurrenceOwner` | `local`, the stable provider integration ID, or `null` when not recurring; read-only. |
+| `repeat` | Everyday description of an Openza repeat, such as `Every weekday`; `null` for provider or no repeat. Read-only. |
+| `nextRepeatOn` | Date the next round would get if this open Openza repeating task were finished today; `null` otherwise or when the repeat ends with this round. Read-only. |
 
 `editableFields` is authoritative for the particular task and uses the same
 field names as task JSON (`status`, not `workflowStatus`). It lists fields the
@@ -201,8 +203,8 @@ not promise that a provider accepts or stores every edit. Fields such as
 editable list includes `title` and can include `projectId`, `status`, `completed`, `priority`,
 `plannedOn`, `deadlineOn`, `notes`, `labels`, `reminderAt`, `scheduledStart`, and
 `durationMinutes`. A top-level linked task can also edit `spaceId`; a linked
-subtask cannot change space independently. Linked providers own `parentId`;
-recurrence is not editable through the CLI. CLI help on
+subtask cannot change space independently. Linked providers own `parentId`
+and their recurrence. CLI help on
 `task show` and `task update` summarizes these boundaries.
 
 Task JSON remains `schemaVersion: 2` and adds `source` (`local` or the stable
@@ -226,6 +228,23 @@ update; leaving the day unchanged preserves an existing exact time. The
 separate Openza planning date is never written to Microsoft To Do. Dates on
 recurring Microsoft To Do tasks stay read-only; attempting to change them
 returns exit code 6.
+
+Repeats for local tasks use `task update <id> --repeat "<phrase>"`, for example
+`every day`, `every 3 days`, `every weekday`, `every mon, thu`,
+`every 2 weeks on mon, wed`, `every month on the 31st`,
+`every month on the third saturday`, `every month on the last friday` or
+`every year on 24 dec`. The rule text (`openza-repeat/1;...`) is accepted too.
+`--repeat-after-completion` counts a plain interval (`every 3 days`) from the day
+the task is finished instead of following a calendar pattern. `--repeat-until
+YYYY-MM-DD` or `--repeat-times N` ends the repeat. A task without a Date or
+Deadline gets the first matching day. `--clear-repeat` stops repeating and keeps
+the task. `task complete` keeps the task in Completed and creates the next round;
+`task reopen` takes back that next round while it is unchanged. `task skip <id>`
+moves an open repeating task to its next date without finishing it, and is
+refused on the last counted round. Setting a repeat on a provider-linked task
+returns exit code 6. JSON adds nullable `repeat` and `nextRepeatOn`; text details
+add `repeat` and `next_repeat_on` lines for repeating tasks. TSV v1 columns are
+unchanged.
 
 Reminders use `--reminder 2027-07-01T09:30:00-07:00` on `task add` or
 `task update`; `task update --clear-reminder` clears the value. The instant
@@ -382,8 +401,8 @@ safety points. Restore points replace local data only; they do not undo Personal
 
 Task JSON from both `task list` and single-task commands includes
 `isRecurring` and `recurrenceRule`. `isRecurring` is `true` exactly when the
-canonical domain `recurrence_rule` contains a non-blank provider pattern;
-`recurrenceRule` contains that provider pattern or is `null` for a one-time
+canonical domain `recurrence_rule` contains a non-blank pattern;
+`recurrenceRule` contains that provider pattern or Openza rule, or is `null` for a one-time
 task. Openza has no separate canonical next-occurrence field: the current
 occurrence date remains available through the existing `plannedOn` and
 `deadlineOn` fields. This is an additive JSON v2 field extension. TSV v1 stays

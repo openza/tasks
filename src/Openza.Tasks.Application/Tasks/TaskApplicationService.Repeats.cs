@@ -30,6 +30,18 @@ public sealed partial class TaskApplicationService
     }
 
     /// <summary>
+    /// The date the next round would get if this open repeating task were finished today: its
+    /// Date, or its Deadline when it has only a Deadline. Null when it does not repeat in Openza
+    /// or the repeat ends with this round.
+    /// </summary>
+    public static DateOnly? PreviewNextRoundDate(TaskItem task)
+    {
+        if (!task.IsOpen || !HasOpenzaRepeat(task)) return null;
+        var dates = NextRoundDates(task, RepeatRule.Parse(task.RecurrenceRule!), LocalToday());
+        return dates?.PlannedOn ?? dates?.DeadlineOn;
+    }
+
+    /// <summary>
     /// Moves an open repeating task on to its next date without finishing it. The last counted
     /// round cannot be skipped: delete it or stop repeating instead.
     /// </summary>
