@@ -110,6 +110,46 @@ public sealed class TaskDetailEditPlannerTests
         Assert.Equal("Second edit", request.Notes.Value);
     }
 
+    [Theory]
+    [InlineData(null, "", null)]
+    [InlineData(null, "Use ", "Use")]
+    [InlineData("Notes", " Notes ", "Notes")]
+    [InlineData("Notes", "", null)]
+    public void Rebase_tracks_notes_as_they_were_saved_so_the_next_edit_is_not_a_conflict(string? saved, string typed, string? expected)
+    {
+        var baseline = Task() with { Notes = saved };
+        var first = Draft(baseline) with { Title = "Title edit", Notes = typed };
+        var rebased = TaskDetailEditPlanner.Rebase(baseline, first);
+        Assert.Equal(expected, rebased.Notes);
+        var stored = rebased with { Revision = 3 };
+        var second = TaskDetailEditPlanner.CreateRequest(rebased, stored, first with { Notes = typed + "rain", Version = 2 })!;
+        Assert.False(second.OverlapsChanges(rebased, stored));
+    }
+
+    [Fact]
+    public void Rebase_tracks_a_title_as_it_was_saved()
+    {
+        var baseline = Task();
+        Assert.Equal("Task today", TaskDetailEditPlanner.Rebase(baseline, Draft(baseline) with { Title = "Task today " }).Title);
+        var linked = baseline with { SourceIntegrationId = IntegrationIds.Todoist, Title = "Task " };
+        Assert.Equal("Task ", TaskDetailEditPlanner.Rebase(linked, Draft(linked) with { Title = " Task" }).Title);
+    }
+
+    [Fact]
+    public void Linked_title_left_padded_in_the_editor_is_not_sent_again_with_a_later_edit()
+    {
+        var linked = Task() with { SourceIntegrationId = IntegrationIds.Todoist };
+        var first = Draft(linked) with { Title = " Renamed " };
+        var rebased = TaskDetailEditPlanner.Rebase(linked, first);
+        Assert.Equal("Renamed", rebased.Title);
+        // Someone else renames the task before the next save, which changes only the notes.
+        var current = rebased with { Title = "Renamed elsewhere", Revision = 4 };
+        var second = TaskDetailEditPlanner.CreateRequest(rebased, current, first with { Notes = "Later edit", Version = 2 })!;
+        Assert.False(second.Title.IsSpecified);
+        Assert.Equal("Later edit", second.Notes.Value);
+        Assert.False(second.OverlapsChanges(rebased, current));
+    }
+
     [Fact]
     public void Exact_only_dates_display_local_day_without_dirty_state_or_planning_request()
     {

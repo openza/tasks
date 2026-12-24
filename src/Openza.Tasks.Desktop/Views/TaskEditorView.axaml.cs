@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Openza.Tasks.Desktop.ViewModels;
 
 namespace Openza.Tasks.Desktop.Views;
@@ -85,8 +86,17 @@ public sealed partial class TaskEditorView : UserControl
         }
 
         var changed = viewModel.AddDetailLabels(label);
-        DetailLabelsBox.SelectedItem = null;
-        DetailLabelsBox.Text = string.Empty;
+        // A suggestion picked with the mouse is still being selected in the drop-down list.
+        // Clearing the box now filters that list under it, and when no suggestion is left the
+        // list crashes. Clear it once the selection, and the box's own text update that it
+        // queues, have finished. Text typed in the meantime is kept.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!string.IsNullOrEmpty(DetailLabelsBox.Text) &&
+                !string.Equals(DetailLabelsBox.Text, label, StringComparison.Ordinal)) return;
+            DetailLabelsBox.SelectedItem = null;
+            DetailLabelsBox.Text = string.Empty;
+        }, DispatcherPriority.Background);
         if (changed && CanSaveDetails)
         {
             await viewModel.SaveSelectedAsync();

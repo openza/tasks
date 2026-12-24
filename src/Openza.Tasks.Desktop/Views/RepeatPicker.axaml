@@ -9,6 +9,11 @@
             <Setter Property="Margin" Value="0,0,4,4" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
         </Style>
+        <!-- A chosen day sits on the accent colour, which is light in dark mode, so its letter
+             uses the text colour made for the accent rather than Fluent's white. -->
+        <Style Selector="ToggleButton.repeat-day:checked /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaOnAccentBrush}" />
+        </Style>
     </UserControl.Styles>
     <StackPanel Spacing="6">
         <TextBlock IsVisible="{Binding HasProviderRepeat}" Text="{Binding ProviderRepeat}" TextWrapping="Wrap" />
