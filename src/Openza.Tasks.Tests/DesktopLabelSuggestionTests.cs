@@ -17,10 +17,13 @@ public sealed class DesktopLabelSuggestionTests(EditorTestSession fixture)
 {
     // Picking a suggestion with the mouse selects it in the drop-down list. Clearing the box
     // while that selection was still being applied crashed the app.
+    // Text typed right after the pick, before the box is cleared, is kept, even when it
+    // differs from the picked label only in case.
     [Theory]
-    [InlineData("tr")]
-    [InlineData("")]
-    public async Task Picking_a_label_suggestion_adds_it_without_crashing(string typed)
+    [InlineData("tr", null)]
+    [InlineData("", null)]
+    [InlineData("tr", "TRAVEL")]
+    public async Task Picking_a_label_suggestion_adds_it_without_crashing(string typed, string? typedAfterPick)
     {
         await fixture.Session.Dispatch(async () =>
         {
@@ -60,8 +63,18 @@ public sealed class DesktopLabelSuggestionTests(EditorTestSession fixture)
                 while (!list.Items.OfType<string>().Contains("travel")) await Task.Delay(10, deadline.Token);
 
                 list.SelectedItem = "travel";
+                if (typedAfterPick is not null) box.Text = typedAfterPick;
                 while (crashes.Count == 0 && !(await store.GetTaskAsync("a"))!.Labels.Any(label => label.Name == "travel"))
                     await Task.Delay(10, deadline.Token);
+                if (typedAfterPick is not null)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    await Task.Delay(100, deadline.Token);
+                    Assert.True(crashes.Count == 0, string.Join(Environment.NewLine, crashes));
+                    Assert.Equal(typedAfterPick, box.Text);
+                    Assert.Equal("travel", Assert.Single(vm.DetailLabelItems));
+                    return true;
+                }
                 // The box is cleared once the drop-down list has finished with the click.
                 while (crashes.Count == 0 && (!string.IsNullOrEmpty(box.Text) || box.SelectedItem is not null))
                     await Task.Delay(10, deadline.Token);

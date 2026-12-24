@@ -93,7 +93,7 @@ public sealed partial class TaskEditorView : UserControl
         Dispatcher.UIThread.Post(() =>
         {
             if (!string.IsNullOrEmpty(DetailLabelsBox.Text) &&
-                !string.Equals(DetailLabelsBox.Text, label, StringComparison.CurrentCultureIgnoreCase)) return;
+                !string.Equals(DetailLabelsBox.Text, label, StringComparison.Ordinal)) return;
             DetailLabelsBox.SelectedItem = null;
             DetailLabelsBox.Text = string.Empty;
         }, DispatcherPriority.Background);
