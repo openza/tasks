@@ -248,6 +248,10 @@ public sealed partial class SqliteTaskStore
         foreach (var item in payload.GetProperty("tasks").EnumerateArray())
         {
             var id = WText(item, "id")!;
+            // Changes arrive in order, so a removed link counts even when this computer's own newer edits keep the rest of the record out.
+            // A link left here would turn a later completion into a request to the connected app.
+            if (!applyStoredTask && WText(item, "deletedAt") is null && item.GetProperty("source").ValueKind == JsonValueKind.Null)
+                await RemoveBridgeSourceAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false);
             if (!applyStoredTask && !await SaveWorkspaceRecordAsync(connection, instanceId, "tasks", item, cancellationToken).ConfigureAwait(false)) continue;
             var version = item.GetProperty("entityVersion").GetInt64();
             await UpsertPersonalCloudEntityVersionAsync(connection, instanceId, id, version, cancellationToken).ConfigureAwait(false);
@@ -334,7 +338,7 @@ public sealed partial class SqliteTaskStore
             await SetTaskLabelsCoreAsync(connection, id, labels, cancellationToken).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "INSERT OR IGNORE INTO personal_cloud_replica_entities(instance_id,product,entity_id) VALUES(@i,'tasks',@e)", cancellationToken, ("@i", instanceId), ("@e", id)).ConfigureAwait(false);
             if (cloudSource is not null) await SaveBridgeSourceAsync(connection, instanceId, id, cloudSource, cancellationToken).ConfigureAwait(false);
-            else await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_provider_sources WHERE instance_id=@i AND task_id=@e", cancellationToken, ("@i", instanceId), ("@e", id)).ConfigureAwait(false);
+            else await RemoveBridgeSourceAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false);
         }
         foreach (var kind in new[] { "scopes", "catalog", "intents", "routes" })
         foreach (var item in payload.TryGetProperty(kind, out var array) ? array.EnumerateArray() : Enumerable.Empty<JsonElement>())

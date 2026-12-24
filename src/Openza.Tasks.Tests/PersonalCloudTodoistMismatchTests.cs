@@ -663,12 +663,16 @@ public sealed partial class PersonalCloudTodoistMismatchTests(PersonalCloudTodoi
         public bool HidesSourceUnlink { get; set; }
         /// <summary>Answers like a Worker that lets only computers with access to connected apps unlink a task.</summary>
         public bool RefusesSourceUnlink { get; set; }
+        /// <summary>Answers as if a request for the task had already started. Unlike a refused sign-in, this keeps the access token.</summary>
+        public bool SourceUnlinkIsBusy { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (DeviceId is not null) request.Headers.Add("x-openza-test-device", DeviceId);
-            if (RefusesSourceUnlink && request.Content is not null && (await request.Content.ReadAsStringAsync(cancellationToken)).Contains("\"source.unlink\""))
-                return new(System.Net.HttpStatusCode.Unauthorized) { Content = JsonContent.Create(new { error = new { code = "unauthorized" } }) };
+            if ((RefusesSourceUnlink || SourceUnlinkIsBusy) && request.Content is not null && (await request.Content.ReadAsStringAsync(cancellationToken)).Contains("\"source.unlink\""))
+                return RefusesSourceUnlink
+                    ? new(System.Net.HttpStatusCode.Unauthorized) { Content = JsonContent.Create(new { error = new { code = "unauthorized" } }) }
+                    : new(System.Net.HttpStatusCode.Conflict) { Content = JsonContent.Create(new { error = new { code = "command_busy", retryable = false } }) };
             var response = await base.SendAsync(request, cancellationToken);
             if (!HidesSourceUnlink || request.RequestUri!.AbsolutePath != "/health") return response;
             var health = System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken))!;

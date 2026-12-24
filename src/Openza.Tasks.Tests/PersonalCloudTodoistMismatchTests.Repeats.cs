@@ -44,7 +44,7 @@ public sealed partial class PersonalCloudTodoistMismatchTests
     {
         var id = $"rule-kept-{linkWaits}-{syncWhileWaiting}";
         var task = await LoseRepeatingAsync(id);
-        _linked.Transport.RefusesSourceUnlink = linkWaits;
+        _linked.Transport.SourceUnlinkIsBusy = linkWaits;
         try
         {
             var kept = (await _linked.Service.KeepMissingProviderTaskAsync(task.Id))!;
@@ -55,7 +55,7 @@ public sealed partial class PersonalCloudTodoistMismatchTests
             await _linked.Service.SetCompletedAsync(task.Id, true);
             await _linked.Client.SyncAsync();
         }
-        finally { _linked.Transport.RefusesSourceUnlink = false; }
+        finally { _linked.Transport.SourceUnlinkIsBusy = false; }
         await _linked.SyncAsync();
         await _linked.SyncAsync();
         await AssertRoundsAsync(task.Id, id, completed: 1, open: 1);
@@ -78,7 +78,7 @@ public sealed partial class PersonalCloudTodoistMismatchTests
     {
         var id = $"rule-undo-{linkWaits}";
         var task = await LoseRepeatingAsync(id);
-        _linked.Transport.RefusesSourceUnlink = linkWaits;
+        _linked.Transport.SourceUnlinkIsBusy = linkWaits;
         try
         {
             await _linked.Service.KeepMissingProviderTaskAsync(task.Id);
@@ -87,7 +87,7 @@ public sealed partial class PersonalCloudTodoistMismatchTests
             await _linked.Service.RestoreRecentlyDeletedTaskAsync(task.Id);
             await _linked.Client.SyncAsync();
         }
-        finally { _linked.Transport.RefusesSourceUnlink = false; }
+        finally { _linked.Transport.SourceUnlinkIsBusy = false; }
         await _linked.SyncAsync();
         await AssertRoundsAsync(task.Id, id, completed: 0, open: 1);
         Assert.Equal(Daily, (await WebTaskAsync(task.Id)).GetProperty("recurrenceRule").GetString());

@@ -155,6 +155,10 @@ public sealed partial class SqliteTaskStore
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    private static Task RemoveBridgeSourceAsync(SqliteConnection connection, string instanceId, string taskId, CancellationToken cancellationToken) =>
+        WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_provider_sources WHERE instance_id=@i AND task_id=@t",
+            cancellationToken, ("@i", instanceId), ("@t", taskId));
+
     private static async Task SaveBridgeCommandAsync(SqliteConnection connection, string instanceId, string taskId,
         long sequence, string operation, string state, string? error, CancellationToken cancellationToken)
     {
