@@ -11,7 +11,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore(string databasePath, bool readOnly = false, TimeProvider? timeProvider = null) : ITaskStore
 {
-    public const int CurrentSchemaVersion = 23;
+    public const int CurrentSchemaVersion = 24;
     public const int MinimumReadOnlySchemaVersion = 5;
 
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
@@ -515,7 +515,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             SELECT id, integration_id, provider_connection_id, external_id, provider_task_id, title, description,
                    source_project_id, source_project_name, parent_external_id, suggested_space_id, priority, completion_state,
                    planned_on, planned_at, deadline_on, deadline_at, source_url,
-                   recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at
+                   recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at, source_account
             FROM provider_source_items
             WHERE (@integration_id IS NULL OR integration_id = @integration_id)
               AND (
@@ -662,6 +662,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         sourceCommand.CommandText = """
             UPDATE provider_source_items
             SET adoption_state = @adoption_state,
+                missing_since = NULL,
                 updated_at = @updated_at
             WHERE id = @id
             """;
@@ -2540,6 +2541,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         updateCommand.Parameters.AddWithValue("@id", taskId);
         if (await updateCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
             throw new PersonalCloudK0ContractException("invalid_transition", "Only a completed task can be reopened.");
+        await SupersedeUnmaterializedProviderObservedReopensAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
 
         var outboxCommand = connection.CreateCommand();
         outboxCommand.CommandText = """
@@ -3046,9 +3048,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 ParseProtocolTimestamp(deletion.RootElement.GetProperty("payload").GetProperty("deletedAt").GetString()!),
                 purged: false, cancellationToken).ConfigureAwait(false);
         }
-        if (operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation && !alreadyAcknowledged)
+        if (PersonalCloudProviderObservationCodec.IsObservation(operation!) && !alreadyAcknowledged)
         {
-            var observationBase = PersonalCloudProviderObservedReopenCodec.ParseMutation(canonicalJson!, instanceId).BaseEntityVersion;
+            var observationBase = PersonalCloudProviderObservationCodec.BaseEntityVersion(canonicalJson!);
             var confirmedVersion = await ReadStoredPersonalCloudEntityVersionAsync(connection, instanceId, entityId, cancellationToken).ConfigureAwait(false);
             if (receipt.EntityVersion == observationBase && confirmedVersion == observationBase)
                 await RebasePendingTaskMutationsAfterProviderObservedReopenAsync(connection, instanceId, deviceId, entityId,
@@ -3067,7 +3069,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             settle.Parameters.AddWithValue("@m", receipt.MutationId);
             await settle.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
-        if (operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation)
+        if (PersonalCloudProviderObservationCodec.IsObservation(operation!))
         {
             var clearObserved = connection.CreateCommand();
             clearObserved.CommandText = "DELETE FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND observation_id=@m";
@@ -3117,7 +3119,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         {
             var operation = reader.GetString(0);
             if (operation is "source.refreshSnapshot" or "externalCommand.confirm" or "externalCommand.reject") continue;
-            if (operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation && !reader.IsDBNull(2)) continue;
+            if (PersonalCloudProviderObservationCodec.IsObservation(operation) && !reader.IsDBNull(2)) continue;
             var outboxVersion = PersonalCloudMutationEntityVersion(operation, reader.GetString(1), instanceId);
             version = version is null ? outboxVersion : Math.Max(version.Value, outboxVersion);
         }
@@ -3215,8 +3217,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                 checked(PersonalCloudCompletionCodec.ParseMutation(canonicalJson, instanceId).BaseEntityVersion + 1),
             PersonalCloudK0Protocol.ReopenTaskOperation =>
                 checked(PersonalCloudReopenCodec.ParseMutation(canonicalJson, instanceId).BaseEntityVersion + 1),
-            PersonalCloudK0Protocol.ProviderObservedReopenOperation =>
-                checked(PersonalCloudProviderObservedReopenCodec.ParseMutation(canonicalJson, instanceId).BaseEntityVersion + 1),
+            _ when PersonalCloudProviderObservationCodec.IsObservation(operation) =>
+                checked(PersonalCloudProviderObservationCodec.BaseEntityVersion(canonicalJson) + 1),
             PersonalCloudK0Protocol.TaskHistoricalCompletionImportOperation => HistoricalCompletionImportEntityVersion(canonicalJson),
             PersonalCloudK0Protocol.DeleteTaskOperation =>
                 checked(PersonalCloudDeleteCodec.ParseMutation(canonicalJson, instanceId).BaseEntityVersion + 1),
@@ -3234,8 +3236,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     {
         if (operation is "source.refreshSnapshot" or "externalCommand.confirm" or "externalCommand.reject" or "externalCommand.cancel")
             return true;
-        if (operation == PersonalCloudK0Protocol.ProviderObservedReopenOperation)
-            return entityVersion >= PersonalCloudProviderObservedReopenCodec.ParseMutation(canonicalJson, instanceId).BaseEntityVersion;
+        if (PersonalCloudProviderObservationCodec.IsObservation(operation))
+            return entityVersion >= PersonalCloudProviderObservationCodec.BaseEntityVersion(canonicalJson);
         return entityVersion == PersonalCloudMutationEntityVersion(operation, canonicalJson, instanceId);
     }
 
@@ -3605,6 +3607,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             }
             case PersonalCloudSourceRefreshedChange refreshed:
             {
+                // The user already kept this task without its source; the cloud has not accepted that yet.
+                if (await HasProviderObservationAsync(connection, instanceId, refreshed.EntityId, ProviderObservations.Unlink, cancellationToken).ConfigureAwait(false))
+                    break;
                 var source = refreshed.Payload.Task.Source;
                 var updateSourceCommand = connection.CreateCommand();
                 updateSourceCommand.CommandText = """
@@ -3672,10 +3677,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                     var existsCommand = connection.CreateCommand();
                     existsCommand.CommandText = "SELECT COUNT(*) FROM tasks WHERE id = @id";
                     existsCommand.Parameters.AddWithValue("@id", completed.EntityId);
-                    var exists = Convert.ToInt64(await existsCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
-                    throw new PersonalCloudK0ContractException(
-                        exists ? "invalid_transition" : "entity_not_found",
-                        exists ? "Only an open replica task can be completed." : "The replica does not contain the task to complete.");
+                    // A connected app can complete the task here before the same completion arrives from the cloud.
+                    if (Convert.ToInt64(await existsCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1) break;
+                    throw new PersonalCloudK0ContractException("entity_not_found", "The replica does not contain the task to complete.");
                 }
                 break;
             }
@@ -4861,8 +4865,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         {
             throw new InvalidOperationException("The task no longer exists.");
         }
-        if (completed)
-            await SupersedeUnmaterializedProviderObservedReopensAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
+        await SupersedeUnmaterializedProviderObservedReopensAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task UpdateIntegrationFlagsAsync(string id, bool? configured, bool? active, CancellationToken cancellationToken)
@@ -4904,7 +4907,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             SELECT id, integration_id, provider_connection_id, external_id, provider_task_id, title, description,
                    source_project_id, source_project_name, parent_external_id, suggested_space_id, priority, completion_state,
                    planned_on, planned_at, deadline_on, deadline_at, source_url,
-                   recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at
+                   recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at, source_account
             FROM provider_source_items
             WHERE id = @id
             """;
@@ -4920,7 +4923,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             SELECT id, integration_id, provider_connection_id, external_id, provider_task_id, title, description,
                    source_project_id, source_project_name, parent_external_id, suggested_space_id, priority, completion_state,
                    planned_on, planned_at, deadline_on, deadline_at, source_url,
-                   recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at
+                   recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at, source_account
             FROM provider_source_items
             WHERE provider_connection_id = @provider_connection_id AND external_id = @external_id
             """;
@@ -4954,12 +4957,14 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             INSERT INTO provider_source_items (id, integration_id, provider_connection_id, external_id, provider_task_id, title, description,
                                                source_project_id, source_project_name, parent_external_id, suggested_space_id, priority, completion_state,
                                                planned_on, planned_at, deadline_on, deadline_at,
-                                               source_url, recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at)
+                                               source_url, recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at, source_account)
             VALUES (@id, @integration_id, @provider_connection_id, @external_id, @provider_task_id, @title, @description,
                     @source_project_id, @source_project_name, @parent_external_id, @suggested_space_id, @priority, @completion_state,
                     @planned_on, @planned_at, @deadline_on, @deadline_at,
-                    @source_url, @recurrence_rule, @snapshot_json, @adoption_state, @adopted_task_id, @first_seen_at, @last_seen_at, @updated_at)
+                    @source_url, @recurrence_rule, @snapshot_json, @adoption_state, @adopted_task_id, @first_seen_at, @last_seen_at, @updated_at, @source_account)
             ON CONFLICT(provider_connection_id, external_id) DO UPDATE SET
+                missing_since = NULL,
+                source_account = COALESCE(excluded.source_account, provider_source_items.source_account),
                 provider_task_id = excluded.provider_task_id,
                 title = CASE
                     WHEN EXISTS (SELECT 1 FROM pending_task_title_updates WHERE task_id = provider_source_items.adopted_task_id)
@@ -5039,6 +5044,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         command.Parameters.AddWithValue("@first_seen_at", ToDbDate(source.FirstSeenAt));
         command.Parameters.AddWithValue("@last_seen_at", source.LastSeenAt.ToUnixTimeMilliseconds());
         command.Parameters.AddWithValue("@updated_at", ToDbValue(source.UpdatedAt));
+        command.Parameters.AddWithValue("@source_account", ToDbValue(source.SourceAccount));
         command.Parameters.AddWithValue("@max_retry", TaskSyncEngine.MaxProviderWriteAttempts);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -5068,6 +5074,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             }
         }
         var completionInFlight = await IsProviderCompletionIntentInFlightAsync(connection, source.AdoptedTaskId!, cancellationToken).ConfigureAwait(false);
+        if (source.CompletionState == TaskCompletionState.Open)
+            await StopIgnoringProviderCompletionAsync(connection, source.AdoptedTaskId!, cancellationToken).ConfigureAwait(false);
+        else if (await IsProviderCompletionIgnoredAsync(connection, source.AdoptedTaskId!, cancellationToken).ConfigureAwait(false))
+            completionInFlight = true; // The task keeps the state it has in Openza, and nothing is reported.
         var confirmedAt = await GetProviderStateConfirmedAtAsync(connection, source.AdoptedTaskId!, cancellationToken).ConfigureAwait(false);
         var cloudManagedCommand = connection.CreateCommand();
         cloudManagedCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM personal_cloud_entity_versions WHERE product='tasks' AND entity_id=@task_id)";
@@ -5214,7 +5224,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         command.Parameters.AddWithValue("@updated_at", ToDbDate(DateTimeOffset.UtcNow));
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         if (providerOpenIsFresh && !completionInFlight)
-            await QueueProviderObservedReopenAsync(connection, source.AdoptedTaskId!, source.LastSeenAt, cancellationToken).ConfigureAwait(false);
+            await QueueProviderObservationAsync(connection, source.AdoptedTaskId!, ProviderObservations.Reopen, source.LastSeenAt, cancellationToken).ConfigureAwait(false);
+        if (source.CompletionState == TaskCompletionState.Completed && !completionInFlight)
+        {
+            if (currentCompletionState == "open")
+                await QueueProviderObservationAsync(connection, source.AdoptedTaskId!, ProviderObservations.Completed, source.LastSeenAt, cancellationToken).ConfigureAwait(false);
+            // A later reopen in the connected app needs proof that the app had completed the task.
+            if (cloudManaged && confirmedAt is null)
+                await RecordObservedCompletionConfirmationAsync(connection, source.AdoptedTaskId!, source.LastSeenAt, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private static async Task<(string AdoptionState, string? AdoptedTaskId)> ResolveProviderSourceAdoptionAsync(
@@ -5301,6 +5319,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         FirstSeenAt = ReadDate(reader, 22) ?? DateTimeOffset.UtcNow,
         LastSeenAt = ReadDate(reader, 23) ?? DateTimeOffset.UtcNow,
         UpdatedAt = ReadDate(reader, 24),
+        SourceAccount = GetNullableString(reader, 25),
     };
 
     private static TaskExternalLinkInfo ReadTaskExternalLink(IDataRecord reader) => new()
@@ -5773,6 +5792,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0023_recently_deleted.sql")
                 ?? throw new InvalidOperationException("The Recently deleted migration script is missing.");
+            using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (!(await GetColumnNamesAsync(connection, "provider_source_items", cancellationToken).ConfigureAwait(false)).Contains("missing_since"))
+        {
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0024_provider_observations.sql")
+                ?? throw new InvalidOperationException("The connected app observations migration script is missing.");
             using var reader = new StreamReader(source);
             await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);

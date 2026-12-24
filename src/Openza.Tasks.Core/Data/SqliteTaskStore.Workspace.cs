@@ -174,7 +174,7 @@ public sealed partial class SqliteTaskStore
             SELECT EXISTS(
               SELECT 1 FROM tasks t
               JOIN personal_cloud_provider_observed_reopens q ON q.task_id=t.id AND q.instance_id=@i
-              WHERE t.id=@e AND t.completion_state='open'
+              WHERE t.id=@e AND t.completion_state='open' AND q.observation='reopen'
                 AND (@completed_at IS NULL OR q.observed_at>@completed_at))
             """;
         command.Parameters.AddWithValue("@i", instanceId);
@@ -182,6 +182,15 @@ public sealed partial class SqliteTaskStore
         command.Parameters.AddWithValue("@completed_at", cloudCompletedAt is { } completed
             ? completed.ToUnixTimeMilliseconds()
             : DBNull.Value);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;
+    }
+
+    private static async Task<bool> HasProviderObservationAsync(SqliteConnection connection, string instanceId, string taskId,
+        string observation, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND task_id=@e AND observation=@o)";
+        command.Parameters.AddWithValue("@i", instanceId); command.Parameters.AddWithValue("@e", taskId); command.Parameters.AddWithValue("@o", observation);
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;
     }
 
@@ -239,6 +248,10 @@ public sealed partial class SqliteTaskStore
         foreach (var item in payload.GetProperty("tasks").EnumerateArray())
         {
             var id = WText(item, "id")!;
+            // Changes arrive in order, so a removed link counts even when this computer's own newer edits keep the rest of the record out.
+            // A link left here would turn a later completion into a request to the connected app.
+            if (!applyStoredTask && WText(item, "deletedAt") is null && item.GetProperty("source").ValueKind == JsonValueKind.Null)
+                await RemoveBridgeSourceAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false);
             if (!applyStoredTask && !await SaveWorkspaceRecordAsync(connection, instanceId, "tasks", item, cancellationToken).ConfigureAwait(false)) continue;
             var version = item.GetProperty("entityVersion").GetInt64();
             await UpsertPersonalCloudEntityVersionAsync(connection, instanceId, id, version, cancellationToken).ConfigureAwait(false);
@@ -263,18 +276,24 @@ public sealed partial class SqliteTaskStore
             var cloudCompletedAt = WText(item, "completionState") == "completed" ? WMoment(item, "completedAt") : null;
             var preserveDeferredProviderOpen = await ShouldPreserveDeferredProviderOpenAsync(connection, instanceId, id,
                 cloudCompletedAt, cancellationToken).ConfigureAwait(false);
+            // Until the cloud accepts what this computer saw in the connected app, its older facts must not undo it here.
+            var preserveCompletion = cloudCompletedAt is null && prior?.CompletionState == TaskCompletionState.Completed &&
+                await HasProviderObservationAsync(connection, instanceId, id, ProviderObservations.Completed, cancellationToken).ConfigureAwait(false);
+            var cloudSource = source;
+            if (source is not null && await HasProviderObservationAsync(connection, instanceId, id, ProviderObservations.Unlink, cancellationToken).ConfigureAwait(false))
+                source = null;
             var priorSource = prior is null ? null : PersonalCloudK0Mapper.CreateSafeSourceDescriptor(prior);
             var sameSource = source is not null && priorSource is not null && source.IntegrationKind == priorSource.IntegrationKind && source.ExternalIdHash == priorSource.ExternalIdHash;
             var preserveProviderTitle = prior is not null && (sameSource || titleIntentTaskIds.Contains(id));
             var task = (prior ?? new TaskItem { Id = id }) with
             {
                 SpaceId = WText(item, "spaceId")!, ProjectId = projectId, ParentId = WText(item, "parentId"),
-                Title = preserveProviderTitle ? prior!.Title : WText(item, "title")!, CompletionState = preserveDeferredProviderOpen ? TaskCompletionState.Open : TaskStatusExtensions.CompletionFromStorageValue(WText(item, "completionState")),
+                Title = preserveProviderTitle ? prior!.Title : WText(item, "title")!, CompletionState = preserveCompletion ? TaskCompletionState.Completed : preserveDeferredProviderOpen ? TaskCompletionState.Open : TaskStatusExtensions.CompletionFromStorageValue(WText(item, "completionState")),
                 WorkflowStatus = TaskStatusExtensions.WorkflowFromStorageValue(WText(item, "workflowStatus")), Priority = item.GetProperty("priority").GetInt32(),
                 PlannedOn = WDay(item, "plannedOn"), PlannedAt = WMoment(item, "plannedAt"), DeadlineOn = WDay(item, "deadlineOn"), DeadlineAt = WMoment(item, "deadlineAt"),
                 ScheduledStart = WMoment(item, "scheduledStart"), ScheduledEnd = WMoment(item, "scheduledEnd"),
                 DurationMinutes = item.GetProperty("durationMinutes").ValueKind == JsonValueKind.Null ? null : item.GetProperty("durationMinutes").GetInt32(),
-                RecurrenceRule = WText(item, "recurrenceRule"), Notes = WText(item, "notes"), CompletedAt = preserveDeferredProviderOpen ? null : WMoment(item, "completedAt"),
+                RecurrenceRule = WText(item, "recurrenceRule"), Notes = WText(item, "notes"), CompletedAt = preserveCompletion ? prior!.CompletedAt : preserveDeferredProviderOpen ? null : WMoment(item, "completedAt"),
                 CreatedAt = WMoment(item, "createdAt")!.Value,
                 UpdatedAt = item.TryGetProperty("updatedAt", out _) ? WMoment(item, "updatedAt") : prior?.UpdatedAt,
                 Revision = (prior?.Revision ?? 0) + 1,
@@ -296,7 +315,7 @@ public sealed partial class SqliteTaskStore
             // Source metadata written on this desktop has another shape than the echoed one,
             // so an unchanged source is recognised by its safe descriptor instead.
             var storedSource = StoredSourceDescriptor(prior?.SourceMetadataJson) ?? (sameSource ? priorSource : null);
-            var compared = storedSource is not null && source! with { RefreshedAt = storedSource.RefreshedAt } == storedSource
+            var compared = storedSource is not null && source is not null && source with { RefreshedAt = storedSource.RefreshedAt } == storedSource
                 ? task with
                 {
                     SourceUrl = prior!.SourceUrl, SourceTitle = prior.SourceTitle, SourceDescription = prior.SourceDescription,
@@ -318,8 +337,8 @@ public sealed partial class SqliteTaskStore
             await UpsertTaskCoreAsync(connection, task, cancellationToken, preserveRevision: preserveRevision).ConfigureAwait(false);
             await SetTaskLabelsCoreAsync(connection, id, labels, cancellationToken).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "INSERT OR IGNORE INTO personal_cloud_replica_entities(instance_id,product,entity_id) VALUES(@i,'tasks',@e)", cancellationToken, ("@i", instanceId), ("@e", id)).ConfigureAwait(false);
-            if (source is not null) await SaveBridgeSourceAsync(connection, instanceId, id, source, cancellationToken).ConfigureAwait(false);
-            else await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_provider_sources WHERE instance_id=@i AND task_id=@e", cancellationToken, ("@i", instanceId), ("@e", id)).ConfigureAwait(false);
+            if (cloudSource is not null) await SaveBridgeSourceAsync(connection, instanceId, id, cloudSource, cancellationToken).ConfigureAwait(false);
+            else await RemoveBridgeSourceAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false);
         }
         foreach (var kind in new[] { "scopes", "catalog", "intents", "routes" })
         foreach (var item in payload.TryGetProperty(kind, out var array) ? array.EnumerateArray() : Enumerable.Empty<JsonElement>())

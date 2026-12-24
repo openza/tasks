@@ -33,6 +33,62 @@ public sealed partial class PersonalCloudInitialSyncProgressTests
         Assert.Equal(350, handler.Mutations);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deletion_behind_a_refused_unlink_does_not_stop_a_long_queue_and_is_counted_apart(bool batch)
+    {
+        const string taskId = "local_linked_00000001";
+        var (store, service, handler, _, _) = await CreateAsync(beginInitialSync: false);
+        handler.SupportsUnlink = handler.UnlinkIsBusy = true;
+        handler.BatchEnabled = batch;
+        await store.UpsertTaskAsync(new() { Id = taskId, Title = "Synthetic linked", SpaceId = SpaceIds.Default });
+        var source = PersonalCloudK0Codec.Serialize(PersonalCloudK0Mapper.CreateSafeSourceDescriptor(new()
+        {
+            Id = taskId, Title = "Synthetic source", SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = taskId,
+        })!);
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO personal_cloud_entity_versions VALUES(@i,'tasks',@t,3,0);
+                INSERT INTO personal_cloud_provider_sources(instance_id,task_id,source_json) VALUES(@i,@t,@s);
+                INSERT INTO personal_cloud_provider_observed_reopens(instance_id,task_id,observation_id,observed_at,observation)
+                  VALUES(@i,@t,'mutation_unlink_first',strftime('%s','now')*1000,'unlink');
+                """;
+            command.Parameters.AddWithValue("@i", Instance); command.Parameters.AddWithValue("@t", taskId); command.Parameters.AddWithValue("@s", source);
+            await command.ExecuteNonQueryAsync();
+        }
+        await new Openza.Tasks.Application.Tasks.TaskApplicationService(store, () => service.CurrentConnection)
+            .DeleteTaskFromSnapshotAsync((await store.GetTaskAsync(taskId))!);
+        await QueueAsync(store, 250);
+        var connected = Connected(store, service);
+        var held = new PersonalCloudWaitingChanges(0, 2) { HeldForTaskLink = 2 };
+
+        var first = await connected.RunAsync();
+        Assert.Null(first.PersonalCloudError);
+        Assert.NotNull(first.ProviderBridge);
+        Assert.Equal(PersonalCloudSyncResult.TaskLinkWaitingCode, first.PersonalCloud!.BlockedCode);
+        Assert.Equal(250, first.PersonalCloud.PushedMutations);
+        Assert.Equal(0, first.PersonalCloud.RemainingChanges);
+        Assert.Equal(250, handler.Mutations);
+        // Once in each pass, and never again and again.
+        Assert.InRange(handler.RefusedUnlinks, 1, 4);
+        Assert.Equal(held, await store.GetPersonalCloudWaitingChangesAsync(Instance, Device));
+
+        var tries = handler.RefusedUnlinks;
+        await store.CreateTaskWithPersonalCloudIntentAsync(new() { Id = "local_later_00000001", Title = "Synthetic", SpaceId = SpaceIds.Default }, Instance, Device);
+        Assert.Equal(1, (await connected.RunAsync()).PersonalCloud!.PushedMutations);
+        Assert.InRange(handler.RefusedUnlinks - tries, 1, 2);
+        Assert.Equal(held, await store.GetPersonalCloudWaitingChangesAsync(Instance, Device));
+
+        handler.UnlinkIsBusy = false;
+        Assert.Null((await connected.RunAsync()).PersonalCloud!.BlockedCode);
+        Assert.Equal(["source.unlink", "task.delete"], handler.Operations.TakeLast(2));
+        Assert.Equal(PersonalCloudWaitingChanges.None, await store.GetPersonalCloudWaitingChangesAsync(Instance, Device));
+    }
+
     [Fact]
     public async Task Pairing_first_sync_is_not_cut_short_by_the_phase_limit()
     {

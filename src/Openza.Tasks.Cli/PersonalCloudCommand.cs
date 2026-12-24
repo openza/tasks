@@ -112,6 +112,8 @@ internal static partial class OpenzaCli
                 providers = result.Providers,
                 personalCloud = result.PersonalCloud,
                 providerBridge = result.ProviderBridge,
+                notices = context.Store is Openza.Tasks.Core.Data.SqliteTaskStore local
+                    ? (await local.GetSyncNoticesAsync(cancellationToken).ConfigureAwait(false)).Select(notice => notice.Message).ToArray() : [],
                 error = timedOut is null ? result.PersonalCloudError : $"{timedOut.Phase} sync phase timed out.",
                 errorCode = timedOut is null ? result.PersonalCloudErrorCode : "sync_timeout",
             };
@@ -133,6 +135,7 @@ internal static partial class OpenzaCli
                 var exitCode = MapPersonalCloudContractExitCode(blockedCode);
                 var message = blockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage :
                     blockedCode == PersonalCloudSyncResult.ProjectMoveUpgradeCode ? PersonalCloudSyncResult.ProjectMoveUpgradeMessage :
+                    blockedCode == PersonalCloudSyncResult.TaskLinkWaitingCode ? PersonalCloudSyncResult.TaskLinkWaitingMessage :
                     blockedCode == PersonalCloudSyncResult.ProjectMoveConflictCode ? PersonalCloudSyncResult.ProjectMoveConflictMessage :
                     "Personal Cloud sync is blocked; inspect personal-cloud status for local error details.";
                 context.Output.WriteError(exitCode, blockedCode, WithPartialResults(message, result), data);

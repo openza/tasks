@@ -76,6 +76,8 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
             var catalog = catalogProtocol > 0;
             var paging = ParseWorkspacePaging(body.Capabilities);
             var providerObservedReopen = ParseProviderObservedReopen(body.Capabilities);
+            var providerObservedCompletion = ParseSimpleCapability(body.Capabilities, "providerObservedCompletion", "completion seen in a connected app");
+            var sourceUnlink = ParseSimpleCapability(body.Capabilities, "sourceUnlink", "source unlink");
             var providerCommandCancellation = ParseProviderCommandCancellation(body.Capabilities);
             var historicalCompletionImport = ParseHistoricalCompletionImport(body.Capabilities);
             if ((providerCommandCancellation || historicalCompletionImport) && body.SchemaVersion < 27)
@@ -93,6 +95,8 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
                 SupportsFanoutBudget = ParseFanoutBudget(body.Capabilities),
                 SupportsCatchupStatus = ParseCatchupStatus(body.Capabilities),
                 SupportsProviderObservedReopen = providerObservedReopen,
+                SupportsProviderObservedCompletion = providerObservedCompletion,
+                SupportsSourceUnlink = sourceUnlink,
                 SupportsProviderCommandCancellation = providerCommandCancellation,
                 SupportsHistoricalCompletionImport = historicalCompletionImport,
             };
@@ -154,6 +158,15 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
             !capabilities.Value.TryGetProperty("providerObservedReopen", out var value)) return false;
         if (!ExactCapability(value, "protocolVersion") || !Integer(value, "protocolVersion", 1))
             throw new PersonalCloudK0ContractException("health_mismatch", "Invalid provider-observed reopen capability.");
+        return true;
+    }
+
+    private static bool ParseSimpleCapability(JsonElement? capabilities, string name, string description)
+    {
+        if (capabilities is null || capabilities.Value.ValueKind != JsonValueKind.Object ||
+            !capabilities.Value.TryGetProperty(name, out var value)) return false;
+        if (!ExactCapability(value, "protocolVersion") || !Integer(value, "protocolVersion", 1))
+            throw new PersonalCloudK0ContractException("health_mismatch", $"Invalid {description} capability.");
         return true;
     }
 
@@ -236,6 +249,8 @@ public sealed record PersonalCloudHealth(string ArtifactVersion, int SchemaVersi
     public bool SupportsFanoutBudget { get; init; }
     public bool SupportsCatchupStatus { get; init; }
     public bool SupportsProviderObservedReopen { get; init; }
+    public bool SupportsProviderObservedCompletion { get; init; }
+    public bool SupportsSourceUnlink { get; init; }
     public bool SupportsProviderCommandCancellation { get; init; }
     public bool SupportsHistoricalCompletionImport { get; init; }
 }

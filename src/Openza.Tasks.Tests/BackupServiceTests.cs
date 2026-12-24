@@ -381,6 +381,35 @@ public sealed class BackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Restore_after_disconnecting_ignores_stuck_requests_to_a_connected_app()
+    {
+        var currentPath = await CreateDatabaseAsync("stuck-provider-request.db");
+        var store = new SqliteTaskStore(currentPath);
+        await store.InitializeAsync();
+        await store.UpsertTaskAsync(new TaskItem { Id = "stuck_request_task", Title = "Synthetic completed task", SpaceId = SpaceIds.Default });
+        await using (var connection = new SqliteConnection($"Data Source={currentPath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO personal_cloud_provider_commands(instance_id,task_id,requested_seq,command,state) VALUES
+                  ('instance_stuck','stuck_request_task',7,'complete','pending_desktop'),('instance_stuck','stuck_request_other',8,'complete','rejected')
+                """;
+            await command.ExecuteNonQueryAsync();
+        }
+        var service = CreateService(currentPath);
+        var restorePoint = await service.CreateBackupAsync();
+        await store.UpsertTaskAsync(new TaskItem { Id = "added_after_backup", Title = "Synthetic later task", SpaceId = SpaceIds.Default });
+
+        await service.RestoreBackupAsync(restorePoint);
+
+        var restored = new SqliteTaskStore(currentPath);
+        await restored.InitializeAsync();
+        Assert.NotNull(await restored.GetTaskAsync("stuck_request_task"));
+        Assert.Null(await restored.GetTaskAsync("added_after_backup"));
+    }
+
+    [Fact]
     public async Task Restore_refuses_live_pending_personal_cloud_intents_without_replacing_the_database()
     {
         const string instanceId = "instance_00000000000000000000000000000061";

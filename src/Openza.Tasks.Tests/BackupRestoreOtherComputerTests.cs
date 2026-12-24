@@ -566,6 +566,89 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
         Assert.Empty(viewModel.FailedProviderWrites);
     }
 
+    // What the old computer still had to tell the cloud about tasks from a connected app stays there.
+    [Theory]
+    [InlineData("unlink", "waiting:request", false)]
+    [InlineData("unlink", "waiting:request", true)]
+    [InlineData("unlink", "waiting:permission", false)]
+    [InlineData("unlink", "waiting:permission", true)]
+    [InlineData("unlink", null, false)]
+    [InlineData("completed", null, false)]
+    [InlineData("reopen", null, false)]
+    public async Task Old_observations_and_waiting_links_neither_hold_nor_send_anything_after_a_restore(string observation, string? marker, bool delete)
+    {
+        const string id = "task_linked";
+        var descriptor = PersonalCloudK0Mapper.CreateSafeSourceDescriptor(new() { Id = id, Title = "From Todoist", SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "remote_linked" })!;
+        var inCloud = CloudTask(id, "From Todoist", 1, ("source", descriptor));
+        var old = await CreateOldComputerStoreAsync();
+        await old.ApplyPersonalCloudChangePageAsync(OldInstance, OldDevice, PersonalCloudWorkspaceTests.Page(2, tasks: [inCloud]));
+        await ExecuteAsync(old.DatabasePath, $"""
+            INSERT INTO personal_cloud_provider_observed_reopens(instance_id,task_id,observation_id,observed_at,observation)
+              VALUES('{OldInstance}','{id}','mutation_observed_old',{DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeMilliseconds()},'{observation}');
+            INSERT INTO sync_notices(kind,entity_id,message) VALUES('label-name','label_test','Synthetic notice');
+            """);
+        if (observation == "completed")
+            await ExecuteAsync(old.DatabasePath, $"UPDATE tasks SET completion_state='completed',completed_at={DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeSeconds()} WHERE id='{id}'");
+        if (observation == "unlink") // Keeping the task removed its link here.
+            await ExecuteAsync(old.DatabasePath, $"UPDATE tasks SET source_integration_id=NULL,source_connection_id=NULL,source_external_id=NULL WHERE id='{id}'");
+        if (delete)
+            await new TaskApplicationService(old, () => new()
+            {
+                InstanceId = OldInstance, DeviceId = OldDevice, ServiceOrigin = new("https://synthetic.example.test/"), ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow,
+            }).DeleteTaskFromSnapshotAsync((await old.GetTaskAsync(id))!);
+        if (marker is not null)
+            await ExecuteAsync(old.DatabasePath, $"UPDATE personal_cloud_provider_observed_reopens SET blocked_artifact_version='{marker}'; UPDATE personal_cloud_outbox SET device_sequence=NULL;");
+        SqliteConnection.ClearAllPools();
+        var live = await CreateStoreAsync("live.db", null);
+
+        var result = await CreateService(live.DatabasePath).RestoreBackupAsync(old.DatabasePath);
+
+        Assert.Equal((observation == "unlink" && !delete ? 1 : 0, delete ? 1 : 0), (result.UnsentCloudItemCount, result.UnsentCloudDeletionCount));
+        foreach (var table in new[] { "personal_cloud_provider_observed_reopens", "personal_cloud_provider_sources", "personal_cloud_outbox" })
+            Assert.True(await CountAsync(live.DatabasePath, table) == 0, table);
+        Assert.Single(await live.GetSyncNoticesAsync());
+
+        var cloud = new Cloud(CloudTask("task_replicated", "Replicated", 1), CloudTask("task_deleted_later", "Deleted later", 1), inCloud) { SupportsObservations = true };
+        Assert.Null((await PairAndSyncAsync(live, cloud)).BlockedCode);
+        await live.CreateTaskWithPersonalCloudIntentAsync(new TaskItem { Id = "task_after_restore", Title = "New here", SpaceId = "space_test" }, OldInstance, NewDevice);
+        Assert.Null((await SyncAsync(live, cloud)).BlockedCode);
+
+        Assert.Equal("task_after_restore", Assert.Single(cloud.Mutations,
+            mutation => mutation.GetProperty("operation").GetString() != "space.put").GetProperty("entityId").GetString()); // The new computer's own Space is uploaded too.
+        Assert.Equal(PersonalCloudWaitingChanges.None, await live.GetPersonalCloudWaitingChangesAsync(OldInstance, NewDevice));
+        Assert.Empty(await live.GetPersonalCloudProviderRequestStatusAsync(OldInstance));
+        Assert.False((await live.GetTaskAsync(id))!.IsCompleted);
+    }
+
+    [Fact]
+    public async Task Kept_change_of_a_task_that_the_app_no_longer_has_is_refused_and_the_task_is_reviewed()
+    {
+        var todoist = new FakeTodoist();
+        todoist.Add("gone", "From Todoist");
+        var old = await CreateOldComputerStoreAsync();
+        await old.SetIntegrationConfiguredAsync(IntegrationIds.Todoist, true);
+        await new TaskSyncEngine(old).SyncAsync(todoist.Provider);
+        var linked = (await old.AdoptProviderSourceItemAsync(Assert.Single(await old.GetProviderSourceItemsAsync(IntegrationIds.Todoist)).Id))!;
+        await ChangeAsync(old, (await old.GetTaskAsync(linked.Id))!, task => Change(task, ProviderWriteTypes.TitleUpdate));
+        SqliteConnection.ClearAllPools();
+        var live = await CreateStoreAsync("live.db", null);
+        await CreateService(live.DatabasePath).RestoreBackupAsync(old.DatabasePath);
+        todoist.Items["gone"].Deleted = true;
+
+        Assert.True((await new TaskSyncEngine(live).SyncAsync(todoist.Provider)).Success);
+
+        Assert.Equal(linked.Id, Assert.Single(await live.GetMissingProviderTasksAsync()).TaskId);
+        var changes = new ProviderWriteFailureApplicationService(live);
+        var entry = Assert.Single(await changes.ListAsync());
+        Assert.Contains("no longer in Todoist", entry.ErrorMessage, StringComparison.Ordinal);
+        Assert.False(entry.CanSend);
+        Assert.Contains("no longer in Todoist", (await changes.SendAsync(entry.Id)).Refusal, StringComparison.Ordinal);
+        Assert.True(await live.KeepMissingProviderTaskAsync(linked.Id));
+        Assert.Empty(await changes.ListAsync());
+        Assert.Equal("New title", (await live.GetTaskAsync(linked.Id))!.Title);
+        Assert.Empty(todoist.Writes);
+    }
+
     // Every Personal Cloud table is either emptied or kept on purpose. A new table fails here until someone decides.
     [Fact]
     public async Task Detaching_empties_every_personal_cloud_table_except_the_replica_history()
@@ -1583,6 +1666,7 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
         public long Checkpoint { get; init; } = 9;
         public string Instance { get; init; } = OldInstance;
         public bool SupportsTrash { get; init; }
+        public bool SupportsObservations { get; init; }
         public bool RefuseRestore { get; set; }
         public List<JsonElement> Mutations { get; } = [];
         public string Device { get; init; } = NewDevice;
@@ -1602,6 +1686,8 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
                 case "/health":
                     var schema = SupportsTrash ? 31 : 29;
                     var trash = SupportsTrash ? ""","projectMove":{"protocolVersion":1},"taskTrash":{"protocolVersion":1}""" : "";
+                    if (SupportsObservations)
+                        trash += ""","providerObservedReopen":{"protocolVersion":1},"providerObservedCompletion":{"protocolVersion":1},"sourceUnlink":{"protocolVersion":1}""";
                     return Json($$$"""{"status":"ok","protocolVersion":1,"product":"tasks","artifactVersion":"test","schemaVersion":{{{schema}}},"capabilities":{"workspace":{"protocolVersion":1,"path":"/v1/tasks/mutations","schemaVersion":{{{schema}}}},"labelSpaces":{"protocolVersion":1}{{{trash}}}}}""");
                 case "/sync/bootstrap":
                     var snapshot = EmptySections.ToDictionary(name => name, _ => (object)Array.Empty<object>());

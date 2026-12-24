@@ -94,6 +94,7 @@ public sealed partial class WindowsContinuityIntegrationTests
                         () => service.DisconnectAsync(), () => service.RemoveAsync(),
                         () => ((IPersonalCloudProviderBridgeService)service).RunProviderBridgeAsync([]),
                         () => ((IPersonalCloudProviderBridgeService)service).RetryProviderCommandAsync("retained"),
+                        () => ((IPersonalCloudProviderBridgeService)service).DismissProviderCommandAsync("retained"),
                         () => blocked.AppCredentials.SaveAsync("synthetic", "synthetic"),
                         () => blocked.AppCredentials.RemoveAsync("synthetic"),
                     };

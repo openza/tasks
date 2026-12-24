@@ -730,6 +730,29 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
             EntityVersion = basis.ValueKind == JsonValueKind.Null ? 1 : basis.GetInt64() + 1, ChangeSeq = entry.DeviceSequence, ServerAcceptedAt = Stamp }));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Link_removed_in_the_cloud_is_removed_here_behind_newer_local_edits(bool editsWereSent)
+    {
+        var store = Store(); await store.InitializeAsync(); await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
+        var source = PersonalCloudK0Mapper.CreateSafeSourceDescriptor(new TaskItem { Id = "task_test", Title = "Example",
+            SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "source_private_example" })!;
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(1, [Space()], [Project()], [With(TaskRecord(), ("source", source), ("sourceOwnerDeviceId", Device))]));
+        Assert.Single(await store.GetPersonalCloudProviderSourcesAsync(Instance));
+        foreach (var notes in new[] { "First", "Second" })
+        {
+            var task = (await store.GetTaskAsync("task_test"))!;
+            var patch = await store.PatchTaskWithPersonalCloudIntentAsync(task.Id, new Dictionary<string, object?> { ["notes"] = notes }, task.Revision, Instance, Device);
+            if (editsWereSent) await AckAsync(store, patch);
+        }
+
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(2, tasks: [With(TaskRecord(version: 2), ("source", null))]));
+
+        Assert.Empty(await store.GetPersonalCloudProviderSourcesAsync(Instance));
+        Assert.Equal("Second", (await store.GetTaskAsync("task_test"))!.Notes);
+    }
+
     [Fact]
     public async Task Project_delete_predicts_task_and_detached_child_versions_across_restart_and_ack_without_echo()
     {

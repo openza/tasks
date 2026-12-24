@@ -36,28 +36,13 @@ public sealed partial class SqliteTaskStore
 
     internal async Task<(IReadOnlyList<PersonalCloudK1OutboxEntry> Pending, bool Deferred)> PreparePersonalCloudLabelQueueAsync(
         string instanceId, string deviceId, bool supportsLabelSpaces, bool supportsProjectMove,
-        CancellationToken cancellationToken, bool supportsTaskTrash = false, bool supportsBulkTaskEdits = false)
+        CancellationToken cancellationToken, bool supportsTaskTrash = false, bool supportsBulkTaskEdits = false, bool supportsSourceUnlink = true)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         if (await HasProjectMoveConflictAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false))
             return ([], false);
-        var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT mutation_id,operation,entity_id,device_sequence,canonical_json FROM personal_cloud_outbox
-            WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
-              AND EXISTS(SELECT 1 FROM personal_cloud_outbox
-                  WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
-                    AND (operation IN ('label.put','project.move','task.restore','task.purge','task.patch') OR device_sequence IS NULL))
-            ORDER BY local_sequence
-            """;
-        command.Parameters.AddWithValue("@i", instanceId);
-        command.Parameters.AddWithValue("@d", deviceId);
-        var pending = new List<LabelQueueEntry>();
-        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                pending.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetInt64(3), reader.GetString(4)));
+        var pending = await ReadLabelQueueAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
 
         async Task<(IReadOnlyList<PersonalCloudK1OutboxEntry>, bool)> SnapshotAsync(bool deferred)
         {
@@ -66,7 +51,8 @@ public sealed partial class SqliteTaskStore
             return (ready, deferred);
         }
 
-        if (pending.Count == 0 || supportsLabelSpaces && supportsProjectMove && supportsTaskTrash && supportsBulkTaskEdits && pending.All(row => row.Sequence is not null))
+        var waitingUnlinks = pending.Count == 0 ? [] : await ReadWaitingSourceUnlinksAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
+        if (pending.Count == 0 || supportsLabelSpaces && supportsProjectMove && supportsTaskTrash && supportsBulkTaskEdits && supportsSourceUnlink && waitingUnlinks.Count == 0 && pending.All(row => row.Sequence is not null))
             return await SnapshotAsync(false).ConfigureAwait(false);
         var dependencies = await ReadLabelQueueDependenciesAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
         var heldEntities = new HashSet<string>(StringComparer.Ordinal);
@@ -74,17 +60,17 @@ public sealed partial class SqliteTaskStore
         var hadDeferred = pending.Any(row => row.Sequence is null);
         foreach (var row in pending)
         {
-            var entities = dependencies.GetValueOrDefault(row.Id) ?? new HashSet<string>(StringComparer.Ordinal);
-            entities.Add(row.EntityId);
-            AddLabelQueuePayloadDependencies(row, entities);
-            var defer = row.Sequence is null || NeedsUpgrade(row) || entities.Overlaps(heldEntities);
+            var entities = LabelQueueEntities(row, dependencies);
+            // The result of a request may be what the held uploads wait for, and it depends on none of them.
+            var defer = row.Sequence is null || NeedsUpgrade(row) ||
+                row.Operation is not ("externalCommand.confirm" or "externalCommand.reject") && entities.Overlaps(heldEntities);
             if (!defer) continue;
             held.Add(row);
             heldEntities.UnionWith(entities);
         }
         if (held.Count == 0) return await SnapshotAsync(false).ConfigureAwait(false);
 
-        command = connection.CreateCommand();
+        var command = connection.CreateCommand();
         command.CommandText = "SELECT next_device_sequence FROM personal_cloud_device_state WHERE instance_id=@i AND device_id=@d";
         command.Parameters.AddWithValue("@i", instanceId);
         command.Parameters.AddWithValue("@d", deviceId);
@@ -129,7 +115,60 @@ public sealed partial class SqliteTaskStore
         bool NeedsUpgrade(LabelQueueEntry row) => row.Operation == "label.put" && !supportsLabelSpaces ||
             row.Operation == "project.move" && !supportsProjectMove ||
             !supportsTaskTrash && row.Operation is ("task.restore" or "task.purge") ||
+            // The cloud can't restore a task that was linked when it was deleted, so the deletion waits with the unlink.
+            (!supportsSourceUnlink || waitingUnlinks.Contains(row.Id)) && row.Operation == PersonalCloudK0Protocol.SourceUnlinkOperation &&
+                pending.Any(later => later.Operation == "task.delete" && later.EntityId == row.EntityId) ||
             !supportsBulkTaskEdits && row.Operation == "task.patch" && IsBulkTaskPatch(row.Json);
+    }
+
+    private static async Task<List<LabelQueueEntry>> ReadLabelQueueAsync(SqliteConnection connection, string instanceId, string deviceId,
+        CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT mutation_id,operation,entity_id,device_sequence,canonical_json FROM personal_cloud_outbox
+            WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
+              AND EXISTS(SELECT 1 FROM personal_cloud_outbox
+                  WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
+                    AND (operation IN ('label.put','project.move','task.restore','task.purge','task.patch','source.unlink') OR device_sequence IS NULL))
+            ORDER BY local_sequence
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@d", deviceId);
+        var pending = new List<LabelQueueEntry>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            pending.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetInt64(3), reader.GetString(4)));
+        return pending;
+    }
+
+    private static HashSet<string> LabelQueueEntities(LabelQueueEntry row, Dictionary<string, HashSet<string>> dependencies)
+    {
+        var entities = dependencies.GetValueOrDefault(row.Id) ?? new HashSet<string>(StringComparer.Ordinal);
+        entities.Add(row.EntityId);
+        AddLabelQueuePayloadDependencies(row, entities);
+        return entities;
+    }
+
+    // Follows the held queue from the waiting unlinks, in the same way as the hold itself spread.
+    private static async Task<long> CountHeldForTaskLinkAsync(SqliteConnection connection, string instanceId, string deviceId, CancellationToken cancellationToken)
+    {
+        var waitingUnlinks = await ReadWaitingSourceUnlinksAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
+        if (waitingUnlinks.Count == 0) return 0;
+        var held = (await ReadLabelQueueAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false)).Where(row => row.Sequence is null).ToArray();
+        if (!held.Any(row => waitingUnlinks.Contains(row.Id))) return 0;
+        var dependencies = await ReadLabelQueueDependenciesAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
+        var linked = new HashSet<string>(StringComparer.Ordinal);
+        var count = 0;
+        foreach (var row in held)
+        {
+            var entities = LabelQueueEntities(row, dependencies);
+            if (!waitingUnlinks.Contains(row.Id) && !entities.Overlaps(linked)) continue;
+            linked.UnionWith(entities);
+            count++;
+        }
+        return count;
     }
 
     internal async Task<bool> HasDeferredBulkTaskEditsAsync(string instanceId, string deviceId, CancellationToken cancellationToken)

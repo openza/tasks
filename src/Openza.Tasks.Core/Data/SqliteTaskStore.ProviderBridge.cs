@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
+using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 
 namespace Openza.Tasks.Core.Data;
@@ -11,7 +12,11 @@ public sealed record PersonalCloudProviderCommand(string TaskId, long RequestedC
 public sealed record PersonalCloudProviderAttempt(string ClaimId, string TaskId, long RequestedChangeSeq,
     string DeviceId, string AccountBinding, string Command, string State, K0SafeSourceDescriptor Source);
 
-public sealed record PersonalCloudProviderRequestStatus(string TaskId, string Title, string Status, bool CanRetry);
+public sealed record PersonalCloudProviderRequestStatus(string TaskId, string Title, string Status, bool CanRetry)
+{
+    /// <summary>The request is still waiting and nothing was sent, so the user may drop it.</summary>
+    public bool CanDismiss { get; init; }
+}
 
 public sealed partial class SqliteTaskStore
 {
@@ -46,10 +51,12 @@ public sealed partial class SqliteTaskStore
             ORDER BY c.requested_seq LIMIT 100
             """;
         command.Parameters.AddWithValue("@i", instanceId);
-        var result = new List<PersonalCloudProviderRequestStatus>();
+        var result = await ReadWaitingTaskLinksAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
+        var waitingLinks = result.Select(item => item.TaskId).ToHashSet(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
+            if (waitingLinks.Contains(reader.GetString(0))) continue;
             var state = reader.GetString(3);
             var attempt = reader.IsDBNull(5) ? null : reader.GetString(5);
             var source = bindings.FirstOrDefault(value => value.TaskId == reader.GetString(0)).Source;
@@ -60,8 +67,9 @@ public sealed partial class SqliteTaskStore
                 : attempt == "outcome" ? "Provider result saved locally; awaiting cloud sync."
                 : ambiguous ? "Multiple Openza tasks reference this provider item. Delivery is blocked."
                 : state == "rejected" ? $"Rejected ({(reader.IsDBNull(4) ? "provider_rejected" : reader.GetString(4))})."
-                : $"{reader.GetString(2)} · {state}";
-            result.Add(new(reader.GetString(0), reader.GetString(1), status, state == "rejected" && attempt is null && !ambiguous));
+                : $"Waiting to {(reader.GetString(2) == "complete" ? "complete" : "reopen")} this task in {IntegrationIds.DisplayName(source?.IntegrationKind ?? string.Empty)}.";
+            result.Add(new(reader.GetString(0), reader.GetString(1), status, state == "rejected" && attempt is null && !ambiguous)
+                { CanDismiss = state == "pending_desktop" && attempt is null or "claiming" or "reserved" });
         }
         foreach (var intent in await GetPersonalCloudWorkspaceRecordsAsync(instanceId, "intents", cancellationToken).ConfigureAwait(false))
         {
@@ -77,6 +85,45 @@ public sealed partial class SqliteTaskStore
         }
         return result;
     }
+
+    // Tasks that the user kept or deleted after the connected app lost them, while the cloud still refuses to drop the link.
+    private static async Task<List<PersonalCloudProviderRequestStatus>> ReadWaitingTaskLinksAsync(SqliteConnection connection, string instanceId,
+        CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT q.task_id,COALESCE(t.title,q.task_id),q.blocked_artifact_version,json_extract(s.source_json,'$.integrationKind'),
+              EXISTS(SELECT 1 FROM personal_cloud_provider_attempts a WHERE a.instance_id=q.instance_id AND a.task_id=q.task_id
+                AND a.state NOT IN('settled','cancelled')),
+              EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=q.instance_id AND o.entity_id=q.task_id
+                AND o.operation='task.delete' AND o.acknowledged_at IS NULL)
+            FROM personal_cloud_provider_observed_reopens q LEFT JOIN tasks t ON t.id=q.task_id
+            LEFT JOIN personal_cloud_provider_sources s ON s.instance_id=q.instance_id AND s.task_id=q.task_id
+            WHERE q.instance_id=@i AND q.observation='unlink' AND q.blocked_artifact_version IS NOT NULL
+              AND (q.blocked_artifact_version IN('{UnlinkWaitsForRequest}','{UnlinkWaitsForPermission}')
+                OR EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.mutation_id=q.observation_id AND o.acknowledged_at IS NULL)) ORDER BY q.observed_at,q.task_id LIMIT 100
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        var result = new List<PersonalCloudProviderRequestStatus>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var app = IntegrationIds.DisplayName(reader.IsDBNull(3) ? string.Empty : reader.GetString(3));
+            var status = $"Personal Cloud can't remove this task's link to {app} yet. " + (
+                reader.GetString(2) == UnlinkWaitsForPermission
+                    ? "It does not let this computer remove links. Update Personal Cloud, then sync again."
+                : reader.GetString(2) != UnlinkWaitsForRequest
+                    ? "It refused to remove the link. Openza tries again after Personal Cloud is updated."
+                : reader.GetInt64(4) != 0
+                    ? "This computer's earlier request has no known result. Openza ends it at the next sync."
+                    : "A request that started on another computer has no known result. Sync that computer. " +
+                      "If you no longer have it, revoke it in Personal Cloud on the web, then reconcile the request there.") +
+                (reader.GetInt64(5) != 0 ? " Your deletion is sent after that." : "");
+            result.Add(new(reader.GetString(0), reader.GetString(1), status, false));
+        }
+        return result;
+    }
+
     public async Task<IReadOnlyList<(string TaskId, K0SafeSourceDescriptor Source)>> GetPersonalCloudProviderSourcesAsync(
         string instanceId, CancellationToken cancellationToken = default)
     {
@@ -112,6 +159,10 @@ public sealed partial class SqliteTaskStore
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    private static Task RemoveBridgeSourceAsync(SqliteConnection connection, string instanceId, string taskId, CancellationToken cancellationToken) =>
+        WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_provider_sources WHERE instance_id=@i AND task_id=@t",
+            cancellationToken, ("@i", instanceId), ("@t", taskId));
+
     private static async Task SaveBridgeCommandAsync(SqliteConnection connection, string instanceId, string taskId,
         long sequence, string operation, string state, string? error, CancellationToken cancellationToken)
     {
@@ -140,6 +191,15 @@ public sealed partial class SqliteTaskStore
         cancel.Parameters.AddWithValue("@i", instanceId); cancel.Parameters.AddWithValue("@t", taskId);
         cancel.Parameters.AddWithValue("@q", sequence); cancel.Parameters.AddWithValue("@s", state);
         await cancel.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        var current = connection.CreateCommand();
+        current.CommandText = "SELECT 1 FROM personal_cloud_provider_commands WHERE instance_id=@i AND task_id=@t AND requested_seq=@q AND command=@c AND state=@s";
+        current.Parameters.AddWithValue("@i", instanceId); current.Parameters.AddWithValue("@t", taskId);
+        current.Parameters.AddWithValue("@q", sequence); current.Parameters.AddWithValue("@c", operation); current.Parameters.AddWithValue("@s", state);
+        if (await current.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null) return;
+        if (operation == "reopen" && state is "rejected" or "cancelled")
+            await IgnoreProviderCompletionAsync(connection, instanceId, taskId, sequence, cancellationToken).ConfigureAwait(false);
+        else if (operation == "complete" || state == "confirmed")
+            await StopIgnoringProviderCompletionAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task RecordProviderBridgeChangeAsync(SqliteConnection connection, string instanceId,
@@ -151,6 +211,12 @@ public sealed partial class SqliteTaskStore
             await SaveBridgeSourceAsync(connection, instanceId, change.EntityId, refreshed.Payload.Task.Source, cancellationToken).ConfigureAwait(false);
         if (change is PersonalCloudTaskCompletedChange or PersonalCloudTaskReopenedChange)
         {
+            await StopIgnoringProviderCompletionAsync(connection, change.EntityId, cancellationToken).ConfigureAwait(false);
+            await ForgetObservedCompletionConfirmationAsync(connection, change.EntityId, cancellationToken).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, """
+                DELETE FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND task_id=@t AND observation='completed'
+                  AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.mutation_id=personal_cloud_provider_observed_reopens.observation_id)
+                """, cancellationToken, ("@i", instanceId), ("@t", change.EntityId)).ConfigureAwait(false);
             // Completion is also replicated for Openza-owned tasks. Only a linked source
             // needs an external delivery; never manufacture a provider request for local work.
             var sourceExists = connection.CreateCommand();
@@ -277,6 +343,31 @@ public sealed partial class SqliteTaskStore
         return value;
     }
 
+    /// <summary>
+    /// This computer's requests without a known result: for one task, or for every task that the user kept after the connected app lost it.
+    /// </summary>
+    internal async Task<IReadOnlyList<PersonalCloudProviderAttempt>> GetUnsettledProviderAttemptsAsync(string instanceId, string deviceId,
+        string? taskId, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT claim_id,task_id,requested_seq,account_binding,command,state,source_json FROM personal_cloud_provider_attempts a
+            WHERE instance_id=@i AND device_id=@d AND state IN('starting','dispatching','uncertain') AND (task_id=@t OR @t IS NULL
+              AND EXISTS(SELECT 1 FROM personal_cloud_provider_observed_reopens q WHERE q.instance_id=a.instance_id AND q.task_id=a.task_id AND q.observation='unlink')
+              AND NOT EXISTS(SELECT 1 FROM provider_source_items p WHERE p.adopted_task_id=a.task_id AND p.adoption_state='adopted'))
+            ORDER BY requested_seq
+            """;
+        command.Parameters.AddWithValue("@i", instanceId); command.Parameters.AddWithValue("@d", deviceId);
+        command.Parameters.AddWithValue("@t", (object?)taskId ?? DBNull.Value);
+        var result = new List<PersonalCloudProviderAttempt>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            result.Add(new(reader.GetString(0), reader.GetString(1), reader.GetInt64(2), deviceId, reader.GetString(3), reader.GetString(4),
+                reader.GetString(5), PersonalCloudK0Codec.Deserialize<K0SafeSourceDescriptor>(reader.GetString(6))));
+        return result;
+    }
+
     public async Task<bool> TransitionPersonalCloudProviderAttemptAsync(string claimId, string expected, string next,
         CancellationToken cancellationToken = default)
     {
@@ -291,15 +382,15 @@ public sealed partial class SqliteTaskStore
     }
 
     public async Task CompletePersonalCloudProviderAttemptAsync(string instanceId, PersonalCloudProviderAttempt attempt,
-        string? errorCode, CancellationToken cancellationToken = default)
+        string? errorCode, CancellationToken cancellationToken = default, string expected = "dispatching")
     {
         using var lease = PersonalCloudConnectionLease.AcquireAuthoring(DatabasePath);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var mutationId = $"mutation_{Guid.NewGuid():N}";
         var reserve = connection.CreateCommand();
-        reserve.CommandText = "UPDATE personal_cloud_provider_attempts SET state='outcome',result_mutation_id=@m WHERE claim_id=@id AND instance_id=@i AND device_id=@d AND state='dispatching'";
-        reserve.Parameters.AddWithValue("@m", mutationId); reserve.Parameters.AddWithValue("@id", attempt.ClaimId);
+        reserve.CommandText = "UPDATE personal_cloud_provider_attempts SET state='outcome',result_mutation_id=@m WHERE claim_id=@id AND instance_id=@i AND device_id=@d AND state=@expected";
+        reserve.Parameters.AddWithValue("@expected", expected); reserve.Parameters.AddWithValue("@m", mutationId); reserve.Parameters.AddWithValue("@id", attempt.ClaimId);
         reserve.Parameters.AddWithValue("@i", instanceId); reserve.Parameters.AddWithValue("@d", attempt.DeviceId);
         if (await reserve.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
             throw new PersonalCloudK0ContractException("invalid_transition", "The provider outcome is already stored or requires reconciliation.");

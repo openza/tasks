@@ -190,6 +190,8 @@ public static class RestoredProviderWrites
             return "The task is no longer here, so this change can't be sent. You can discard it.";
         if (await FindSourceAsync(store, write, cancellationToken).ConfigureAwait(false) is not { } source)
             return $"The task is not linked to {app}, so this change can't be sent. Update {app} yourself if needed, then discard it.";
+        if (store is SqliteTaskStore sqlite && (await sqlite.GetMissingProviderTasksAsync(cancellationToken).ConfigureAwait(false)).Any(missing => missing.SourceItemId == source.Id))
+            return $"The task is no longer in {app}, so this change can't be sent. You can discard it.";
         if (write.Type != ProviderWriteTypes.TitleUpdate &&
             !(string.IsNullOrWhiteSpace(source.RecurrenceRule) && string.IsNullOrWhiteSpace(task.EffectiveRecurrenceRule)))
             return $"The task repeats and {app} may already be on a later date, so this change can't be sent. Update {app} yourself if needed, then discard it.";

@@ -835,6 +835,38 @@
             <ScrollViewer x:Name="SyncWorkspace" IsVisible="False" VerticalScrollBarVisibility="Auto">
                 <StackPanel MaxWidth="960" Margin="28,28,28,40" HorizontalAlignment="Stretch" Spacing="28">
                     <Grid ColumnDefinitions="*,Auto"><StackPanel Spacing="6"><TextBlock Classes="page-title" Text="Sync"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Use Openza Tasks locally, connect integrations, or prepare future automation routes." TextWrapping="Wrap"/></StackPanel><Button Grid.Column="1" Classes="accent" Click="OnSyncNowClicked" Content="Sync now" IsEnabled="{Binding !IsSyncing}"/></Grid>
+                    <StackPanel Spacing="10" IsVisible="{Binding HasSyncChangeNotices}">
+                        <TextBlock FontWeight="SemiBold" Text="Labels changed by sync"/>
+                        <ItemsControl ItemsSource="{Binding SyncChangeNotices}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="cloudData:SyncNotice">
+                                    <Border Padding="16" Margin="0,0,0,8" Classes="settings-card">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                            <TextBlock Text="{Binding Message}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                            <Button Grid.Column="1" Content="Dismiss" AutomationProperties.Name="{Binding Message, StringFormat='Dismiss: {0}'}" Click="OnDismissSyncNoticeClicked"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                    <StackPanel Spacing="10" IsVisible="{Binding HasMissingProviderTasks}">
+                        <TextBlock FontWeight="SemiBold" Text="{Binding MissingProviderTasks.Count, StringFormat='No longer in the connected app ({0})'}"/>
+                        <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="These tasks could not be found in the connected app. They stay in Openza until you choose what to do." TextWrapping="Wrap"/>
+                        <ItemsControl ItemsSource="{Binding MissingProviderTasks}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="cloudData:MissingProviderTask">
+                                    <Border Padding="16" Margin="0,0,0,8" Classes="settings-card">
+                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                                            <StackPanel Spacing="4"><TextBlock FontWeight="SemiBold" Text="{Binding Title}" TextWrapping="Wrap"/><TextBlock Text="{Binding ProviderName, StringFormat='No longer in {0}'}" TextWrapping="Wrap"/></StackPanel>
+                                            <Button Grid.Column="1" Content="Keep in Openza" AutomationProperties.Name="{Binding Title, StringFormat='Keep {0} in Openza'}" IsEnabled="{Binding !$parent[Window].DataContext.IsSyncing}" Click="OnKeepMissingTaskClicked"/>
+                                            <Button Grid.Column="2" Content="Delete" AutomationProperties.Name="{Binding Title, StringFormat='Delete {0}'}" IsEnabled="{Binding !$parent[Window].DataContext.IsSyncing}" Click="OnDeleteMissingTaskClicked"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
                     <TextBlock x:Name="SyncChangesWaitingLine" Text="{Binding CloudChangesWaitingText}" IsVisible="{Binding HasCloudChangesWaitingText}" TextWrapping="Wrap"/>
                     <StackPanel Spacing="10">
                         <TextBlock FontWeight="SemiBold" Text="Personal Cloud provider requests"/>
@@ -843,8 +875,9 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="cloudData:PersonalCloudProviderRequestStatus">
                                     <Border Padding="16" Margin="0,0,0,8" Classes="settings-card">
-                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="16">
                                             <StackPanel Spacing="4"><TextBlock FontWeight="SemiBold" Text="{Binding Title}"/><TextBlock Text="{Binding Status}" TextWrapping="Wrap"/></StackPanel>
+                                            <Button Grid.Column="2" Content="Dismiss" AutomationProperties.Name="{Binding Title, StringFormat='Dismiss request for {0}'}" IsVisible="{Binding CanDismiss}" IsEnabled="{Binding !$parent[Window].DataContext.IsSyncing}" Click="OnDismissProviderRequestClicked"/>
                                             <Button Grid.Column="1" Content="Retry provider request" IsVisible="{Binding CanRetry}" IsEnabled="{Binding !$parent[Window].DataContext.IsSyncing}" Click="OnRetryProviderRequestClicked"/>
                                         </Grid>
                                     </Border>

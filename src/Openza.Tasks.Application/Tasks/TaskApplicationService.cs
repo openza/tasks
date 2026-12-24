@@ -694,6 +694,8 @@ public sealed partial class TaskApplicationService(
         if (PersonalCloudTarget() is { } target && Store is SqliteTaskStore sqliteStore &&
             !await sqliteStore.IsPersonalCloudTaskRecoveryCopyAsync(target.InstanceId, id, cancellationToken).ConfigureAwait(false))
         {
+            // A link that the cloud still has to drop goes first, or it could never restore the task.
+            await sqliteStore.PrepareSourceUnlinksAsync(target.InstanceId, target.DeviceId, artifactVersion: null, cancellationToken).ConfigureAwait(false);
             var entityVersions = new Dictionary<string, long>(StringComparer.Ordinal);
             foreach (var task in plan.Tasks)
             {
@@ -874,6 +876,31 @@ public sealed partial class TaskApplicationService(
 
     private static string? CloudMoment(DateTimeOffset? value) => value?.ToUniversalTime().ToString(
         "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Keeps a task that the connected app no longer has, as an ordinary Openza task.</summary>
+    public async Task<TaskItem?> KeepMissingProviderTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        if (Store is not SqliteTaskStore sqlite) return null;
+        using var lease = AcquirePersonalCloudAuthoringLease();
+        if (!await sqlite.KeepMissingProviderTaskAsync(taskId, cancellationToken).ConfigureAwait(false)) return null;
+        // Queued now, ahead of later changes: the cloud refuses to delete a task that still belongs to a connected app.
+        if (PersonalCloudTarget() is { } cloud)
+            await sqlite.PrepareSourceUnlinksAsync(cloud.InstanceId, cloud.DeviceId, artifactVersion: null, cancellationToken).ConfigureAwait(false);
+        return await RequireTaskAsync(taskId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Deletes a task that the connected app no longer has. If it can't be deleted, it stays linked and in review.</summary>
+    public async Task<bool> DeleteMissingProviderTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        if (Store is not SqliteTaskStore sqlite) return false;
+        using var lease = AcquirePersonalCloudAuthoringLease();
+        return await sqlite.ExecuteInTransactionAsync(async () =>
+        {
+            if (await KeepMissingProviderTaskAsync(taskId, cancellationToken).ConfigureAwait(false) is not { } task) return false;
+            await DeleteTaskFromSnapshotAsync(task, cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken, immediate: true).ConfigureAwait(false);
+    }
 
     private PersonalCloudConnectionProfile? PersonalCloudTarget() => personalCloudConnection?.Invoke();
 

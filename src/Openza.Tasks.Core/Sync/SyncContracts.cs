@@ -31,6 +31,26 @@ public interface ITaskProjectMoveProvider : ISyncProvider
     Task MoveTaskAsync(string taskId, string projectId, CancellationToken cancellationToken = default);
 }
 
+public enum ProviderTaskState
+{
+    /// <summary>The app could not say. Nothing may be concluded from this.</summary>
+    Unknown,
+    Open,
+    Completed,
+    Gone,
+}
+
+/// <param name="LastSeenAt">When the app last returned this task as open.</param>
+public sealed record ProviderTaskLookup(string ExternalId, DateTimeOffset LastSeenAt);
+
+/// <summary>Implemented by providers that can say what happened to a task that is missing from their snapshot.</summary>
+public interface ITaskLookupProvider : ISyncProvider
+{
+    /// <returns>One state per requested task. Tasks that were not checked are left out or are Unknown.</returns>
+    Task<IReadOnlyDictionary<string, ProviderTaskState>> LookUpTasksAsync(IReadOnlyList<ProviderTaskLookup> tasks,
+        CancellationToken cancellationToken = default);
+}
+
 public sealed record ProviderSnapshot(
     IReadOnlyList<TaskItem> Tasks,
     IReadOnlyList<ProjectItem> Projects,
@@ -38,6 +58,8 @@ public sealed record ProviderSnapshot(
     string? SyncToken = null)
 {
     public IReadOnlyList<TaskItem> CompletedTasks { get; init; } = [];
+    /// <summary>A hash that names the signed-in account and survives a new sign-in. Null when the app did not say.</summary>
+    public string? Account { get; init; }
 }
 
 public sealed record SyncSummary(
@@ -56,6 +78,8 @@ public sealed record SyncSummary(
 {
     public string? ErrorCode { get; init; }
     public int ReopensSynced { get; init; }
+    /// <summary>Linked tasks that the app no longer has and the user has not reviewed yet.</summary>
+    public int MissingTasks { get; init; }
     public IReadOnlyList<string> MicrosoftToDoListIds { get; init; } = [];
     public static SyncSummary Failed(string provider, Exception exception) =>
         new(provider, false, 0, 0, 0, 0, 0, 0, exception.Message);
