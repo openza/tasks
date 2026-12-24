@@ -820,8 +820,10 @@
             <ScrollViewer x:Name="SyncWorkspace" IsVisible="False" VerticalScrollBarVisibility="Auto">
                 <StackPanel MaxWidth="960" Margin="28,28,28,40" HorizontalAlignment="Stretch" Spacing="28">
                     <Grid ColumnDefinitions="*,Auto"><StackPanel Spacing="6"><TextBlock Classes="page-title" Text="Sync"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Use Openza Tasks locally, connect integrations, or prepare future automation routes." TextWrapping="Wrap"/></StackPanel><Button Grid.Column="1" Classes="accent" Click="OnSyncNowClicked" Content="Sync now" IsEnabled="{Binding !IsSyncing}"/></Grid>
+                    <TextBlock x:Name="SyncChangesWaitingLine" Text="{Binding CloudChangesWaitingText}" IsVisible="{Binding HasCloudChangesWaitingText}" TextWrapping="Wrap"/>
                     <StackPanel Spacing="10">
                         <TextBlock FontWeight="SemiBold" Text="Personal Cloud provider requests"/>
+                        <TextBlock x:Name="SyncProviderRequestsLine" Text="{Binding ProviderRequestsWaitingText}" IsVisible="{Binding HasProviderRequestsWaiting}" TextWrapping="Wrap"/>
                         <ItemsControl ItemsSource="{Binding ProviderRequests}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="cloudData:PersonalCloudProviderRequestStatus">
@@ -900,12 +902,16 @@
                             <StackPanel Grid.Column="1" Spacing="3">
                                 <TextBlock FontWeight="SemiBold" Text="Personal Cloud"/>
                                 <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding PersonalCloudSummaryText}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="CloudChangesWaitingLine" Text="{Binding CloudChangesWaitingText}" IsVisible="{Binding HasCloudChangesWaitingText}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="CloudProviderRequestsLine" Text="{Binding ProviderRequestsWaitingText}" IsVisible="{Binding HasProviderRequestsWaiting}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="CloudAutomaticSyncOffLine" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding AutomaticSyncOffText}" IsVisible="{Binding HasAutomaticSyncOffText}" TextWrapping="Wrap"/>
                                 <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextTertiaryBrush}" Text="Your tasks stay local-first. Cloudflare hosts your optional private Web copy." TextWrapping="Wrap"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2" MaxWidth="210" HorizontalAlignment="Right" Spacing="8">
                                 <TextBlock HorizontalAlignment="Right" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding PersonalCloudStatusText}"/>
                                 <Button Classes="accent" Click="OnConnectPersonalCloudClicked" Content="{Binding PersonalCloudActionText}" IsEnabled="{Binding CanConnectPersonalCloud}"/>
                                 <Button Content="Retry Sync" Click="OnSyncClicked" IsVisible="{Binding CanRetryInitialSync}"/>
+                                <Button x:Name="SyncWaitingChangesButton" Content="Sync now" Click="OnSyncClicked" IsVisible="{Binding CanSyncWaitingChanges}"/>
                             </StackPanel>
                         </Grid>
                     </Border>

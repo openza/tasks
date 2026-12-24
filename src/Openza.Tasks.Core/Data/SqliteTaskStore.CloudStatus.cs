@@ -2,6 +2,13 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed record PersonalCloudPersistedFailure(string Area, string Code, long Count);
 
+/// <summary>Local changes the cloud has not confirmed: ready to send, or held until the cloud supports them.</summary>
+public sealed record PersonalCloudWaitingChanges(long Ready, long Held)
+{
+    public static PersonalCloudWaitingChanges None { get; } = new(0, 0);
+    public long Total => Ready + Held;
+}
+
 public sealed partial class SqliteTaskStore
 {
     public async Task<long> GetPendingPersonalCloudProviderCommandCountAsync(string instanceId, CancellationToken cancellationToken = default)
@@ -11,6 +18,43 @@ public sealed partial class SqliteTaskStore
         command.CommandText = "SELECT COUNT(*) FROM personal_cloud_provider_commands WHERE instance_id=@i AND state='pending_desktop'";
         command.Parameters.AddWithValue("@i", instanceId);
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
+    }
+
+    public async Task<PersonalCloudWaitingChanges> GetPersonalCloudWaitingChangesAsync(
+        string instanceId, string deviceId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(device_sequence),COUNT(*)-COUNT(device_sequence) FROM personal_cloud_outbox
+            WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@d", deviceId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        return new(reader.GetInt64(0), reader.GetInt64(1));
+    }
+
+    /// <summary>Counts completions and reopenings that wait for a desktop connected to each app.</summary>
+    public async Task<IReadOnlyDictionary<string, long>> GetPendingPersonalCloudProviderCommandCountsAsync(
+        string instanceId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT json_extract(s.source_json,'$.integrationKind') AS kind,COUNT(*)
+            FROM personal_cloud_provider_commands c
+            JOIN personal_cloud_provider_sources s ON s.instance_id=c.instance_id AND s.task_id=c.task_id
+            WHERE c.instance_id=@i AND c.state='pending_desktop'
+            GROUP BY kind HAVING kind IS NOT NULL
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        var counts = new Dictionary<string, long>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            counts[reader.GetString(0)] = reader.GetInt64(1);
+        return counts;
     }
 
     public async Task<IReadOnlyList<PersonalCloudPersistedFailure>> GetPersonalCloudPersistedFailuresAsync(

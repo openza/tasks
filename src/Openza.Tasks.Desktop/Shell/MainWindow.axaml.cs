@@ -939,6 +939,7 @@ public sealed partial class MainWindow : Window
         await ViewModel.RefreshTodoistRoutingRulesAsync();
         await ViewModel.RefreshGitHubConnectionAsync();
         await ViewModel.RefreshPersonalCloudTaskConflictsAsync();
+        await ViewModel.RefreshCloudBacklogAsync();
         await refreshBackups;
     }
 
@@ -987,6 +988,7 @@ public sealed partial class MainWindow : Window
         if (!await ViewModel.SaveSelectedAsync()) return;
         await ViewModel.SaveLastViewAsync("Sync");
         await ViewModel.RefreshFailedProviderWritesAsync();
+        await ViewModel.RefreshCloudBacklogAsync();
         TaskWorkspace.IsVisible = false;
         SettingsWorkspace.IsVisible = false;
         _oneDriveCheckTimer.Stop();

@@ -490,7 +490,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool AutomaticSyncEnabled
     {
         get => _automaticSyncEnabled;
-        private set => SetProperty(ref _automaticSyncEnabled, value);
+        private set
+        {
+            if (SetProperty(ref _automaticSyncEnabled, value)) NotifyCloudBacklogChanged();
+        }
     }
 
     public int ConnectedSourceFilterIndex
@@ -776,6 +779,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(IsBusy));
                 OnPropertyChanged(nameof(CanRetryInitialSync));
+                NotifyCloudBacklogChanged();
             }
         }
     }
@@ -2096,7 +2100,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             LastSyncResult = $"{DateTimeOffset.Now:g} · " + string.Join("; ", resultMessages);
             var timedOut = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.TimedOut);
             var failed = result.Phases.Any(phase => phase.Outcome == ConnectedSyncPhaseOutcome.Failed) || personalCloudError is not null;
-            SyncNotice = timedOut ? "Sync timed out" : failed ? "Sync finished with errors" : "Sync complete";
+            await RefreshCloudBacklogAsync();
+            var outcome = timedOut ? "Sync timed out" : failed ? "Sync finished with errors" : CloudChangesWaiting > 0 ? "Sync finished" : "Sync complete";
+            SyncNotice = CloudChangesWaiting > 0 ? $"{outcome} · {ChangeCount(CloudChangesWaiting)} still waiting to upload" : outcome;
             PublishSyncErrors(result, personalCloudError, clearPrevious: !syncBusy && !timedOut && !failed);
         }
         catch (Exception exception)
