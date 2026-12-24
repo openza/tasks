@@ -40,19 +40,24 @@ public sealed partial class MainWindowViewModel
         }, task.Id);
     });
 
-    public Task<bool> ReturnFromTaskProjectAsync() => RunBusyAsync(async () =>
+    /// <summary>False when the list could not be shown, or a newer pick took its place.</summary>
+    public async Task<bool> ReturnFromTaskProjectAsync()
     {
-        if (_projectJump is not { } origin)
-            return;
-
-        RememberTaskSelection();
-        await ShowListAsync(new ListTarget(_currentSpaceId, origin.Navigation, null)
+        var shown = false;
+        return await RunBusyAsync(async () =>
         {
-            CollapsedGroups = origin.CollapsedGroups,
-            Adjust = view => new(origin.Sort, origin.SortDirection, origin.Group, origin.Priority, origin.Repeat,
-                origin.LabelId, origin.Search),
-        }, origin.SelectedTaskId, selectFromSpace: true);
-    });
+            if (_projectJump is not { } origin)
+                return;
+
+            RememberTaskSelection();
+            shown = await ShowListAsync(new ListTarget(_currentSpaceId, origin.Navigation, null)
+            {
+                CollapsedGroups = origin.CollapsedGroups,
+                Adjust = view => new(origin.Sort, origin.SortDirection, origin.Group, origin.Priority, origin.Repeat,
+                    origin.LabelId, origin.Search),
+            }, origin.SelectedTaskId, selectFromSpace: true);
+        }) && shown;
+    }
 
     private void ClearProjectJump()
     {

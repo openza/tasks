@@ -113,13 +113,18 @@ public sealed partial class DesktopListSwitchingTests
         var read = context.Proxy.Intercept!;
         context.Proxy.Intercept = (method, args) => method.Name.Contains("Upsert", StringComparison.Ordinal)
             ? throw new IOException("disk unavailable") : read(method, args);
-        context.Release();
+        try
+        {
+            context.Release();
 
-        await Until(() => !vm.IsListPending && !vm.IsBusy);
-        Assert.False(context.Window.FindControl<ProgressBar>("ListProgressBar")!.IsVisible);
-        Assert.Equal(vm.SelectedSpace, context.Picker.SelectedItem);
-        Assert.Equal(vm.SelectedSidebarNavigation, context.Sidebar.SelectedItem);
-        Assert.Equal("Edited while loading", vm.DetailTitle);
+            await Until(() => !vm.IsListPending && !vm.IsBusy);
+            Assert.False(context.Window.FindControl<ProgressBar>("ListProgressBar")!.IsVisible);
+            Assert.Equal(vm.SelectedSpace, context.Picker.SelectedItem);
+            Assert.Equal(vm.SelectedSidebarNavigation, context.Sidebar.SelectedItem);
+            Assert.Equal("Edited while loading", vm.DetailTitle);
+        }
+        // The window stays open while the edit cannot be saved.
+        finally { context.Proxy.Intercept = read; }
     });
 
     [Fact]

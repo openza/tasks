@@ -3092,7 +3092,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 PageTitle = renamed.Name;
         }
         _taskSelectionState.DisplayedContext = context;
-        if (connected is not null) ShowConnectedTasks(list.SpaceId, connected);
         _projects.Clear();
         _projects.AddRange(projects);
         _labels.Clear();
@@ -3132,6 +3131,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             BuildTaskEntries(projects);
         }
         _hasReadList = true;
+        // Its notices are about the empty list too, so the rows have to be in place.
+        if (connected is not null) ShowConnectedTasks(list.SpaceId, connected);
         var taskCountText = $"{Tasks.Count} task{(Tasks.Count == 1 ? string.Empty : "s")}";
         _calendarListSubtitle = viewKind == TaskListKind.Inbox ? $"{taskCountText} · {SubtitleFor(viewKind)}" : taskCountText;
         // Set with the rows, so that no notice below can be read beside the previous list's subtitle.

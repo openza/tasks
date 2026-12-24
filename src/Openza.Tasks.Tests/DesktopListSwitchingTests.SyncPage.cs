@@ -24,10 +24,15 @@ public sealed partial class DesktopListSwitchingTests
             .GetField("_operationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
         await gate.WaitAsync();
 
+        // Set once something is queued for the gate, which here can only be the review's own refresh.
+        var queued = typeof(SemaphoreSlim).GetField("m_asyncHead", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var reviewing = vm.ReviewMissingProviderTaskAsync(task.Id, delete);
-        await Task.Delay(500);
-        Assert.False(reviewing.IsCompleted);
-        gate.Release();
+        try
+        {
+            await Until(() => reviewing.IsCompleted || queued.GetValue(gate) is not null);
+            Assert.False(reviewing.IsCompleted);
+        }
+        finally { gate.Release(); }
         await reviewing;
 
         Assert.Equal(!delete, vm.Tasks.Any(item => item.Task.Id == task.Id));

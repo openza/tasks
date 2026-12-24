@@ -28,7 +28,8 @@ public sealed partial class MainWindowViewModel
         if (SelectedTask?.Task is not { } task) return;
         // The choice is for this task even if another list has loaded while the save waited its turn.
         if (!await SaveSelectedAsync()) return;
-        if (await ReadAfterSaveAsync(task.Id) is not { } saved) return;
+        TaskItem? saved = null;
+        if (!await RunBusyAsync(async () => saved = await ReadAfterSaveAsync(task.Id), showBusy: false) || saved is null) return;
         await UpdateTaskFromRowAsync(() => SelectedTask?.Task.Id == task.Id ? SelectedTask.Task : saved,
             new UpdateTaskRequest { TaskId = task.Id, RecurrenceRule = OptionalValue<string?>.Set(rule) },
             rule is null ? "Repeat stopped" : "Repeat saved");
