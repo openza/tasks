@@ -11,7 +11,7 @@ using Openza.Tasks.Core.Sync;
 namespace Openza.Tasks.Tests;
 
 // Runs only against the disposable local Worker fixture (scripts/shared-parity-fixture.mjs in the Personal Cloud repository).
-public sealed class PersonalCloudTodoistMismatchTests(PersonalCloudTodoistMismatchTests.Fixture fixture)
+public sealed partial class PersonalCloudTodoistMismatchTests(PersonalCloudTodoistMismatchTests.Fixture fixture)
     : IClassFixture<PersonalCloudTodoistMismatchTests.Fixture>
 {
     private readonly HttpClient _web = fixture.Web;
