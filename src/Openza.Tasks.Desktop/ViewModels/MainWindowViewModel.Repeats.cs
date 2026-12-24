@@ -1,0 +1,54 @@
+using Openza.Tasks.Application.Tasks;
+using Openza.Tasks.Desktop.ViewModels.Editing;
+
+namespace Openza.Tasks.Desktop.ViewModels;
+
+public sealed partial class MainWindowViewModel
+{
+    private RepeatPickerViewModel? _detailRepeat;
+
+    /// <summary>The repeat picker for the selected task.</summary>
+    public RepeatPickerViewModel DetailRepeat
+    {
+        get
+        {
+            if (_detailRepeat is not null) return _detailRepeat;
+            _detailRepeat = new RepeatPickerViewModel();
+            _detailRepeat.RuleChosen += rule => _ = SetSelectedRepeatAsync(rule);
+            _detailRepeat.SkipRequested += () => _ = SkipSelectedRoundAsync();
+            _detailRepeat.StopRequested += () => _ = StopSelectedRepeatAsync();
+            return _detailRepeat;
+        }
+    }
+
+    /// <summary>Sets, changes or clears the selected task's repeat.</summary>
+    public async Task SetSelectedRepeatAsync(string? rule)
+    {
+        if (SelectedTask?.Task is not { } task) return;
+        if (!await SaveSelectedAsync() || SelectedTask?.Task.Id != task.Id) return;
+        await UpdateTaskFromRowAsync(() => SelectedTask?.Task.Id == task.Id ? SelectedTask.Task : task,
+            new UpdateTaskRequest { TaskId = task.Id, RecurrenceRule = OptionalValue<string?>.Set(rule) },
+            rule is null ? "Repeat stopped" : "Repeat saved");
+        DetailRepeat.Load(SelectedTask?.Task);
+    }
+
+    /// <summary>Moves the selected repeating task to its next date without finishing it.</summary>
+    public async Task SkipSelectedRoundAsync()
+    {
+        if (SelectedTask?.Task is not { } task) return;
+        if (!await SaveSelectedAsync() || SelectedTask?.Task.Id != task.Id) return;
+        await RunBusyAsync(async () =>
+        {
+            var current = SelectedTask?.Task.Id == task.Id ? SelectedTask.Task : task;
+            var skipped = await _taskService.SkipRoundAsync(current.Id, current.Revision);
+            StatusMessage = skipped.PlannedOn is { } date
+                ? $"Skipped to {date.ToString("d MMM", System.Globalization.CultureInfo.CurrentCulture)}"
+                : "Skipped to the next date";
+            await RefreshAsyncCore(task.Id);
+        });
+        DetailRepeat.Load(SelectedTask?.Task);
+    }
+
+    /// <summary>Ends the selected task's repeat and keeps the task.</summary>
+    public Task StopSelectedRepeatAsync() => SetSelectedRepeatAsync(null);
+}

@@ -56,6 +56,8 @@ the upper bound of the existing instant storage convention.
 
 The next round's ID is derived from the finished round's ID, so finishing the same round again finds the round it already made instead of adding another. Reopening a round removes its next round only while that round is unchanged and has no subtasks; locally it is removed outright, and with Personal Cloud it goes to Recently deleted because an unsynced task cannot be purged. An ID in Recently deleted or already used by Personal Cloud is never reused; the next derived ID is taken instead. Setting a rule on a task without Date or Deadline gives it the first matching day from today. Skip uses the same next-date rules with today as the finish day and is refused on the last counted round.
 
+On desktop, Task Details has a Repeat field for local tasks: daily, weekly on chosen days, monthly on a day or a weekday of the month, yearly on a date, or after finishing, each every N, with an optional end date or number of times. Each change saves at once, and Skip this time and Stop repeating appear while an open task repeats. A provider repeat is shown read-only. The picker is a separate control (`Views/RepeatPicker`) bound to its own view model, so other task panels can host it.
+
 ## Decisions before expansion
 
 A schedule editor needs timezone, partial/reversed interval, overlap and multi-session rules. A recurrence engine needs grammar, occurrence identity, missed/skip/completion behavior, ownership and multi-device idempotency. Notification delivery attempts need a separate model from local reminder definitions. Delivery is not selected merely because a reminder value exists. Windows is an active target; retain the [continuity requirements](windows-transition.md) and Dev gate for that work.

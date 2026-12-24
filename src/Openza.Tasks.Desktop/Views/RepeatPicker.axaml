@@ -1,0 +1,76 @@
+<UserControl
+    x:Class="Openza.Tasks.Desktop.Views.RepeatPicker"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Styles>
+        <Style Selector="ToggleButton.repeat-day">
+            <Setter Property="MinWidth" Value="36" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="Margin" Value="0,0,4,4" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+    </UserControl.Styles>
+    <StackPanel Spacing="6">
+        <TextBlock IsVisible="{Binding HasProviderRepeat}" Text="{Binding ProviderRepeat}" TextWrapping="Wrap" />
+        <TextBlock Classes="field-label" IsVisible="{Binding HasProviderRepeat}" TextWrapping="Wrap"
+                   Text="This repeat belongs to the app the task came from; change it there." />
+        <StackPanel Spacing="6" IsVisible="{Binding IsEditable}">
+            <ComboBox x:Name="KindBox" HorizontalAlignment="Stretch" AutomationProperties.Name="Repeat"
+                      ItemsSource="{Binding KindOptions}" SelectedIndex="{Binding KindIndex, Mode=TwoWay}" />
+            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding ShowInterval}">
+                <TextBlock VerticalAlignment="Center" Text="Every" />
+                <NumericUpDown Width="110" Minimum="1" Maximum="999" Increment="1" FormatString="0"
+                               AutomationProperties.Name="Repeat every" Value="{Binding Interval, Mode=TwoWay}" />
+                <TextBlock VerticalAlignment="Center" Text="{Binding IntervalUnit}" />
+                <ComboBox IsVisible="{Binding ShowAfterUnit}" AutomationProperties.Name="Repeat unit after finishing"
+                          ItemsSource="{Binding AfterUnitOptions}" SelectedIndex="{Binding AfterUnitIndex, Mode=TwoWay}" />
+                <TextBlock VerticalAlignment="Center" IsVisible="{Binding ShowAfterUnit}" Text="after finishing" />
+            </StackPanel>
+            <WrapPanel IsVisible="{Binding ShowWeekdays}" Orientation="Horizontal">
+                <ToggleButton Classes="repeat-day" Content="M" AutomationProperties.Name="Repeat on Monday" IsChecked="{Binding Monday, Mode=TwoWay}" />
+                <ToggleButton Classes="repeat-day" Content="T" AutomationProperties.Name="Repeat on Tuesday" IsChecked="{Binding Tuesday, Mode=TwoWay}" />
+                <ToggleButton Classes="repeat-day" Content="W" AutomationProperties.Name="Repeat on Wednesday" IsChecked="{Binding Wednesday, Mode=TwoWay}" />
+                <ToggleButton Classes="repeat-day" Content="T" AutomationProperties.Name="Repeat on Thursday" IsChecked="{Binding Thursday, Mode=TwoWay}" />
+                <ToggleButton Classes="repeat-day" Content="F" AutomationProperties.Name="Repeat on Friday" IsChecked="{Binding Friday, Mode=TwoWay}" />
+                <ToggleButton Classes="repeat-day" Content="S" AutomationProperties.Name="Repeat on Saturday" IsChecked="{Binding Saturday, Mode=TwoWay}" />
+                <ToggleButton Classes="repeat-day" Content="S" AutomationProperties.Name="Repeat on Sunday" IsChecked="{Binding Sunday, Mode=TwoWay}" />
+            </WrapPanel>
+            <StackPanel Spacing="6" IsVisible="{Binding ShowMonthly}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <RadioButton GroupName="RepeatMonthly" Content="On day" AutomationProperties.Name="Repeat on a day of the month" IsChecked="{Binding MonthlyByDay, Mode=TwoWay}" />
+                    <NumericUpDown Width="100" Minimum="1" Maximum="31" Increment="1" FormatString="0" IsEnabled="{Binding MonthlyByDay}"
+                                   AutomationProperties.Name="Day of the month" Value="{Binding MonthDay, Mode=TwoWay}" />
+                </StackPanel>
+                <WrapPanel Orientation="Horizontal">
+                    <RadioButton Margin="0,0,8,4" GroupName="RepeatMonthly" Content="On the" AutomationProperties.Name="Repeat on a weekday of the month" IsChecked="{Binding MonthlyByWeekday, Mode=TwoWay}" />
+                    <ComboBox Margin="0,0,8,4" IsEnabled="{Binding MonthlyByWeekday}" AutomationProperties.Name="Week of the month"
+                              ItemsSource="{Binding WeekOfMonthOptions}" SelectedIndex="{Binding WeekOfMonthIndex, Mode=TwoWay}" />
+                    <ComboBox Margin="0,0,0,4" IsEnabled="{Binding MonthlyByWeekday}" AutomationProperties.Name="Weekday of the month"
+                              ItemsSource="{Binding WeekdayOptions}" SelectedIndex="{Binding MonthWeekdayIndex, Mode=TwoWay}" />
+                </WrapPanel>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding ShowYearly}">
+                <TextBlock VerticalAlignment="Center" Text="On" />
+                <NumericUpDown Width="100" Minimum="1" Maximum="31" Increment="1" FormatString="0"
+                               AutomationProperties.Name="Day of the year's month" Value="{Binding YearDay, Mode=TwoWay}" />
+                <ComboBox AutomationProperties.Name="Month of the year" ItemsSource="{Binding MonthOptions}" SelectedIndex="{Binding YearMonthIndex, Mode=TwoWay}" />
+            </StackPanel>
+            <WrapPanel Orientation="Horizontal" IsVisible="{Binding ShowEnds}">
+                <ComboBox Margin="0,0,8,4" AutomationProperties.Name="When the repeat ends"
+                          ItemsSource="{Binding EndsOptions}" SelectedIndex="{Binding EndsIndex, Mode=TwoWay}" />
+                <CalendarDatePicker Margin="0,0,8,4" IsVisible="{Binding ShowUntil}" AutomationProperties.Name="Repeat end date"
+                                    PlaceholderText="Choose a date" SelectedDate="{Binding UntilDate, Mode=TwoWay}" />
+                <StackPanel Margin="0,0,0,4" Orientation="Horizontal" Spacing="8" IsVisible="{Binding ShowTimes}">
+                    <NumericUpDown Width="100" Minimum="1" Maximum="999" Increment="1" FormatString="0"
+                                   AutomationProperties.Name="Times left" Value="{Binding Times, Mode=TwoWay}" />
+                    <TextBlock VerticalAlignment="Center" Text="times" />
+                </StackPanel>
+            </WrapPanel>
+            <TextBlock Classes="field-label" IsVisible="{Binding Repeats}" Text="{Binding Summary}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+            <WrapPanel Orientation="Horizontal" IsVisible="{Binding CanSkipOrStop}">
+                <Button Margin="0,0,8,4" Content="Skip this time" AutomationProperties.Name="Skip to the next date" Click="OnSkipClicked" />
+                <Button Margin="0,0,0,4" Content="Stop repeating" AutomationProperties.Name="Stop repeating" Click="OnStopClicked" />
+            </WrapPanel>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

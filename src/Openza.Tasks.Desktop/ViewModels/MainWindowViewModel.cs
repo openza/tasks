@@ -3711,6 +3711,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         DetailNotes = task?.Notes ?? string.Empty;
         DetailReminder = task?.ReminderAt;
         LoadDetailSchedule(task);
+        DetailRepeat.Load(task);
         DetailStatusIndex = StatusIndex(task?.Status ?? TaskItemStatus.Inbox);
         DetailPriorityIndex = Math.Clamp((task?.Priority ?? 2) - 1, 0, 3);
         DetailDate = TaskDetailEditPlanner.DisplayPlannedOn(task) is { } date
