@@ -17,7 +17,7 @@ public static class TaskListProjection
 
         filtered = query.Kind switch
         {
-            TaskListKind.Inbox => filtered.Where(t => t.IsOpen && t.WorkflowStatus == TaskWorkflowStatus.Inbox && string.IsNullOrWhiteSpace(t.ProjectId)),
+            TaskListKind.Inbox => filtered.Where(IsInInbox),
             TaskListKind.NextActions => filtered.Where(t => t.IsOpen && t.WorkflowStatus == TaskWorkflowStatus.Next),
             TaskListKind.Waiting => filtered.Where(t => t.IsOpen && t.WorkflowStatus == TaskWorkflowStatus.Waiting),
             TaskListKind.Someday => filtered.Where(t => t.IsOpen && t.WorkflowStatus == TaskWorkflowStatus.Someday),
@@ -83,6 +83,9 @@ public static class TaskListProjection
             ? sorted
             : ArrangeWithSubtasks(tasks, sorted, query);
     }
+
+    private static bool IsInInbox(TaskItem task) =>
+        task.IsOpen && task.WorkflowStatus == TaskWorkflowStatus.Inbox && string.IsNullOrWhiteSpace(task.ProjectId);
 
     private static bool IsOpenWithoutProject(TaskItem task) =>
         task.IsOpen && string.IsNullOrWhiteSpace(task.ProjectId);
@@ -189,9 +192,19 @@ public static class TaskListProjection
         var added = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<TaskItem>();
 
+        // A subtask must not bring a parent into Inbox or Completed that does not belong there:
+        // those parents are not counted. Search still shows the parent as context.
+        var searching = !string.IsNullOrWhiteSpace(query.SearchText);
+        bool CanShowAsParent(TaskItem parent) => searching || query.Kind switch
+        {
+            TaskListKind.Inbox => IsInInbox(parent),
+            TaskListKind.Completed => parent.IsCompleted,
+            _ => true,
+        };
+
         foreach (var task in matchedTasks)
         {
-            if (!string.IsNullOrWhiteSpace(task.ParentId) && byId.TryGetValue(task.ParentId, out var parent))
+            if (!string.IsNullOrWhiteSpace(task.ParentId) && byId.TryGetValue(task.ParentId, out var parent) && CanShowAsParent(parent))
             {
                 AddTask(parent, includeAllChildren: false);
                 continue;
