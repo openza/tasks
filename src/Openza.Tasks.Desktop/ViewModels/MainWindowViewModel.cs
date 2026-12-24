@@ -2551,8 +2551,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var succeeded = await RunBusyAsync(async () =>
         {
             if (SelectedTask?.Task.Id != task.Id) return;
-            await _taskService.SetCompletedFromSnapshotAsync(task, !task.IsCompleted);
+            var after = await _taskService.SetCompletedFromSnapshotAsync(task, !task.IsCompleted);
             applied = true;
+            if (after.IsCompleted) OfferCompletionUndo(after);
             StatusMessage = task.IsCompleted ? "Task reopened" : "Task completed";
 
             await RefreshAsyncCore();

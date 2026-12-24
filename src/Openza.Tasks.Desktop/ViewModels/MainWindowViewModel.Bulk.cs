@@ -95,6 +95,25 @@ public sealed partial class MainWindowViewModel
         NotifyTaskBulkStatus();
     }
 
+    /// <summary>
+    /// Offers Undo after finishing one task. Undo reopens it, which for a repeating task also
+    /// takes back the next round while it is unchanged.
+    /// </summary>
+    private void OfferCompletionUndo(TaskItem completed)
+    {
+        var reopen = new UpdateTaskRequest
+        {
+            TaskId = completed.Id,
+            ExpectedRevision = completed.Revision,
+            Completed = OptionalValue<bool>.Set(false),
+        };
+        _taskBulkUndo = [new TaskBulkUndo(completed.Id, completed.Title,
+            [new TaskBulkEditUndo(reopen, completed.PlannedAt, completed.DeadlineAt, null)], null)];
+        _taskBulkUndoStatus = "Task completed";
+        OnPropertyChanged(nameof(CanUndoTaskBulkAction));
+        NotifyTaskBulkStatus();
+    }
+
     private void DropTaskBulkUndo()
     {
         _taskBulkUndoStatus = null;

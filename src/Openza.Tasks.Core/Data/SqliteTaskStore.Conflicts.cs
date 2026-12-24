@@ -198,6 +198,13 @@ public sealed partial class SqliteTaskStore
                     continue;
                 }
                 if (operation == "task.createRich") createdTask = mutation["payload"]?["task"]?.DeepClone() as JsonObject;
+                // A new subtask is queued as its create followed by the move under its parent.
+                if (operation == "task.setParent" && createdTask is not null && operations.SequenceEqual(["task.createRich"]))
+                {
+                    createdTask["parentId"] = mutation["payload"]?["parentId"]?.DeepClone();
+                    operations.Add(operation);
+                    continue;
+                }
                 if (operation is not ("task.patch" or "task.updateOpenzaFields")) { supported = false; operations.Add(operation); continue; }
                 if (operation == "task.patch" && IsBulkTaskPatch(row.Json)) { supported = false; operations.Add(operation); continue; }
                 var patch = (operation == "task.patch" ? mutation["payload"]!["fields"]! : mutation["payload"]!).AsObject();
@@ -436,13 +443,17 @@ public sealed partial class SqliteTaskStore
     private static bool IsDuplicateRepeatFinish(ConflictState conflict)
     {
         if (conflict.Cloud is not { } cloud || cloud["deletedAt"] is not null || conflict.Dependents.Count > 0 || conflict.Fields.Count > 0 ||
-            conflict.IsProjectEdit || conflict.IsProjectMove || !RepeatRule.IsOpenzaRule(Text(cloud["recurrenceRule"])))
+            conflict.IsProjectEdit || conflict.IsProjectMove)
             return false;
         if (conflict.Operations.Count > 0 && conflict.Operations.All(operation => operation == "task.complete"))
-            return conflict.RejectionCode is "invalid_transition" or "version_conflict" or null && Text(cloud["completionState"]) == "completed";
-        return conflict.Operations is ["task.createRich"] && conflict.RejectionCode == "entity_exists" &&
+            return RepeatRule.IsOpenzaRule(Text(cloud["recurrenceRule"])) &&
+                conflict.RejectionCode is "invalid_transition" or "version_conflict" or null && Text(cloud["completionState"]) == "completed";
+        // The next round, or one of its subtask copies: same derived ID, made the same way.
+        return conflict.Operations is ["task.createRich"] or ["task.createRich", "task.setParent"] && conflict.RejectionCode == "entity_exists" &&
             conflict.CreatedTask is { } created &&
-            Text(created["recurrenceRule"]) == Text(cloud["recurrenceRule"]) && Text(created["title"]) == Text(cloud["title"]);
+            (RepeatRule.IsOpenzaRule(Text(cloud["recurrenceRule"])) || Text(cloud["parentId"]) is not null) &&
+            Text(created["recurrenceRule"]) == Text(cloud["recurrenceRule"]) && Text(created["title"]) == Text(cloud["title"]) &&
+            Text(created["parentId"]) == Text(cloud["parentId"]) && Text(created["spaceId"]) == Text(cloud["spaceId"]);
 
         static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
     }

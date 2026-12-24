@@ -137,16 +137,10 @@ public sealed partial class TaskApplicationService
                 case TaskIdUse.Free:
                     var now = DateTimeOffset.UtcNow;
                     var next = expected with { Id = id, CreatedAt = now, UpdatedAt = now };
-                    if (cloud is not null)
-                    {
-                        if (!await sqlite.SupportsPersonalCloudWorkspaceAsync(cloud.InstanceId, cancellationToken).ConfigureAwait(false))
-                            return;
-                        await sqlite.CreateRichTaskWithPersonalCloudIntentAsync(next, cloud.InstanceId, cloud.DeviceId, cancellationToken: cancellationToken).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        await Store.UpsertTaskAsync(next, cancellationToken).ConfigureAwait(false);
-                    }
+                    if (cloud is not null && !await sqlite.SupportsPersonalCloudWorkspaceAsync(cloud.InstanceId, cancellationToken).ConfigureAwait(false))
+                        return;
+                    await CreateRoundTaskAsync(sqlite, next, cancellationToken).ConfigureAwait(false);
+                    await CopySubtasksAsync(sqlite, round.Id, next, cancellationToken).ConfigureAwait(false);
                     return;
                 default:
                     // In Recently deleted or used before: leave it and use the next ID.
@@ -167,13 +161,105 @@ public sealed partial class TaskApplicationService
             if (use == TaskIdUse.Free) return;
             if (use != TaskIdUse.Active) continue;
             var next = await RequireTaskAsync(id, cancellationToken).ConfigureAwait(false);
-            var hasSubtasks = (await GetTaskChildCountsAsync(cancellationToken).ConfigureAwait(false)).GetValueOrDefault(id) > 0;
-            // Only a next round that is still exactly as it was made goes; any change keeps it.
+            // Only a next round that is still exactly as it was made, subtasks included, goes; any change keeps it.
             // Personal Cloud can only purge a task once it has synced, so there it goes to Recently deleted.
-            if (!hasSubtasks && IsUnchangedNextRound(next, expected))
+            if (IsUnchangedNextRound(next, expected) && await HasUnchangedSubtaskCopiesAsync(round.Id, next, cancellationToken).ConfigureAwait(false))
                 await DeleteTaskSubtreeWithSummaryAsync(id, next.Revision, cancellationToken, permanently: cloud is null).ConfigureAwait(false);
             return;
         }
+    }
+
+    private async Task CreateRoundTaskAsync(SqliteTaskStore sqlite, TaskItem task, CancellationToken cancellationToken)
+    {
+        if (PersonalCloudTarget() is { } cloud)
+            await sqlite.CreateRichTaskWithPersonalCloudIntentAsync(task, cloud.InstanceId, cloud.DeviceId, cancellationToken: cancellationToken).ConfigureAwait(false);
+        else
+            await Store.UpsertTaskAsync(task, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Copies the finished round's subtasks, at every level, onto the next round. Every copy starts
+    /// unticked. Each copy's ID is worked out from its source subtask, like the next round's.
+    /// </summary>
+    private async Task CopySubtasksAsync(SqliteTaskStore sqlite, string roundId, TaskItem next, CancellationToken cancellationToken)
+    {
+        var cloud = PersonalCloudTarget();
+        var newIds = new Dictionary<string, string>(StringComparer.Ordinal) { [roundId] = next.Id };
+        foreach (var source in await ReadDescendantsAsync(roundId, cancellationToken).ConfigureAwait(false))
+        {
+            if (source.ParentId is null || !newIds.TryGetValue(source.ParentId, out var parentId)) continue;
+            for (var attempt = 0; attempt < NextRoundIdAttempts; attempt++)
+            {
+                var id = NextRoundId(source.Id, attempt);
+                var use = await sqlite.GetTaskIdUseAsync(id, cloud?.InstanceId, cancellationToken).ConfigureAwait(false);
+                if (use == TaskIdUse.Active) { newIds[source.Id] = id; break; }
+                if (use != TaskIdUse.Free) continue;
+                var now = DateTimeOffset.UtcNow;
+                await CreateRoundTaskAsync(sqlite, SubtaskCopy(source, next, parentId) with { Id = id, CreatedAt = now, UpdatedAt = now },
+                    cancellationToken).ConfigureAwait(false);
+                newIds[source.Id] = id;
+                break;
+            }
+        }
+    }
+
+    private async Task<bool> HasUnchangedSubtaskCopiesAsync(string roundId, TaskItem next, CancellationToken cancellationToken)
+    {
+        var sources = await ReadDescendantsAsync(roundId, cancellationToken).ConfigureAwait(false);
+        var copies = await ReadDescendantsAsync(next.Id, cancellationToken).ConfigureAwait(false);
+        if (sources.Count != copies.Count) return false;
+        var sourceByCopyId = new Dictionary<string, TaskItem>(StringComparer.Ordinal);
+        foreach (var source in sources)
+            for (var attempt = 0; attempt < NextRoundIdAttempts; attempt++)
+                sourceByCopyId.TryAdd(NextRoundId(source.Id, attempt), source);
+        var newIds = new Dictionary<string, string>(StringComparer.Ordinal) { [roundId] = next.Id };
+        foreach (var copy in copies)
+            if (sourceByCopyId.TryGetValue(copy.Id, out var source)) newIds[source.Id] = copy.Id;
+        foreach (var copy in copies)
+        {
+            if (!sourceByCopyId.TryGetValue(copy.Id, out var source) || source.ParentId is null ||
+                !newIds.TryGetValue(source.ParentId, out var parentId))
+                return false;
+            var expected = SubtaskCopy(source, next, parentId);
+            if (!copy.IsOpen || copy.Title != expected.Title || copy.Notes != expected.Notes || copy.ParentId != expected.ParentId ||
+                copy.ProjectId != expected.ProjectId || copy.Priority != expected.Priority || copy.WorkflowStatus != expected.WorkflowStatus ||
+                copy.PlannedOn is not null || copy.PlannedAt is not null || copy.DeadlineOn is not null || copy.DeadlineAt is not null ||
+                copy.RecurrenceRule is not null || copy.ReminderAt is not null || copy.ScheduledStart is not null ||
+                copy.DurationMinutes != expected.DurationMinutes ||
+                !copy.Labels.Select(label => label.Id).ToHashSet(StringComparer.Ordinal).SetEquals(expected.Labels.Select(label => label.Id)))
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>A subtask as the next round gets it: unticked, without dates or its own repeat.</summary>
+    private static TaskItem SubtaskCopy(TaskItem source, TaskItem next, string parentId) => new()
+    {
+        SpaceId = next.SpaceId,
+        IntegrationId = IntegrationIds.Local,
+        Title = source.Title,
+        Notes = source.Notes,
+        ProjectId = next.ProjectId,
+        ParentId = parentId,
+        Priority = source.Priority,
+        WorkflowStatus = source.WorkflowStatus,
+        CompletionState = TaskCompletionState.Open,
+        DurationMinutes = source.DurationMinutes,
+        Labels = source.Labels,
+    };
+
+    /// <summary>All subtasks under a task, parents before their children.</summary>
+    private async Task<List<TaskItem>> ReadDescendantsAsync(string rootId, CancellationToken cancellationToken)
+    {
+        var tasks = await Store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All, IncludeSubtasks = true }, cancellationToken).ConfigureAwait(false);
+        var children = tasks.Where(task => task.ParentId is not null).ToLookup(task => task.ParentId!, StringComparer.Ordinal);
+        var result = new List<TaskItem>();
+        var seen = new HashSet<string>(StringComparer.Ordinal) { rootId };
+        var queue = new Queue<string>([rootId]);
+        while (queue.TryDequeue(out var parent))
+            foreach (var child in children[parent].OrderBy(task => task.CreatedAt).ThenBy(task => task.Id, StringComparer.Ordinal))
+                if (seen.Add(child.Id)) { result.Add(child); queue.Enqueue(child.Id); }
+        return result;
     }
 
     /// <summary>The next round as finishing <paramref name="round"/> makes it, without ID or times.</summary>

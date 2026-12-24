@@ -42,6 +42,55 @@ public sealed class RepeatingTaskServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Subtasks_come_back_unticked_on_the_next_round_and_go_with_the_takeback()
+    {
+        var (store, service) = await CreateAsync();
+        var task = await CreateRepeatingAsync(service, RepeatRule.Daily(), Today);
+        var pack = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Pack bag", ParentId = task.Id });
+        var shoes = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Shoes", ParentId = pack.Id });
+        await service.CreateTaskAsync(new CreateTaskRequest { Title = "Fill bottle", ParentId = task.Id });
+        await service.SetCompletedAsync(shoes.Id, true);
+        await service.SetCompletedAsync(pack.Id, true);
+
+        await service.SetCompletedAsync(task.Id, true);
+
+        var nextId = TaskApplicationService.NextRoundId(task.Id);
+        var all = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All, IncludeSubtasks = true });
+        var children = all.Where(item => item.ParentId == nextId).OrderBy(item => item.Title).ToArray();
+        Assert.Equal(["Fill bottle", "Pack bag"], children.Select(item => item.Title));
+        Assert.All(children, child => Assert.True(child.IsOpen));
+        var grandchild = Assert.Single(all, item => item.ParentId == children[1].Id);
+        Assert.Equal("Shoes", grandchild.Title);
+        Assert.True(grandchild.IsOpen);
+        // The finished round keeps its own subtasks as they were.
+        Assert.Equal(2, all.Count(item => item.ParentId == task.Id));
+        Assert.True((await store.GetTaskAsync(shoes.Id))!.IsCompleted);
+
+        await service.SetCompletedAsync(task.Id, false);
+
+        Assert.Null(await store.GetTaskAsync(nextId));
+        Assert.Null(await store.GetTaskAsync(grandchild.Id));
+        Assert.Equal([task.Id], (await OpenRoundsAsync(service, "Repeat me")).Select(round => round.Id));
+    }
+
+    [Fact]
+    public async Task Reopening_keeps_a_next_round_whose_subtask_copy_was_ticked()
+    {
+        var (store, service) = await CreateAsync();
+        var task = await CreateRepeatingAsync(service, RepeatRule.Daily(), Today);
+        await service.CreateTaskAsync(new CreateTaskRequest { Title = "Pack bag", ParentId = task.Id });
+        await service.SetCompletedAsync(task.Id, true);
+        var nextId = TaskApplicationService.NextRoundId(task.Id);
+        var copy = (await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All, IncludeSubtasks = true }))
+            .Single(item => item.ParentId == nextId);
+        await service.SetCompletedAsync(copy.Id, true);
+
+        await service.SetCompletedAsync(task.Id, false);
+
+        Assert.NotNull(await store.GetTaskAsync(nextId));
+    }
+
+    [Fact]
     public async Task Finishing_late_gives_one_next_round()
     {
         var (_, service) = await CreateAsync();
@@ -274,7 +323,7 @@ public sealed class RepeatingTaskServiceTests : IDisposable
         var rule = RepeatRule.Daily().ToString();
         var today = Today.ToString("yyyy-MM-dd");
         await store.ApplyPersonalCloudChangePageAsync(instance, device, PersonalCloudWorkspaceTests.Page(1, [PersonalCloudWorkspaceTests.Space()],
-            tasks: [CloudTask("task_round", 1, today, rule)]));
+            tasks: [CloudTask("task_round", 1, today, rule), CloudSubtask("task_step", "task_round", 1)]));
         var cloud = new Openza.Tasks.Core.PersonalCloud.PersonalCloudConnectionProfile
         {
             InstanceId = instance, DeviceId = device, ArtifactVersion = "test",
@@ -285,17 +334,23 @@ public sealed class RepeatingTaskServiceTests : IDisposable
         // This computer finishes the round while offline.
         await service.SetCompletedAsync("task_round", true);
         var nextId = TaskApplicationService.NextRoundId("task_round");
+        var stepCopyId = TaskApplicationService.NextRoundId("task_step");
 
         // The other computer finished it first; its changes arrive.
         await store.ApplyPersonalCloudChangePageAsync(instance, device, PersonalCloudWorkspaceTests.Page(2,
             tasks: [CloudTask("task_round", 2, today, rule, completedAt: "2026-12-24T06:00:00.000Z"),
-                CloudTask(nextId, 1, Today.AddDays(1).ToString("yyyy-MM-dd"), rule, createdAt: "2026-12-24T06:00:00.000Z")]));
+                CloudTask(nextId, 1, Today.AddDays(1).ToString("yyyy-MM-dd"), rule, createdAt: "2026-12-24T06:00:00.000Z"),
+                CloudSubtask(stepCopyId, nextId, 1)]));
 
         // Personal Cloud refuses this computer's copies of the same changes.
         var pending = await store.GetPendingPersonalCloudOutboxAsync(instance, device);
         Assert.True(await store.ParkRejectedPersonalCloudTaskAsync(pending.Single(entry => entry.Operation == "task.complete"), "invalid_transition", CancellationToken.None));
         pending = await store.GetPendingPersonalCloudOutboxAsync(instance, device);
-        Assert.True(await store.ParkRejectedPersonalCloudTaskAsync(pending.Single(entry => entry.Operation == "task.createRich"), "entity_exists", CancellationToken.None));
+        while (pending.FirstOrDefault(entry => entry.Operation == "task.createRich") is { } create)
+        {
+            Assert.True(await store.ParkRejectedPersonalCloudTaskAsync(create, "entity_exists", CancellationToken.None));
+            pending = await store.GetPendingPersonalCloudOutboxAsync(instance, device);
+        }
 
         await store.AutoResolvePersonalCloudTaskConflictsAsync(instance);
 
@@ -305,6 +360,14 @@ public sealed class RepeatingTaskServiceTests : IDisposable
         var open = await OpenRoundsAsync(service, "Round");
         Assert.Equal([nextId], open.Select(round => round.Id));
         Assert.Equal(Today.AddDays(1), open[0].PlannedOn);
+        Assert.Equal(nextId, (await store.GetTaskAsync(stepCopyId))!.ParentId);
+    }
+
+    private static Dictionary<string, object?> CloudSubtask(string id, string parentId, long version)
+    {
+        var record = CloudTask(id, version, "", "", createdAt: "2026-12-24T06:00:00.000Z");
+        record["parentId"] = parentId; record["title"] = "Step"; record["plannedOn"] = null; record["recurrenceRule"] = null;
+        return record;
     }
 
     private static Dictionary<string, object?> CloudTask(string id, long version, string plannedOn, string rule,
