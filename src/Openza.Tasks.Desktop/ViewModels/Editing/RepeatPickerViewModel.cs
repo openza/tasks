@@ -112,6 +112,8 @@ public sealed class RepeatPickerViewModel : ObservableObject
     };
     /// <summary>Skip and Stop repeating apply to the saved repeat of an open task.</summary>
     public bool CanSkipOrStop => IsEditable && _isOpen && _currentRule is not null;
+    /// <summary>The last round has no next date to skip to; it can only be finished, deleted or stopped.</summary>
+    public bool CanSkip => CanSkipOrStop && RepeatRule.TryParse(_currentRule, out var rule) && !rule.IsLastRound;
 
     /// <summary>Shows the task's current repeat without raising <see cref="RuleChosen"/>.</summary>
     public void Load(TaskItem? task)
@@ -186,7 +188,7 @@ public sealed class RepeatPickerViewModel : ObservableObject
         foreach (var name in new[]
         {
             nameof(Repeats), nameof(ShowInterval), nameof(ShowWeekdays), nameof(ShowMonthly), nameof(ShowYearly),
-            nameof(ShowAfterUnit), nameof(ShowEnds), nameof(ShowUntil), nameof(ShowTimes), nameof(IntervalUnit), nameof(CanSkipOrStop),
+            nameof(ShowAfterUnit), nameof(ShowEnds), nameof(ShowUntil), nameof(ShowTimes), nameof(IntervalUnit), nameof(CanSkipOrStop), nameof(CanSkip),
         })
             OnPropertyChanged(name);
     }
@@ -238,7 +240,8 @@ public sealed class RepeatPickerViewModel : ObservableObject
         for (var index = 0; index < 7; index++) SetWeekdayQuietly(index, false);
         MonthlyByWeekday = false;
         MonthDay = date.Day;
-        WeekOfMonthIndex = Math.Min((date.Day - 1) / 7, 3);
+        var week = (date.Day - 1) / 7;
+        WeekOfMonthIndex = week >= 4 ? 4 : week;
         MonthWeekdayIndex = MondayIndex(date.DayOfWeek);
         YearMonthIndex = date.Month - 1;
         YearDay = date.Day;

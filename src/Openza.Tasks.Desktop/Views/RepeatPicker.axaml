@@ -68,7 +68,7 @@
             </WrapPanel>
             <TextBlock Classes="field-label" IsVisible="{Binding Repeats}" Text="{Binding Summary}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
             <WrapPanel Orientation="Horizontal" IsVisible="{Binding CanSkipOrStop}">
-                <Button Margin="0,0,8,4" Content="Skip this time" AutomationProperties.Name="Skip to the next date" Click="OnSkipClicked" />
+                <Button Margin="0,0,8,4" Content="Skip this time" IsVisible="{Binding CanSkip}" AutomationProperties.Name="Skip to the next date" Click="OnSkipClicked" />
                 <Button Margin="0,0,0,4" Content="Stop repeating" AutomationProperties.Name="Stop repeating" Click="OnStopClicked" />
             </WrapPanel>
         </StackPanel>
