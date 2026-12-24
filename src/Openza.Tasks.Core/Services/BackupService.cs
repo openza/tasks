@@ -349,6 +349,7 @@ public sealed class BackupService(
     {
         try
         {
+            await KeepRecentlyDeletedTasksAsync(path, cancellationToken).ConfigureAwait(false);
             var store = new SqliteTaskStore(path);
             await store.InitializeAsync(cancellationToken).ConfigureAwait(false);
             await store.GetSpacesAsync(includeArchived: true, cancellationToken).ConfigureAwait(false);
@@ -360,6 +361,25 @@ public sealed class BackupService(
             throw new InvalidDataException(
                 "Restore is refused because Openza can't read this backup. Your current data was not changed. Choose another backup.", exception);
         }
+    }
+
+    // Opening a store erases tasks deleted more than 30 days ago, which in an old backup can be all of
+    // them. Time in the backup must not count: the newest deletion becomes today, or later when the
+    // oldest would otherwise have less than a week left. All dates move by the same amount.
+    private static async Task KeepRecentlyDeletedTasksAsync(string path, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(path, SqliteOpenMode.ReadWrite, cancellationToken).ConfigureAwait(false);
+        if (!await TableExistsAsync(connection, "recently_deleted_tasks", cancellationToken).ConfigureAwait(false)) return;
+        var now = DateTimeOffset.UtcNow;
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH shift(ms) AS MATERIALIZED (
+                SELECT MAX(0,@now-MAX(deleted_at),@oldest-MIN(deleted_at)) FROM recently_deleted_tasks)
+            UPDATE recently_deleted_tasks SET deleted_at=deleted_at+(SELECT ms FROM shift)
+            """;
+        command.Parameters.AddWithValue("@now", now.ToUnixTimeMilliseconds());
+        command.Parameters.AddWithValue("@oldest", now.AddDays(-23).ToUnixTimeMilliseconds());
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task ReplaceDatabaseFileAsync(string preparedPath, string databasePath, CancellationToken cancellationToken)

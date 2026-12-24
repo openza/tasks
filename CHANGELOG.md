@@ -8,6 +8,7 @@ All notable changes to Openza Tasks will be documented in this file.
 - Backups from a computer that used Personal Cloud can be restored on a new computer. Openza restores the data without the old computer's cloud connection and says what to connect again.
 - A backup from another computer can be restored when it has changes waiting for Todoist or Microsoft To Do. Openza keeps those changes under Failed provider changes in Sync and never sends them by itself. Use Send or Discard for each one, or `openza sync failed send` and `discard`.
 - A failed or cancelled restore leaves the current database unchanged. Restore stops if another program is still using it. A backup that Openza can't open, or that a newer version of Openza Tasks made, is refused before anything is replaced.
+- Restoring an old backup keeps its Recently deleted tasks for at least another week instead of erasing them.
 - Read-only backup files can be restored on Windows. Private copies left by a restore that stopped unexpectedly are removed at the next restore.
 
 ## [1.8.1] - 2026-12-19

@@ -1614,6 +1614,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             PageSubtitle = SubtitleFor(SelectedNavigation.Kind);
             StatusMessage = (LastRestore.SafetyPointCreated ? "Database restored; a safety restore point was created" : "Database restored")
                 + (LastRestore.Notice is { } notice ? $". {notice}" : "");
+            // The notice says what to reconnect, so it stays until the user closes it.
+            IsStatusMessagePersistent = LastRestore.Notice is not null;
             await RefreshAsyncCore();
             LoadRestorePointsCore();
         });

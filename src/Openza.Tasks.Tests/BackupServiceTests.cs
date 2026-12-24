@@ -853,6 +853,7 @@ public sealed class BackupServiceTests : IDisposable
         Assert.Contains(diagnostics, message => message.Contains("retention", StringComparison.OrdinalIgnoreCase));
         Assert.Contains("Database restored", viewModel.StatusMessage, StringComparison.Ordinal);
         Assert.Null(viewModel.LastRestore!.Notice);
+        Assert.False(viewModel.IsStatusMessagePersistent);
 
         // A backup from a computer that used Personal Cloud also says what to reconnect.
         var cloudPath = await CreateDatabaseAsync("retention-failure-cloud.db", taskId: "task_from_cloud");
@@ -860,6 +861,9 @@ public sealed class BackupServiceTests : IDisposable
         Assert.True(await viewModel.RestoreDatabaseAsync(cloudPath));
         Assert.Contains("connect Personal Cloud in Settings", viewModel.LastRestore!.Notice, StringComparison.Ordinal);
         Assert.Contains(viewModel.LastRestore!.Notice!, viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.True(viewModel.IsStatusMessagePersistent);
+        viewModel.DismissStatusMessage();
+        Assert.Empty(viewModel.StatusMessage);
     }
 
     private BackupService CreateService(

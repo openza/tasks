@@ -10,6 +10,7 @@ using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Services;
 using Openza.Tasks.Application.Sync;
+using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Tests;
@@ -941,6 +942,173 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
         }
     }
 
+    // The dates are days before the restore. Longer spans happen when an unsent change held a task back.
+    [Theory]
+    [InlineData(true, 90, 95, 118)]
+    [InlineData(true, 90, 100, 160)]
+    [InlineData(false, 90, 95, 118)]
+    [InlineData(false, 0, 10, 29)]
+    public async Task Restoring_an_old_backup_keeps_its_deleted_tasks_and_their_order(bool otherComputer, int newest, int middle, int oldest)
+    {
+        var old = otherComputer ? await CreateOldComputerStoreAsync() : await CreateStoreAsync("old.db", null);
+        var ages = new Dictionary<string, int> { ["task_newest"] = newest, ["task_middle"] = middle, ["task_oldest"] = oldest };
+        foreach (var id in ages.Keys)
+        {
+            await old.UpsertTaskAsync(new TaskItem { Id = id, Title = id });
+            await new TaskApplicationService(old).DeleteTaskAsync(id);
+        }
+        var now = DateTimeOffset.UtcNow;
+        foreach (var (id, age) in ages)
+            await ExecuteAsync(old.DatabasePath, $"UPDATE recently_deleted_tasks SET deleted_at={now.AddDays(-age).ToUnixTimeMilliseconds()} WHERE task_id='{id}'");
+        SqliteConnection.ClearAllPools();
+        var backup = await new BackupService(old.DatabasePath, Path.Combine(_directory, "old-backups"),
+            context: new BackupContext("test.identity", "test", "1.2.3.4")).CreateBackupAsync();
+        var before = Hash(backup);
+        var live = await CreateStoreAsync("live.db", "live_task");
+
+        await CreateService(live.DatabasePath).RestoreBackupAsync(backup);
+
+        Task<long> DateAsync(string id) => ScalarAsync(live.DatabasePath, $"SELECT deleted_at FROM recently_deleted_tasks WHERE task_id='{id}'");
+        // The first open is the restored app's; the second is a week later.
+        await live.InitializeAsync();
+        await new SqliteTaskStore(live.DatabasePath, timeProvider: new LaterClock(TimeSpan.FromDays(6.9))).InitializeAsync();
+        Assert.Equal(ages.Keys.Order(), (await DeletedTasksAsync(live)).Select(task => task.Id).Order());
+        var newestDate = await DateAsync("task_newest");
+        Assert.True(newestDate >= now.ToUnixTimeMilliseconds());
+        Assert.Equal((long)TimeSpan.FromDays(middle - newest).TotalMilliseconds, newestDate - await DateAsync("task_middle"));
+        Assert.Equal((long)TimeSpan.FromDays(oldest - newest).TotalMilliseconds, newestDate - await DateAsync("task_oldest"));
+        Assert.Equal(before, Hash(backup));
+
+        await new TaskApplicationService(live).RestoreRecentlyDeletedTaskAsync("task_oldest");
+        Assert.NotNull(await live.GetTaskAsync("task_oldest"));
+        // The clean-up still works once the time is over.
+        await new SqliteTaskStore(live.DatabasePath, timeProvider: new LaterClock(TimeSpan.FromDays(90))).InitializeAsync();
+        Assert.Empty(await DeletedTasksAsync(live));
+        Assert.Equal(0, await ScalarAsync(live.DatabasePath, "SELECT COUNT(*) FROM tasks WHERE id='task_newest'"));
+    }
+
+    // Version 22 had no Recently deleted list. A deleted cloud task was only marked as deleted.
+    [Fact]
+    public async Task Version_22_backup_with_old_deletions_restores_and_does_not_bring_them_back()
+    {
+        var old = await CreateOldComputerStoreAsync();
+        await old.DeleteTaskWithPersonalCloudIntentAsync("task_deleted_later", DateTimeOffset.UtcNow.AddDays(-90), 1, OldInstance, OldDevice);
+        await ExecuteAsync(old.DatabasePath, "DROP TABLE recently_deleted_tasks; PRAGMA user_version=22;");
+        SqliteConnection.ClearAllPools();
+        var rows = await CountAsync(old.DatabasePath, "tasks");
+        var live = await CreateStoreAsync("live.db", null);
+
+        var result = await CreateService(live.DatabasePath).RestoreBackupAsync(old.DatabasePath);
+
+        Assert.Equal(new RestoreResult(true, 0, 1, SafetyPointCreated: true), result);
+        await live.InitializeAsync();
+        Assert.Equal(SqliteTaskStore.CurrentSchemaVersion, await ScalarAsync(live.DatabasePath, "PRAGMA user_version"));
+        Assert.Equal(rows, await CountAsync(live.DatabasePath, "tasks"));
+        Assert.NotNull(await live.GetTaskAsync("task_replicated"));
+        Assert.Null(await live.GetTaskAsync("task_deleted_later"));
+        Assert.Empty(await DeletedTasksAsync(live));
+    }
+
+    [Fact]
+    public async Task Waiting_trash_and_held_label_changes_are_reported_and_never_replayed()
+    {
+        var old = await CreateOldComputerStoreAsync();
+        await old.SavePersonalCloudWorkspaceCapabilitiesAsync(OldInstance, true, true);
+        string[] ids = ["task_trashed", "task_trash_edited", "task_purged", "task_brought_back", "task_labelled"];
+        await old.ApplyPersonalCloudChangePageAsync(OldInstance, OldDevice, PersonalCloudWorkspaceTests.Page(2, tasks: [.. ids.Select(id => CloudTask(id, id, 1))]));
+        var deletedAt = DateTimeOffset.UtcNow.AddDays(-40);
+        var sequence = 3;
+        foreach (var id in ids[..4])
+            await old.ApplyPersonalCloudChangePageAsync(OldInstance, OldDevice, DeletedPage(sequence++, id, deletedAt));
+        // Delete permanently and Restore on the old computer, then the edits that an older cloud holds back.
+        await ExecuteAsync(old.DatabasePath, $"UPDATE recently_deleted_tasks SET deleted_at={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
+        Assert.Equal(1, await old.ChangeRecentlyDeletedAsync("task_purged", permanently: true, OldInstance, OldDevice));
+        Assert.Equal(1, await old.ChangeRecentlyDeletedAsync("task_brought_back", permanently: false, OldInstance, OldDevice));
+        var edit = await new TaskApplicationService(old, () => new() { InstanceId = OldInstance, DeviceId = OldDevice, ServiceOrigin = new Uri("https://synthetic.example.test/"), ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow })
+            .EditTasksAsync(["task_labelled"], new UpdateTaskRequest { TaskId = "task_labelled" }, labels: new TaskLabelChange(["Mine"], []));
+        Assert.All(edit.Items, item => Assert.Null(item.Error));
+        Assert.True((await old.PreparePersonalCloudLabelQueueAsync(OldInstance, OldDevice, true, true, default)).Deferred);
+        Assert.True(await ScalarAsync(old.DatabasePath, "SELECT COUNT(*) FROM personal_cloud_outbox WHERE operation='task.patch' AND device_sequence IS NULL") > 0);
+        await ExecuteAsync(old.DatabasePath, $"UPDATE recently_deleted_tasks SET deleted_at={deletedAt.ToUnixTimeMilliseconds()}");
+        SqliteConnection.ClearAllPools();
+        var backup = await new BackupService(old.DatabasePath, Path.Combine(_directory, "old-backups"),
+            context: new BackupContext("test.identity", "test", "1.2.3.4")).CreateBackupAsync();
+        var live = await CreateStoreAsync("live.db", null);
+
+        var result = await CreateService(live.DatabasePath).RestoreBackupAsync(backup);
+
+        Assert.Equal((1, 1), (result.UnsentCloudDeletionCount, result.UnsentCloudRestoreCount));
+        Assert.True(result.UnsentCloudItemCount >= 1);
+        Assert.Contains("1 deletion never reached the cloud", result.Notice, StringComparison.Ordinal);
+        Assert.Contains("Connecting deletes it again", result.Notice, StringComparison.Ordinal);
+        await live.InitializeAsync();
+        await AssertNoOldComputerStateAsync(live.DatabasePath);
+        Assert.Equal(["task_trash_edited", "task_trashed"], (await DeletedTasksAsync(live)).Select(task => task.Id).Order(StringComparer.Ordinal));
+        Assert.NotNull(await live.GetTaskAsync("task_brought_back"));
+        Assert.Null(await live.GetTaskAsync("task_purged"));
+        Assert.Contains((await live.GetTaskAsync("task_labelled"))!.Labels, label => label.Name == "Mine");
+
+        // Before Personal Cloud is connected, Restore must show the task again.
+        var service = new TaskApplicationService(live);
+        await service.RestoreRecentlyDeletedTaskAsync("task_trashed");
+        Assert.NotNull(await live.GetTaskAsync("task_trashed"));
+
+        // The cloud still has every task that its own state says, and nothing is sent as the old computer.
+        var stamp = PersonalCloudK0Mapper.FormatTimestamp(DateTimeOffset.UtcNow.AddDays(-2));
+        string[] deleted = ["task_trashed", "task_trash_edited", "task_purged", "task_brought_back"];
+        var cloud = new Cloud([CloudTask("task_replicated", "Replicated", 1), CloudTask("task_deleted_later", "Deleted later", 1), CloudTask("task_labelled", "task_labelled", 1),
+            .. deleted.Select(id => CloudTask(id, id, 2, ("deletedAt", stamp)))])
+        {
+            Tombstones = [.. deleted.Select(id => new { entityKind = "task", entityId = id, entityVersion = 2, deletedAt = stamp, purgeAfter = (string?)null, restorable = true })],
+        };
+        Assert.Null((await PairAndSyncAsync(live, cloud)).BlockedCode);
+        Assert.Equal(deleted.Order(StringComparer.Ordinal), (await DeletedTasksAsync(live)).Select(task => task.Id).Order(StringComparer.Ordinal));
+        Assert.NotNull(await live.GetTaskAsync("task_labelled"));
+        Assert.DoesNotContain(cloud.Mutations, mutation => deleted.Contains(mutation.GetProperty("entityId").GetString()));
+        Assert.All(cloud.Mutations, mutation => Assert.Equal(NewDevice, mutation.GetProperty("deviceId").GetString()));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Waiting_trash_change_from_this_computer_still_refuses_the_restore(bool permanently)
+    {
+        var store = await CreateOldComputerStoreAsync();
+        await store.ApplyPersonalCloudChangePageAsync(OldInstance, OldDevice, DeletedPage(2, "task_replicated", DateTimeOffset.UtcNow));
+        var service = CreateService(store.DatabasePath);
+        var settled = await service.CreateBackupAsync();
+        await store.ChangeRecentlyDeletedAsync("task_replicated", permanently, OldInstance, OldDevice);
+        SqliteConnection.ClearAllPools();
+        var before = Hash(store.DatabasePath);
+
+        var exception = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => service.RestoreBackupAsync(settled));
+
+        Assert.Equal("pending_intents", exception.Code);
+        Assert.Equal(before, Hash(store.DatabasePath));
+    }
+
+    private static Task<IReadOnlyList<TaskItem>> DeletedTasksAsync(SqliteTaskStore store) =>
+        store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted, IncludeSubtasks = true });
+
+    private static string DeletedPage(long sequence, string id, DateTimeOffset deletedAt) => PersonalCloudK0Codec.Serialize(new
+    {
+        protocolVersion = 1, product = "tasks", nextCheckpoint = sequence,
+        changes = new[]
+        {
+            new
+            {
+                protocolVersion = 1, product = "tasks", changeSeq = sequence, mutationId = $"mutation_delete_{sequence}", operation = "task.deleted", entityKind = "task",
+                entityId = id, entityVersion = 2, serverAcceptedAt = Stamp,
+                payload = new { task = new { id, deletedAt = PersonalCloudK0Mapper.FormatTimestamp(deletedAt) }, restorable = true },
+            },
+        },
+    });
+
+    private sealed class LaterClock(TimeSpan later) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + later;
+    }
+
     private static async Task<TaskItem> LinkTodoistTaskAsync(SqliteTaskStore store, string remoteId, string? recurrence = null)
     {
         await store.SetIntegrationConfiguredAsync(IntegrationIds.Todoist, true);
@@ -1144,13 +1312,14 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
 
     private sealed class Cloud(params object[] tasks) : HttpMessageHandler
     {
-        private static readonly string[] EmptySections = "taskLabels tombstones sourceDescriptors externalCommands scopes catalog intents routes".Split(' ');
+        private static readonly string[] EmptySections = "taskLabels sourceDescriptors externalCommands scopes catalog intents routes".Split(' ');
         private const long Checkpoint = 9;
         public List<JsonElement> Mutations { get; } = [];
         public string Device { get; init; } = NewDevice;
         public object[] Spaces { get; init; } = [PersonalCloudWorkspaceTests.Space()];
         public object[] Projects { get; init; } = [PersonalCloudWorkspaceTests.Project()];
         public object[] Labels { get; init; } = [];
+        public object[] Tombstones { get; init; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -1167,6 +1336,7 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
                     snapshot["spaces"] = Spaces;
                     snapshot["projects"] = Projects;
                     snapshot["labels"] = Labels;
+                    snapshot["tombstones"] = Tombstones;
                     snapshot["tasks"] = tasks;
                     return Json(PersonalCloudK0Codec.Serialize(new { protocolVersion = 1, product = "tasks", checkpoint = 9, snapshot }));
                 case "/sync/changes":

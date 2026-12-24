@@ -8,6 +8,7 @@ namespace Openza.Tasks.Core.Services;
 /// <param name="WaitingAppChangeCount">Changes the old computer had not sent to a connected app. Nothing sends them until the user does.</param>
 /// <param name="UnsendableAppChangeCount">How many of those cannot be sent as things are.</param>
 /// <param name="ConnectedApps">Names of the other apps the backup was connected to, or null.</param>
+/// <param name="UnsentCloudRestoreCount">Tasks brought back from Recently deleted that the cloud still has as deleted.</param>
 public sealed record RestoreResult(
     bool DetachedFromPersonalCloud = false,
     int UnsentCloudItemCount = 0,
@@ -15,7 +16,8 @@ public sealed record RestoreResult(
     string? ConnectedApps = null,
     bool SafetyPointCreated = false,
     int WaitingAppChangeCount = 0,
-    int UnsendableAppChangeCount = 0)
+    int UnsendableAppChangeCount = 0,
+    int UnsentCloudRestoreCount = 0)
 {
     /// <summary>Plain-language follow-up for the user, or null when nothing needs reconnecting.</summary>
     public string? Notice => !DetachedFromPersonalCloud ? null
@@ -33,6 +35,12 @@ public sealed record RestoreResult(
                 0 => "",
                 1 => " 1 deletion never reached the cloud, so that item may come back when you connect.",
                 _ => $" {UnsentCloudDeletionCount} deletions never reached the cloud, so those items may come back when you connect.",
+            }
+            + UnsentCloudRestoreCount switch
+            {
+                0 => "",
+                1 => " 1 task was brought back from Recently deleted, but the cloud still has it as deleted. It is on this computer until you connect. Connecting deletes it again.",
+                _ => $" {UnsentCloudRestoreCount} tasks were brought back from Recently deleted, but the cloud still has them as deleted. They are on this computer until you connect. Connecting deletes them again.",
             }
             + (WaitingAppChangeCount == 0 ? ""
                 : $" {Changes(WaitingAppChangeCount)} still waiting for {ConnectedApps ?? "a connected app"} and {(WaitingAppChangeCount == 1 ? "was" : "were")} not sent. "
@@ -80,8 +88,8 @@ internal static class PersonalCloudBackupDetachment
         "personal_cloud_route_mappings",
     ];
 
-    // personal_cloud_replica_entities, _entity_versions, _workspace_records, _tombstones
-    // and _task_recovery stay on purpose. They record what the cloud already had, so the
+    // personal_cloud_replica_entities, _entity_versions, _workspace_records, _task_recovery and
+    // most _tombstones stay on purpose. They record what the cloud already had, so the
     // next baseline updates those items by ID and removes the ones deleted since.
     public static async Task<RestoreResult> DetachAsync(SqliteConnection connection, CancellationToken cancellationToken)
     {
@@ -94,11 +102,14 @@ internal static class PersonalCloudBackupDetachment
                   AND (operation GLOB 'task.*' OR operation GLOB 'project.*' OR operation GLOB 'space.*' OR operation GLOB 'label.*')
                 UNION ALL SELECT entity_id,json_extract(canonical_json,'$.operation'),0 FROM personal_cloud_task_conflicts
                 UNION ALL SELECT entity_id,'task.complete',0 FROM personal_cloud_deferred_historical_completions),
-              latest AS (SELECT entity_id,COALESCE(operation,'') GLOB '*.delete' AS deleted,MAX(sequence) FROM changes GROUP BY entity_id)
-            SELECT (SELECT COUNT(*) FROM latest WHERE deleted=0),
+              latest AS (SELECT entity_id,COALESCE(operation,'') GLOB '*.delete' OR COALESCE(operation,'')='task.purge' AS deleted,
+                  MAX(sequence) FROM changes GROUP BY entity_id),
+              restored AS (SELECT entity_id FROM latest WHERE deleted=0 AND entity_id IN (SELECT entity_id FROM changes WHERE operation='task.restore'))
+            SELECT (SELECT COUNT(*) FROM latest WHERE deleted=0 AND entity_id NOT IN (SELECT entity_id FROM restored)),
               (SELECT COUNT(*) FROM latest WHERE deleted=1),
               (SELECT GROUP_CONCAT(display_name,' and ') FROM integrations WHERE id<>'openza_tasks' AND (is_configured=1
-                OR id IN (SELECT provider FROM failed_provider_writes WHERE error_message LIKE @restored)))
+                OR id IN (SELECT provider FROM failed_provider_writes WHERE error_message LIKE @restored))),
+              (SELECT COUNT(*) FROM restored)
             """;
         inspect.Parameters.AddWithValue("@restored", Sync.RestoredProviderWrites.Marker + "%");
         var result = new RestoreResult();
@@ -110,6 +121,7 @@ internal static class PersonalCloudBackupDetachment
                 UnsentCloudItemCount = reader.GetInt32(0),
                 UnsentCloudDeletionCount = reader.GetInt32(1),
                 ConnectedApps = reader.IsDBNull(2) ? null : reader.GetString(2),
+                UnsentCloudRestoreCount = reader.GetInt32(3),
             };
         }
 
@@ -120,6 +132,11 @@ internal static class PersonalCloudBackupDetachment
             delete.CommandText = $"DELETE FROM {table}";
             removed += await delete.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
+        // Without a connection, nothing clears the cloud's mark on a deleted task. Restoring that task from
+        // Recently deleted would then hide it. The trash entry already says that it is deleted.
+        var unmark = connection.CreateCommand();
+        unmark.CommandText = "DELETE FROM personal_cloud_tombstones WHERE product='tasks' AND entity_id IN (SELECT task_id FROM recently_deleted_tasks)";
+        await unmark.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return result with { DetachedFromPersonalCloud = removed > 0 };
     }

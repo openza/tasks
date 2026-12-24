@@ -381,7 +381,8 @@ and labels are kept. The snapshot's cloud device identity, sequence numbers,
 unsent-change queue, conflicts and provider commands are removed from the
 restored copy, so nothing is sent as the old computer. The snapshot file is not
 changed. A notice on standard error says what to reconnect, how many items had
-changes that never reached the cloud, and how many deletions never reached it. After pairing, the cloud version replaces
+changes that never reached the cloud, how many deletions never reached it, and how
+many tasks brought back from Recently deleted the cloud still has as deleted. After pairing, the cloud version replaces
 restored items it also has, items since deleted in the cloud are removed, and
 tasks the cloud never had are uploaded.
 
@@ -397,6 +398,9 @@ again needs another sync. It is also refused
 when the task is gone, is no longer linked, or has a different value now, when
 Personal Cloud handles the completion, and for completion or date changes on a
 repeating task.
+
+Restoring any snapshot keeps its Recently deleted tasks. Their deletion dates move
+forward together, so each one stays restorable for at least another week.
 
 Restore prepares and checks a private copy, then replaces the live database in one
 step. If it fails or is cancelled before that step, the live database is unchanged.
