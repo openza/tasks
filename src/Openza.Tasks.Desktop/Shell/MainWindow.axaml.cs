@@ -327,6 +327,11 @@ public sealed partial class MainWindow : Window
             UpdateStatusOverlay();
             RestartStatusHideTimer();
         }
+        if (ViewModel.HasSetupChecklist && e.PropertyName is nameof(MainWindowViewModel.AutomaticSyncEnabled) or
+            nameof(MainWindowViewModel.TodoistConnectionText) or nameof(MainWindowViewModel.HasNoTodoistRoutingRules) or
+            nameof(MainWindowViewModel.MicrosoftConnectionText) or nameof(MainWindowViewModel.GitHubConnectionText) or
+            nameof(MainWindowViewModel.OneDriveEnabled))
+            _ = ViewModel.RefreshSetupChecklistAsync();
         if (e.PropertyName is nameof(MainWindowViewModel.SyncNotice) or nameof(MainWindowViewModel.IsSyncPhaseRunning))
         {
             SyncNoticeRow.IsVisible = !string.IsNullOrWhiteSpace(ViewModel.SyncNotice);
@@ -940,8 +945,33 @@ public sealed partial class MainWindow : Window
         await ViewModel.RefreshGitHubConnectionAsync();
         await ViewModel.RefreshPersonalCloudTaskConflictsAsync();
         await ViewModel.RefreshCloudBacklogAsync();
+        await ViewModel.RefreshSetupChecklistAsync();
         await refreshBackups;
     }
+
+    private async void OnSetupChecklistItemClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control { DataContext: SetupChecklistItem item }) return;
+        TodoistSettingsExpander.IsExpanded |= item.Target is SetupChecklistTarget.Todoist or SetupChecklistTarget.TodoistRules;
+        GitHubSettingsExpander.IsExpanded |= item.Target == SetupChecklistTarget.GitHub;
+        Control control = item.Target switch
+        {
+            SetupChecklistTarget.AutomaticSync => AutomaticSyncToggle,
+            SetupChecklistTarget.Todoist => TodoistTokenBox,
+            SetupChecklistTarget.TodoistRules => AddTodoistRuleButton,
+            SetupChecklistTarget.MicrosoftToDo => ConnectMicrosoftToDoButton,
+            SetupChecklistTarget.GitHub => GitHubSignInButton,
+            _ => ConnectOneDriveBackupButton,
+        };
+        // Focus scrolls to the setting once an expander that was closed has laid out its content.
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            control.BringIntoView();
+            control.Focus(NavigationMethod.Tab);
+        }, DispatcherPriority.Background);
+    }
+
+    private async void OnDismissSetupChecklistClicked(object? sender, RoutedEventArgs e) => await ViewModel.DismissSetupChecklistAsync();
 
     private async void OnKeepDesktopConflictClicked(object? sender, RoutedEventArgs e)
     {

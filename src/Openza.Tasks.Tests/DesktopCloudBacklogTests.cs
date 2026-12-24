@@ -159,8 +159,12 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
             Store = new(_databasePath);
             Preferences = new(Path.Combine(directory, "settings.json"));
             Service = new(paired);
-            Vm = new(Store, new InMemoryCredentialStore(), preferencesStore: Preferences, personalCloudSetup: Service);
+            Vm = Restart();
         }
+
+        public MainWindowViewModel Restart() =>
+            new(Store, new InMemoryCredentialStore(), preferencesStore: Preferences, personalCloudSetup: Service);
+
         public SqliteTaskStore Store { get; }
         public DesktopPreferencesStore Preferences { get; }
         public PairedService Service { get; }

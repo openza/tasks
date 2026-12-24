@@ -1842,6 +1842,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var connection = connections.FirstOrDefault(item => item.IntegrationId == IntegrationIds.GitHub);
             var settings = GitHubIssueService.ReadSettings(connection?.SettingsJson);
             GitHubDefaultRepository = settings.DefaultRepositoryFullName;
+            _isGitHubConnected = !string.IsNullOrWhiteSpace(token);
             GitHubConnectionText = string.IsNullOrWhiteSpace(token)
                 ? "Not connected. Existing issue links remain available."
                 : string.IsNullOrWhiteSpace(settings.Username)
@@ -1886,6 +1887,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         });
         await _store.SetIntegrationConfiguredAsync(IntegrationIds.GitHub, true);
         GitHubToken = string.Empty;
+        _isGitHubConnected = true;
         GitHubConnectionText = string.IsNullOrWhiteSpace(validation.Username) ? "GitHub connected." : $"Connected as {validation.Username}.";
         StatusMessage = "GitHub connected";
     }
@@ -1905,6 +1907,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 UpdatedAt = DateTimeOffset.UtcNow,
             });
             await _store.SetIntegrationConfiguredAsync(IntegrationIds.GitHub, false);
+            _isGitHubConnected = false;
             GitHubConnectionText = "Not connected.";
             StatusMessage = "GitHub disconnected; existing issue links remain";
         });

@@ -349,6 +349,7 @@ public sealed partial class MainWindowViewModel
     {
         OnPropertyChanged(nameof(IsPersonalCloudConnected));
         OnPropertyChanged(nameof(HasConnectedTaskApp));
+        OnPropertyChanged(nameof(HasSetupChecklist));
         NotifyCloudBacklogChanged();
     }
 
@@ -480,6 +481,7 @@ public sealed partial class MainWindowViewModel
                 providerBridge,
                 cancellationToken);
             pairedConnection = connection;
+            await _preferencesStore.UpdateAsync(value => value with { ShowSetupChecklist = true });
             if (_preferencesStore.Load().WindowsCloudRecoveryRequired)
                 await _preferencesStore.UpdateAsync(value => value with
                 {
@@ -535,6 +537,7 @@ public sealed partial class MainWindowViewModel
         {
             IsPairingInitialSync = false;
             IsConnectingPersonalCloud = false;
+            if (pairedConnection is not null) await RefreshSetupChecklistAsync();
         }
     }
 

@@ -57,6 +57,22 @@ public sealed partial class SqliteTaskStore
         return counts;
     }
 
+    /// <summary>Apps that tasks in this Personal Cloud are linked to, including apps this computer is not connected to.</summary>
+    public async Task<IReadOnlySet<string>> GetPersonalCloudLinkedAppsAsync(string instanceId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT DISTINCT json_extract(source_json,'$.integrationKind') AS kind
+            FROM personal_cloud_provider_sources WHERE instance_id=@i AND kind IS NOT NULL
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        var apps = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) apps.Add(reader.GetString(0));
+        return apps;
+    }
+
     public async Task<IReadOnlyList<PersonalCloudPersistedFailure>> GetPersonalCloudPersistedFailuresAsync(
         string instanceId, string deviceId, CancellationToken cancellationToken = default)
     {

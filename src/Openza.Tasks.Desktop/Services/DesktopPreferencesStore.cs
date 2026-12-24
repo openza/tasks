@@ -126,6 +126,8 @@ public sealed record DesktopPreferences
     public bool AutomaticSyncEnabled { get; init; }
     public bool AutomaticRestorePointsEnabled { get; init; } = true;
     public bool ShowGetStarted { get; init; } = true;
+    /// <summary>Set by pairing with an existing Personal Cloud, cleared when the user is done with the list.</summary>
+    public bool ShowSetupChecklist { get; init; }
     public string LastView { get; init; } = "Inbox";
     public string? LastAppVersion { get; init; }
     public string? PendingWhatsNewVersion { get; init; }

@@ -2,6 +2,8 @@
 
 Cloud setup and initial task sync have separate outcomes. A saved pairing remains valid when task upload, download, or catch-up is interrupted. Retry the normal Sync command; another pairing code is unnecessary.
 
+For the user steps, see [Move to a new computer](move-to-a-new-computer.md). The pairing window lists what does and does not come over. After pairing with an existing cloud, Settings shows what this computer still lacks until the user chooses Done; the choice is stored in this computer's preferences, and pairing never changes the listed settings itself.
+
 New connections record a durable initial-sync marker in local schema 10, scoped to cloud instance and paired device. The task seeding transaction freezes its final device sequence, including task creation, Spaces, projects, labels, fields, parent relationships and completion changes. Counts use **changes uploaded**, not task counts or estimated percentages. Counts remain unavailable while preparing, then derive from durable outbox acknowledgements within that frozen range. Later edits do not grow or reopen an already completed seed.
 
 Initial sync completes only after the seed is acknowledged and the sync pass finishes downloading changes, acknowledging its checkpoint, and checking for unresolved deferred changes. The existing upload batch limits and automatic-sync cadence are retained. A paused or interrupted pass preserves progress for restart/retry. An older connection without an authoritative marker reports progress unavailable rather than inferring first-sync status from normal queued edits.

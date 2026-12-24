@@ -1,0 +1,87 @@
+# Move to a new computer
+
+There are two ways to move Openza Tasks. Use the first if you have Personal Cloud, and the second if you don't.
+
+Keep the old computer until you have checked the new one. Moving never deletes tasks from the old computer.
+
+## With Personal Cloud
+
+**On the old computer**
+
+1. Choose **Sync**.
+2. Open **Settings**. Personal Cloud should say **Connected**. If it says **Changes waiting**, sync again until nothing is waiting. Changes that wait there are not in your Personal Cloud yet.
+3. Write down your Todoist rules, if you use them. They are in **Settings → App connections → Todoist → Rules**.
+
+**On the new computer**
+
+4. Install Openza Tasks, and do not add or import tasks yet. If this computer already has tasks, read [If the new computer already has tasks](#if-the-new-computer-already-has-tasks) first.
+5. In a browser, open your Personal Cloud, go to **Settings** and choose **Pair a desktop**. You get a one-time code.
+6. In Openza Tasks, open **Settings** and choose **Set up Personal Cloud → Pair existing cloud**. Enter the address and the code.
+7. Wait for the first sync to finish. Then compare a few projects and task counts with the old computer.
+8. Work through **Finish setting up this computer** in Settings. It lists only what this computer still lacks:
+   - turn on automatic sync, if you want it;
+   - connect Todoist and Microsoft To Do again;
+   - add your Todoist rules again;
+   - connect GitHub again, if you create issues from tasks;
+   - connect OneDrive and turn on backup again.
+
+**When the new computer is right**
+
+9. If you no longer use the old computer, open **Settings → Manage Personal Cloud** on it and choose **Disconnect**. If you don't have it any more, revoke it in your Personal Cloud's Web settings.
+
+Tasks that the old computer added from Todoist or Microsoft To Do stay tied to that computer in Personal Cloud, even after you revoke it. They come over, but the new computer may not be able to update all their details from the app. [Issue 251](https://github.com/openza/tasks/issues/251) tracks this.
+
+### If the new computer already has tasks
+
+Pairing adds the tasks on this computer to your Personal Cloud and to your other computers. Tasks that exist in both places can then appear twice, and tasks you finished or deleted elsewhere can come back.
+
+If the tasks on the new computer are an old copy you don't need, export a backup file first with **Settings → Data and recovery → Export backup file**. There is no button yet that replaces them with your Personal Cloud tasks. [Issue 251](https://github.com/openza/tasks/issues/251) tracks this.
+
+## Without Personal Cloud
+
+**On the old computer**
+
+1. Sync your connected apps, so that finished tasks reach Todoist and Microsoft To Do.
+2. Open **Settings → Data and recovery** and make a backup in one of these ways:
+   - choose **Export backup file**, and save it on a USB drive or in a synced folder;
+   - or connect **OneDrive backup** and choose **Back up now**. If you use a passphrase, you need it on the new computer.
+3. Write down which apps you connected. Sign-ins are never part of a backup.
+
+A restore point is not enough. It stays inside the app on the old computer.
+
+If the old computer was connected to Personal Cloud, use the first way instead. The new computer can refuse such a backup. [Issue 253](https://github.com/openza/tasks/issues/253) tracks this.
+
+**On the new computer**
+
+4. Install the same version of Openza Tasks as on the old computer, or a newer one. Do not restore a backup into an older version than the one that made it.
+5. Open **Settings → Data and recovery → Restore**. Choose **Restore from file**, or connect OneDrive and choose the backup from the list. This replaces the tasks on the new computer. The app saves a restore point of them first.
+6. Connect Todoist, Microsoft To Do and GitHub again.
+7. Turn on automatic sync and OneDrive backup, if you want them.
+
+After that, use only one of the two computers for your tasks. Without Personal Cloud, changes on one do not reach the other.
+
+## What comes over
+
+| | Pairing with Personal Cloud | Restoring a backup |
+| --- | --- | --- |
+| Tasks, notes, dates, status and priority | Yes | Yes |
+| Spaces and projects | Yes | Yes |
+| Label names | Yes | Yes |
+| Label colors and descriptions | No | Yes |
+| Reminders | No | Yes |
+| Time entries | No | Yes |
+| GitHub issue links | No | Yes |
+| Todoist rules for labels and Spaces | No | Yes |
+| Tasks you skipped in Connected | No | Yes |
+| Sign-ins for Todoist, Microsoft To Do and GitHub | No | No |
+| OneDrive backup setup | No | No |
+| Theme, views and window size | No | No |
+| Automatic sync choice | No | No |
+
+Openza Tasks does not send notifications for reminders.
+
+## See also
+
+- [Backup and release channels](backup-and-release-channels.md)
+- [Personal Cloud first sync](personal-cloud-initial-sync.md)
+- [Personal Cloud and connected apps](personal-cloud-provider-bridge.md)
