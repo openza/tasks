@@ -42,6 +42,7 @@ public sealed class ConnectedSyncApplicationService(
     private readonly IPersonalCloudSetupService? desktopSetupService = personalCloud as IPersonalCloudSetupService;
 
     public TimeSpan PhaseTimeout { get; init; } = TimeSpan.FromMinutes(3);
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
 
     public async Task<ConnectedSyncResult> RunAsync(
         IProgress<PersonalCloudInitialSyncProgress>? progress = null,
@@ -102,22 +103,28 @@ public sealed class ConnectedSyncApplicationService(
         var cloudAttempted = cloudService?.CurrentConnection is not null;
         if (cloudAttempted)
         {
-            (cloudResult, var error) = await SyncCloudAsync(ConnectedSyncPhase.PersonalCloud);
-            if (!providerTimedOut && cloudResult is not null && (cloudResult.BlockedCode is null || cloudResult.CanContinueOtherWork) &&
-                cloudService is IPersonalCloudProviderBridgeService bridge)
+            // One pass first: a long queue must neither delay nor use up the daily budget of the provider bridge.
+            (cloudResult, var error) = await SyncCloudAsync(ConnectedSyncPhase.PersonalCloud, firstPassOnly: true);
+            var canContinue = cloudResult is not null && (cloudResult.BlockedCode is null || cloudResult.CanContinueOtherWork);
+            var initialSyncContinues = cloudResult is { RemainingChanges: > 0, InitialSyncProgress.IsComplete: false };
+            var bridgeAttempted = false;
+            if (!providerTimedOut && canContinue && !initialSyncContinues && cloudService is IPersonalCloudProviderBridgeService bridge)
             {
+                bridgeAttempted = true;
                 (bridgeResult, error) = await RunPhaseAsync(ConnectedSyncPhase.ProviderBridge,
                     (token, report) => bridge.RunProviderBridgeAsync(bridgeProviders, token, report),
                     value => new(ConnectedSyncPhase.ProviderBridge, ConnectedSyncPhaseOutcome.Succeeded) { Detail = value.Summary });
-                if (bridgeResult is not null)
-                {
-                    (var resultPass, error) = await SyncCloudAsync(ConnectedSyncPhase.PersonalCloudFollowUp);
-                    if (resultPass is not null)
-                        cloudResult = new PersonalCloudSyncResult(cloudResult.PushedMutations + resultPass.PushedMutations,
+            }
+            if (canContinue && (bridgeAttempted || cloudResult!.RemainingChanges > 0) && !cancellationToken.IsCancellationRequested)
+            {
+                var (resultPass, followUpError) = await SyncCloudAsync(ConnectedSyncPhase.PersonalCloudFollowUp, firstPassOnly: false);
+                error = followUpError ?? error;
+                if (resultPass is not null)
+                    cloudResult = new PersonalCloudSyncResult(cloudResult!.PushedMutations + resultPass.PushedMutations,
                         cloudResult.PulledChanges + resultPass.PulledChanges, resultPass.Checkpoint)
                     { BlockedCode = resultPass.BlockedCode, InitialSyncProgress = resultPass.InitialSyncProgress,
-                        CanContinueOtherWork = resultPass.CanContinueOtherWork, TaskConflictCount = resultPass.TaskConflictCount };
-                }
+                        CanContinueOtherWork = resultPass.CanContinueOtherWork, TaskConflictCount = resultPass.TaskConflictCount,
+                        RemainingChanges = resultPass.RemainingChanges };
             }
             cloudError = error?.Message;
             cloudErrorCode = (error as PersonalCloudK0ContractException)?.Code;
@@ -127,9 +134,10 @@ public sealed class ConnectedSyncApplicationService(
         return new(summaries, cloudAttempted, cloudResult, bridgeResult, cloudError)
         { PersonalCloudErrorCode = cloudErrorCode, Phases = phases };
 
-        async Task<(PersonalCloudSyncResult? Result, Exception? Error)> SyncCloudAsync(ConnectedSyncPhase phase)
+        async Task<(PersonalCloudSyncResult? Result, Exception? Error)> SyncCloudAsync(ConnectedSyncPhase phase, bool firstPassOnly)
         {
-            var (result, error) = await RunPhaseAsync(phase, (token, report) => cloudService!.SyncAsync(token, report),
+            var (result, error) = await RunPhaseAsync(phase, (token, report) => cloudService!.SyncAsync(
+                    new PersonalCloudDrainLimit(firstPassOnly, PhaseTimeout * 2 / 3), token, report),
                 value => new(phase, value.BlockedCode switch
                 {
                     null => ConnectedSyncPhaseOutcome.Succeeded,
@@ -168,7 +176,7 @@ public sealed class ConnectedSyncApplicationService(
             {
                 if (Volatile.Read(ref active) != 0) phaseChanged?.Invoke(running with { Detail = detail });
             });
-            using var deadline = new CancellationTokenSource(PhaseTimeout);
+            using var deadline = new CancellationTokenSource(PhaseTimeout, Clock);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
             // Join cancellation cleanup before publishing the terminal state or releasing sync leases.
             var token = cancellationToken.IsCancellationRequested ? cancellationToken : linked.Token;

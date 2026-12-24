@@ -29,7 +29,11 @@ public sealed partial class PersonalCloudSetupService
 
     public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken, Action<string> report) => SyncCoreAsync(cancellationToken, report);
 
-    private async Task<PersonalCloudSyncResult> SyncCoreAsync(CancellationToken cancellationToken, Action<string>? report)
+    public Task<PersonalCloudSyncResult> SyncAsync(PersonalCloudDrainLimit limit, CancellationToken cancellationToken, Action<string>? report = null) =>
+        SyncCoreAsync(cancellationToken, report, limit);
+
+    private async Task<PersonalCloudSyncResult> SyncCoreAsync(CancellationToken cancellationToken, Action<string>? report,
+        PersonalCloudDrainLimit? limit = null)
     {
         using var syncLease = taskStore is null ? null : PersonalCloudSyncLease.Acquire(taskStore.DatabasePath);
         await _syncProgressGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -49,6 +53,7 @@ public sealed partial class PersonalCloudSetupService
             var downloaded = 0;
             // Legacy journals do not identify their initial seed. Pending ordinary edits are not evidence of first sync.
             var tracking = initial is { IsComplete: false };
+            var started = Clock.GetTimestamp();
             client = new PersonalCloudSyncClient(syncHttp, deviceIdentity, taskStore, current,
                 tracking ? (phase, token) => PublishInitialProgressAsync(current, phase, cancellationToken: token) : null,
                 report is null ? null : (pushed, pulled) => report($"{uploaded + pushed} uploaded, {downloaded + pulled} downloaded"));
@@ -83,10 +88,16 @@ public sealed partial class PersonalCloudSetupService
             var canContinueOtherWork = firstPass.CanContinueOtherWork;
             // One Sync drains the whole queue, not only its first batch. A pass that is blocked, out of budget
             // or makes no progress ends the loop; the remaining changes stay queued and are counted for the user.
-            var remaining = (await taskStore.GetPendingPersonalCloudOutboxAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false)).Count;
-            var canDrain = staged > 0 || tracking || firstPass.BlockedCode is null || firstPass.PushedMutations > 0;
+            var pending = await taskStore.GetPendingPersonalCloudOutboxAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
+            var remaining = pending.Count;
+            var canDrain = (tracking || limit is not { FirstPassOnly: true }) &&
+                (staged > 0 || tracking || firstPass.BlockedCode is null || firstPass.PushedMutations > 0);
+            var longestPass = Clock.GetElapsedTime(started);
             while (canDrain && remaining > 0)
             {
+                // Stopping between passes is a normal result; being cancelled inside one would look like a failure.
+                var passStarted = Clock.GetTimestamp();
+                if (limit?.Time is { } time && Clock.GetElapsedTime(started, passStarted) + longestPass > time) break;
                 var pass = await client.SyncAsync(cancellationToken).ConfigureAwait(false);
                 pushed = checked(pushed + pass.PushedMutations);
                 pulled = checked(pulled + pass.PulledChanges);
@@ -96,9 +107,13 @@ public sealed partial class PersonalCloudSetupService
                 blockedCode = pass.BlockedCode;
                 canContinueOtherWork = pass.CanContinueOtherWork;
                 if (pass.BlockedCode is not null && (!pass.CanContinueOtherWork || pass.PushedMutations == 0)) break;
-                var before = remaining;
-                remaining = (await taskStore.GetPendingPersonalCloudOutboxAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false)).Count;
-                canDrain = pass.PushedMutations > 0 || remaining < before;
+                var before = pending;
+                pending = await taskStore.GetPendingPersonalCloudOutboxAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
+                remaining = pending.Count;
+                // New edits may grow the queue during a pass, so a moved front counts as progress too.
+                canDrain = remaining < before.Count || pass.PushedMutations > 0 && remaining > 0 && pending[0].MutationId != before[0].MutationId;
+                var passTime = Clock.GetElapsedTime(passStarted);
+                if (passTime > longestPass) longestPass = passTime;
             }
             return await FinishAsync(new(pushed, pulled, checkpoint)
                 { BlockedCode = blockedCode, CanContinueOtherWork = canContinueOtherWork }).ConfigureAwait(false);
@@ -157,6 +172,7 @@ public sealed partial class PersonalCloudSetupService
                 await PublishInitialProgressAsync(current, PersonalCloudInitialSyncPhase.Interrupted, "interrupted", cancellationToken).ConfigureAwait(false);
         }
         return result with { InitialSyncProgress = await GetInitialSyncProgressAsync(cancellationToken).ConfigureAwait(false),
+            RemainingChanges = taskStore is null ? 0 : (await taskStore.GetPersonalCloudWaitingChangesAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false)).Ready,
             TaskConflictCount = taskStore is null ? 0 : (await taskStore.GetPersonalCloudTaskConflictsAsync(current.InstanceId, cancellationToken).ConfigureAwait(false)).Count };
     }
 
