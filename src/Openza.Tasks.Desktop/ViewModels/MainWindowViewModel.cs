@@ -322,6 +322,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsNoProjectView));
                 OnPropertyChanged(nameof(IsRecentlyDeletedView));
                 OnPropertyChanged(nameof(SelectedSidebarNavigation));
+                ClearRowsOfOtherView();
             }
         }
     }
@@ -350,6 +351,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 OnPropertyChanged(nameof(CanGoToSelectedTaskProject));
                 OnPropertyChanged(nameof(IsGetStartedVisible));
                 OnPropertyChanged(nameof(SelectedProjectPaneRow));
+                ClearRowsOfOtherView();
             }
         }
     }
@@ -389,6 +391,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool HasNoSelectedTask => !HasSelectedTask;
     public string CompletionActionText => SelectedTask?.Task.IsCompleted == true ? "Reopen" : "Complete";
     public bool HasNoTasks => Tasks.Count == 0;
+    public bool ShowEmptyState => HasNoTasks && !_taskListPending;
+
+    // Recently deleted rows and ordinary rows offer different actions, so neither is ever shown under the
+    // other's buttons while the new list loads.
+    private void ClearRowsOfOtherView()
+    {
+        if (SelectedNavigation is null || _rowsAreDeleted == IsRecentlyDeletedView) return;
+        _rowsAreDeleted = IsRecentlyDeletedView;
+        _taskListPending = true;
+        Tasks.Clear();
+        BuildTaskEntries(_projects);
+        OnPropertyChanged(nameof(HasNoTasks));
+        OnPropertyChanged(nameof(ShowEmptyState));
+        OnPropertyChanged(nameof(IsGetStartedVisible));
+    }
     public string EmptyStateTitle => HasActiveListFilters ? "No matching tasks" : SelectedNavigation?.Kind switch
     {
         TaskListKind.Inbox => "Inbox is clear",
@@ -720,7 +737,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
             CanUndoTaskDeletion = false;
             IsStatusMessagePersistent = false;
             if (value != _taskBulkUndoStatus) DropTaskBulkUndo();
-            if (value != _taskBulkCleanStatus) _taskBulkCleanStatus = null;
             SetProperty(ref _statusMessage, value);
             OnPropertyChanged(nameof(CanOpenMovedProject));
             NotifyTaskBulkStatus();
@@ -2175,11 +2191,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         StatusMessage = string.Empty;
     }
 
-    internal void ExpireTaskConflictNotice()
-    {
-        if (StatusMessage == TaskRefreshedMessage) DismissStatusMessage();
-    }
-
     private async Task<TodoistFilingResult> TryApplyTodoistPostImportFilingAsync(
         ProviderSourceItem source,
         IReadOnlyList<SyncRouteInfo>? routes = null,
@@ -3108,7 +3119,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ReconcileItems(Tasks, visibleRows, row => row.Task.Id,
             (existing, updated) => existing.HasSameContent(updated) ? existing : updated);
         BuildTaskEntries(projects);
+        _rowsAreDeleted = viewKind == TaskListKind.Deleted;
+        _taskListPending = false;
         OnPropertyChanged(nameof(HasNoTasks));
+        OnPropertyChanged(nameof(ShowEmptyState));
         var taskCountText = $"{Tasks.Count} task{(Tasks.Count == 1 ? string.Empty : "s")}";
         _calendarListSubtitle = viewKind == TaskListKind.Inbox ? $"{taskCountText} · {SubtitleFor(viewKind)}" : taskCountText;
         PageSubtitle = CalendarDay.IsTimelineView && viewKind == TaskListKind.Calendar

@@ -75,7 +75,9 @@ public sealed partial class DesktopControlBehaviorTests
             await Until(() => vm.StatusMessage.StartsWith("Local data") && !vm.IsBusy);
             window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var settings = window.FindControl<ScrollViewer>("SettingsWorkspace")!;
-            await Until(() => settings.IsVisible && vm.SelectedRestoreBackup?.Cloud is not null);
+            await Until(() => settings.IsVisible); window.UpdateLayout();
+            Click(settings, "Refresh");
+            await Until(() => vm.SelectedRestoreBackup?.Cloud is not null);
             Click(settings, "Restore selected");
             await Until(() => window.OwnedWindows.OfType<ConfirmWindow>().Any());
             Click(window.OwnedWindows.OfType<ConfirmWindow>().Single(), "Restore");
@@ -89,6 +91,32 @@ public sealed partial class DesktopControlBehaviorTests
             Assert.False(Directory.Exists(Path.GetDirectoryName(path)));
             Assert.Equal("Control test 0", (await context.Store.GetTaskAsync("task-0"))!.Title);
             Assert.Empty(backup.ListBackupInfo());
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task Settings_does_not_contact_OneDrive_while_backup_is_off() => Run(async context =>
+    {
+        await context.Preferences.UpdateAsync(value => value with { OneDriveAccount = new("synthetic-account", "synthetic-user") });
+        // As with a missing token cache, every OneDrive request fails with a sign-in error.
+        var provider = new ControlBackupProvider(Task.FromException(new InvalidOperationException("Sign in to your Microsoft account again.")));
+        var vm = new MainWindowViewModel(context.Store, new InMemoryCredentialStore(), preferencesStore: context.Preferences,
+            cloudService: new CloudBackupService(provider));
+        var window = new MainWindow(vm) { Width = 1150, Height = 800 };
+        window.Show(context.Window);
+        try
+        {
+            await Until(() => vm.StatusMessage.StartsWith("Local data") && !vm.IsBusy);
+            window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var settings = window.FindControl<ScrollViewer>("SettingsWorkspace")!;
+            await Until(() => settings.IsVisible && vm.CloudStatus.StartsWith("OneDrive backup is off.")); window.UpdateLayout();
+            Assert.DoesNotContain("Couldn't load", vm.StatusMessage);
+            Assert.Equal("Not checked yet", vm.OneDriveLastCheckedText);
+            Assert.True(FindButton(settings, "Sign in to OneDrive").IsVisible);
+
+            Click(settings, "Refresh");
+            await Until(() => vm.CloudStatus.StartsWith("Couldn't load OneDrive backups"));
         }
         finally { window.Close(); }
     });
@@ -154,6 +182,7 @@ public sealed partial class DesktopControlBehaviorTests
             window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var settings = window.FindControl<ScrollViewer>("SettingsWorkspace")!;
             await Until(() => settings.IsVisible); window.UpdateLayout();
+            Click(settings, "Refresh");
             await Until(() => vm.CloudBackups.Count == 1 && vm.OneDriveLastCheckedText == "Checked just now");
             Assert.False(vm.OneDriveEnabled);
             var list = window.FindControl<ListBox>("RestoreBackupList")!;

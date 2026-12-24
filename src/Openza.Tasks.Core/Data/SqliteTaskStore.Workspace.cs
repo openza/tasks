@@ -478,6 +478,14 @@ public sealed partial class SqliteTaskStore
     {
         var id = WText(label, "id")!;
         var scoped = label.TryGetProperty("spaceId", out _);
+        if (WText(label, "deletedAt") is null && (!scoped || label.GetProperty("entityVersion").GetInt64() == 0))
+            await WorkspaceExecuteAsync(connection, """
+                INSERT OR IGNORE INTO personal_cloud_workspace_records(instance_id,kind,entity_id,entity_version,canonical_json)
+                VALUES(@i,'cloudLabels',@id,0,'{}')
+                """, cancellationToken, ("@i", instanceId), ("@id", id)).ConfigureAwait(false);
+        else if (WText(label, "deletedAt") is not null)
+            await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_workspace_records WHERE instance_id=@i AND kind='cloudLabels' AND entity_id=@id",
+                cancellationToken, ("@i", instanceId), ("@id", id)).ConfigureAwait(false);
         if (!applyStored && scoped && label.GetProperty("entityVersion").GetInt64() > 0)
             if (!await SaveWorkspaceRecordAsync(connection, instanceId, "labels", label, cancellationToken).ConfigureAwait(false)) return;
         if (await HasPendingWorkspaceOverlayAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false)) return;

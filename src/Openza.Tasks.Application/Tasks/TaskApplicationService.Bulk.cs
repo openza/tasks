@@ -103,6 +103,8 @@ public sealed partial class TaskApplicationService
                         var task = await Store.GetTaskAsync(edit.TaskId, cancellationToken);
                         if (task?.Revision != edit.ExpectedRevision)
                             throw new TaskConflictException(edit.TaskId);
+                        if (edit.Labels.IsSpecified)
+                            await RequireUndoLabelsAsync(edit, task!, cancellationToken);
                     }
                     foreach (var (edit, plannedAt, deadlineAt, completedAt) in item.Edits)
                     {
@@ -134,6 +136,16 @@ public sealed partial class TaskApplicationService
                     results.Add(new TaskBulkItemResult(covered.Id, covered.Title, outcome));
         }
         return results;
+    }
+
+    // Undo names labels by id. An id that is gone or outside the Space must not become a new label of that name.
+    private async Task RequireUndoLabelsAsync(UpdateTaskRequest edit, TaskItem task, CancellationToken cancellationToken)
+    {
+        var spaceId = edit.Space.IsSpecified ? (await ResolveSpaceAsync(edit.Space.Value, cancellationToken)).Id : task.SpaceId;
+        var available = (await Store.GetLabelsAsync(cancellationToken)).Where(label => label.IsVisibleIn(spaceId))
+            .Select(label => label.Id).ToHashSet(StringComparer.Ordinal);
+        if (!(edit.Labels.Value ?? []).All(available.Contains))
+            throw new OperationRestrictedException($"Not undone: a label “{task.Title}” had was deleted or limited to another space.");
     }
 
     private async Task<IReadOnlyList<TaskBulkItemResult>> RunBulkAsync(IReadOnlyList<string> ids, bool includeTree,

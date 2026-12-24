@@ -231,11 +231,13 @@ public sealed partial class SqliteTaskStore
         {
             var resolved = new List<LabelItem>();
             foreach (var label in labels)
-            {
-                var stored = await ResolveAndUpsertLabelAsync(label, cancellationToken).ConfigureAwait(false);
-                await AppendLabelScopeAsync(connection, stored, instanceId, deviceId, false, cancellationToken, onlyIfUnknown: true).ConfigureAwait(false);
-                resolved.Add(stored);
-            }
+                resolved.Add(await ResolveAndUpsertLabelAsync(label, cancellationToken).ConfigureAwait(false));
+            // The Worker must learn a new label before the task refers to it. A label it already has is not
+            // sent again: another computer may have changed it, and the refusal would stop every later upload.
+            var kept = original.Labels.Select(label => label.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var label in resolved.DistinctBy(label => label.Id))
+                if (!kept.Contains(label.Id) && !await CloudHasLabelAsync(connection, instanceId, label.Id, cancellationToken).ConfigureAwait(false))
+                    await AppendLabelScopeAsync(connection, label, instanceId, deviceId, false, cancellationToken, onlyIfUnknown: true).ConfigureAwait(false);
             updated = updated with { Labels = resolved.DistinctBy(label => label.Id).ToArray() };
         }
         if (fields.ContainsKey("plannedOn") && fields.ContainsKey("plannedAt") && WText(json, "plannedOn") is not null && WText(json, "plannedAt") is not null ||

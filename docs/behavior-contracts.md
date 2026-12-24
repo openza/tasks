@@ -47,9 +47,11 @@ These contracts state the intended product meanings. Current behavior, exception
 - Undo for one deleted task and Undo for a batch replace each other; only the one for the latest status message is offered.
 - Deleting or moving to another space includes subtasks. A selected subtask of a selected task is not acted on twice; it reports its ancestor's result.
 - Running the same action again while it is running does nothing.
-- Undo restores the fields that batch changed, including exact date times. A task changed since the batch is not undone and is reported; entries that were not undone are kept.
-- Tasks that already had the requested value are counted as "already set", not as changed.
-- Bulk Undo is offered, here and in Global Search, only while the status line shows that batch's result. Once that message is dismissed or replaced the Undo is discarded. A batch that changes nothing offers no Undo. A fully successful result shows no warning icon and stays until dismissed or replaced.
+- Undo restores the fields that batch changed, including exact date times. A task changed since the batch is not undone and is reported; entries that were not undone are kept. Undo never creates a label: a task whose earlier label was deleted or limited to another space is not undone and is reported.
+- The result names the action, for example "2 tasks deleted", "Labels changed on 2 tasks" or "Change undone on 2 tasks". Tasks skipped or already set are mentioned only when there are any.
+- A status message that offers Undo stays for 10 seconds, and does not time out while the pointer or keyboard focus is on it. Other messages stay for 4 seconds. An expired message does not return.
+- Changing to or from Recently deleted removes the previous list's rows at once; the empty message waits for the new list.
+- Bulk Undo is offered, here and in Global Search, only while the status line shows that batch's result. Once that message is dismissed or replaced the Undo is discarded. A batch that changes nothing offers no Undo. A result with failures stays until dismissed or replaced.
 
 ## Implementation and preservation rules
 

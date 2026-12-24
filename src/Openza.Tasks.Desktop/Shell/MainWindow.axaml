@@ -555,7 +555,7 @@
                                 </ListBox.ItemTemplate>
                             </views:TaskListBox>
 
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" IsVisible="{Binding HasNoTasks}">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" IsVisible="{Binding ShowEmptyState}">
                                 <ic:FluentIcon HorizontalAlignment="Center" Icon="CheckmarkCircle" FontSize="38" Foreground="{DynamicResource OpenzaTextTertiaryBrush}" />
                                 <TextBlock HorizontalAlignment="Center" FontSize="24" FontWeight="SemiBold" Text="{Binding EmptyStateTitle}" />
                                 <TextBlock MaxWidth="460" HorizontalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding EmptyStateMessage}" TextAlignment="Center" TextWrapping="Wrap" />
@@ -1103,6 +1103,7 @@
                                 <Button AutomationProperties.Name="Refresh OneDrive backups" Click="OnRefreshCloudClicked" Content="Refresh"/>
                             </WrapPanel>
                             <SelectableTextBlock IsVisible="{Binding HasOneDriveAccount}" Text="{Binding CloudStatus}" TextWrapping="Wrap"/>
+                            <Button IsVisible="{Binding IsOneDriveSignInOffered}" Content="Sign in to OneDrive" Click="OnConnectOneDriveClicked"/>
                             <ListBox x:Name="RestoreBackupList" AutomationProperties.Name="Restore backups" MaxHeight="300"
                                      ItemsSource="{Binding RestoreBackups}" SelectedItem="{Binding SelectedRestoreBackup}">
                                 <ListBox.Styles>

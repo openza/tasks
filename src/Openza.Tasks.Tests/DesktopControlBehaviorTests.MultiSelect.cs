@@ -88,7 +88,7 @@ public sealed partial class DesktopControlBehaviorTests
         var undo = dialog.FindControl<Button>("SearchBulkUndo")!;
         var status = dialog.FindControl<Border>("SearchBulkStatus")!;
         await Until(() => status.IsVisible && undo.IsVisible);
-        Assert.Equal("2 changed, 0 skipped", dialog.FindControl<TextBlock>("SearchBulkStatusText")!.Text);
+        Assert.Equal("2 tasks completed", dialog.FindControl<TextBlock>("SearchBulkStatusText")!.Text);
         Assert.False(window.FindControl<Border>("StatusOverlay")!.IsVisible);
         Assert.True(undo.Focus());
         dialog.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
@@ -191,7 +191,7 @@ public sealed partial class DesktopControlBehaviorTests
 
         // A batch that changes nothing says so and offers no Undo.
         await ApplyBulk(context.Vm, ids, edit);
-        Assert.Equal("0 changed, 2 already set, 0 skipped", context.Vm.StatusMessage);
+        Assert.Equal("No tasks changed, 2 already set", context.Vm.StatusMessage);
         Assert.False(undo.IsVisible);
         Assert.False(context.Vm.CanUndoTaskBulkAction);
 
@@ -228,7 +228,7 @@ public sealed partial class DesktopControlBehaviorTests
 
         var status = dialog.FindControl<Border>("SearchBulkStatus")!;
         await Until(() => status.IsVisible);
-        Assert.Equal("0 changed, 2 already set, 0 skipped", dialog.FindControl<TextBlock>("SearchBulkStatusText")!.Text);
+        Assert.Equal("No tasks changed, 2 already set", dialog.FindControl<TextBlock>("SearchBulkStatusText")!.Text);
         Assert.False(dialog.FindControl<Button>("SearchBulkUndo")!.IsVisible);
         dialog.Close();
     });

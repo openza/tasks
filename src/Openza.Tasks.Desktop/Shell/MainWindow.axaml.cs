@@ -107,6 +107,9 @@ public sealed partial class MainWindow : Window
         AddHandler(InputElement.PointerCaptureLostEvent, OnPointerCaptureLost, RoutingStrategies.Bubble, handledEventsToo: true);
         _automaticSyncTimer.Tick += OnAutomaticSyncTick;
         _statusHideTimer.Tick += OnStatusHideTick;
+        // The full time starts again when the pointer or focus leaves.
+        StatusOverlay.PointerExited += (_, _) => RestartStatusHideTimer();
+        StatusOverlay.LostFocus += (_, _) => RestartStatusHideTimer();
         _syncNoticeTimer.Tick += OnSyncNoticeTick;
         _taskSearchTimer.Tick += OnTaskSearchTick;
         _calendarClockTimer.Tick += OnCalendarClockTick;
@@ -173,7 +176,11 @@ public sealed partial class MainWindow : Window
         var continuityNotices = _preferencesStore.Load().WindowsContinuityNotices;
         if (continuityNotices.Count > 0) ViewModel.ReportError(string.Join(" ", continuityNotices));
         if (ViewModel.SessionCloudNotice is { } sessionNotice) ViewModel.ReportError(sessionNotice);
-        if (ViewModel.StartupView == "Settings") OnSettingsClicked(this, new RoutedEventArgs());
+        if (ViewModel.StartupView == "Settings")
+        {
+            // Opening Settings during startup also saves it as the last view. Do not open it again.
+            if (!SettingsWorkspace.IsVisible) OnSettingsClicked(this, new RoutedEventArgs());
+        }
         else if (ViewModel.StartupView == "Sync") OnSyncNavigationClicked(this, new RoutedEventArgs());
         await InitializeWhatsNewAsync();
         if (ViewModel.AutomaticSyncEnabled) OnAutomaticSyncTick(this, EventArgs.Empty);
@@ -312,16 +319,13 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName is nameof(MainWindowViewModel.StatusMessage) or
             nameof(MainWindowViewModel.IsTaskActionBusy) or
             nameof(MainWindowViewModel.CanUndoTaskDeletion) or
+            nameof(MainWindowViewModel.ShowUndoTaskBulkAction) or
             nameof(MainWindowViewModel.IsStatusMessagePersistent))
         {
             TaskStatusRow.IsVisible = ViewModel.IsTaskActionBusy || !string.IsNullOrWhiteSpace(ViewModel.StatusMessage);
             UndoTaskDeleteButton.IsVisible = !ViewModel.IsTaskActionBusy && ViewModel.CanUndoTaskDeletion;
             UpdateStatusOverlay();
-            _statusHideTimer.Stop();
-            if (!ViewModel.IsTaskActionBusy && !ViewModel.IsStatusMessagePersistent && !string.IsNullOrWhiteSpace(ViewModel.StatusMessage))
-            {
-                _statusHideTimer.Start();
-            }
+            RestartStatusHideTimer();
         }
         if (e.PropertyName is nameof(MainWindowViewModel.SyncNotice) or nameof(MainWindowViewModel.IsSyncPhaseRunning))
         {
@@ -380,16 +384,28 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private bool StatusOffersUndo => ViewModel.CanUndoTaskDeletion || ViewModel.ShowUndoTaskBulkAction;
+
+    private void RestartStatusHideTimer()
+    {
+        _statusHideTimer.Stop();
+        if (ViewModel.IsTaskActionBusy || ViewModel.IsStatusMessagePersistent || string.IsNullOrWhiteSpace(ViewModel.StatusMessage)) return;
+        _statusHideTimer.Interval = TimeSpan.FromSeconds(StatusOffersUndo ? 10 : 4);
+        _statusHideTimer.Start();
+    }
+
     private void OnStatusHideTick(object? sender, EventArgs e)
     {
         _statusHideTimer.Stop();
-        if (!ViewModel.IsTaskActionBusy && !ViewModel.IsStatusMessagePersistent)
+        if (ViewModel.IsTaskActionBusy || ViewModel.IsStatusMessagePersistent) return;
+        // Undo stays while the pointer or keyboard focus is on its message.
+        if (StatusOffersUndo && (StatusOverlay.IsPointerOver || StatusOverlay.IsKeyboardFocusWithin))
         {
-            ViewModel.ExpireTaskConflictNotice();
-            TaskStatusRow.IsVisible = false;
-            UpdateStatusOverlay();
-            _statusHideTimer.Stop();
+            _statusHideTimer.Start();
+            return;
         }
+        // Cleared, not only hidden: a later change of view or busy state must not bring it back.
+        ViewModel.DismissStatusMessage();
     }
 
     private void OnSyncNoticeTick(object? sender, EventArgs e)
@@ -890,8 +906,10 @@ public sealed partial class MainWindow : Window
         UpdateWorkspaceNavigation();
         _connectedPaneOpen = false;
         ViewModel.LoadRestorePoints();
+        // Choosing to restore is an explicit request for the list, even with OneDrive backup off.
+        // Start before the first wait, so this cannot replace the result of a Refresh the user clicks.
+        var refreshBackups = showRestore ? ViewModel.RefreshCloudBackupsAsync() : ViewModel.RefreshCloudBackupsOnOpenAsync();
         await RefreshLabelsAsync();
-        var refreshBackups = ViewModel.RefreshCloudBackupsAsync();
         var preferences = _preferencesStore.Load();
         ShellThemePicker.SelectedIndex = preferences.Theme switch
         {

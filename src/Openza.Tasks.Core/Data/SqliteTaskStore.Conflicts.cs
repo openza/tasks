@@ -57,12 +57,20 @@ public sealed partial class SqliteTaskStore
         CancellationToken cancellationToken, string? expectedMutationId = null, string? rejectionCode = null)
     {
         var command = connection.CreateCommand();
-        command.CommandText = "SELECT local_sequence,mutation_id,entity_id,device_sequence,canonical_json,created_at,operation,deferred_label_seed FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL AND device_sequence>=@q ORDER BY device_sequence";
+        // Edits held for an older Worker have no sequence yet. They are parked with the edits they follow, or an
+        // upgrade would send them with a stale base and undo another computer's change.
+        command.CommandText = """
+            SELECT local_sequence,mutation_id,entity_id,COALESCE(device_sequence,json_extract(canonical_json,'$.deviceSequence')),
+                canonical_json,created_at,operation,deferred_label_seed,device_sequence IS NULL
+            FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL
+              AND (device_sequence IS NULL OR device_sequence>=@q)
+            ORDER BY device_sequence IS NULL,device_sequence,local_sequence
+            """;
         command.Parameters.AddWithValue("@i", instanceId); command.Parameters.AddWithValue("@d", deviceId); command.Parameters.AddWithValue("@q", sequence);
-        var tail = new List<(long Local, string Id, string Entity, long Sequence, string Json, long CreatedAt, string Operation, long LabelSeed)>();
+        var tail = new List<(long Local, string Id, string Entity, long Sequence, string Json, long CreatedAt, string Operation, long LabelSeed, bool Held)>();
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) tail.Add((reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetInt64(3), reader.GetString(4), reader.GetInt64(5), reader.GetString(6), reader.GetInt64(7)));
-        if (tail.Count == 0 || tail[0].Entity != entityId || tail[0].Sequence != sequence ||
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) tail.Add((reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetInt64(3), reader.GetString(4), reader.GetInt64(5), reader.GetString(6), reader.GetInt64(7), reader.GetBoolean(8)));
+        if (tail.Count == 0 || tail[0].Held || tail[0].Entity != entityId || tail[0].Sequence != sequence ||
             expectedMutationId is not null && tail[0].Id != expectedMutationId)
             throw new PersonalCloudK0ContractException("version_conflict", "The pending queue changed; sync again before resolving conflicts.");
         var indirect = await ReadConflictIndirectTasksAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
@@ -86,15 +94,17 @@ public sealed partial class SqliteTaskStore
             var baseJson = cloud is { } record && baseVersion.ValueKind == JsonValueKind.Number && record.GetProperty("entityVersion").GetInt64() == baseVersion.GetInt64() ? record.GetRawText() : null;
             await WorkspaceExecuteAsync(connection, "INSERT INTO personal_cloud_task_conflicts(mutation_id,instance_id,device_id,entity_id,device_sequence,canonical_json,base_record_json,rejection_code) VALUES(@m,@i,@d,@e,@q,@j,@b,@code)", cancellationToken,
                 ("@m", row.Id), ("@i", instanceId), ("@d", deviceId), ("@e", row.Entity), ("@q", row.Sequence), ("@j", row.Json), ("@b", baseJson),
-                ("@code", row.Sequence == sequence ? rejectionCode : null)).ConfigureAwait(false);
+                ("@code", row.Id == tail[0].Id ? rejectionCode : null)).ConfigureAwait(false);
         }
         await WorkspaceExecuteAsync(connection, "UPDATE personal_cloud_initial_sync SET seed_end_sequence=seed_end_sequence-(SELECT COUNT(*) FROM personal_cloud_outbox WHERE mutation_id IN(SELECT value FROM json_each(@ids)) AND device_sequence<=seed_end_sequence) WHERE instance_id=@i AND device_id=@d AND seed_end_sequence>=@q", cancellationToken,
             ("@q", sequence), ("@i", instanceId), ("@d", deviceId), ("@ids", JsonSerializer.Serialize(parkedIds))).ConfigureAwait(false);
         await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL AND device_sequence>=@q", cancellationToken, ("@i", instanceId), ("@d", deviceId), ("@q", sequence)).ConfigureAwait(false);
+        await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_outbox WHERE mutation_id IN(SELECT value FROM json_each(@ids))", cancellationToken,
+            ("@ids", JsonSerializer.Serialize(tail.Where(r => r.Held && parkedIds.Contains(r.Id)).Select(r => r.Id)))).ConfigureAwait(false);
         var next = sequence;
-        foreach (var row in tail.Where(r => !parkedIds.Contains(r.Id)))
+        foreach (var row in tail.Where(r => !r.Held && !parkedIds.Contains(r.Id)))
         {
-            foreach (var parked in tail.Where(p => parkedIds.Contains(p.Id) && p.Sequence < row.Sequence))
+            foreach (var parked in tail.Where(p => !p.Held && parkedIds.Contains(p.Id) && p.Sequence < row.Sequence))
             {
                 var versionedTasks = new HashSet<string>(indirect.GetValueOrDefault(parked.Id) ?? [], StringComparer.Ordinal) { parked.Entity };
                 await WorkspaceExecuteAsync(connection, """
