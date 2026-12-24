@@ -315,6 +315,18 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 await new TaskSyncEngine(store).SyncAsync(todoist.Provider);
 
                 var viewModel = new MainWindowViewModel(store, new InMemoryCredentialStore());
+                await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+                {
+                    await connection.OpenAsync();
+                    var notice = connection.CreateCommand();
+                    notice.CommandText = "INSERT INTO sync_notices(kind,entity_id,message) VALUES('label-name','label_synthetic','Synthetic notice')";
+                    await notice.ExecuteNonQueryAsync();
+                }
+                await viewModel.RefreshSyncChangeNoticesAsync();
+                Assert.True(viewModel.HasSyncChangeNotices);
+                await viewModel.DismissSyncChangeNoticeAsync(Assert.Single(viewModel.SyncChangeNotices, item => item.Message == "Synthetic notice").Id);
+                Assert.False(viewModel.HasSyncChangeNotices);
+
                 await viewModel.RefreshMissingProviderTasksAsync();
                 Assert.Equal(2, viewModel.MissingProviderTasks.Count);
                 Assert.True(viewModel.HasMissingProviderTasks);
