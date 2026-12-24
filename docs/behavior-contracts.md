@@ -39,6 +39,7 @@ These contracts state the intended product meanings. Current behavior, exception
 
 - The heading, rows, row actions and empty message always belong to the same list. The sidebar highlight moves as soon as a list, project or space is chosen; the previous list stays on screen until the new one has been read, and a thin progress line shows if that takes more than about half a second.
 - An empty message never shows before the list has been read. If a list cannot be read, the previous list stays, the highlight moves back and the error is shown.
+- Picks made while something is still loading are not queued: the last space, list and project asked for is what opens, and choosing the same one again does nothing. A project outside the wanted space opens as All tasks. Connected tasks always belong to the space shown.
 
 ## Multi-select and bulk actions
 

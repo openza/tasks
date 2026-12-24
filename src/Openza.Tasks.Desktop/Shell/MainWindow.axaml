@@ -162,7 +162,7 @@
                     HorizontalContentAlignment="Stretch"
                     Margin="8,4"
                     ItemsSource="{Binding SpaceItems}"
-                    SelectedItem="{Binding SelectedSpace}"
+                    SelectedItem="{Binding SelectedSpace, Mode=OneWay}"
                     SelectionChanged="OnSpaceSelectionChanged">
                     <ComboBox.ItemTemplate>
                         <DataTemplate>

@@ -19,7 +19,7 @@ using Openza.Tasks.Desktop.ViewModels;
 namespace Openza.Tasks.Tests;
 
 [Collection(nameof(EditorTestCollection))]
-public sealed class DesktopListSwitchingTests(EditorTestSession fixture)
+public sealed partial class DesktopListSwitchingTests(EditorTestSession fixture)
 {
     [Theory]
     [InlineData("list")]
@@ -368,6 +368,7 @@ public sealed class DesktopListSwitchingTests(EditorTestSession fixture)
             var sqlite = new SqliteTaskStore(Path.Combine(directory.FullName, "tasks.db"));
             await sqlite.InitializeAsync();
             await sqlite.UpsertSpaceAsync(new SpaceItem { Id = "other", Name = "Other" });
+            await sqlite.UpsertSpaceAsync(new SpaceItem { Id = "third", Name = "Third" });
             await sqlite.UpsertProjectAsync(new ProjectItem { Id = "alpha", Name = "Alpha" });
             var today = DateOnly.FromDateTime(DateTime.Today);
             await sqlite.UpsertTaskAsync(new TaskItem { Id = "captured", Title = "Captured" });
@@ -412,7 +413,7 @@ public sealed class DesktopListSwitchingTests(EditorTestSession fixture)
         Assert.True(condition(), "Expected state was not reached.");
     }
 
-    private sealed class Context(MainWindow window, MainWindowViewModel vm, ITaskStore store,
+    private sealed partial class Context(MainWindow window, MainWindowViewModel vm, ITaskStore store,
         DesktopStartupRefreshTests.ThreadCheckingStore proxy, DesktopPreferencesStore preferences)
     {
         private TaskCompletionSource _entered = null!;

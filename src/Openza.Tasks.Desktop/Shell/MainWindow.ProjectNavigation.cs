@@ -174,6 +174,6 @@ public sealed partial class MainWindow
             _taskSelectionGate.Release();
         }
 
-        await DrainPendingNavigationAsync();
+        await ShowWantedListAsync();
     }
 }

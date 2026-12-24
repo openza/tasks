@@ -17,17 +17,58 @@ public sealed partial class MainWindowViewModel
     /// <summary>True while a list that was asked for has not been shown yet.</summary>
     public bool IsListPending => _asked is not null;
 
-    // A newer pick while a list is still loading: that load is dropped rather than shown on the way.
-    internal void AskForNext(NavigationItemViewModel item)
+    /// <summary>
+    /// The one record of what the user last asked for. Each pick changes only the part it is about, the
+    /// last one wins, and LoadWantedListAsync shows it. A project outside the wanted space becomes that
+    /// space's All tasks. False means there is nothing to load.
+    /// </summary>
+    internal bool Want(SpaceNavigationItemViewModel? space = null, NavigationItemViewModel? navigation = null,
+        ProjectNavigationItemViewModel? project = null, bool evenIfShown = false)
     {
-        if (_asked is { IsPick: true } asked) Ask(asked with { Navigation = item, Project = null });
+        var current = _asked ?? ShownTarget();
+        var spaceId = space is null ? current.SpaceId : space.SpaceId;
+        var list = navigation ?? current.Navigation;
+        var opened = navigation is null ? current.Project : project;
+        // A project belongs to one space, so changing space leaves it, as does asking for one elsewhere.
+        if (opened is not null && (spaceId != current.SpaceId && navigation is null ||
+                spaceId is not null && opened.Project.SpaceId != spaceId))
+        {
+            opened = null;
+            list = OpenNavigation;
+        }
+        var same = spaceId == current.SpaceId && ReferenceEquals(list, current.Navigation) &&
+            opened?.Project.Id == current.Project?.Project.Id;
+        if (same && (_asked is not null || !evenIfShown)) return false;
+        RememberTaskSelection();
+        if (space is not null) SelectedSpace = space;
+        Ask(new ListTarget(spaceId, list, opened));
+        return true;
     }
 
-    internal void AskForNext(ProjectPaneRow row)
+    internal bool Want(ProjectPaneRow row) => Want(
+        navigation: row is NoProjectPaneRow ? _noProjectNavigation : OpenNavigation,
+        project: row as ProjectNavigationItemViewModel);
+
+    /// <summary>Reads and shows the wanted list. A pick made meanwhile drops this read and stays wanted.</summary>
+    internal async Task LoadWantedListAsync()
     {
-        if (_asked is not { IsPick: true } asked) return;
-        var navigation = row is NoProjectPaneRow ? _noProjectNavigation : OpenNavigation;
-        Ask(asked with { Navigation = navigation, Project = row as ProjectNavigationItemViewModel });
+        if (_asked is not { } target) return;
+        try
+        {
+            await RunBusyAsync(async () =>
+            {
+                if (!ReferenceEquals(_asked, target)) return;
+                var save = SaveListPreferenceAsync(preferences => preferences with
+                {
+                    LastView = target.Navigation.Kind.ToString(),
+                    SelectedSpaceId = target.SpaceId,
+                    HasSelectedSpace = true,
+                });
+                await RefreshAsyncCore(_taskSelectionState.RememberedFor(target.Context), target: target,
+                    beforeShowing: save);
+            });
+        }
+        finally { Drop(target); }
     }
 
     internal void CancelAskedList()
@@ -62,22 +103,6 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(SelectedSidebarNavigation));
         OnPropertyChanged(nameof(SelectedProjectPaneRow));
         OnPropertyChanged(nameof(IsListPending));
-    }
-
-    // A list picked by the user: the highlight moves at once, and a newer pick replaces this one.
-    private async Task PickListAsync(ListTarget target, Task? preferenceSave = null)
-    {
-        Ask(target);
-        try
-        {
-            await RunBusyAsync(async () =>
-            {
-                if (!ReferenceEquals(_asked, target)) return;
-                await RefreshAsyncCore(_taskSelectionState.RememberedFor(target.Context), target: target,
-                    beforeShowing: preferenceSave);
-            });
-        }
-        finally { Drop(target); }
     }
 
     // A list the app moves to by itself, from inside an operation that already holds the gate.
@@ -168,8 +193,6 @@ public sealed partial class MainWindowViewModel
         public Func<ListViewState, ListViewState>? Adjust { get; init; }
         public ProjectJump? Jump { get; init; }
         public string[] CollapsedGroups { get; init; } = [];
-        /// <summary>True when the user chose this list, so a newer choice may replace it.</summary>
-        public bool IsPick { get; init; }
         public TaskViewContext Context => new(SpaceId, Navigation.Kind, Project?.Project.Id);
     }
 

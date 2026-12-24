@@ -1238,11 +1238,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         finally { IsFinishingStartup = false; }
     }
 
-    public async Task SelectNavigationAsync(NavigationItemViewModel item)
+    public Task SelectNavigationAsync(NavigationItemViewModel item)
     {
-        RememberTaskSelection();
-        var target = new ListTarget(_asked?.SpaceId ?? _currentSpaceId, item, null) { IsPick = true };
-        await PickListAsync(target, SaveListPreferenceAsync(preferences => preferences with { LastView = item.Kind.ToString() }));
+        Want(navigation: item, evenIfShown: true);
+        return LoadWantedListAsync();
     }
 
     public void SetCalendarViewMode(CalendarViewMode mode)
@@ -1275,21 +1274,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public void RefreshCalendarTime() => CalendarDay.SetNow(DateTimeOffset.Now);
 
-    public async Task SelectSpaceAsync(SpaceNavigationItemViewModel item)
+    public Task SelectSpaceAsync(SpaceNavigationItemViewModel item)
     {
-        RememberTaskSelection();
-        // A project belongs to one space, so changing space leaves it for All tasks.
-        var navigation = (_asked is null ? SelectedProject : _asked.Project) is not null
-            ? OpenNavigation
-            : _asked?.Navigation ?? SelectedNavigation ?? NavigationItems[0];
-        SelectedSpace = item;
-        var target = new ListTarget(item.SpaceId, navigation, null) { IsPick = true };
-        await PickListAsync(target, SaveListPreferenceAsync(preferences => preferences with
-        {
-            SelectedSpaceId = item.SpaceId,
-            HasSelectedSpace = true,
-        }));
-        await LoadConnectedTasksCoreAsync();
+        Want(space: item, evenIfShown: true);
+        return LoadWantedListAsync();
     }
 
     public Task<IReadOnlyList<GlobalSearchResult>> SearchGloballyAsync(
@@ -1395,20 +1383,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             await _taskService.RenameSpaceAsync(item.Space.Id, name);
             await ReloadSpacesAsync();
-            SelectedSpace = SpaceItems.FirstOrDefault(space => space.SpaceId == _currentSpaceId) ?? SpaceItems[0];
             StatusMessage = "Space renamed";
         });
     }
 
-    public Task SelectProjectPaneRowAsync(ProjectPaneRow item) => item is NoProjectPaneRow
-        ? SelectNavigationAsync(_noProjectNavigation)
-        : SelectProjectAsync(item as ProjectNavigationItemViewModel);
-
-    public async Task SelectProjectAsync(ProjectNavigationItemViewModel? item)
+    public Task SelectProjectPaneRowAsync(ProjectPaneRow item)
     {
-        RememberTaskSelection();
-        var target = new ListTarget(_asked?.SpaceId ?? _currentSpaceId, OpenNavigation, item) { IsPick = true };
-        await PickListAsync(target, SaveListPreferenceAsync(preferences => preferences with { LastView = TaskListKind.Open.ToString() }));
+        Want(item);
+        return LoadWantedListAsync();
+    }
+
+    public Task SelectProjectAsync(ProjectNavigationItemViewModel? item)
+    {
+        Want(navigation: OpenNavigation, project: item, evenIfShown: true);
+        return LoadWantedListAsync();
     }
 
     public async Task ApplySearchAsync()
@@ -2982,6 +2970,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             IncludeSubtasks = isDeletedView,
         };
         var projectJumpTaskId = context != shownBefore ? list.Jump?.TaskId : _projectJump?.TaskId;
+        // Once connected tasks have been read, a change of space reads and shows them with the rows.
+        var connected = _hasReadConnectedTasks && list.SpaceId != _connectedSpaceId
+            ? await Task.Run(() => ReadConnectedTasksAsync(list.SpaceId))
+            : null;
         var (snapshot, projects, visibleRows, subtaskProgress, matchingSubtasks) = await Task.Run(async () =>
         {
             var snapshot = await _store.GetTaskListRefreshSnapshotAsync(query);
@@ -3049,6 +3041,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 PageTitle = renamed.Name;
         }
         _taskSelectionState.DisplayedContext = context;
+        if (connected is not null) ShowConnectedTasks(list.SpaceId, connected);
         _projects.Clear();
         _projects.AddRange(projects);
         _labels.Clear();
@@ -3446,20 +3439,34 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return owner.Length > 0 && repository.Length > 0;
     }
 
+    private string? _connectedSpaceId;
+    private bool _hasReadConnectedTasks;
+
+    private Task<IReadOnlyList<ProviderSourceItem>> ReadConnectedTasksAsync(string? spaceId) =>
+        _store.GetProviderSourceItemsAsync(spaceId: spaceId, includeAdopted: false, includeIgnored: true);
+
     private async Task LoadConnectedTasksCoreAsync()
     {
-        var spaceId = _currentSpaceId;
-        var items = await Task.Run(() => _store.GetProviderSourceItemsAsync(
-            spaceId: spaceId,
-            includeAdopted: false,
-            includeIgnored: true));
-        if (spaceId != _currentSpaceId) return;
+        while (true)
+        {
+            var spaceId = _currentSpaceId;
+            var items = await Task.Run(() => ReadConnectedTasksAsync(spaceId));
+            if (spaceId != _currentSpaceId) continue;
+            ShowConnectedTasks(spaceId, items);
+            return;
+        }
+    }
+
+    private void ShowConnectedTasks(string? spaceId, IReadOnlyList<ProviderSourceItem> items)
+    {
+        _connectedSpaceId = spaceId;
+        _hasReadConnectedTasks = true;
         _allConnectedTasks.Clear();
         _allConnectedTasks.AddRange(items.Select(item => new ConnectedTaskViewModel(item)));
         RebuildConnectedFilterOptions();
         FilterConnectedTasks(string.Empty);
         OnPropertyChanged(nameof(ConnectedTaskCount));
-                OnPropertyChanged(nameof(IsGetStartedVisible));
+        OnPropertyChanged(nameof(IsGetStartedVisible));
         OnPropertyChanged(nameof(WaitingConnectedTaskCount));
         OnPropertyChanged(nameof(SkippedConnectedTaskCount));
         OnPropertyChanged(nameof(HasConnectedTasks));
@@ -3505,8 +3512,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var spaces = await Task.Run(() => _store.GetSpacesAsync());
         _defaultSpaceId = spaces.FirstOrDefault()?.Id ?? SpaceIds.Default;
         LoadSpaceCollections(spaces);
-        SelectedSpace = SpaceItems.FirstOrDefault(item => item.SpaceId == selectedSpaceId) ?? SpaceItems[0];
-        if (commit) _currentSpaceId = SelectedSpace.SpaceId;
+        var shown = SpaceItems.FirstOrDefault(item => item.SpaceId == selectedSpaceId) ?? SpaceItems[0];
+        if (commit) _currentSpaceId = shown.SpaceId;
+        // A space the user has asked for and not yet seen stays in the picker, unless it has gone.
+        var wanted = commit && _asked is { } asked
+            ? SpaceItems.FirstOrDefault(item => item.SpaceId == asked.SpaceId)
+            : null;
+        if (commit && _asked is not null && wanted is null) CancelAskedList();
+        SelectedSpace = wanted ?? shown;
         var savedSpaceId = SelectedSpace.SpaceId;
         await _preferencesStore.UpdateAsync(preferences => preferences with
         {
