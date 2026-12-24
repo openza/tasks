@@ -13,14 +13,11 @@ public sealed class ProviderWriteFailureApplicationService(ITaskStore store)
         foreach (var item in failed)
         {
             var task = await store.GetTaskAsync(item.TaskId, cancellationToken).ConfigureAwait(false);
-            titled.Add(item with
-            {
-                TaskTitle = task?.Title ?? item.ProviderTaskId,
-                // Worked out now, because syncing or connecting an app changes what can be sent.
-                ErrorMessage = item.IsFromRestoredBackup
-                    ? await RestoredProviderWrites.DescribeAsync(store, item, cancellationToken).ConfigureAwait(false)
-                    : item.ErrorMessage,
-            });
+            // Worked out now, because syncing or connecting an app changes what can be sent.
+            var (text, canSend) = item.IsFromRestoredBackup
+                ? await RestoredProviderWrites.DescribeAsync(store, item, cancellationToken).ConfigureAwait(false)
+                : (item.ErrorMessage, false);
+            titled.Add(item with { TaskTitle = task?.Title ?? item.ProviderTaskId, ErrorMessage = text, CanSend = canSend });
         }
         return titled;
     }

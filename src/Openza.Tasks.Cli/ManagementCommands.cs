@@ -423,7 +423,8 @@ internal static partial class OpenzaCli
                     return OperationRestricted;
                 }
                 // Standard error, so the versioned JSON and TSV output keeps its shape.
-                if (result.Notice is { } notice) Console.Error.WriteLine(notice);
+                if (result.Notice is { } notice)
+                    Console.Error.WriteLine(result.WaitingAppChangeCount == 0 ? notice : $"{notice} You can also run 'openza sync failed list'.");
                 context.Output.Write(new { restored = true, fileName = backup.FileName }, [["Restored", backup.FileName]],
                     ["restored", "file_name"], [["true", backup.FileName]]);
                 return Success;

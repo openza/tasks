@@ -150,7 +150,7 @@ public sealed partial class MainWindow : Window
                 await new ConfirmWindow("Restore previous tasks?", "This database is empty. A previous local restore point is available. Restore it before continuing?", "Restore", showCancel: true).ShowDialog<bool>(this))
             {
                 if (!await ViewModel.RestoreDatabaseAsync(recovery.Path)) recoveryError = ViewModel.StatusMessage;
-                else if (ViewModel.LastRestore?.Notice is { } notice) await new ConfirmWindow("Backup restored", notice, "Close", showCancel: false).ShowDialog<bool>(this);
+                else if (ViewModel.LastRestore is { Notice: not null } result) await new ConfirmWindow("Backup restored", string.Join("\n\n", result.NoticeParagraphs), "Close", showCancel: false).ShowDialog<bool>(this);
             }
         }
         catch (Exception exception)
@@ -274,6 +274,7 @@ public sealed partial class MainWindow : Window
                 await ViewModel.RefreshPersonalCloudTaskConflictsAsync(onlyIfChanged: true);
                 await ViewModel.RefreshCloudBacklogAsync();
             }
+            // Another window or the CLI may, for example, have made a kept change sendable.
             if (SyncWorkspace.IsVisible) await ViewModel.RefreshSyncPageAsync();
         }
         catch (Microsoft.Data.Sqlite.SqliteException exception)

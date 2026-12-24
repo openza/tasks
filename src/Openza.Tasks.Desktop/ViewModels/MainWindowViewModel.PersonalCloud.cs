@@ -46,7 +46,7 @@ public sealed partial class MainWindowViewModel
         if (onlyIfChanged && conflicts.Count == PersonalCloudTaskConflicts.Count &&
             conflicts.Zip(PersonalCloudTaskConflicts).All(pair => IsSameConflict(pair.First, pair.Second))) return;
         var hadConflicts = HasPersonalCloudTaskConflicts;
-        ShowInPlace(PersonalCloudTaskConflicts, conflicts, IsSameConflict);
+        UpdateInPlace(PersonalCloudTaskConflicts, conflicts, IsSameConflict);
         OnPropertyChanged(nameof(HasPersonalCloudTaskConflicts));
         OnPropertyChanged(nameof(PersonalCloudStatusText));
         if (conflicts.Count > 0) PersonalCloudSummaryText = CurrentTaskConflictSummary(conflicts.Count);
@@ -56,15 +56,16 @@ public sealed partial class MainWindowViewModel
         if (onlyIfChanged && IsPersonalCloudPaused) ShowDispatchPause(_cloudDispatchStatus!);
     }
 
-    /// <summary>Unchanged cards stay in place, so a refresh does not take focus or a click away from a decision.</summary>
-    private static void ShowInPlace<T>(System.Collections.ObjectModel.ObservableCollection<T> shown, IReadOnlyList<T> items, Func<T, T, bool>? isSame = null)
+    /// <summary>Unchanged entries stay in place, so a refresh does not take focus or a click away from a choice.</summary>
+    private static void UpdateInPlace<T>(System.Collections.ObjectModel.ObservableCollection<T> shown, IReadOnlyList<T> latest,
+        Func<T, T, bool>? same = null)
     {
-        isSame ??= EqualityComparer<T>.Default.Equals;
+        same ??= EqualityComparer<T>.Default.Equals;
         for (var index = shown.Count - 1; index >= 0; index--)
-            if (!items.Any(item => isSame(item, shown[index]))) shown.RemoveAt(index);
-        for (var index = 0; index < items.Count; index++)
-            if (index >= shown.Count || !isSame(items[index], shown[index])) shown.Insert(index, items[index]);
-        while (shown.Count > items.Count) shown.RemoveAt(items.Count);
+            if (!latest.Any(item => same(item, shown[index]))) shown.RemoveAt(index);
+        for (var index = 0; index < latest.Count; index++)
+            if (index >= shown.Count || !same(latest[index], shown[index])) shown.Insert(index, latest[index]);
+        while (shown.Count > latest.Count) shown.RemoveAt(latest.Count);
     }
 
     /// <summary>Reads every list on the Sync page again, for example after another program changed the data.</summary>
@@ -73,7 +74,7 @@ public sealed partial class MainWindowViewModel
         await RefreshFailedProviderWritesAsync();
         await RefreshMissingProviderTasksAsync();
         await RefreshSyncChangeNoticesAsync();
-        await RefreshProviderRequestStatusAsync();
+        await RefreshShownProviderRequestsAsync();
     }
 
     private static bool IsSameConflict(PersonalCloudTaskConflict left, PersonalCloudTaskConflict right) =>
@@ -276,7 +277,7 @@ public sealed partial class MainWindowViewModel
     public async Task RefreshFailedProviderWritesAsync()
     {
         var items = await Task.Run(() => new ProviderWriteFailureApplicationService(_store).ListAsync());
-        ShowInPlace(FailedProviderWrites, items);
+        UpdateInPlace(FailedProviderWrites, items);
         OnPropertyChanged(nameof(HasFailedProviderWrites));
     }
 
@@ -301,7 +302,7 @@ public sealed partial class MainWindowViewModel
     {
         if (_store is not Openza.Tasks.Core.Data.SqliteTaskStore store) return;
         var items = await Task.Run(() => store.GetMissingProviderTasksAsync());
-        ShowInPlace(MissingProviderTasks, items);
+        UpdateInPlace(MissingProviderTasks, items);
         OnPropertyChanged(nameof(HasMissingProviderTasks));
     }
 
@@ -312,7 +313,7 @@ public sealed partial class MainWindowViewModel
     {
         if (_store is not Openza.Tasks.Core.Data.SqliteTaskStore store) return;
         var items = await Task.Run(() => store.GetSyncNoticesAsync());
-        ShowInPlace(SyncChangeNotices, items);
+        UpdateInPlace(SyncChangeNotices, items);
         OnPropertyChanged(nameof(HasSyncChangeNotices));
     }
 
@@ -343,8 +344,8 @@ public sealed partial class MainWindowViewModel
                     ShowTaskDeletionUndo(task.Id);
                 }
             }
-            await RefreshMissingProviderTasksAsync();
-            await RefreshProviderRequestStatusAsync();
+            // Keeping the task also drops its unsent changes for the app.
+            await RefreshSyncPageAsync();
             await RefreshCloudBacklogAsync();
             await RefreshAsyncCore(delete && selectedId == taskId ? null : selectedId, preserveEditor: true);
         }
@@ -360,7 +361,12 @@ public sealed partial class MainWindowViewModel
         {
             var (found, refusal) = await new ProviderWriteFailureApplicationService(_store).SendAsync(id);
             if (!found) return;
-            if (refusal is not null) { SetPersistentStatusMessage(refusal); return; }
+            if (refusal is not null)
+            {
+                SetPersistentStatusMessage(refusal);
+                await RefreshFailedProviderWritesAsync();
+                return;
+            }
         }
         catch (Exception exception) { SetPersistentStatusMessage(exception.Message); return; }
         finally { IsSyncing = false; _syncGate.Release(); }
@@ -384,16 +390,30 @@ public sealed partial class MainWindowViewModel
         else await _store.UpsertProjectAsync(project);
     }
 
+    private int _providerRequestsTurn;
+
     private async Task RefreshProviderRequestStatusAsync()
     {
+        // Reads can overlap, and only the newest one is shown.
+        var turn = ++_providerRequestsTurn;
         if (_store is not Openza.Tasks.Core.Data.SqliteTaskStore store || _personalCloudSetup?.CurrentConnection is not { } current)
         {
             ProviderRequests.Clear();
             return;
         }
         var statuses = await Task.Run(() => store.GetPersonalCloudProviderRequestStatusAsync(current.InstanceId));
-        if (_personalCloudSetup.CurrentConnection?.InstanceId != current.InstanceId) return;
-        ShowInPlace(ProviderRequests, statuses);
+        if (turn != _providerRequestsTurn || _personalCloudSetup.CurrentConnection?.InstanceId != current.InstanceId) return;
+        UpdateInPlace(ProviderRequests, statuses);
+    }
+
+    /// <summary>For the Sync page, where a read that fails is tried again with the next change.</summary>
+    public async Task RefreshShownProviderRequestsAsync()
+    {
+        try { await RefreshProviderRequestStatusAsync(); }
+        catch (Microsoft.Data.Sqlite.SqliteException exception)
+        {
+            System.Diagnostics.Trace.TraceWarning("Could not read provider requests: {0}", exception.SqliteErrorCode);
+        }
     }
 
     public async Task RetryProviderRequestAsync(string taskId)
@@ -606,7 +626,7 @@ public sealed partial class MainWindowViewModel
                 providerBridge,
                 cancellationToken);
             pairedConnection = connection;
-            await _preferencesStore.UpdateAsync(value => value with { ShowSetupChecklist = true });
+            await TrySaveSetupChecklistAsync(show: true);
             if (_preferencesStore.Load().WindowsCloudRecoveryRequired)
                 await _preferencesStore.UpdateAsync(value => value with
                 {
@@ -775,7 +795,7 @@ public sealed partial class MainWindowViewModel
             {
                 await _personalCloudSetup.DisconnectAsync(cancellationToken);
                 SetDisconnected("This desktop is disconnected. Your local tasks and Personal Cloud remain available.");
-                await DismissSetupChecklistAsync();
+                await EndSetupChecklistAsync();
             });
     }
 
@@ -789,7 +809,7 @@ public sealed partial class MainWindowViewModel
             {
                 await _personalCloudSetup.RemoveAsync(cancellationToken);
                 SetDisconnected("Personal Cloud was removed. Your local Openza tasks remain on this desktop.");
-                await DismissSetupChecklistAsync();
+                await EndSetupChecklistAsync();
             });
     }
 
