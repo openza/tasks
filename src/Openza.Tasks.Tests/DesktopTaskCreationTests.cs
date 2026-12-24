@@ -1218,6 +1218,29 @@ public sealed class DesktopTaskCreationTests : IDisposable
         Assert.Equal("child", Assert.Single(viewModel.Subtasks).Task.Id);
     }
 
+    [Theory]
+    [InlineData(TaskListKind.Inbox, false)]
+    [InlineData(TaskListKind.Completed, true)]
+    public async Task Sidebar_count_matches_the_list_when_only_a_subtask_belongs_to_it(TaskListKind kind, bool completed)
+    {
+        var store = await CreateStoreAsync();
+        var parent = CreateTask("parent", "Parent task") with { WorkflowStatus = TaskWorkflowStatus.Next };
+        await store.UpsertTaskAsync(parent);
+        await store.UpsertTaskAsync(CreateTask("child", "Child task") with
+        {
+            ParentId = parent.Id,
+            WorkflowStatus = TaskWorkflowStatus.Inbox,
+            CompletionState = completed ? TaskCompletionState.Completed : TaskCompletionState.Open,
+        });
+        var viewModel = new MainWindowViewModel(store, new InMemoryCredentialStore());
+
+        await viewModel.SelectNavigationAsync(viewModel.NavigationItems.Single(item => item.Kind == kind));
+
+        Assert.Empty(viewModel.Tasks);
+        var counts = await store.GetTaskCountsAsync();
+        Assert.Equal(0, kind == TaskListKind.Inbox ? counts.Inbox : counts.Completed);
+    }
+
     [Fact]
     public async Task Saving_changed_Todoist_date_queues_one_write_back()
     {

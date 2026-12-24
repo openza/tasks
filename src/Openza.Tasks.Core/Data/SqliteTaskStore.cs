@@ -6148,6 +6148,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             : "NULL";
         var hadWorkflowStatus = initialColumns.Contains("workflow_status");
         var hadCompletionState = initialColumns.Contains("completion_state");
+        var versionCommand = connection.CreateCommand();
+        versionCommand.CommandText = "PRAGMA user_version";
+        var schemaVersion = Convert.ToInt32(await versionCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture);
 
         await AddColumnIfMissingAsync(connection, "tasks", "external_id", "TEXT", cancellationToken).ConfigureAwait(false);
         await AddColumnIfMissingAsync(connection, "tasks", "space_id", $"TEXT NOT NULL DEFAULT '{SpaceIds.Default}'", cancellationToken).ConfigureAwait(false);
@@ -6302,22 +6305,27 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await ExecuteNonQueryAsync(connection, "DELETE FROM projects WHERE id = 'proj_inbox'", cancellationToken).ConfigureAwait(false);
         }
 
-        await ExecuteNonQueryAsync(connection, """
-            UPDATE tasks
-            SET workflow_status = 'someday',
-                updated_at = COALESCE(updated_at, strftime('%s', 'now'))
-            WHERE completion_state = 'open'
-              AND workflow_status = 'inbox'
-              AND recurrence_rule IS NOT NULL
-              AND TRIM(recurrence_rule) != ''
-              AND (
-                    planned_on IS NOT NULL OR
-                    planned_at IS NOT NULL OR
-                    deadline_on IS NOT NULL OR
-                    deadline_at IS NOT NULL OR
-                    scheduled_start IS NOT NULL
-                  )
-            """, cancellationToken).ConfigureAwait(false);
+        // One-time repair for stores written before dated repeating tasks stopped landing in
+        // Inbox (schema 3 and earlier, which predate cloud sync). Later, Inbox is the user's choice.
+        if (schemaVersion < 4)
+        {
+            await ExecuteNonQueryAsync(connection, """
+                UPDATE tasks
+                SET workflow_status = 'someday',
+                    updated_at = COALESCE(updated_at, strftime('%s', 'now'))
+                WHERE completion_state = 'open'
+                  AND workflow_status = 'inbox'
+                  AND recurrence_rule IS NOT NULL
+                  AND TRIM(recurrence_rule) != ''
+                  AND (
+                        planned_on IS NOT NULL OR
+                        planned_at IS NOT NULL OR
+                        deadline_on IS NOT NULL OR
+                        deadline_at IS NOT NULL OR
+                        scheduled_start IS NOT NULL
+                      )
+                """, cancellationToken).ConfigureAwait(false);
+        }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 

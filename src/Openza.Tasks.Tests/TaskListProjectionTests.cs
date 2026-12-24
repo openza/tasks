@@ -106,6 +106,53 @@ public sealed class TaskListProjectionTests
         Assert.Equal(1, TaskListProjection.Counts(rows, null, Today).All);
     }
 
+    [Theory]
+    [InlineData(TaskWorkflowStatus.Next, null)]
+    [InlineData(TaskWorkflowStatus.Inbox, "garden")]
+    public void Inbox_subtask_does_not_pull_a_parent_that_is_not_in_inbox(TaskWorkflowStatus status, string? project)
+    {
+        TaskItem[] rows =
+        [
+            Row("parent") with { WorkflowStatus = status, ProjectId = project },
+            Row("child") with { ParentId = "parent" },
+        ];
+        var visible = TaskListProjection.Build(rows, new() { Kind = TaskListKind.Inbox }, Today);
+        Assert.Equal(new[] { "child" }, visible.Select(task => task.Id));
+    }
+
+    [Fact]
+    public void Completed_subtask_does_not_pull_an_open_parent_into_completed()
+    {
+        TaskItem[] rows =
+        [
+            Row("parent"), Row("child") with { ParentId = "parent", CompletionState = TaskCompletionState.Completed },
+        ];
+        var visible = TaskListProjection.Build(rows, new() { Kind = TaskListKind.Completed }, Today);
+        Assert.Equal(new[] { "child" }, visible.Select(task => task.Id));
+    }
+
+    [Theory]
+    [InlineData(TaskListKind.Inbox, false)]
+    [InlineData(TaskListKind.Completed, true)]
+    public void Subtask_search_match_still_shows_its_parent(TaskListKind kind, bool completed)
+    {
+        TaskItem[] rows =
+        [
+            Row("parent") with { WorkflowStatus = TaskWorkflowStatus.Next },
+            Row("child") with { ParentId = "parent", Title = "needle", CompletionState = completed ? TaskCompletionState.Completed : TaskCompletionState.Open },
+        ];
+        var visible = TaskListProjection.Build(rows, new() { Kind = kind, SearchText = "needle" }, Today);
+        Assert.Equal(new[] { "parent", "child" }, visible.Select(task => task.Id));
+    }
+
+    [Fact]
+    public void Subtask_due_today_still_shows_its_parent()
+    {
+        TaskItem[] rows = [Row("parent"), Row("child") with { ParentId = "parent", PlannedOn = Today }];
+        var visible = TaskListProjection.Build(rows, new() { Kind = TaskListKind.Today }, Today);
+        Assert.Equal(new[] { "parent", "child" }, visible.Select(task => task.Id));
+    }
+
     [Fact]
     public async Task Canonical_persisted_rows_reconcile_snapshot_counts_with_independent_sql_counts()
     {
