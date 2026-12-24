@@ -9,7 +9,9 @@ Keep the old computer until you have checked the new one. Moving never deletes t
 **On the old computer**
 
 1. Choose **Sync**.
-2. Open **Settings**. Personal Cloud should say **Connected**. If it says **Changes waiting**, sync again until nothing is waiting. Changes that wait there are not in your Personal Cloud yet.
+2. Open **Settings**. Personal Cloud should say **Connected**. Anything else can mean that some changes are only on this computer:
+   - **Changes waiting**: sync again until nothing is waiting.
+   - **Needs a decision**: the same task was changed in two places. Choose which version to keep under **Sync conflicts**, then sync again.
 3. Write down your Todoist rules, if you use them. They are in **Settings → App connections → Todoist → Rules**.
 
 **On the new computer**
@@ -20,22 +22,23 @@ Keep the old computer until you have checked the new one. Moving never deletes t
 7. Wait for the first sync to finish. Then compare a few projects and task counts with the old computer.
 8. Work through **Finish setting up this computer** in Settings. It lists only what this computer still lacks:
    - turn on automatic sync, if you want it;
-   - connect Todoist and Microsoft To Do again;
+   - connect Todoist and Microsoft To Do again. **Connected** may then list tasks that you already have from your Personal Cloud. Don't add those again, or you get them twice;
    - add your Todoist rules again;
    - connect GitHub again, if you create issues from tasks;
    - connect OneDrive and turn on backup again.
 
 **When the new computer is right**
 
-9. If you no longer use the old computer, open **Settings → Manage Personal Cloud** on it and choose **Disconnect**. If you don't have it any more, revoke it in your Personal Cloud's Web settings.
+9. On the old computer, sync once more and check that Settings still says **Connected**, with no changes waiting and no conflicts. Conflicting edits that you haven't decided on exist only there.
+10. If you no longer use the old computer, open **Settings → Manage Personal Cloud** on it and choose **Disconnect**. If you don't have it any more, revoke it in your Personal Cloud's Web settings.
 
-Tasks that the old computer added from Todoist or Microsoft To Do stay tied to that computer in Personal Cloud, even after you revoke it. They come over, but the new computer may not be able to update all their details from the app. [Issue 251](https://github.com/openza/tasks/issues/251) tracks this.
+Tasks that the old computer added from Todoist or Microsoft To Do stay tied to that computer in Personal Cloud, even after you revoke it. They come over, but the new computer may not be able to update all their details from the app.
 
 ### If the new computer already has tasks
 
 Pairing adds the tasks on this computer to your Personal Cloud and to your other computers. Tasks that exist in both places can then appear twice, and tasks you finished or deleted elsewhere can come back.
 
-If the tasks on the new computer are an old copy you don't need, export a backup file first with **Settings → Data and recovery → Export backup file**. There is no button yet that replaces them with your Personal Cloud tasks. [Issue 251](https://github.com/openza/tasks/issues/251) tracks this.
+If the tasks on the new computer are an old copy you don't need, export a backup file first with **Settings → Data and recovery → Export backup file**. There is no button that replaces them with your Personal Cloud tasks.
 
 ## Without Personal Cloud
 
@@ -49,7 +52,7 @@ If the tasks on the new computer are an old copy you don't need, export a backup
 
 A restore point is not enough. It stays inside the app on the old computer.
 
-If the old computer was connected to Personal Cloud, use the first way instead. The new computer can refuse such a backup. [Issue 253](https://github.com/openza/tasks/issues/253) tracks this.
+If the old computer was connected to Personal Cloud, use the first way instead. The new computer can refuse such a backup.
 
 **On the new computer**
 
