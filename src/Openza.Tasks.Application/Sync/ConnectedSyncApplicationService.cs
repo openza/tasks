@@ -125,6 +125,21 @@ public sealed class ConnectedSyncApplicationService(
                     { BlockedCode = resultPass.BlockedCode, InitialSyncProgress = resultPass.InitialSyncProgress,
                         CanContinueOtherWork = resultPass.CanContinueOtherWork, TaskConflictCount = resultPass.TaskConflictCount,
                         RemainingChanges = resultPass.RemainingChanges };
+                else if (store is SqliteTaskStore local && cloudService!.CurrentConnection is { } connection)
+                {
+                    // The failed pass may have sent some changes before it stopped.
+                    try
+                    {
+                        var waiting = await Task.Run(() => local.GetPersonalCloudWaitingChangesAsync(
+                            connection.InstanceId, connection.DeviceId, CancellationToken.None)).ConfigureAwait(false);
+                        cloudResult = cloudResult! with { RemainingChanges = waiting.Ready };
+                    }
+                    catch (Exception exception)
+                    {
+                        // The earlier count stands, and the sync error is what the user needs to see.
+                        System.Diagnostics.Trace.TraceWarning("Could not count waiting Personal Cloud changes: {0}", exception.GetType().Name);
+                    }
+                }
             }
             cloudError = error?.Message;
             cloudErrorCode = (error as PersonalCloudK0ContractException)?.Code;

@@ -272,6 +272,7 @@ public sealed partial class MainWindow : Window
                 // Conflicts first: an emptied queue alone would read as "Connected".
                 await ViewModel.RefreshPersonalCloudTaskConflictsAsync(onlyIfChanged: true);
                 await ViewModel.RefreshCloudBacklogAsync();
+                if (SyncWorkspace.IsVisible) await ViewModel.RefreshShownProviderRequestsAsync();
             }
         }
         catch (Microsoft.Data.Sqlite.SqliteException exception)
@@ -1056,6 +1057,7 @@ public sealed partial class MainWindow : Window
         await ViewModel.SaveLastViewAsync("Sync");
         await ViewModel.RefreshFailedProviderWritesAsync();
         await ViewModel.RefreshCloudBacklogAsync();
+        await ViewModel.RefreshShownProviderRequestsAsync();
         TaskWorkspace.IsVisible = false;
         SettingsWorkspace.IsVisible = false;
         _oneDriveCheckTimer.Stop();

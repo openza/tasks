@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Openza.Tasks.Application.Runtime;
 using Openza.Tasks.Application.Sync;
 using Openza.Tasks.Core.Data;
@@ -36,6 +37,44 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         Assert.Equal(new long?[] { 1, 2 }, progress.Values.Select(x => x.Acknowledged));
         Assert.Equal(2, result.PersonalCloud.InitialSyncProgress!.Acknowledged);
         Assert.Equal(7, result.PersonalCloud.TaskConflictCount);
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 3)]
+    public async Task Failed_follow_up_reports_what_is_still_waiting(bool countUnreadable, long expected)
+    {
+        var path = OpenzaRuntimeContext.Create(OpenzaChannel.Dev, _directory).DatabasePath;
+        var passes = 0;
+        var cloud = new Cloud(_trace)
+        {
+            OnSync = async _ =>
+            {
+                if (++passes == 1) return new(1, 0, 1) { RemainingChanges = 3 };
+                await using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                // The follow-up sends two of the three changes before it fails.
+                command.CommandText = countUnreadable ? "DROP TABLE personal_cloud_outbox" : """
+                    UPDATE personal_cloud_outbox SET acknowledged_at=1
+                    WHERE rowid IN (SELECT rowid FROM personal_cloud_outbox ORDER BY device_sequence LIMIT 2)
+                    """;
+                await command.ExecuteNonQueryAsync();
+                throw new InvalidOperationException("Synthetic follow-up failure");
+            },
+        };
+        var service = await CreateAsync(new(_trace), cloud);
+        var store = new SqliteTaskStore(path);
+        for (var index = 0; index < 3; index++)
+            await store.CreateTaskWithPersonalCloudIntentAsync(
+                new() { Id = $"local_follow_up_{index:D8}", Title = "Synthetic", SpaceId = SpaceIds.Default },
+                "synthetic-instance", "synthetic-device");
+
+        var result = await service.RunAsync();
+
+        Assert.Equal("Synthetic follow-up failure", result.PersonalCloudError);
+        Assert.Equal(1, result.PersonalCloud!.PushedMutations);
+        Assert.Equal(expected, result.PersonalCloud.RemainingChanges);
     }
 
     [Theory]
