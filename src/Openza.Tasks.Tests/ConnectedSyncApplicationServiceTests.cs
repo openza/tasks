@@ -87,9 +87,9 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         Assert.Same(connection, cloud.CurrentConnection);
         Assert.True(result.CloudAttempted);
         Assert.All(result.Providers, x => Assert.True(x.Success));
-        Assert.Equal(failureStage == 1 ? null : 10L, result.PersonalCloud?.Checkpoint);
+        Assert.Equal(failureStage switch { 1 => null, 2 => 20L, _ => 10L }, result.PersonalCloud?.Checkpoint);
         Assert.Equal(failureStage == 3, result.ProviderBridge is not null);
-        Assert.Equal(failureStage == 3 ? 2 : 1, cloud.SyncCalls);
+        Assert.Equal(failureStage == 1 ? 1 : 2, cloud.SyncCalls);
         var failedPhase = Assert.Single(result.Phases, phase => phase.Outcome == ConnectedSyncPhaseOutcome.Failed);
         Assert.Equal((ConnectedSyncPhase)failureStage, failedPhase.Phase);
         Assert.Equal("Synthetic cloud failure", failedPhase.Error);
@@ -139,6 +139,19 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         Assert.Equal(ConnectedSyncPhaseOutcome.TimedOut, result.Phases.Single(phase => phase.Phase == ConnectedSyncPhase.Providers).Outcome);
         Assert.Equal(ConnectedSyncPhaseOutcome.Skipped, result.Phases.Single(phase => phase.Phase == ConnectedSyncPhase.ProviderBridge).Outcome);
         Assert.Null(result.ProviderBridge);
+    }
+
+    [Fact]
+    public async Task Provider_timeout_still_uploads_the_rest_of_the_queue_without_the_bridge()
+    {
+        var cloud = new Cloud(_trace) { RemainingAfterFirstPass = 5 };
+        var service = await CreateAsync(new(_trace) { HangTodoist = true }, cloud, TimeSpan.FromMilliseconds(300));
+
+        var result = await service.RunAsync();
+
+        Assert.Equal(new[] { "resolve:todoist", "cloud:1", "cloud:2" }, _trace);
+        Assert.Null(result.ProviderBridge);
+        Assert.Equal(0, result.PersonalCloud!.RemainingChanges);
     }
 
     [Fact]
@@ -319,6 +332,7 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         public Func<CancellationToken, Task<PersonalCloudSyncResult>>? OnSync { get; init; }
         public string? ContractErrorCode { get; init; }
         public int FinalTaskConflictCount { get; init; }
+        public long RemainingAfterFirstPass { get; init; }
         public int SyncCalls { get; private set; }
         public CancellationToken LastToken { get; private set; }
         private readonly PersonalCloudConnectionProfile _connection = new()
@@ -337,6 +351,7 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
             { BlockedCode = DeferredHistory ? "upgrade_required" : Blocked ? "synthetic_block" : null,
               TaskConflictCount = SyncCalls == 2 ? FinalTaskConflictCount : 0,
               CanContinueOtherWork = DeferredHistory,
+              RemainingChanges = SyncCalls == 1 ? RemainingAfterFirstPass : 0,
               InitialSyncProgress = new("synthetic-instance", "synthetic-device", PersonalCloudInitialSyncPhase.Uploading, SyncCalls, 2) });
         }
         public Task<PersonalCloudProviderBridgeResult> RunProviderBridgeAsync(IReadOnlyList<PersonalCloudConfiguredProvider> providers, CancellationToken cancellationToken = default)

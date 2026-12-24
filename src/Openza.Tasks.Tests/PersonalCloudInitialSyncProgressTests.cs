@@ -8,7 +8,7 @@ using Openza.Tasks.Core.PersonalCloud;
 
 namespace Openza.Tasks.Tests;
 
-public sealed class PersonalCloudInitialSyncProgressTests : IDisposable
+public sealed partial class PersonalCloudInitialSyncProgressTests : IDisposable
 {
     [Fact]
     public async Task Unready_health_blocks_optional_reports_as_well_as_task_delivery_without_changing_pending_work()
@@ -298,19 +298,20 @@ public sealed class PersonalCloudInitialSyncProgressTests : IDisposable
         Assert.Equal(progress, await store.GetPersonalCloudInitialSyncProgressAsync(Instance, Device));
     }
 
-    private async Task<(SqliteTaskStore, PersonalCloudSetupService, Handler, PersonalCloudDeviceIdentityClient, Connections)> CreateAsync(bool beginInitialSync = true)
+    private async Task<(SqliteTaskStore, PersonalCloudSetupService, Handler, PersonalCloudDeviceIdentityClient, Connections)> CreateAsync(
+        bool beginInitialSync = true, PersonalCloudDispatchPolicy? dispatch = null, TimeProvider? clock = null)
     {
         Directory.CreateDirectory(_directory);
         var store = new SqliteTaskStore(Path.Combine(_directory, "tasks.db"));
         await store.InitializeAsync();
         var handler = new Handler();
-        var http = new HttpClient(handler);
+        var http = dispatch is null ? new HttpClient(handler) : PersonalCloudDispatchHttp.Create(dispatch, handler);
         var identity = new PersonalCloudDeviceIdentityClient(http, new InMemoryCredentialStore());
         var origin = new Uri("https://synthetic.example.test/");
         await identity.PairAsync(origin, "synthetic-one-time-grant-123456789", "Synthetic desktop", false);
         var connections = new Connections(new() { ServiceOrigin = origin, InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow });
         if (beginInitialSync) await store.BeginPersonalCloudInitialSyncAsync(Instance, Device);
-        var service = new PersonalCloudSetupService(null!, "test", connectionStore: connections, deviceIdentity: identity, syncHttp: http, taskStore: store);
+        var service = new PersonalCloudSetupService(null!, "test", connectionStore: connections, deviceIdentity: identity, syncHttp: http, taskStore: store) { Clock = clock ?? TimeProvider.System };
         return (store, service, handler, identity, connections);
     }
 
@@ -325,6 +326,7 @@ public sealed class PersonalCloudInitialSyncProgressTests : IDisposable
     private sealed class Handler : HttpMessageHandler
     {
         public bool WorkspaceEnabled { get; set; }
+        public Func<int, Task>? OnMutation { get; set; }
         public int? FailAfterMutations { get; set; }
         public bool FailCatchUp { get; set; }
         public bool FailCatchUpAfterMutation { get; set; }
@@ -381,6 +383,8 @@ public sealed class PersonalCloudInitialSyncProgressTests : IDisposable
                 if (Conflict) return Json(HttpStatusCode.Conflict, JsonSerializer.Serialize(new { error = new { code = ConflictCode } }));
                 if (FailAfterMutations is { } limit && Mutations >= limit) throw new HttpRequestException("Synthetic offline");
                 using var document = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+                if (OnMutation is not null) await OnMutation(Mutations + 1);
+                cancellationToken.ThrowIfCancellationRequested();
                 return Json(HttpStatusCode.Created, JsonSerializer.Serialize(Accept(document.RootElement)));
             }
             if (path == "/v1/tasks/mutations/batch")

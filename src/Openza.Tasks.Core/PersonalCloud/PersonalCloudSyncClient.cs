@@ -23,6 +23,8 @@ public sealed record PersonalCloudSyncResult(int PushedMutations, int PulledChan
     public int TaskConflictCount { get; init; }
     public string? BlockedCode { get; init; }
     public bool CanContinueOtherWork { get; init; }
+    /// <summary>Changes that were ready to upload when this Sync stopped, for example because its time was used up.</summary>
+    public long RemainingChanges { get; init; }
     public PersonalCloudInitialSyncProgress? InitialSyncProgress { get; init; }
 }
 

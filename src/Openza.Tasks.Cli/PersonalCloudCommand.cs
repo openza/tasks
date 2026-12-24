@@ -153,7 +153,9 @@ internal static partial class OpenzaCli
                 [["Success", data.success.ToString()], ["Providers", result.Providers.Count.ToString(CultureInfo.InvariantCulture)],
                  ["Cloud pushed", (result.PersonalCloud?.PushedMutations ?? 0).ToString(CultureInfo.InvariantCulture)],
                  ["Cloud pulled", (result.PersonalCloud?.PulledChanges ?? 0).ToString(CultureInfo.InvariantCulture)],
-                 ["Provider bridge", result.ProviderBridge?.Summary ?? "not run"], ["Error", ""]],
+                 ["Provider bridge", result.ProviderBridge?.Summary ?? "not run"],
+                 ["Still waiting", (result.PersonalCloud?.RemainingChanges ?? 0).ToString(CultureInfo.InvariantCulture)],
+                 ["Needs a decision", (result.PersonalCloud?.TaskConflictCount ?? 0).ToString(CultureInfo.InvariantCulture)], ["Error", ""]],
                 ["success", "provider_count", "cloud_pushed", "cloud_pulled", "checkpoint", "bridge_confirmed", "bridge_rejected", "bridge_uncertain", "bridge_pending", "error"],
                 [[data.success.ToString().ToLowerInvariant(), result.Providers.Count.ToString(CultureInfo.InvariantCulture),
                   (result.PersonalCloud?.PushedMutations ?? 0).ToString(CultureInfo.InvariantCulture),
@@ -175,7 +177,14 @@ internal static partial class OpenzaCli
         steps.Add(result.PersonalCloud is { } cloud
             ? $"Personal Cloud: pushed {cloud.PushedMutations}, pulled {cloud.PulledChanges}, blocked {cloud.BlockedCode ?? "none"}"
             : $"Personal Cloud: {(result.PersonalCloudError is null ? "not run" : $"failed ({result.PersonalCloudError})")}");
-        steps.Add(result.ProviderBridge is { } bridge ? $"Provider bridge: {bridge.Summary}" : "Provider bridge: not run");
+        var delivery = result.Phases.FirstOrDefault(phase => phase.Phase == ConnectedSyncPhase.ProviderBridge);
+        steps.Add("Provider bridge: " + delivery?.Outcome switch
+        {
+            ConnectedSyncPhaseOutcome.Succeeded => delivery.Detail,
+            ConnectedSyncPhaseOutcome.Failed => $"failed ({delivery.Error})",
+            ConnectedSyncPhaseOutcome.TimedOut => "timed out",
+            _ => "not run",
+        });
         return $"{message} Partial results: {string.Join("; ", steps)}";
     }
 

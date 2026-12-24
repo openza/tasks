@@ -70,12 +70,22 @@ public sealed record PersonalCloudProvisioningResult(Uri ServiceOrigin, string W
     public string? DeviceId { get; init; }
 }
 
+/// <summary>
+/// How much of the upload queue one call may send. A call without a limit continues until the queue is empty,
+/// the cloud blocks a change or a daily limit is reached.
+/// </summary>
+/// <param name="FirstPassOnly">Send one pass, so other work can run before the rest. The first sync ignores this.</param>
+/// <param name="Time">Do not start another pass when it would probably end after this time.</param>
+public sealed record PersonalCloudDrainLimit(bool FirstPassOnly = false, TimeSpan? Time = null);
+
 public interface IPersonalCloudSyncService
 {
     PersonalCloudConnectionProfile? CurrentConnection { get; }
     Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default);
     Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken, Action<string> report) =>
         SyncAsync(cancellationToken);
+    Task<PersonalCloudSyncResult> SyncAsync(PersonalCloudDrainLimit limit, CancellationToken cancellationToken, Action<string>? report = null) =>
+        report is null ? SyncAsync(cancellationToken) : SyncAsync(cancellationToken, report);
 }
 
 public interface IPersonalCloudSetupService : IPersonalCloudSyncService
@@ -110,6 +120,7 @@ public sealed partial class PersonalCloudSetupService(
 {
     // Setup and upgrade share the artifact slot, so they never run concurrently.
     private readonly SemaphoreSlim _artifactOperation = new(1, 1);
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
 
     public Task<PersonalCloudReleaseStatus> CheckForCloudUpdateAsync(CancellationToken cancellationToken = default) =>
         artifactSlot is not null

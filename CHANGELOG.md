@@ -7,6 +7,12 @@ All notable changes to Openza Tasks will be documented in this file.
 ### Added
 - Tasks that Todoist no longer has are listed on the Sync page. Keep them in Openza or delete them; they are no longer unlinked without telling you.
 - Dismiss a waiting request to a connected app on the Sync page.
+- Pairing with an existing Personal Cloud lists what comes over to this computer and what doesn't. Afterwards, Settings shows a short list of what is left to set up, with a button for each setting.
+- A guide for moving to a new computer, with or without Personal Cloud.
+
+### Changed
+- One Sync now uploads every waiting Personal Cloud change, unless a daily limit is reached or the cloud blocks a change. Previously each Sync sent at most 100 ordinary changes. A single Sync with many changes can therefore use the whole daily upload allowance. Changes for Todoist and Microsoft To Do are sent before the rest of a long queue, and a very long upload continues with the next Sync instead of timing out.
+- Settings and Sync show how many changes wait to upload and how many wait for Todoist or Microsoft To Do, or are stopped and need a look in Sync. Settings also says when automatic sync is off on a computer connected to Personal Cloud.
 
 ### Fixed
 - A task completed in Todoist is also completed in Personal Cloud, on your other computers and on the web. Finishing one occurrence of a repeating task still only moves its date.
@@ -15,6 +21,7 @@ All notable changes to Openza Tasks will be documented in this file.
 - After you dismiss a request to reopen a task, or Todoist refuses it, the task stays open instead of being completed again.
 - Signing in to another Todoist account no longer makes tasks of the first account look deleted.
 - Personal Cloud uploads continue after the cloud refuses a connected task's details or a label. When a label's name or Space had to change, the Sync page tells you.
+- Personal Cloud no longer says "Connected" while changes still wait to upload, or while conflicting edits need a decision. Reaching a daily limit shows when uploads resume instead of an error code.
 
 ## [1.8.1] - 2026-12-19
 

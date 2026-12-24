@@ -68,6 +68,7 @@ public sealed partial class MainWindow : Window
         Interval = TimeSpan.FromMinutes(1),
     };
     private readonly DispatcherTimer _oneDriveCheckTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private readonly DispatcherTimer _cloudPauseTimer = new();
     private readonly DispatcherTimer _databaseChangeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private TaskDatabaseChangeMonitor? _databaseChangeMonitor;
     private bool _confirmingRestore;
@@ -113,6 +114,7 @@ public sealed partial class MainWindow : Window
         _syncNoticeTimer.Tick += OnSyncNoticeTick;
         _taskSearchTimer.Tick += OnTaskSearchTick;
         _calendarClockTimer.Tick += OnCalendarClockTick;
+        _cloudPauseTimer.Tick += OnCloudPauseTick;
         _oneDriveCheckTimer.Tick += OnOneDriveCheckTick;
         _databaseChangeTimer.Tick += OnDatabaseChangeTick;
     }
@@ -248,6 +250,8 @@ public sealed partial class MainWindow : Window
         _taskSearchTimer.Tick -= OnTaskSearchTick;
         _calendarClockTimer.Stop();
         _calendarClockTimer.Tick -= OnCalendarClockTick;
+        _cloudPauseTimer.Stop();
+        _cloudPauseTimer.Tick -= OnCloudPauseTick;
         _oneDriveCheckTimer.Stop();
         _oneDriveCheckTimer.Tick -= OnOneDriveCheckTick;
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -260,11 +264,43 @@ public sealed partial class MainWindow : Window
     {
         if (!_initialized || _databaseChangeMonitor?.TakeChange() != true) return;
         _databaseChangeTimer.Stop();
-        try { await ViewModel.RefreshExternalTaskChangesAsync(); }
+        try
+        {
+            await ViewModel.RefreshExternalTaskChangesAsync();
+            if (SettingsWorkspace.IsVisible || SyncWorkspace.IsVisible)
+            {
+                // Conflicts first: an emptied queue alone would read as "Connected".
+                await ViewModel.RefreshPersonalCloudTaskConflictsAsync(onlyIfChanged: true);
+                await ViewModel.RefreshCloudBacklogAsync();
+            }
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException exception)
+        {
+            // The next change reads again.
+            System.Diagnostics.Trace.TraceWarning("Could not read Personal Cloud changes: {0}", exception.SqliteErrorCode);
+        }
         finally
         {
             if (_initialized) _databaseChangeTimer.Start();
         }
+    }
+
+    private async void OnCloudPauseTick(object? sender, EventArgs e)
+    {
+        _cloudPauseTimer.Stop();
+        try { await ViewModel.RefreshPersonalCloudPauseAsync(); }
+        catch (Exception exception) { System.Diagnostics.Trace.TraceWarning("Could not read the Personal Cloud pause: {0}", exception.GetType().Name); }
+        finally { if (_initialized) WatchCloudPause(); }
+    }
+
+    /// <summary>Reads the pause again when it may have ended, at most a minute later in case the clock changed.</summary>
+    private void WatchCloudPause()
+    {
+        _cloudPauseTimer.Stop();
+        if (!ViewModel.IsPersonalCloudPaused) return;
+        var wait = (ViewModel.PersonalCloudPauseEndsAt ?? DateTimeOffset.MaxValue) - DateTimeOffset.UtcNow;
+        _cloudPauseTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(wait.TotalSeconds, 1, 60));
+        _cloudPauseTimer.Start();
     }
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
@@ -315,6 +351,7 @@ public sealed partial class MainWindow : Window
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(MainWindowViewModel.SelectedProject)) UpdateProjectNotesView();
+        if (e.PropertyName == nameof(MainWindowViewModel.IsPersonalCloudPaused)) WatchCloudPause();
 
         if (e.PropertyName is nameof(MainWindowViewModel.StatusMessage) or
             nameof(MainWindowViewModel.IsTaskActionBusy) or
@@ -327,6 +364,11 @@ public sealed partial class MainWindow : Window
             UpdateStatusOverlay();
             RestartStatusHideTimer();
         }
+        if (ViewModel.HasSetupChecklist && e.PropertyName is nameof(MainWindowViewModel.AutomaticSyncEnabled) or
+            nameof(MainWindowViewModel.TodoistConnectionText) or nameof(MainWindowViewModel.HasNoTodoistRoutingRules) or
+            nameof(MainWindowViewModel.MicrosoftConnectionText) or nameof(MainWindowViewModel.GitHubConnectionText) or
+            nameof(MainWindowViewModel.OneDriveEnabled))
+            _ = ViewModel.RefreshSetupChecklistAsync();
         if (e.PropertyName is nameof(MainWindowViewModel.SyncNotice) or nameof(MainWindowViewModel.IsSyncPhaseRunning))
         {
             SyncNoticeRow.IsVisible = !string.IsNullOrWhiteSpace(ViewModel.SyncNotice);
@@ -939,8 +981,34 @@ public sealed partial class MainWindow : Window
         await ViewModel.RefreshTodoistRoutingRulesAsync();
         await ViewModel.RefreshGitHubConnectionAsync();
         await ViewModel.RefreshPersonalCloudTaskConflictsAsync();
+        await ViewModel.RefreshCloudBacklogAsync();
+        await ViewModel.RefreshSetupChecklistAsync();
         await refreshBackups;
     }
+
+    private async void OnSetupChecklistItemClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control { DataContext: SetupChecklistItem item }) return;
+        TodoistSettingsExpander.IsExpanded |= item.Target is SetupChecklistTarget.Todoist or SetupChecklistTarget.TodoistRules;
+        GitHubSettingsExpander.IsExpanded |= item.Target == SetupChecklistTarget.GitHub;
+        Control control = item.Target switch
+        {
+            SetupChecklistTarget.AutomaticSync => AutomaticSyncToggle,
+            SetupChecklistTarget.Todoist => TodoistTokenBox,
+            SetupChecklistTarget.TodoistRules => AddTodoistRuleButton,
+            SetupChecklistTarget.MicrosoftToDo => ConnectMicrosoftToDoButton,
+            SetupChecklistTarget.GitHub => GitHubSignInButton,
+            _ => ConnectOneDriveBackupButton,
+        };
+        // Focus scrolls to the setting once an expander that was closed has laid out its content.
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            control.BringIntoView();
+            control.Focus(NavigationMethod.Tab);
+        }, DispatcherPriority.Background);
+    }
+
+    private async void OnDismissSetupChecklistClicked(object? sender, RoutedEventArgs e) => await ViewModel.DismissSetupChecklistAsync();
 
     private async void OnKeepDesktopConflictClicked(object? sender, RoutedEventArgs e)
     {
@@ -1013,6 +1081,7 @@ public sealed partial class MainWindow : Window
         await ViewModel.RefreshFailedProviderWritesAsync();
         await ViewModel.RefreshMissingProviderTasksAsync();
         await ViewModel.RefreshSyncChangeNoticesAsync();
+        await ViewModel.RefreshCloudBacklogAsync();
         TaskWorkspace.IsVisible = false;
         SettingsWorkspace.IsVisible = false;
         _oneDriveCheckTimer.Stop();

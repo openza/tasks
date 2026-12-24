@@ -1,5 +1,7 @@
 # Desktop provider delivery
 
+App connections stay on each computer. [Move to a new computer](move-to-a-new-computer.md) lists what to connect again.
+
 The Avalonia Desktop sync pass downloads Personal Cloud requests, delivers completion or reopening through a connected Todoist or Microsoft To Do account, and uploads the resulting confirmation or rejection. Provider credentials remain in the local credential store. Personal Cloud receives the source kind, hashed source identity, safe source descriptor, claim identity, and bounded result code.
 
 Provider delivery requires protocol 1, cloud schema 20, a desktop paired with the `provider_bridge` capability, and one unambiguous source match in the currently connected account. Ordinary replica sync can still read compatible earlier cloud schemas. Upgrade Personal Cloud before enabling delivery on an older installation. GitHub issue references do not provide a completion adapter.
