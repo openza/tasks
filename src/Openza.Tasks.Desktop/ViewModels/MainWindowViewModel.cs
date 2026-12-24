@@ -1550,7 +1550,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         return await RunBusyAsync(async () =>
         {
-            await Task.Run(() => backupService.RestoreBackupAsync(path, progress: progress));
+            LastRestore = null;
+            LastRestore = await Task.Run(() => backupService.RestoreBackupAsync(path, progress: progress));
             await _store.InitializeAsync();
             var spaces = await _store.GetSpacesAsync();
             _defaultSpaceId = spaces.FirstOrDefault()?.Id ?? SpaceIds.Default;
@@ -1564,7 +1565,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             LeaveMissingSpace(restoredSpace.SpaceId);
             SelectedProject = null;
             SelectedTask = null;
-            StatusMessage = "Database restored; a safety restore point was created";
+            StatusMessage = (LastRestore.SafetyPointCreated ? "Database restored; a safety restore point was created" : "Database restored")
+                + (LastRestore.Notice is { } notice ? $". {notice}" : "");
+            // The notice says what to reconnect, so it stays until the user closes it.
+            IsStatusMessagePersistent = LastRestore.Notice is not null;
             await ShowListAsync(new ListTarget(restoredSpace.SpaceId, NavigationItems[0], null));
             LoadRestorePointsCore();
         });

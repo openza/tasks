@@ -407,15 +407,24 @@ internal static partial class OpenzaCli
                 var requestedFileName = parseResult.GetValue(fileName)!;
                 var backup = backupService.ListBackupInfo().FirstOrDefault(item => string.Equals(item.FileName, requestedFileName, StringComparison.Ordinal))
                     ?? throw new KeyNotFoundException($"Restore point '{requestedFileName}' was not found.");
+                RestoreResult result;
                 try
                 {
-                    await backupService.RestoreBackupAsync(backup.Path, cancellationToken);
+                    result = await backupService.RestoreBackupAsync(backup.Path, cancellationToken);
                 }
-                catch (PersonalCloudK0ContractException exception) when (exception.Code is "pending_intents" or "identity_mismatch")
+                catch (PersonalCloudK0ContractException exception) when (exception.Code is "pending_intents")
                 {
                     context.Output.WriteError(OperationRestricted, exception.Code, exception.Message);
                     return OperationRestricted;
                 }
+                catch (InvalidDataException exception)
+                {
+                    context.Output.WriteError(OperationRestricted, "backup_unreadable", exception.Message);
+                    return OperationRestricted;
+                }
+                // Standard error, so the versioned JSON and TSV output keeps its shape.
+                if (result.Notice is { } notice)
+                    Console.Error.WriteLine(result.WaitingAppChangeCount == 0 ? notice : $"{notice} You can also run 'openza sync failed list'.");
                 context.Output.Write(new { restored = true, fileName = backup.FileName }, [["Restored", backup.FileName]],
                     ["restored", "file_name"], [["true", backup.FileName]]);
                 return Success;

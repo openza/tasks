@@ -2,7 +2,10 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
+using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.PersonalCloud;
+using Openza.Tasks.Core.Services;
 using Openza.Tasks.Desktop.Dialogs;
 using Openza.Tasks.Desktop.Services;
 using Openza.Tasks.Desktop.Shell;
@@ -102,6 +105,107 @@ public sealed partial class DesktopCloudBacklogTests
         }
         finally { window.Close(); await Task.Delay(100); }
     });
+
+    [Fact]
+    public Task Pairing_still_syncs_when_the_setup_list_choice_cannot_be_saved() => Run(async context =>
+    {
+        await context.StartAsync();
+        context.BlockSettingsSaves();
+        Assert.NotNull(await context.Vm.PairExistingPersonalCloudAsync(CloudAddress, PairCode, false));
+        Assert.Equal(1, context.Service.SyncCalls);
+        Assert.Equal("Connected", context.Vm.PersonalCloudStatusText);
+    }, paired: false);
+
+    [Fact]
+    public Task Finished_setup_list_that_cannot_be_saved_does_not_fail() => Run(async context =>
+    {
+        await context.Preferences.UpdateAsync(value => value with { ShowSetupChecklist = true, OneDriveEnabled = true });
+        await context.Credentials.SaveAsync(GitHubIssueService.TokenKey, "synthetic-token");
+        await context.Vm.InitializeAsync();
+        context.Vm.SetAutomaticSyncEnabled(true);
+        await context.Vm.RefreshTodoistConnectionAsync();
+        await context.Vm.RefreshTodoistRoutingRulesAsync();
+        await context.Vm.RefreshGitHubConnectionAsync();
+        context.BlockSettingsSaves();
+        await context.Vm.RefreshSetupChecklistAsync();
+        Assert.Empty(context.Vm.SetupChecklist);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Disconnecting_succeeds_when_the_setup_list_choice_cannot_be_saved(bool remove) => Run(async context =>
+    {
+        await context.StartAsync();
+        context.BlockSettingsSaves();
+        Assert.True(remove ? await context.Vm.RemovePersonalCloudAsync() : await context.Vm.DisconnectPersonalCloudAsync());
+        Assert.False(context.Vm.IsPersonalCloudConnected);
+        Assert.Equal("Not connected", context.Vm.PersonalCloudStatusText);
+    });
+
+    [Fact]
+    public Task Done_says_when_the_choice_cannot_be_saved() => Run(async context =>
+    {
+        await context.Preferences.UpdateAsync(value => value with { ShowSetupChecklist = true });
+        await context.StartAsync();
+        await context.Vm.RefreshSetupChecklistAsync();
+        context.BlockSettingsSaves();
+        await context.Vm.DismissSetupChecklistAsync();
+        Assert.Equal("Could not hide the setup list because settings could not be saved.", context.Vm.StatusMessage);
+        Assert.True(context.Vm.HasSetupChecklist);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Older_setup_list_read_does_not_bring_the_list_back(bool disconnect) => Run(async context =>
+    {
+        await context.Preferences.UpdateAsync(value => value with { ShowSetupChecklist = true });
+        await context.StartAsync();
+        await using var connection = new SqliteConnection($"Data Source={context.Store.DatabasePath};Pooling=False");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        // Hold the older read at the database until the newer state is in place.
+        command.CommandText = "BEGIN EXCLUSIVE";
+        await command.ExecuteNonQueryAsync();
+        var older = context.Vm.RefreshSetupChecklistAsync();
+        if (disconnect) await context.Service.DisconnectAsync();
+        else await context.Vm.DismissSetupChecklistAsync();
+        command.CommandText = "COMMIT";
+        await command.ExecuteNonQueryAsync();
+        await older;
+        Assert.Empty(context.Vm.SetupChecklist);
+    });
+
+    [Fact]
+    public async Task First_sync_finishing_between_the_two_reads_does_not_count_missing_apps_as_known()
+    {
+        var finished = false;
+        var apps = new HashSet<string>();
+        var reads = 0;
+        // The first sync finishes, bringing a Todoist task, right after whichever read comes first.
+        void AfterRead()
+        {
+            if (++reads != 1) return;
+            finished = true;
+            apps.Add(IntegrationIds.Todoist);
+        }
+        var (linked, allKnown) = await MainWindowViewModel.ReadLinkedAppsAsync(
+            () =>
+            {
+                IReadOnlySet<string> snapshot = new HashSet<string>(apps);
+                AfterRead();
+                return Task.FromResult(snapshot);
+            },
+            () =>
+            {
+                var progress = new PersonalCloudInitialSyncProgress(Instance, Device,
+                    finished ? PersonalCloudInitialSyncPhase.Complete : PersonalCloudInitialSyncPhase.Uploading, 1, 1);
+                AfterRead();
+                return Task.FromResult<PersonalCloudInitialSyncProgress?>(progress);
+            });
+        Assert.True(!allKnown || linked.Contains(IntegrationIds.Todoist));
+    }
 
     [Fact]
     public Task Pair_panel_says_what_comes_over_before_pairing() => Run(context =>

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Sync;
 
@@ -25,6 +26,18 @@ public sealed partial class SqliteTaskStore
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    // The user discarded a completion that was never sent, so the app's open state is the true one.
+    // The ID ties this to that one completion: completing the task again does not match it.
+    internal async Task AcceptProviderStateForDiscardedCompletionAsync(FailedProviderWrite write, CancellationToken cancellationToken)
+    {
+        var task = await GetTaskAsync(write.TaskId, cancellationToken).ConfigureAwait(false);
+        if (task is not { IsCompleted: true, CompletedAt: { } completedAt } ||
+            (write.CompletedAt is { } intended && (completedAt - intended).Duration() > TimeSpan.FromSeconds(5))) return;
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await RecordProviderStateConfirmationAsync(connection, null, write.TaskId,
+            $"discarded:{write.TaskId}:{completedAt.ToUnixTimeSeconds()}", null, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+    }
+
     private static async Task<DateTimeOffset?> GetProviderStateConfirmedAtAsync(SqliteConnection connection, string taskId,
         CancellationToken cancellationToken)
     {
@@ -33,6 +46,9 @@ public sealed partial class SqliteTaskStore
             SELECT CAST(f.confirmed_at AS TEXT)
             FROM provider_completion_confirmations f
             WHERE f.task_id=@t AND f.instance_id IS NULL
+              AND (f.confirmation_id NOT GLOB 'discarded:*' OR EXISTS(SELECT 1 FROM tasks discarded WHERE discarded.id=f.task_id
+                AND (discarded.completion_state<>'completed' OR f.confirmation_id='discarded:'||discarded.id||':'||CAST(
+                  CASE WHEN discarded.completed_at>100000000000 THEN discarded.completed_at/1000 ELSE discarded.completed_at END AS INTEGER))))
               AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox latest
                 WHERE latest.entity_id=f.task_id AND latest.operation IN ('task.complete','task.reopen')
                   AND latest.local_sequence=(SELECT MAX(o.local_sequence) FROM personal_cloud_outbox o

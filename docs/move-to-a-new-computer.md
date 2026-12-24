@@ -52,14 +52,15 @@ If the tasks on the new computer are an old copy you don't need, export a backup
 
 A restore point is not enough. It stays inside the app on the old computer.
 
-If the old computer was connected to Personal Cloud, use the first way instead. The new computer can refuse such a backup.
+If the old computer was connected to Personal Cloud, a backup restores its tasks but not the connection. The first way is better, because the cloud also has changes made after the backup.
 
 **On the new computer**
 
 4. Install the same version of Openza Tasks as on the old computer, or a newer one. Do not restore a backup into an older version than the one that made it.
 5. Open **Settings → Data and recovery → Restore**. Choose **Restore from file**, or connect OneDrive and choose the backup from the list. This replaces the tasks on the new computer. The app saves a restore point of them first.
-6. Connect Todoist, Microsoft To Do and GitHub again.
-7. Turn on automatic sync and OneDrive backup, if you want them.
+6. Read the message after the restore. If the old computer was connected to Personal Cloud, it says to connect Personal Cloud again before you make changes.
+7. Connect Todoist, Microsoft To Do and GitHub again. If changes were still waiting for Todoist or Microsoft To Do, open **Sync** and choose **Send** or **Discard** for each one under **Failed provider changes**. **Send** appears only when a change can be sent; the list says what is missing, such as a sync first.
+8. Turn on automatic sync and OneDrive backup, if you want them.
 
 After that, use only one of the two computers for your tasks. Without Personal Cloud, changes on one do not reach the other.
 
