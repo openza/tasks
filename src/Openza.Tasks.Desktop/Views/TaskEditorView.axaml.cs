@@ -89,9 +89,11 @@ public sealed partial class TaskEditorView : UserControl
         // A suggestion picked with the mouse is still being selected in the drop-down list.
         // Clearing the box now filters that list under it, and when no suggestion is left the
         // list crashes. Clear it once the selection, and the box's own text update that it
-        // queues, have finished.
+        // queues, have finished. Text typed in the meantime is kept.
         Dispatcher.UIThread.Post(() =>
         {
+            if (!string.IsNullOrEmpty(DetailLabelsBox.Text) &&
+                !string.Equals(DetailLabelsBox.Text, label, StringComparison.CurrentCultureIgnoreCase)) return;
             DetailLabelsBox.SelectedItem = null;
             DetailLabelsBox.Text = string.Empty;
         }, DispatcherPriority.Background);
