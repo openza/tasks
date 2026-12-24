@@ -1628,7 +1628,37 @@ public sealed class SqliteTaskStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Initialize_moves_existing_recurring_dated_inbox_tasks_to_someday()
+    public async Task Initialize_moves_recurring_dated_inbox_tasks_to_someday_when_upgrading_an_old_database()
+    {
+        var store = CreateStore();
+        await store.InitializeAsync();
+        await store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "task_recurring_inbox",
+            Title = "Monthly bill",
+            WorkflowStatus = TaskWorkflowStatus.Inbox,
+            PlannedOn = new DateOnly(2026, 6, 6),
+            RecurrenceRule = "every 6th",
+        });
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA user_version = 3";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await store.InitializeAsync();
+
+        var inbox = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Inbox });
+        var all = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All });
+
+        Assert.Empty(inbox);
+        Assert.Equal(TaskWorkflowStatus.Someday, Assert.Single(all).WorkflowStatus);
+    }
+
+    [Fact]
+    public async Task Initialize_keeps_a_recurring_dated_task_in_inbox_on_a_current_database()
     {
         var store = CreateStore();
         await store.InitializeAsync();
@@ -1644,10 +1674,7 @@ public sealed class SqliteTaskStoreTests : IDisposable
         await store.InitializeAsync();
 
         var inbox = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Inbox });
-        var all = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All });
-
-        Assert.Empty(inbox);
-        Assert.Equal(TaskWorkflowStatus.Someday, Assert.Single(all).WorkflowStatus);
+        Assert.Equal(TaskWorkflowStatus.Inbox, Assert.Single(inbox).WorkflowStatus);
     }
 
     [Fact]
