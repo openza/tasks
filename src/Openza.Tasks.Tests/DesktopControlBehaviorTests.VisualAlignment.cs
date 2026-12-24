@@ -89,10 +89,10 @@ public sealed partial class DesktopControlBehaviorTests
         await Until(() => !context.Vm.IsUpdatingDetails);
         await Task.Delay(100); window.UpdateLayout();
         var pane = window.FindControl<Border>("DetailsPane")!;
-        var bar = window.FindControl<Grid>("DetailActionBar")!;
+        var bar = window.FindEditorControl<Grid>("DetailActionBar")!;
         Assert.True(pane.IsVisible);
         var icons = new[] { "DetailCopyButton", "DetailGitHubButton", "DetailMoveButton" }
-            .Select(name => window.FindControl<Button>(name)!).ToArray();
+            .Select(name => window.FindEditorControl<Button>(name)!).ToArray();
         foreach (var button in icons)
         {
             Assert.True(button.Focusable);

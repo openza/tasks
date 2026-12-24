@@ -145,8 +145,8 @@ public sealed class DesktopExactDatePickerTests(EditorTestSession session)
                 var original = (await fixture.Store.GetTaskAsync(ExactDateFixture.TaskId))!;
                 await fixture.SelectAsync();
                 await Task.Delay(100, timeout.Token);
-                Assert.Equal(TaskDateValues.FromDateTimeOffset(ExactDateFixture.Planned)!.Value.ToDateTime(TimeOnly.MinValue), window.FindControl<CalendarDatePicker>("DetailDatePicker")!.SelectedDate);
-                Assert.Equal(TaskDateValues.FromDateTimeOffset(ExactDateFixture.Deadline)!.Value.ToDateTime(TimeOnly.MinValue), window.FindControl<CalendarDatePicker>("DetailDeadlinePicker")!.SelectedDate);
+                Assert.Equal(TaskDateValues.FromDateTimeOffset(ExactDateFixture.Planned)!.Value.ToDateTime(TimeOnly.MinValue), window.FindEditorControl<CalendarDatePicker>("DetailDatePicker")!.SelectedDate);
+                Assert.Equal(TaskDateValues.FromDateTimeOffset(ExactDateFixture.Deadline)!.Value.ToDateTime(TimeOnly.MinValue), window.FindEditorControl<CalendarDatePicker>("DetailDeadlinePicker")!.SelectedDate);
                 Assert.True(await vm.SaveSelectedAsync());
                 var after = (await fixture.Store.GetTaskAsync(original.Id))!;
                 Assert.Equal(original.Revision, after.Revision);

@@ -20,7 +20,7 @@ public sealed partial class MainWindow
             await GoToTaskProjectAsync(task);
     }
 
-    private async void OnDetailGoToProjectClicked(object? sender, RoutedEventArgs e)
+    async void ITaskEditorHost.OnDetailGoToProjectClicked(object? sender, RoutedEventArgs e)
     {
         if (ViewModel.SelectedTask is { } task)
             await GoToTaskProjectAsync(task);

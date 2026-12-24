@@ -125,7 +125,7 @@ public sealed class DesktopLayoutTests(EditorTestSession fixture)
                 }
                 else Assert.False(list.IsVisible);
 
-                var notes = window.FindControl<TextBox>("DetailNotesBox")!;
+                var notes = window.FindEditorControl<TextBox>("DetailNotesBox")!;
                 var viewport = notes.GetVisualAncestors().OfType<ScrollViewer>().First();
                 var notesTop = notes.TranslatePoint(default, viewport)!.Value.Y;
                 Assert.InRange(notesTop, 0, viewport.Viewport.Height - 40);

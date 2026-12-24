@@ -71,7 +71,7 @@ public sealed partial class DesktopControlBehaviorTests
         vm.DetailTitle = "Renamed task";
 
         var back = context.Window.FindControl<Button>("ProjectBackButton")!;
-        context.Window.FindControl<Button>("DetailGoToProjectButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        context.Window.FindEditorControl<Button>("DetailGoToProjectButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => back.IsFocused && !vm.IsBusy);
         back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => !back.IsVisible && !vm.IsBusy);
@@ -278,7 +278,7 @@ public sealed partial class DesktopControlBehaviorTests
         await context.Vm.ApplySearchAsync();
 
         var list = context.Window.FindControl<ListBox>("TaskList")!;
-        var link = context.Window.FindControl<Button>("DetailGoToProjectButton")!;
+        var link = context.Window.FindEditorControl<Button>("DetailGoToProjectButton")!;
         async Task Select(string id)
         {
             list.SelectedItem = context.Vm.TaskEntries.Single(item => item.Task?.Task.Id == id);
@@ -2661,7 +2661,7 @@ public sealed partial class DesktopControlBehaviorTests
 
         context.Vm.SelectedTask = context.Vm.Tasks.Single(item => item.Task.Id == "task-1");
         Assert.Null(context.Vm.SelectedGitHubLink);
-        var button = context.Window.FindControl<Button>("DetailGitHubButton")!;
+        var button = context.Window.FindEditorControl<Button>("DetailGitHubButton")!;
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
         await Until(() => context.Window.OwnedWindows.Any(window => window.Title == "GitHub issue"));

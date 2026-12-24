@@ -739,7 +739,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
                 });
             }
         }
-        var labels = context.Window.FindControl<AutoCompleteBox>("DetailLabelsBox")!;
+        var labels = context.Window.FindEditorControl<AutoCompleteBox>("DetailLabelsBox")!;
         labels.Text = "new, review";
         labels.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.Labels.Any(label => label.Name == "new"));
