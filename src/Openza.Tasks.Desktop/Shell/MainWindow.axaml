@@ -373,6 +373,9 @@
                             </Border>
                         </Grid>
 
+                        <ProgressBar x:Name="ListProgressBar" Grid.Row="0" Height="2" MinHeight="0" MinWidth="0" VerticalAlignment="Top"
+                                     IsIndeterminate="True" IsVisible="False" AutomationProperties.Name="Loading tasks" />
+
                         <Grid x:Name="TaskFilterGrid" Grid.Row="1" Margin="28,20,28,12" ColumnDefinitions="Auto,Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="10" IsVisible="{Binding !IsCalendarTimelineView}">
                             <TextBox
                                 x:Name="SearchBox"

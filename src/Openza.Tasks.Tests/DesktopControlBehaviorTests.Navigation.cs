@@ -2328,7 +2328,9 @@ public sealed partial class DesktopControlBehaviorTests
 
         await context.Vm.CreateTaskAsync(new("Reveal outside current list", "", null, completed ? 4 : 0, 2, null, "", true));
         await Until(() => ListOptionsIdle(context.Window) && !context.Vm.IsBusy);
-        Assert.True(selectionEvents >= 3, "Bound controls must exercise the coalesced shell event path.");
+        // Arriving from another list, the controls go straight to the cleared filters, so only a
+        // reveal within the same list moves them.
+        if (!changeView) Assert.True(selectionEvents >= 3, "Bound controls must exercise the coalesced shell event path.");
         Assert.Equal("Reveal outside current list", context.Vm.SelectedTask!.Task.Title);
         Assert.Equal(0, context.Vm.PriorityFilterIndex);
         Assert.Equal(0, context.Vm.RepeatFilterIndex);

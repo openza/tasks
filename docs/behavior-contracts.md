@@ -35,6 +35,11 @@ These contracts state the intended product meanings. Current behavior, exception
 | Recurrence | Metadata is stored; local completion does not create another occurrence. A provider can advance and reopen the same wrapper. No universal recurrence engine or reminder service is established. |
 | Windows continuity | Active. WinUI stays frozen as the continuity baseline; Avalonia MSIX replaces it under [Windows continuity](windows-transition.md). Installing and submitting a Store release need explicit maintainer approval. Retain the Dev gate. Shared code remains cross-platform. |
 
+## Changing list
+
+- The heading, rows, row actions and empty message always belong to the same list. The sidebar highlight moves as soon as a list, project or space is chosen; the previous list stays on screen until the new one has been read, and a thin progress line shows if that takes more than about half a second.
+- An empty message never shows before the list has been read. If a list cannot be read, the previous list stays, the highlight moves back and the error is shown.
+
 ## Multi-select and bulk actions
 
 - Ctrl-click, Shift-click, the row checkbox, Shift+Up/Down and Ctrl+A select several tasks. Escape clears the selection. With two or more selected, the details pane is hidden and the bulk action bar shows; when the selection drops back to one, by clicking or because a refresh removed the others, the details show that task.
@@ -47,7 +52,6 @@ These contracts state the intended product meanings. Current behavior, exception
 - Undo restores the fields that batch changed, including exact date times. A task changed since the batch is not undone and is reported; entries that were not undone are kept. Undo never creates a label: a task whose earlier label was deleted or limited to another space is not undone and is reported.
 - The result names the action, for example "2 tasks deleted", "Labels changed on 2 tasks" or "Change undone on 2 tasks". Tasks skipped or already set are mentioned only when there are any.
 - A status message that offers Undo stays for 10 seconds, and does not time out while the pointer or keyboard focus is on it. Other messages stay for 4 seconds. An expired message does not return.
-- Changing to or from Recently deleted removes the previous list's rows at once; the empty message waits for the new list.
 - Bulk Undo is offered, here and in Global Search, only while the status line shows that batch's result. Once that message is dismissed or replaced the Undo is discarded. A batch that changes nothing offers no Undo. A result with failures stays until dismissed or replaced.
 
 ## Implementation and preservation rules

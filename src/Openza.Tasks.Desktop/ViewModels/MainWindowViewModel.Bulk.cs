@@ -12,8 +12,6 @@ public sealed partial class MainWindowViewModel
     private string? _taskBulkUndoStatus;
     internal string LastBulkSummary { get; private set; } = string.Empty;
     private bool _taskBulkRunning;
-    private bool _rowsAreDeleted;
-    private bool _taskListPending;
     public bool CanUndoTaskBulkAction => _taskBulkUndo.Count > 0;
     public bool ShowUndoTaskBulkAction => CanUndoTaskBulkAction && !IsTaskActionBusy && StatusMessage == _taskBulkUndoStatus;
     public bool ShowStatusWarning => IsStatusMessagePersistent;

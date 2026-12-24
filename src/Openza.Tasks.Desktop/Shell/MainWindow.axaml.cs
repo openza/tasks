@@ -31,6 +31,9 @@ public sealed partial class MainWindow : Window
     private bool _suppressNavigationSelection;
     private NavigationItemViewModel? _suppressedNavigationItem;
     private NavigationItemViewModel? _pendingNavigationItem;
+    private ProjectPaneRow? _pendingProjectRow;
+    private SpaceNavigationItemViewModel? _pendingSpaceItem;
+    private string? _changingToSpaceId;
     private bool _changingTaskSelection;
     private bool _reconcilingTaskRows;
     private (TaskListKind? Kind, string? ProjectId, bool Timeline) _taskSelectionContext;
@@ -59,6 +62,8 @@ public sealed partial class MainWindow : Window
         Interval = TimeSpan.FromSeconds(4),
     };
     private readonly DispatcherTimer _syncNoticeTimer = new() { Interval = TimeSpan.FromSeconds(4) };
+    // A quick read shows nothing; only a slow one gets the progress line.
+    private readonly DispatcherTimer _listProgressTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly DispatcherTimer _taskSearchTimer = new()
     {
         Interval = TimeSpan.FromMilliseconds(250),
@@ -111,6 +116,7 @@ public sealed partial class MainWindow : Window
         StatusOverlay.PointerExited += (_, _) => RestartStatusHideTimer();
         StatusOverlay.LostFocus += (_, _) => RestartStatusHideTimer();
         _syncNoticeTimer.Tick += OnSyncNoticeTick;
+        _listProgressTimer.Tick += OnListProgressTick;
         _taskSearchTimer.Tick += OnTaskSearchTick;
         _calendarClockTimer.Tick += OnCalendarClockTick;
         _oneDriveCheckTimer.Tick += OnOneDriveCheckTick;
@@ -244,6 +250,8 @@ public sealed partial class MainWindow : Window
         _statusHideTimer.Tick -= OnStatusHideTick;
         _syncNoticeTimer.Stop();
         _syncNoticeTimer.Tick -= OnSyncNoticeTick;
+        _listProgressTimer.Stop();
+        _listProgressTimer.Tick -= OnListProgressTick;
         _taskSearchTimer.Stop();
         _taskSearchTimer.Tick -= OnTaskSearchTick;
         _calendarClockTimer.Stop();
@@ -338,6 +346,17 @@ public sealed partial class MainWindow : Window
         if (e.PropertyName == nameof(MainWindowViewModel.IsStatusMessagePersistent))
             _ = UpdateWhatsNewBannerAsync();
 
+        if (e.PropertyName == nameof(MainWindowViewModel.IsListPending))
+        {
+            if (!ViewModel.IsListPending)
+            {
+                _listProgressTimer.Stop();
+                ListProgressBar.IsVisible = false;
+            }
+            else if (!_listProgressTimer.IsEnabled)
+                _listProgressTimer.Start();
+        }
+
         if (e.PropertyName is nameof(MainWindowViewModel.SelectedNavigation) or
             nameof(MainWindowViewModel.SelectedProject) or
             nameof(MainWindowViewModel.IsCalendarTimelineView))
@@ -414,6 +433,12 @@ public sealed partial class MainWindow : Window
         if (!ViewModel.IsSyncPhaseRunning) ViewModel.ClearSyncNotice();
     }
 
+    private void OnListProgressTick(object? sender, EventArgs e)
+    {
+        _listProgressTimer.Stop();
+        ListProgressBar.IsVisible = ViewModel.IsListPending;
+    }
+
     private void UpdateStatusOverlay() =>
         StatusOverlay.IsVisible = !_globalSearchOpen && (TaskStatusRow.IsVisible || SyncNoticeRow.IsVisible);
 
@@ -429,7 +454,8 @@ public sealed partial class MainWindow : Window
         }
 
         var showProjects = TaskWorkspace.IsVisible &&
-            (ViewModel.SelectedProject is not null || ViewModel.SelectedSidebarNavigation?.Kind == TaskListKind.Open);
+            (ViewModel.SelectedProject is not null ||
+                ViewModel.SelectedNavigation?.Kind is TaskListKind.Open or TaskListKind.NoProject);
         var showDetails = TaskWorkspace.IsVisible && ViewModel.HasSelectedTask && !_connectedPaneOpen &&
             !ViewModel.IsRecentlyDeletedView && ActiveTaskListSelectionCount < 2;
         var narrow = width < 900;
@@ -630,7 +656,7 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            _pendingNavigationItem = item;
+            QueueNavigation(item);
             return;
         }
 
@@ -647,7 +673,7 @@ public sealed partial class MainWindow : Window
 
         if (_changingNavigation)
         {
-            _pendingNavigationItem = item;
+            QueueNavigation(item);
             return;
         }
 
@@ -663,7 +689,7 @@ public sealed partial class MainWindow : Window
     {
         if (_changingNavigation)
         {
-            _pendingNavigationItem = item;
+            QueueNavigation(item);
             return;
         }
 
@@ -672,6 +698,7 @@ public sealed partial class MainWindow : Window
         {
             if (!await ViewModel.SaveSelectedAsync())
             {
+                ViewModel.CancelAskedList();
                 NavigationList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedSidebarNavigation);
                 return;
             }
@@ -691,12 +718,24 @@ public sealed partial class MainWindow : Window
 
     private async void OnSpaceSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (!_initialized || _changingNavigation || SpacePicker.SelectedItem is not SpaceNavigationItemViewModel item)
+        if (!_initialized || SpacePicker.SelectedItem is not SpaceNavigationItemViewModel item)
         {
             return;
         }
 
+        if (_changingNavigation)
+        {
+            if (item.SpaceId != _changingToSpaceId) _pendingSpaceItem = item;
+            return;
+        }
+
+        await ChangeSpaceAsync(item);
+    }
+
+    private async Task ChangeSpaceAsync(SpaceNavigationItemViewModel item)
+    {
         _changingNavigation = true;
+        _changingToSpaceId = item.SpaceId;
         try
         {
             if (!await ViewModel.SaveSelectedAsync())
@@ -721,7 +760,6 @@ public sealed partial class MainWindow : Window
 
             UpdateConnectedPaneForCurrentView(autoOpen: true);
             UpdateWorkbenchLayout();
-            await _preferencesStore.UpdateAsync(preferences => preferences with { SelectedSpaceId = item.SpaceId });
         }
         finally
         {
@@ -731,18 +769,35 @@ public sealed partial class MainWindow : Window
         await DrainPendingNavigationAsync();
     }
 
+    // A pick made while another list is still loading waits its turn, and the highlight follows it at once.
+    private void QueueNavigation(NavigationItemViewModel item)
+    {
+        _pendingNavigationItem = item;
+        _pendingProjectRow = null;
+        ViewModel.AskForNext(item);
+    }
+
     private async Task DrainPendingNavigationAsync()
     {
-        var pendingItem = _pendingNavigationItem;
-        _pendingNavigationItem = null;
-        if (pendingItem is not null && !IsCurrentNavigationDestination(pendingItem))
+        if (_pendingSpaceItem is { } space)
         {
-            await NavigateToAsync(pendingItem);
+            _pendingSpaceItem = null;
+            await ChangeSpaceAsync(space);
+            return;
         }
+
+        var pendingItem = _pendingNavigationItem;
+        var pendingRow = _pendingProjectRow;
+        _pendingNavigationItem = null;
+        _pendingProjectRow = null;
+        if (pendingRow is not null)
+            await OpenProjectRowAsync(pendingRow);
+        else if (pendingItem is not null && !IsCurrentNavigationDestination(pendingItem))
+            await NavigateToAsync(pendingItem);
     }
 
     private bool IsCurrentNavigationDestination(NavigationItemViewModel item) =>
-        TaskWorkspace.IsVisible && ReferenceEquals(ViewModel.SelectedNavigation, item) &&
+        TaskWorkspace.IsVisible && !ViewModel.IsListPending && ReferenceEquals(ViewModel.SelectedNavigation, item) &&
         (item.Kind != TaskListKind.Open || ViewModel.SelectedProject is null);
 
     private void OnCompactSpaceSelected(object? sender, RoutedEventArgs e)
@@ -758,20 +813,32 @@ public sealed partial class MainWindow : Window
 
     private async void OnProjectSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (!_initialized || _changingNavigation || ViewModel.IsRebuildingProjects ||
+        if (!_initialized || ViewModel.IsRebuildingProjects ||
             ProjectList.SelectedItem is not ProjectPaneRow item ||
             ReferenceEquals(ViewModel.SelectedProjectPaneRow, item))
         {
             return;
         }
 
+        if (_changingNavigation)
+        {
+            _pendingProjectRow = item;
+            _pendingNavigationItem = null;
+            ViewModel.AskForNext(item);
+            return;
+        }
+
+        await OpenProjectRowAsync(item);
+    }
+
+    private async Task OpenProjectRowAsync(ProjectPaneRow item)
+    {
         _changingNavigation = true;
-        var previousProject = ViewModel.SelectedProject;
-        var previousNavigation = ViewModel.SelectedNavigation;
         try
         {
             if (!await ViewModel.SaveSelectedAsync())
             {
+                ViewModel.CancelAskedList();
                 ProjectList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedProjectPaneRow);
                 return;
             }
@@ -779,8 +846,6 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            ViewModel.SelectedProject = previousProject;
-            ViewModel.SelectedNavigation = previousNavigation;
             ProjectList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedProjectPaneRow);
             NavigationList.SetCurrentValue(ListBox.SelectedItemProperty, ViewModel.SelectedSidebarNavigation);
             ViewModel.ReportError($"Could not open project: {exception.Message}");

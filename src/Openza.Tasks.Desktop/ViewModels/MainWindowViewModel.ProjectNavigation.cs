@@ -32,21 +32,12 @@ public sealed partial class MainWindowViewModel
             ProjectItems.Add(destination);
             _projectPaneRows.Add(destination);
         }
-        SelectedProject = destination;
-        SelectedNavigation = NavigationItems.First(navigation => navigation.Kind == TaskListKind.Open);
-        PageTitle = project.Name;
-        PageSubtitle = "Project tasks";
-        _projectJump = origin;
-        OnPropertyChanged(nameof(CanReturnFromProject));
-
-        ApplyTaskViewPreferencesForCurrentContext();
-        SearchText = string.Empty;
-        PriorityFilterIndex = 0;
-        RepeatFilterIndex = 0;
-        SelectedLabelFilter = LabelFilterOptions.FirstOrDefault(option => option.LabelId is null);
-        _restoredLabelFilterId = null;
         _lastAppliedProjectJumpFilters = default;
-        await RefreshAsyncCore(task.Id);
+        await ShowListAsync(new ListTarget(_currentSpaceId, OpenNavigation, destination)
+        {
+            Jump = origin,
+            Adjust = view => view with { Priority = 0, Repeat = 0, LabelId = null, Search = string.Empty },
+        }, task.Id);
     });
 
     public Task<bool> ReturnFromTaskProjectAsync() => RunBusyAsync(async () =>
@@ -55,20 +46,12 @@ public sealed partial class MainWindowViewModel
             return;
 
         RememberTaskSelection();
-        SelectedProject = null;
-        SelectedNavigation = origin.Navigation;
-        PageTitle = origin.Navigation.PageTitle;
-        ApplyTaskViewPreferencesForCurrentContext();
-        SearchText = origin.Search;
-        SortIndex = origin.Sort;
-        SortDirectionIndex = origin.SortDirection;
-        GroupIndex = origin.Group;
-        PriorityFilterIndex = origin.Priority;
-        RepeatFilterIndex = origin.Repeat;
-        SelectedLabelFilter = LabelFilterOptions.FirstOrDefault(option => option.LabelId == origin.LabelId);
-        _restoredLabelFilterId = origin.LabelId;
-        _collapsedTaskGroups.UnionWith(origin.CollapsedGroups);
-        await RefreshAsyncCore(origin.SelectedTaskId, selectFromSpace: true);
+        await ShowListAsync(new ListTarget(_currentSpaceId, origin.Navigation, null)
+        {
+            CollapsedGroups = origin.CollapsedGroups,
+            Adjust = view => new(origin.Sort, origin.SortDirection, origin.Group, origin.Priority, origin.Repeat,
+                origin.LabelId, origin.Search),
+        }, origin.SelectedTaskId, selectFromSpace: true);
     });
 
     private void ClearProjectJump()
