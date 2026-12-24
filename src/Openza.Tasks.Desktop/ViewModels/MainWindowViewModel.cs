@@ -1293,24 +1293,31 @@ public sealed partial class MainWindowViewModel : ObservableObject
             Limit = 25,
         });
 
-    public async Task OpenGlobalSearchResultAsync(GlobalSearchResult result)
+    // Inside the gate, so that a sync cannot undo it and a failed read is reported.
+    public Task OpenGlobalSearchResultAsync(GlobalSearchResult result) => RunBusyAsync(async () =>
     {
         var resultTask = result.Kind == GlobalSearchResultKind.Task
             ? await _store.GetTaskAsync(result.Id)
             : null;
         var space = SpaceItems.FirstOrDefault(item => item.SpaceId == result.SpaceId && item.Space is not null);
-        if (space is not null) SelectedSpace = space;
-
+        var spaceId = space?.SpaceId ?? _currentSpaceId;
         var navigation = NavigationItems.First(item => item.Kind == (resultTask?.IsCompleted == true
             ? TaskListKind.Completed
             : TaskListKind.Open));
-        await ShowListAsync(new ListTarget(space?.SpaceId ?? _currentSpaceId, navigation, null),
-            result.Kind == GlobalSearchResultKind.Task ? result.Id : null);
+        var changesSpace = spaceId != _currentSpaceId;
+        if (!await ShowListAsync(new ListTarget(spaceId, navigation, null),
+                result.Kind == GlobalSearchResultKind.Task ? result.Id : null)) return;
+        if (changesSpace)
+            await SaveListPreferenceAsync(preferences => preferences with
+            {
+                SelectedSpaceId = spaceId,
+                HasSelectedSpace = true,
+            });
 
         if (result.Kind == GlobalSearchResultKind.Project &&
             ProjectItems.FirstOrDefault(item => item.Project.Id == result.Id) is { } project)
             await ShowListAsync(new ListTarget(_currentSpaceId, navigation, project));
-    }
+    });
 
     public async Task CreateSpaceAsync(string name)
     {
@@ -1541,13 +1548,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _defaultSpaceId = spaces.FirstOrDefault()?.Id ?? SpaceIds.Default;
             LoadSpaceCollections(spaces);
             var preferredSpaceId = _preferencesStore.Load().SelectedSpaceId;
-            SelectedSpace = SpaceItems.FirstOrDefault(item =>
+            var restoredSpace = SpaceItems.FirstOrDefault(item =>
                     item.Space is not null && item.SpaceId == preferredSpaceId)
                 ?? SpaceItems.FirstOrDefault(item => item.Space is not null)
                 ?? SpaceItems[0];
+            if (_asked is { SpaceId: { } wantedId } && SpaceItems.All(item => item.SpaceId != wantedId)) CancelAskedList();
             SelectedTask = null;
             StatusMessage = "Database restored; a safety restore point was created";
-            await ShowListAsync(new ListTarget(SelectedSpace.SpaceId, NavigationItems[0], null));
+            await ShowListAsync(new ListTarget(restoredSpace.SpaceId, NavigationItems[0], null));
             LoadRestorePointsCore();
         });
     }
@@ -2085,9 +2093,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public async Task AdoptConnectedTaskAsync(ConnectedTaskViewModel item)
     {
+        // The space on screen when Add was pressed, not one that loads while this waits its turn.
+        var spaceId = _currentSpaceId;
+        var defaultSpaceId = _defaultSpaceId;
         await RunBusyAsync(async () =>
         {
-            var targetSpaceId = _currentSpaceId ?? item.Source.SuggestedSpaceId ?? _defaultSpaceId;
+            var targetSpaceId = spaceId ?? item.Source.SuggestedSpaceId ?? defaultSpaceId;
             var destination = await GetMicrosoftToDoDestinationAsync(item.Source);
             var task = destination is null
                 ? await _store.AdoptProviderSourceItemAsync(item.Source.Id, targetSpaceId)
@@ -2906,17 +2917,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(() => RefreshAsyncCore(SelectedTask?.Task.Id));
     }
 
-    private async Task RefreshAsyncCore(string? selectTaskId = null, bool preserveEditor = false, TaskItem? editorBaseline = null,
+    private async Task<bool> RefreshAsyncCore(string? selectTaskId = null, bool preserveEditor = false, TaskItem? editorBaseline = null,
         bool selectFromSpace = false, string? discardEditorTaskId = null, ListTarget? target = null, Task? beforeShowing = null)
     {
         var timer = Stopwatch.StartNew();
         try
         {
             if (!await RefreshTaskListAsync(selectTaskId, preserveEditor, editorBaseline, selectFromSpace, discardEditorTaskId,
-                target, beforeShowing)) return;
+                target, beforeShowing)) return false;
             await LoadSubtasksAsync();
             await LoadSelectedGitHubLinkAsync();
             OnPropertyChanged(nameof(HasNoSelectedTask));
+            return true;
         }
         finally { Trace.TraceInformation("Desktop task list refresh: {0} ms", timer.ElapsedMilliseconds); }
     }
@@ -2971,7 +2983,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         };
         var projectJumpTaskId = context != shownBefore ? list.Jump?.TaskId : _projectJump?.TaskId;
         // Once connected tasks have been read, a change of space reads and shows them with the rows.
-        var connected = _hasReadConnectedTasks && list.SpaceId != _connectedSpaceId
+        // Startup reads them later, on its own, so only a list that is asked for reads them first.
+        var connected = (_hasReadConnectedTasks ? list.SpaceId != _connectedSpaceId : target is not null)
             ? await Task.Run(() => ReadConnectedTasksAsync(list.SpaceId))
             : null;
         var (snapshot, projects, visibleRows, subtaskProgress, matchingSubtasks) = await Task.Run(async () =>
@@ -3515,10 +3528,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var shown = SpaceItems.FirstOrDefault(item => item.SpaceId == selectedSpaceId) ?? SpaceItems[0];
         if (commit) _currentSpaceId = shown.SpaceId;
         // A space the user has asked for and not yet seen stays in the picker, unless it has gone.
-        var wanted = commit && _asked is { } asked
-            ? SpaceItems.FirstOrDefault(item => item.SpaceId == asked.SpaceId)
-            : null;
-        if (commit && _asked is not null && wanted is null) CancelAskedList();
+        var wanted = _asked is { } asked ? SpaceItems.FirstOrDefault(item => item.SpaceId == asked.SpaceId) : null;
+        if (_asked is not null && wanted is null) CancelAskedList();
         SelectedSpace = wanted ?? shown;
         var savedSpaceId = SelectedSpace.SpaceId;
         await _preferencesStore.UpdateAsync(preferences => preferences with

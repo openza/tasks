@@ -154,13 +154,18 @@ public sealed partial class DesktopListSwitchingTests
 
     private static async Task SeedConnectedTasksAsync(Context context)
     {
+        await SeedConnectedItemsAsync(context);
+        await context.Vm.LoadConnectedTasksAsync();
+    }
+
+    private static async Task SeedConnectedItemsAsync(Context context)
+    {
         foreach (var (id, space, title) in new[] { ("mine", SpaceIds.Default, "From Default"), ("theirs", "other", "From Other") })
             await context.Store.UpsertProviderSourceItemAsync(new ProviderSourceItem
             {
                 Id = id, IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
                 ExternalId = id, ProviderTaskId = id, Title = title, SuggestedSpaceId = space, SnapshotJson = "{}",
             });
-        await context.Vm.LoadConnectedTasksAsync();
     }
 
     private sealed partial class Context

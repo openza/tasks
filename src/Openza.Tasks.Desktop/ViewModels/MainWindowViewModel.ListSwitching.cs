@@ -91,9 +91,8 @@ public sealed partial class MainWindowViewModel
     {
         if (!ReferenceEquals(_asked, target)) return;
         _asked = null;
-        // Only a change of space moves the picker, so only that one puts it back.
-        if (target.SpaceId != _currentSpaceId &&
-            SpaceItems.FirstOrDefault(item => item.SpaceId == _currentSpaceId) is { } shownSpace)
+        // With nothing wanted, the picker names the space that is shown.
+        if (SpaceItems.FirstOrDefault(item => item.SpaceId == _currentSpaceId) is { } shownSpace)
             SelectedSpace = shownSpace;
         NotifyAskedListChanged();
     }
@@ -106,10 +105,17 @@ public sealed partial class MainWindowViewModel
     }
 
     // A list the app moves to by itself, from inside an operation that already holds the gate.
-    private async Task ShowListAsync(ListTarget target, string? selectTaskId = null, bool selectFromSpace = false)
+    // False means it was not shown: a pick is waiting, one arrived during the read, or the read failed.
+    private async Task<bool> ShowListAsync(ListTarget target, string? selectTaskId = null, bool selectFromSpace = false)
     {
+        // The user's own pick outranks the app's move: refresh what is shown and leave the pick to load.
+        if (_asked is not null)
+        {
+            await RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: true);
+            return false;
+        }
         Ask(target);
-        try { await RefreshAsyncCore(selectTaskId, selectFromSpace: selectFromSpace, target: target); }
+        try { return await RefreshAsyncCore(selectTaskId, selectFromSpace: selectFromSpace, target: target); }
         finally { Drop(target); }
     }
 

@@ -157,6 +157,8 @@ public sealed partial class MainWindow : Window
         if (!await ViewModel.InitializeAsync()) return;
         AutomaticSyncToggle.IsChecked = ViewModel.AutomaticSyncEnabled;
         _initialized = true;
+        // A click made during startup moved a highlight and nothing else.
+        ShowWantedInControls();
         if (File.Exists(ViewModel.DatabasePath))
         {
             _databaseChangeMonitor = new TaskDatabaseChangeMonitor(ViewModel.DatabasePath);
@@ -642,7 +644,7 @@ public sealed partial class MainWindow : Window
     private async void OnNavigationItemTapped(object? sender, TappedEventArgs e)
     {
         // Choosing the highlighted list again changes no selection: Tasks leaves a project this way.
-        if (sender is Control { DataContext: NavigationItemViewModel item } &&
+        if (_initialized && sender is Control { DataContext: NavigationItemViewModel item } &&
             ReferenceEquals(NavigationList.SelectedItem, item))
         {
             await NavigateToAsync(item);

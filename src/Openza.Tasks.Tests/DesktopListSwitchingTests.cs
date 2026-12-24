@@ -360,7 +360,7 @@ public sealed partial class DesktopListSwitchingTests(EditorTestSession fixture)
         Assert.Equal(21, Actions().Length);
     });
 
-    private Task Run(Func<Context, Task> action) => fixture.Session.Dispatch(async () =>
+    private Task Run(Func<Context, Task> action, Func<Context, Task>? beforeShow = null) => fixture.Session.Dispatch(async () =>
     {
         var directory = Directory.CreateTempSubdirectory("openza-list-switching-");
         try
@@ -395,10 +395,12 @@ public sealed partial class DesktopListSwitchingTests(EditorTestSession fixture)
             };
             try
             {
+                var context = new Context(window, vm, store, proxy, preferences);
+                if (beforeShow is not null) await beforeShow(context);
                 window.Show();
-                await Until(() => vm.StatusMessage.StartsWith("Local data") && !vm.IsBusy && !vm.IsFinishingStartup);
-                window.UpdateLayout();
-                await action(new Context(window, vm, store, proxy, preferences));
+                // With something arranged before startup, the test waits for startup itself.
+                if (beforeShow is null) await context.Started();
+                await action(context);
             }
             finally { window.Close(); await Task.Delay(100); }
         }
