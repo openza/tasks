@@ -63,7 +63,6 @@ public sealed class TaskListItemViewModel
     {
         projectName,
         Task.EffectiveRecurrenceRule is null ? DateText : $"Repeating {DateText}".Trim(),
-        StatusText,
         (Task.SourceIntegrationId ?? Task.IntegrationId) == IntegrationIds.Local ? string.Empty : SourceText,
         LabelSummaryText,
         SubtaskProgressText,
@@ -76,14 +75,8 @@ public sealed class TaskListItemViewModel
         2 => "High",
         _ => "",
     };
-    public string StatusText => Task.IsCompleted ? string.Empty : Task.WorkflowStatus switch
-    {
-        TaskWorkflowStatus.Next when ViewKind != TaskListKind.NextActions => "Next",
-        TaskWorkflowStatus.Waiting when ViewKind != TaskListKind.Waiting => "Waiting",
-        TaskWorkflowStatus.Someday when ViewKind != TaskListKind.Someday => "Someday",
-        TaskWorkflowStatus.Inbox when ViewKind != TaskListKind.Inbox => "Status: Inbox",
-        _ => string.Empty,
-    };
+    // The ring shows the status, so screen readers hear it with the row's name.
+    public string RingStatusName => Task.IsCompleted ? "Completed" : Views.StatusRing.StatusName(Task.WorkflowStatus);
     public string LabelSummaryText
     {
         get

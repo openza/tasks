@@ -7,7 +7,7 @@
     <Grid RowDefinitions="Auto,*,Auto">
         <Border Padding="26,22" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,0,0,1">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
-                <CheckBox Width="26" Height="32" VerticalAlignment="Center" AutomationProperties.Name="Complete task" IsChecked="{Binding SelectedTask.IsCompleted, Mode=OneWay}" Click="OnToggleCompletionClicked" />
+                <views:StatusRing Width="26" Height="32" VerticalAlignment="Center" AutomationProperties.Name="Complete task" Status="{Binding SelectedTask.Task.WorkflowStatus}" IsChecked="{Binding SelectedTask.IsCompleted, Mode=OneWay}" Click="OnToggleCompletionClicked" />
                 <StackPanel Grid.Column="1" Spacing="4">
                     <TextBox Padding="0" Background="Transparent" BorderThickness="0" FontSize="22" FontWeight="SemiBold" AutomationProperties.Name="Task title" IsReadOnly="{Binding IsDetailTitleReadOnly}" Text="{Binding DetailTitle, Mode=TwoWay}" TextWrapping="Wrap" LostFocus="OnDetailEditorLostFocus" />
                     <TextBlock FontSize="13" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding SelectedTask.SourceText}" />

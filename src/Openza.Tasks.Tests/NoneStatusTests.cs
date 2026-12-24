@@ -21,7 +21,7 @@ public sealed class NoneStatusTests : IDisposable
     {
         var task = new TaskItem { Id = "task", Title = "Task", WorkflowStatus = TaskWorkflowStatus.None };
         var row = new TaskListItemViewModel(task, isProject ? "Project" : null, view, isProject);
-        Assert.Empty(row.StatusText);
+        Assert.Equal("No status", row.RingStatusName);
         Assert.Empty(row.MetadataText);
         Assert.Equal("None", row.Status);
         Assert.Equal("Openza Tasks", row.SourceText);
@@ -31,7 +31,7 @@ public sealed class NoneStatusTests : IDisposable
             Assert.Equal(IntegrationIds.DisplayName(source), providerRow.MetadataText);
         }
         var completedRow = new TaskListItemViewModel(task with { CompletionState = TaskCompletionState.Completed }, null, TaskListKind.Completed);
-        Assert.Empty(completedRow.StatusText);
+        Assert.Equal("Completed", completedRow.RingStatusName);
     }
 
     [Fact]

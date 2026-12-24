@@ -2517,6 +2517,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return succeeded && applied;
     }
 
+    /// <summary>
+    /// Completes or reopens a task from its ring without opening it. The open task, if any,
+    /// stays open; save its edits first.
+    /// </summary>
+    public async Task<bool> ToggleTaskCompletionAsync(TaskItem task)
+    {
+        if (string.Equals(SelectedTask?.Task.Id, task.Id, StringComparison.Ordinal))
+            return await ToggleSelectedCompletionAsync(task);
+        var applied = false;
+        var succeeded = await RunBusyAsync(async () =>
+        {
+            var after = await _taskService.SetCompletedFromSnapshotAsync(task, !task.IsCompleted);
+            applied = true;
+            if (after.IsCompleted) OfferCompletionUndo(after);
+            StatusMessage = task.IsCompleted ? "Task reopened" : "Task completed";
+            await RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: SelectedTask is not null);
+        });
+        return succeeded && applied;
+    }
+
     public Task SetTaskDateFromRowAsync(TaskListItemViewModel item, DateOnly? plannedOn) =>
         SetTaskDateFromRowAsync(TaskListEntryViewModel.Item(item), plannedOn);
 
