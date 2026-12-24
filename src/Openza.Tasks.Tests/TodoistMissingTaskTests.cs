@@ -154,6 +154,19 @@ public sealed class TodoistMissingTaskTests : IDisposable
     }
 
     [Fact]
+    public async Task Many_missing_tasks_are_checked_over_several_refreshes()
+    {
+        var tasks = Enumerable.Range(0, TodoistProvider.MaxLookupsPerSync + 10).Select(index => new ProviderTaskLookup($"gone_{index}", DateTimeOffset.UtcNow)).ToArray();
+
+        var first = await _todoist.Provider.LookUpTasksAsync(tasks);
+        Assert.Equal(TodoistProvider.MaxLookupsPerSync, first.Count);
+
+        var rest = await _todoist.Provider.LookUpTasksAsync(tasks.Where(task => !first.ContainsKey(task.ExternalId)).ToArray());
+        Assert.Equal(10, rest.Count);
+        Assert.All(first.Concat(rest), state => Assert.Equal(ProviderTaskState.Gone, state.Value));
+    }
+
+    [Fact]
     public async Task Finishing_one_occurrence_of_a_repeating_task_only_moves_its_date()
     {
         var (store, task) = await LinkedAsync();

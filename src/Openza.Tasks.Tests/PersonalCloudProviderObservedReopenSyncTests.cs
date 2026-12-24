@@ -1016,7 +1016,7 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
                 PersonalCloudK0Protocol.UpdateOpenzaFieldsOperation => mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
                 PersonalCloudK0Protocol.ProviderObservedReopenOperation => ProviderObservedReceiptEntityVersion ??
                     mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
-                "task.delete" => mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
+                "task.delete" or "task.providerObservedCompletion" or "source.unlink" => mutation.GetProperty("baseEntityVersion").GetInt64() + 1,
                 PersonalCloudK0Protocol.TaskHistoricalCompletionImportOperation =>
                     mutation.GetProperty("baseEntityVersion").ValueKind == JsonValueKind.Number
                         ? mutation.GetProperty("baseEntityVersion").GetInt64() + 1 : 1,

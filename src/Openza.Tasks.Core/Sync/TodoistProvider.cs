@@ -14,7 +14,7 @@ public sealed class TodoistProvider(HttpClient httpClient, string accessToken, s
     // Todoist answers at most three months of completed tasks per request.
     private const int CompletedWindowDays = 89;
     // Later syncs check the rest, so one long absence cannot use up Todoist's request limit.
-    private const int MaxLookupsPerSync = 100;
+    internal const int MaxLookupsPerSync = 50;
     private const int MaxCompletedWindows = 20;
     public string IntegrationId => IntegrationIds.Todoist;
     public string ProviderConnectionId => providerConnectionId;
@@ -52,7 +52,8 @@ public sealed class TodoistProvider(HttpClient httpClient, string accessToken, s
         var notFound = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         try
         {
-            foreach (var task in tasks.Take(MaxLookupsPerSync))
+            // In random order, so tasks that stay without an answer never keep the others from being checked.
+            foreach (var task in tasks.OrderBy(_ => Random.Shared.Next()).Take(MaxLookupsPerSync))
             {
                 using var request = CreateRequest(HttpMethod.Get, $"/tasks/{Uri.EscapeDataString(task.ExternalId)}");
                 using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);

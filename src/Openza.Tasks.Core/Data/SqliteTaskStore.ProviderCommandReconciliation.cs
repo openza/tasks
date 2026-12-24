@@ -66,7 +66,6 @@ public sealed partial class SqliteTaskStore
         return candidates.Count;
     }
 
-    /// <summary>Cancels a waiting request and tells the cloud at the next sync. False when it already started or changed.</summary>
     /// <summary>Closes a request that the cloud says is no longer waiting. A newer request replaces it as usual.</summary>
     internal async Task CloseSupersededProviderCommandAsync(string instanceId, PersonalCloudProviderCommand request, CancellationToken cancellationToken)
     {
@@ -77,6 +76,7 @@ public sealed partial class SqliteTaskStore
             """, cancellationToken, ("@i", instanceId), ("@t", request.TaskId), ("@q", request.RequestedChangeSeq)).ConfigureAwait(false);
     }
 
+    /// <summary>Cancels a waiting request and tells the cloud at the next sync. False when it already started or changed.</summary>
     internal async Task<bool> CancelPendingProviderCommandAsync(string instanceId, string deviceId, string taskId, long requestedSequence,
         string reason, CancellationToken cancellationToken)
     {
