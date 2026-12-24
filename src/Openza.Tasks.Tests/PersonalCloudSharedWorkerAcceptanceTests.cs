@@ -177,7 +177,7 @@ public sealed class PersonalCloudSharedWorkerAcceptanceTests
             Assert.Empty(await DeletedIdsAsync(second.Store));
 
             // A synced bulk delete is undone as one batch, with its parents, project and labels.
-            var project = await first.Service.CreateProjectAsync(null, "Synthetic project");
+            var project = await first.Service.CreateProjectAsync("space_default", "Synthetic project");
             await first.Service.CreateLabelAsync("Synthetic label");
             var batchParent = await first.Service.CreateTaskAsync(new() { Title = "Batch parent", Project = project.Id, Labels = ["Synthetic label"] });
             var batchChild = await first.Service.CreateTaskAsync(new() { Title = "Batch child", ParentId = batchParent.Id });
