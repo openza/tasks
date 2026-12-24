@@ -87,6 +87,9 @@ public sealed partial class PersonalCloudSyncClient
                 if (receipt.ErrorCode is { } code)
                 {
                     if ((!receipt.Retryable || code == "parent_not_found") &&
+                        await WaitForCloudLabelsAsync(value.Items[receipt.Receipts.Count], code, cancellationToken).ConfigureAwait(false))
+                        return (pushed, code, false);
+                    if ((!receipt.Retryable || code == "parent_not_found") &&
                         await store.ParkRejectedPersonalCloudTaskAsync(value.Items[receipt.Receipts.Count], code, cancellationToken).ConfigureAwait(false))
                         return (pushed, null, true);
                     if (code == "fanout_bound_exceeded")
@@ -140,10 +143,14 @@ public sealed partial class PersonalCloudSyncClient
                 }
                 if (PersonalCloudProviderObservationCodec.IsObservation(mutation.Operation) && exception.IsDefinitiveMutationRejection)
                 {
+                    // A running request ends by itself, so a busy task is tried again at the next sync. Other refusals wait for a new cloud version.
+                    var retryWith = exception.Code == "command_busy" ? string.Empty : ObservationCapabilityKey(mutation.Operation);
                     await store.DeferRejectedProviderObservedReopenAsync(connection.InstanceId, connection.DeviceId,
-                        mutation.MutationId, ObservationCapabilityKey(mutation.Operation), cancellationToken).ConfigureAwait(false);
+                        mutation.MutationId, retryWith, cancellationToken).ConfigureAwait(false);
                     return (pushed, null, true);
                 }
+                if (exception.IsDefinitiveMutationRejection && await WaitForCloudLabelsAsync(mutation, exception.Code, cancellationToken).ConfigureAwait(false))
+                    return (pushed, exception.Code, false);
                 if (exception.IsDefinitiveMutationRejection && await store.ParkRejectedPersonalCloudTaskAsync(mutation, exception.Code, cancellationToken, _cloudArtifactVersion).ConfigureAwait(false))
                     return (pushed, null, true);
                 return (pushed, exception.Code, false);
@@ -165,6 +172,13 @@ public sealed partial class PersonalCloudSyncClient
                 return (pushed, null, true);
         }
         return (pushed, null, false);
+    }
+
+    private async Task<bool> WaitForCloudLabelsAsync(PersonalCloudK1OutboxEntry refused, string code, CancellationToken cancellationToken)
+    {
+        if (!await store.NeedsCloudLabelsAsync(refused, code, cancellationToken).ConfigureAwait(false)) return false;
+        _refusedLabel = (refused, code);
+        return true;
     }
 
     private async Task<(int Pushed, string? Blocked, bool LabelsDeferred)> PushBudgetedPendingAsync(
@@ -189,7 +203,7 @@ public sealed partial class PersonalCloudSyncClient
             // Only the validated accepted prefix was acknowledged. Re-read the
             // rewritten suffix before sending anything at the rejected sequence.
             var snapshot = await store.PreparePersonalCloudLabelQueueAsync(connection.InstanceId, connection.DeviceId,
-                _supportsLabelSpaces, _supportsProjectMove, cancellationToken, _supportsTaskTrash, _supportsBulkTaskEdits).ConfigureAwait(false);
+                _supportsLabelSpaces, _supportsProjectMove, cancellationToken, _supportsTaskTrash, _supportsBulkTaskEdits, _supportsSourceUnlink).ConfigureAwait(false);
             labelsDeferred |= snapshot.Deferred;
             var pending = snapshot.Pending;
             prefix = await SelectBudgetPrefixAsync(pending, cancellationToken).ConfigureAwait(false);

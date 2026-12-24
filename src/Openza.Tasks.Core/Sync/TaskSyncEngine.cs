@@ -55,7 +55,7 @@ public sealed class TaskSyncEngine(ITaskStore store)
             {
                 async Task SaveSourceAsync(ProviderSourceItem source)
                 {
-                    await store.UpsertProviderSourceItemAsync(source with { LastSeenAt = providerReadStartedAt }, cancellationToken).ConfigureAwait(false);
+                    await store.UpsertProviderSourceItemAsync(source with { LastSeenAt = providerReadStartedAt, SourceAccount = snapshot.Account }, cancellationToken).ConfigureAwait(false);
                 }
                 var providerConnectionId = provider.ProviderConnectionId;
                 var existing = await store.GetProviderSourceItemsAsync(provider.IntegrationId, includeAdopted: true, includeIgnored: true, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -219,10 +219,8 @@ public sealed class TaskSyncEngine(ITaskStore store)
         var absent = (await store.GetProviderSourceItemsAsync(provider.IntegrationId, includeAdopted: true, cancellationToken: cancellationToken).ConfigureAwait(false))
             .Where(item => item.AdoptionState == ProviderSourceAdoptionStates.Adopted && item.CompletionState == TaskCompletionState.Open &&
                 ProviderConnectionMatches(item.ProviderConnectionId, provider.ProviderConnectionId, provider.IntegrationId) &&
-                !present.Contains(item.ExternalId) && !underReview.Contains(item.Id))
-            .Select(item => new ProviderTaskLookup(item.ExternalId, item.LastSeenAt)).ToArray();
-        return absent.Length == 0 ? new Dictionary<string, ProviderTaskState>()
-            : await provider.LookUpTasksAsync(absent, cancellationToken).ConfigureAwait(false);
+                !present.Contains(item.ExternalId) && !underReview.Contains(item.Id)).ToArray();
+        return await ProviderTaskLookups.LookUpAsync(provider, snapshot, absent, cancellationToken).ConfigureAwait(false);
     }
 
     private static TaskItem MergeCompletedTask(TaskItem completedTask, ProviderSourceItem existingSource, string providerConnectionId)

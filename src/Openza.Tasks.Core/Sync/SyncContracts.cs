@@ -58,6 +58,8 @@ public sealed record ProviderSnapshot(
     string? SyncToken = null)
 {
     public IReadOnlyList<TaskItem> CompletedTasks { get; init; } = [];
+    /// <summary>A hash that names the signed-in account and survives a new sign-in. Null when the app did not say.</summary>
+    public string? Account { get; init; }
 }
 
 public sealed record SyncSummary(

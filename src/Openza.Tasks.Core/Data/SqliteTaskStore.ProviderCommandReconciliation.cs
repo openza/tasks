@@ -67,13 +67,27 @@ public sealed partial class SqliteTaskStore
     }
 
     /// <summary>Closes a request that the cloud says is no longer waiting. A newer request replaces it as usual.</summary>
-    internal async Task CloseSupersededProviderCommandAsync(string instanceId, PersonalCloudProviderCommand request, CancellationToken cancellationToken)
+    internal async Task CloseSupersededProviderCommandAsync(string instanceId, PersonalCloudProviderCommand request, string? endedAs, CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken, immediate: true).ConfigureAwait(false);
+        if (request.Command == "reopen" && endedAs is "cancelled" or "rejected" && await IsPendingAsync().ConfigureAwait(false))
+            await IgnoreProviderCompletionAsync(connection, instanceId, request.TaskId, request.RequestedChangeSeq, cancellationToken).ConfigureAwait(false);
         await WorkspaceExecuteAsync(connection, """
             UPDATE personal_cloud_provider_commands SET state='cancelled'
             WHERE instance_id=@i AND task_id=@t AND requested_seq=@q AND state='pending_desktop'
             """, cancellationToken, ("@i", instanceId), ("@t", request.TaskId), ("@q", request.RequestedChangeSeq)).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+        async Task<bool> IsPendingAsync()
+        {
+            var read = connection.CreateCommand();
+            read.CommandText = "SELECT 1 FROM personal_cloud_provider_commands WHERE instance_id=@i AND task_id=@t AND requested_seq=@q AND state='pending_desktop'";
+            read.Parameters.AddWithValue("@i", instanceId);
+            read.Parameters.AddWithValue("@t", request.TaskId);
+            read.Parameters.AddWithValue("@q", request.RequestedChangeSeq);
+            return await read.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
+        }
     }
 
     /// <summary>Cancels a waiting request and tells the cloud at the next sync. False when it already started or changed.</summary>
@@ -118,6 +132,12 @@ public sealed partial class SqliteTaskStore
             VALUES(@i,@d,@t,@q,@reason,@created);
             """, cancellationToken, ("@i", instanceId), ("@d", deviceId), ("@t", taskId), ("@q", requestedSequence), ("@reason", reason),
             ("@created", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = "SELECT command FROM personal_cloud_provider_commands WHERE instance_id=@i AND task_id=@t";
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@t", taskId);
+        if ((string?)await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) == "reopen")
+            await IgnoreProviderCompletionAsync(connection, instanceId, taskId, requestedSequence, cancellationToken).ConfigureAwait(false);
         return true;
     }
 

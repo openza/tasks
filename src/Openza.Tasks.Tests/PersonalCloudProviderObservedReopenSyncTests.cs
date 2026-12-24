@@ -898,8 +898,63 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
         Assert.Equal(TaskCompletionState.Completed, (await store.GetTaskAsync(taskId))!.CompletionState);
     }
 
+    [Fact]
+    public async Task Reopen_after_a_corrected_completion_reaches_the_cloud()
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = handler.SupportsObservations = true;
+        await ExecuteAsync(store, $"""
+            DELETE FROM provider_completion_confirmations;
+            DELETE FROM personal_cloud_outbox WHERE operation='externalCommand.confirm';
+            UPDATE personal_cloud_provider_observed_reopens SET observation='completed',observed_at={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()};
+            UPDATE tasks SET completion_state='completed',completed_at={DateTimeOffset.UtcNow.AddSeconds(-30).ToUnixTimeMilliseconds()};
+            """);
+        await client.SyncAsync();
+        Assert.Equal("task.providerObservedCompletion", Assert.Single(handler.SingleOperations));
+
+        await ExecuteAsync(store, $"""
+            UPDATE tasks SET completion_state='open',completed_at=NULL;
+            INSERT INTO personal_cloud_provider_observed_reopens(instance_id,task_id,observation_id,observed_at,observation)
+            VALUES('{Instance}','{taskId}','mutation_later_reopen',{DateTimeOffset.UtcNow.AddSeconds(5).ToUnixTimeMilliseconds()},'reopen');
+            """);
+        await client.SyncAsync();
+
+        Assert.Equal(["task.providerObservedCompletion", "task.providerObservedReopen"], handler.SingleOperations);
+    }
+
+    [Fact]
+    public async Task Unlink_that_was_refused_because_of_a_running_request_is_sent_again_at_the_next_sync()
+    {
+        var (store, client, handler, taskId) = await CreateAsync();
+        handler.SupportsObserved = handler.SupportsObservations = handler.RejectUnlinkAsBusy = true;
+        await ExecuteAsync(store, "UPDATE personal_cloud_provider_observed_reopens SET observation='unlink'");
+        await AddUnrelatedTaskAsync(store, "behind_busy_unlink");
+
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+        Assert.Single(handler.SingleOperations, "source.unlink");
+        await client.SyncAsync();
+        Assert.Contains("behind_busy_unlink", handler.SingleEntityIds);
+        var tries = handler.SingleOperations.Count(operation => operation == "source.unlink");
+        Assert.Equal(2, tries);
+
+        handler.RejectUnlinkAsBusy = false;
+        await client.SyncAsync();
+        Assert.Equal(3, handler.SingleOperations.Count(operation => operation == "source.unlink"));
+        Assert.Equal(0, await CountAsync(store, "SELECT COUNT(*) FROM personal_cloud_provider_observed_reopens WHERE task_id=@task_id", taskId));
+    }
+
+    private static async Task ExecuteAsync(SqliteTaskStore store, string sql)
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath}");
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
     private sealed class TestHandler : HttpMessageHandler
     {
+        public bool RejectUnlinkAsBusy { get; set; }
         public bool SupportsObservations { get; set; }
         private long _changeSequence = 1;
         public string ArtifactVersion { get; set; } = "test";
@@ -981,6 +1036,8 @@ public sealed class PersonalCloudProviderObservedReopenSyncTests : IDisposable
                     ObservedPosts++;
                     if (RejectObserved) return Json(HttpStatusCode.BadRequest, """{"error":{"code":"invalid_request","retryable":false}}""");
                 }
+                if (operation == "source.unlink" && RejectUnlinkAsBusy)
+                    return Json(HttpStatusCode.Conflict, """{"error":{"code":"command_busy","retryable":false}}""");
                 if (operation == PersonalCloudK0Protocol.UpdateOpenzaFieldsOperation &&
                     ServerEntityVersions.TryGetValue(entityId, out var serverVersion) &&
                     body.RootElement.GetProperty("baseEntityVersion").GetInt64() != serverVersion)

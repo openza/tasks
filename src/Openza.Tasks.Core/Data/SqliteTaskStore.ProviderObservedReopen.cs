@@ -233,6 +233,44 @@ public sealed partial class SqliteTaskStore
     {
         await ForgetObservedCompletionConfirmationAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
         await DeleteUnsentCompletionObservationsAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
+        await StopIgnoringProviderCompletionAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A reopen that was dismissed or refused never reached the connected app, which therefore still calls the task
+    /// completed. That answer no longer counts until the app shows the task open or somebody completes it again.
+    /// </summary>
+    private static Task IgnoreProviderCompletionAsync(SqliteConnection connection, string instanceId, string taskId, long requestedSequence,
+        CancellationToken cancellationToken) =>
+        WorkspaceExecuteAsync(connection, """
+            UPDATE tasks SET completion_state='open',completed_at=NULL,updated_at=@now,revision=revision+1
+            WHERE id=@t AND completion_state='completed'
+              AND EXISTS(SELECT 1 FROM personal_cloud_workspace_records r WHERE r.instance_id=@i AND r.kind='tasks' AND r.entity_id=@t
+                AND json_extract(r.canonical_json,'$.completionState')='open')
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.instance_id=@i AND o.entity_id=@t
+                AND o.operation='task.complete' AND o.acknowledged_at IS NULL)
+              AND NOT EXISTS(SELECT 1 FROM provider_ignored_completions p WHERE p.instance_id=@i AND p.task_id=@t AND p.requested_seq>=@q);
+            INSERT INTO provider_ignored_completions(instance_id,task_id,requested_seq,active)
+            SELECT @i,id,@q,1 FROM tasks WHERE id=@t AND completion_state='open'
+            ON CONFLICT(instance_id,task_id) DO UPDATE SET requested_seq=excluded.requested_seq,active=1
+            WHERE excluded.requested_seq>provider_ignored_completions.requested_seq;
+            DELETE FROM personal_cloud_provider_observed_reopens
+            WHERE task_id=@t AND observation='completed'
+              AND EXISTS(SELECT 1 FROM provider_ignored_completions p WHERE p.task_id=@t AND p.active=1)
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox o WHERE o.mutation_id=personal_cloud_provider_observed_reopens.observation_id);
+            """, cancellationToken, ("@i", instanceId), ("@t", taskId), ("@q", requestedSequence),
+            ("@now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+
+    private static Task StopIgnoringProviderCompletionAsync(SqliteConnection connection, string taskId, CancellationToken cancellationToken) =>
+        WorkspaceExecuteAsync(connection, "UPDATE provider_ignored_completions SET active=0 WHERE task_id=@t AND active=1",
+            cancellationToken, ("@t", taskId));
+
+    private static async Task<bool> IsProviderCompletionIgnoredAsync(SqliteConnection connection, string taskId, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM provider_ignored_completions WHERE task_id=@t AND active=1)";
+        command.Parameters.AddWithValue("@t", taskId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;
     }
 
     private static Task DeleteUnsentCompletionObservationsAsync(SqliteConnection connection, string taskId, CancellationToken cancellationToken) =>
@@ -260,6 +298,7 @@ public sealed partial class SqliteTaskStore
               AND v.entity_version<=r.entity_version
             WHERE t.completion_state='completed' AND NOT EXISTS(SELECT 1 FROM personal_cloud_provider_observed_reopens q
               WHERE q.instance_id=s.instance_id AND q.task_id=t.id AND q.observation='completed')
+              AND NOT EXISTS(SELECT 1 FROM provider_ignored_completions p WHERE p.task_id=t.id AND p.active=1)
             GROUP BY t.id
             """, cancellationToken, ("@i", instanceId)).ConfigureAwait(false);
         var read = connection.CreateCommand();
@@ -279,6 +318,7 @@ public sealed partial class SqliteTaskStore
         foreach (var entry in entries)
         {
             if (entry.CompletedAt is not { } completedAt ||
+                await IsProviderCompletionIgnoredAsync(connection, entry.TaskId, cancellationToken).ConfigureAwait(false) ||
                 await IsProviderCompletionIntentInFlightAsync(connection, entry.TaskId, cancellationToken).ConfigureAwait(false))
             {
                 await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND observation_id=@m",
@@ -290,8 +330,18 @@ public sealed partial class SqliteTaskStore
                     PersonalCloudProviderObservationCodec.CreateCompletion(instanceId, deviceId, entry.Id, sequence, entry.TaskId, version,
                         PersonalCloudK0Mapper.FormatTimestamp(completedAt < entry.ObservedAt ? completedAt : entry.ObservedAt),
                         PersonalCloudK0Mapper.FormatTimestamp(entry.ObservedAt), now), cancellationToken).ConfigureAwait(false);
+            // A later reopen in the connected app needs proof that the app had completed the task.
+            await RecordObservedCompletionConfirmationAsync(connection, entry.TaskId, entry.ObservedAt, cancellationToken).ConfigureAwait(false);
         }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task<bool> HasDeferredSourceUnlinksAsync(string instanceId, string deviceId, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await ScalarExistsAsync(connection, """
+            SELECT 1 FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL AND device_sequence IS NULL AND operation='source.unlink'
+            """, cancellationToken, ("@i", instanceId), ("@d", deviceId)).ConfigureAwait(false);
     }
 
     /// <summary>Tells the cloud that the user kept these tasks after the connected app lost them.</summary>
@@ -427,7 +477,7 @@ public sealed partial class SqliteTaskStore
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var read = connection.CreateCommand();
-        read.CommandText = "SELECT local_sequence,device_sequence,entity_id,canonical_json FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND mutation_id=@m AND operation IN ('task.providerObservedReopen','task.providerObservedCompletion','source.unlink','provider.catalog.put','label.put') AND acknowledged_at IS NULL";
+        read.CommandText = "SELECT local_sequence,device_sequence,entity_id,canonical_json FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND mutation_id=@m AND operation IN ('task.providerObservedReopen','task.providerObservedCompletion','source.unlink','provider.catalog.put','label.put','task.addLabel','task.removeLabel') AND device_sequence IS NOT NULL AND acknowledged_at IS NULL";
         read.Parameters.AddWithValue("@i", instanceId); read.Parameters.AddWithValue("@d", deviceId); read.Parameters.AddWithValue("@m", mutationId);
         (long Local, long Sequence, string TaskId, string Json)? rejected = null;
         await using (var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))

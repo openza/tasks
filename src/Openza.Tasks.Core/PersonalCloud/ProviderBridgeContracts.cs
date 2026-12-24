@@ -168,6 +168,7 @@ public sealed partial class PersonalCloudProviderDeliveryClient(HttpClient http,
         if (!response.IsSuccessStatusCode)
         {
             var code = "delivery_failed";
+            string? requestState = null;
             if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
             {
                 await identity.InvalidateAccessTokenAsync(connection.ServiceOrigin, CancellationToken.None).ConfigureAwait(false);
@@ -178,12 +179,14 @@ public sealed partial class PersonalCloudProviderDeliveryClient(HttpClient http,
                 try
                 {
                     using var document = JsonDocument.Parse(body);
-                    var returned = document.RootElement.GetProperty("error").GetProperty("code").GetString();
+                    var error = document.RootElement.GetProperty("error");
+                    var returned = error.GetProperty("code").GetString();
+                    if (error.TryGetProperty("requestState", out var ended) && ended.ValueKind == JsonValueKind.String) requestState = ended.GetString();
                     if (returned is "delivery_busy" or "command_superseded" or "source_identity_conflict" or "invalid_transition") code = returned;
                 }
                 catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException) { }
             }
-            throw new PersonalCloudK0ContractException(code, "Provider delivery could not proceed. Its durable attempt has been preserved.");
+            throw new PersonalCloudK0ContractException(code, "Provider delivery could not proceed. Its durable attempt has been preserved.") { RequestState = requestState };
         }
         _ = PersonalCloudK0Codec.Canonicalize(body);
         return body;

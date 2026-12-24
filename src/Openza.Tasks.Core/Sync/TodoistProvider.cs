@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Openza.Tasks.Core.Models;
@@ -32,6 +33,7 @@ public sealed class TodoistProvider(HttpClient httpClient, string accessToken, s
         using var completedTasksJson = await SendPagedJsonAsync(BuildCompletedTasksPath(DateTimeOffset.UtcNow), cancellationToken).ConfigureAwait(false);
         using var projectsJson = await SendPagedJsonAsync("/projects", cancellationToken).ConfigureAwait(false);
         using var labelsJson = await SendPagedJsonAsync("/labels", cancellationToken).ConfigureAwait(false);
+        var account = await ReadAccountAsync(cancellationToken).ConfigureAwait(false);
 
         var projects = MapProjects(projectsJson.RootElement, providerConnectionId);
         var labels = MapLabels(labelsJson.RootElement, providerConnectionId);
@@ -42,7 +44,24 @@ public sealed class TodoistProvider(HttpClient httpClient, string accessToken, s
         return new ProviderSnapshot(tasks, projects, labels)
         {
             CompletedTasks = completedTasks,
+            Account = account,
         };
+    }
+
+    private async Task<string?> ReadAccountAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var request = CreateRequest(HttpMethod.Get, "/user");
+            using var user = await SendJsonAsync(request, cancellationToken).ConfigureAwait(false);
+            return user.RootElement.ValueKind == JsonValueKind.Object && GetString(user.RootElement, "id") is { Length: > 0 } id
+                ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("todoist-account:" + id))).ToLowerInvariant() : null;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException ||
+            exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return null; // The refresh itself still works. Without an account no task is called deleted.
+        }
     }
 
     public async Task<IReadOnlyDictionary<string, ProviderTaskState>> LookUpTasksAsync(IReadOnlyList<ProviderTaskLookup> tasks,
@@ -79,7 +98,8 @@ public sealed class TodoistProvider(HttpClient httpClient, string accessToken, s
                         states[id] = ProviderTaskState.Completed;
                 until = until.AddDays(1 - CompletedWindowDays);
             }
-            foreach (var id in notFound.Keys) states[id] = ProviderTaskState.Gone;
+            // Tasks last seen before the last period searched may have been completed earlier than that.
+            foreach (var (id, seen) in notFound) states[id] = seen < until ? ProviderTaskState.Unknown : ProviderTaskState.Gone;
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException ||
             exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)

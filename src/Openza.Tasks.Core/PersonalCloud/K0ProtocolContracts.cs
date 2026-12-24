@@ -118,6 +118,8 @@ public sealed class PersonalCloudK0ContractException(string code, string message
     public string Code { get; } = code;
     public PersonalCloudDispatchStatus? DispatchStatus { get; init; }
     internal bool IsDefinitiveMutationRejection { get; init; }
+    /// <summary>How a request to a connected app ended, when the cloud still remembers it. Null from an older cloud.</summary>
+    internal string? RequestState { get; init; }
 }
 
 public static class PersonalCloudK0Mapper

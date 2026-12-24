@@ -7,7 +7,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore
 {
-    // A refused catalog item or label is not something the user can edit, so it must not hold back the uploads behind it.
+    // A refused catalog item is not something the user can edit, so it must not hold back the uploads behind it.
     private async Task<bool> ResolveRefusedUploadAsync(PersonalCloudK1OutboxEntry refused, string code, CancellationToken cancellationToken) =>
         refused.Operation switch
         {
@@ -15,68 +15,14 @@ public sealed partial class SqliteTaskStore
             "provider.catalog.put" when code is "version_conflict" or "entity_exists" or "entity_not_found" or "invalid_transition" or
                 "invalid_request" or "parent_not_found" or "source_not_found" or "source_identity_conflict" =>
                 await RemoveRefusedMutationAsync(refused, cancellationToken).ConfigureAwait(false),
-            "label.put" when code == "version_conflict" => await UseCloudLabelAsync(refused, cancellationToken).ConfigureAwait(false),
             _ => false,
         };
 
     private Task<bool> RemoveRefusedMutationAsync(PersonalCloudK1OutboxEntry refused, CancellationToken cancellationToken) =>
         DeferRejectedProviderObservedReopenAsync(refused.InstanceId, refused.DeviceId, refused.MutationId, string.Empty, cancellationToken);
 
-    /// <summary>
-    /// Two computers can create the same label name before they sync. The cloud keeps the first one, so this computer
-    /// moves its tasks and waiting changes to that label. False when the cloud's label is not known here yet.
-    /// </summary>
-    private async Task<bool> UseCloudLabelAsync(PersonalCloudK1OutboxEntry refused, CancellationToken cancellationToken)
-    {
-        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken, immediate: true).ConfigureAwait(false);
-        using var envelope = JsonDocument.Parse(refused.CanonicalJson);
-        if (envelope.RootElement.GetProperty("baseEntityVersion").ValueKind != JsonValueKind.Null) return false;
-        var label = envelope.RootElement.GetProperty("payload").GetProperty("label");
-        if (await FindCloudLabelAsync(connection, refused.InstanceId, refused.EntityId, WText(label, "name")!, WText(label, "spaceId"),
-            cancellationToken).ConfigureAwait(false) is not { } cloud) return false;
-
-        await WorkspaceExecuteAsync(connection, """
-            INSERT INTO labels(id,integration_id,name,created_at,space_id) VALUES(@to,'openza_tasks',@name,@now,@space) ON CONFLICT(id) DO NOTHING;
-            INSERT OR IGNORE INTO task_labels(task_id,label_id) SELECT task_id,@to FROM task_labels WHERE label_id=@from;
-            DELETE FROM task_labels WHERE label_id=@from;
-            DELETE FROM labels WHERE id=@from;
-            """, cancellationToken, ("@to", cloud.Id), ("@from", refused.EntityId), ("@name", cloud.Name), ("@space", cloud.SpaceId),
-            ("@now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())).ConfigureAwait(false);
-
-        var read = connection.CreateCommand();
-        read.CommandText = """
-            SELECT mutation_id,canonical_json FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND acknowledged_at IS NULL
-              AND mutation_id<>@m AND instr(canonical_json,@from)>0
-            """;
-        read.Parameters.AddWithValue("@i", refused.InstanceId);
-        read.Parameters.AddWithValue("@d", refused.DeviceId);
-        read.Parameters.AddWithValue("@m", refused.MutationId);
-        read.Parameters.AddWithValue("@from", refused.EntityId);
-        var waiting = new List<(string Id, JsonNode Json)>();
-        await using (var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                waiting.Add((reader.GetString(0), JsonNode.Parse(reader.GetString(1))!));
-        foreach (var (id, json) in waiting)
-        {
-            ReplaceLabel(json["payload"], refused.EntityId, cloud.Id, cloud.Name);
-            var canonical = PersonalCloudK0Codec.Canonicalize(json.ToJsonString());
-            await WorkspaceExecuteAsync(connection, "UPDATE personal_cloud_outbox SET canonical_json=@j,canonical_hash=@h WHERE mutation_id=@m",
-                cancellationToken, ("@j", canonical), ("@h", PersonalCloudK0Codec.ComputeCanonicalHash(canonical)), ("@m", id)).ConfigureAwait(false);
-        }
-        var previous = _transactionConnection.Value;
-        _transactionConnection.Value = connection;
-        try
-        {
-            if (!await RemoveRefusedMutationAsync(refused, cancellationToken).ConfigureAwait(false)) return false;
-        }
-        finally { _transactionConnection.Value = previous; }
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return true;
-    }
-
     private static async Task<(string Id, string Name, string? SpaceId)?> FindCloudLabelAsync(SqliteConnection connection, string instanceId,
-        string labelId, string name, string? spaceId, CancellationToken cancellationToken)
+        string labelId, string name, string? spaceId, CancellationToken cancellationToken, bool anySpace = false)
     {
         var command = connection.CreateCommand();
         // Labels that were never given a Space have no record of their own and appear only on their tasks.
@@ -98,7 +44,7 @@ public sealed partial class SqliteTaskStore
         {
             var scope = GetNullableString(reader, 2);
             // A label of another Space would be taken off these tasks again.
-            if (string.Equals(reader.GetString(1).Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase) && (scope is null || scope == spaceId))
+            if (string.Equals(reader.GetString(1).Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase) && (anySpace || scope is null || scope == spaceId))
                 return (reader.GetString(0), reader.GetString(1), scope);
         }
         return null;

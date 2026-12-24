@@ -38,14 +38,34 @@ public sealed partial class PersonalCloudSyncClient(
     private bool _supportsWorkspacePaging;
     private DateTimeOffset? _responseDate;
 
+    private const int LabelRefusalLimit = 20;
+    private (PersonalCloudK1OutboxEntry Entry, string Code)? _refusedLabel;
+    private int _earlierPushed, _earlierPulled;
+
     public async Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
     {
+        (_earlierPushed, _earlierPulled) = (0, 0);
+        var result = await SyncOnceAsync(cancellationToken).ConfigureAwait(false);
+        // A refused label is settled with the labels just downloaded. Then the uploads behind it are sent.
+        for (var settled = 0; settled < LabelRefusalLimit && _refusedLabel is { } refused &&
+            await store.SettleRefusedLabelAsync(refused.Entry, refused.Code, cancellationToken).ConfigureAwait(false); settled++)
+        {
+            (_earlierPushed, _earlierPulled) = (result.PushedMutations, result.PulledChanges);
+            var next = await SyncOnceAsync(cancellationToken).ConfigureAwait(false);
+            result = next with { PushedMutations = _earlierPushed + next.PushedMutations, PulledChanges = _earlierPulled + next.PulledChanges };
+        }
+        return result;
+    }
+
+    private async Task<PersonalCloudSyncResult> SyncOnceAsync(CancellationToken cancellationToken)
+    {
+        _refusedLabel = null;
         // Negotiation is scoped to this pass, including retries on the same client.
         _batchCapabilityKnown = false;
         _catchupReportRejected = false;
         await DiscoverCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
         var (pending, labelsDeferred) = await store.PreparePersonalCloudLabelQueueAsync(connection.InstanceId, connection.DeviceId,
-            _supportsLabelSpaces, _supportsProjectMove, cancellationToken, _supportsTaskTrash, _supportsBulkTaskEdits).ConfigureAwait(false);
+            _supportsLabelSpaces, _supportsProjectMove, cancellationToken, _supportsTaskTrash, _supportsBulkTaskEdits, _supportsSourceUnlink).ConfigureAwait(false);
         var prefix = await SelectBudgetPrefixAsync(pending, cancellationToken).ConfigureAwait(false);
         var access = await identity.IssueAccessTokenAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(access.InstanceId, connection.InstanceId, StringComparison.Ordinal) ||
@@ -68,7 +88,7 @@ public sealed partial class PersonalCloudSyncClient(
             (pushed, blockedCode, labelsDeferred) = await PushBudgetedPendingAsync(prefix, access.AccessToken, labelsDeferred, cancellationToken).ConfigureAwait(false);
         else if (prefix.PauseAfter && PersonalCloudDispatchHttp.PolicyFor(http) is { } pausedDispatch)
             blockedCode = (await pausedDispatch.GetStatusAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false)).Code;
-        reportCounts?.Invoke(pushed, 0);
+        reportCounts?.Invoke(_earlierPushed + pushed, _earlierPulled);
 
         var canContinueOtherWork = blockedCode is null &&
             await store.HasDeferredHistoricalCompletionImportsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
@@ -127,7 +147,7 @@ public sealed partial class PersonalCloudSyncClient(
                 pageJson,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             pulled = checked(pulled + page.Changes.Count);
-            reportCounts?.Invoke(pushed, pulled);
+            reportCounts?.Invoke(_earlierPushed + pushed, _earlierPulled + pulled);
             if (page.HasMore is false || page.HasMore is null && page.Changes.Count < ChangePageLimit)
             {
                 caughtUp = true;
@@ -174,6 +194,8 @@ public sealed partial class PersonalCloudSyncClient(
         {
             blockedCode = !_supportsBulkTaskEdits && await store.HasDeferredBulkTaskEditsAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
                 ? PersonalCloudSyncResult.BulkTaskEditsUpgradeCode
+                : !_supportsSourceUnlink && await store.HasDeferredSourceUnlinksAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
+                ? "upgrade_required"
                 : !_supportsTaskTrash && await store.HasDeferredTaskTrashAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
                 ? "upgrade_required"
                 : !_supportsProjectMove && await store.HasDeferredProjectMovesAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)

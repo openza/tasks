@@ -36,7 +36,7 @@ public sealed partial class SqliteTaskStore
 
     internal async Task<(IReadOnlyList<PersonalCloudK1OutboxEntry> Pending, bool Deferred)> PreparePersonalCloudLabelQueueAsync(
         string instanceId, string deviceId, bool supportsLabelSpaces, bool supportsProjectMove,
-        CancellationToken cancellationToken, bool supportsTaskTrash = false, bool supportsBulkTaskEdits = false)
+        CancellationToken cancellationToken, bool supportsTaskTrash = false, bool supportsBulkTaskEdits = false, bool supportsSourceUnlink = true)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -48,7 +48,7 @@ public sealed partial class SqliteTaskStore
             WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
               AND EXISTS(SELECT 1 FROM personal_cloud_outbox
                   WHERE instance_id=@i AND device_id=@d AND product='tasks' AND acknowledged_at IS NULL
-                    AND (operation IN ('label.put','project.move','task.restore','task.purge','task.patch') OR device_sequence IS NULL))
+                    AND (operation IN ('label.put','project.move','task.restore','task.purge','task.patch','source.unlink') OR device_sequence IS NULL))
             ORDER BY local_sequence
             """;
         command.Parameters.AddWithValue("@i", instanceId);
@@ -66,7 +66,7 @@ public sealed partial class SqliteTaskStore
             return (ready, deferred);
         }
 
-        if (pending.Count == 0 || supportsLabelSpaces && supportsProjectMove && supportsTaskTrash && supportsBulkTaskEdits && pending.All(row => row.Sequence is not null))
+        if (pending.Count == 0 || supportsLabelSpaces && supportsProjectMove && supportsTaskTrash && supportsBulkTaskEdits && supportsSourceUnlink && pending.All(row => row.Sequence is not null))
             return await SnapshotAsync(false).ConfigureAwait(false);
         var dependencies = await ReadLabelQueueDependenciesAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
         var heldEntities = new HashSet<string>(StringComparer.Ordinal);
@@ -129,6 +129,9 @@ public sealed partial class SqliteTaskStore
         bool NeedsUpgrade(LabelQueueEntry row) => row.Operation == "label.put" && !supportsLabelSpaces ||
             row.Operation == "project.move" && !supportsProjectMove ||
             !supportsTaskTrash && row.Operation is ("task.restore" or "task.purge") ||
+            // The cloud can't restore a task that was linked when it was deleted, so the deletion waits with the unlink.
+            !supportsSourceUnlink && row.Operation == PersonalCloudK0Protocol.SourceUnlinkOperation &&
+                pending.Any(later => later.Operation == "task.delete" && later.EntityId == row.EntityId) ||
             !supportsBulkTaskEdits && row.Operation == "task.patch" && IsBulkTaskPatch(row.Json);
     }
 

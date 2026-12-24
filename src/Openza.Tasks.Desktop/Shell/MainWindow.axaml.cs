@@ -982,6 +982,12 @@ public sealed partial class MainWindow : Window
             await ViewModel.DismissProviderRequestAsync(request.TaskId);
     }
 
+    private async void OnDismissSyncNoticeClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: Openza.Tasks.Core.Data.SyncNotice notice })
+            await ViewModel.DismissSyncChangeNoticeAsync(notice.Id);
+    }
+
     private async void OnKeepMissingTaskClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is Control { DataContext: Openza.Tasks.Core.Data.MissingProviderTask task })
@@ -1006,6 +1012,7 @@ public sealed partial class MainWindow : Window
         await ViewModel.SaveLastViewAsync("Sync");
         await ViewModel.RefreshFailedProviderWritesAsync();
         await ViewModel.RefreshMissingProviderTasksAsync();
+        await ViewModel.RefreshSyncChangeNoticesAsync();
         TaskWorkspace.IsVisible = false;
         SettingsWorkspace.IsVisible = false;
         _oneDriveCheckTimer.Stop();

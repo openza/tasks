@@ -661,6 +661,8 @@ public sealed partial class TaskApplicationService(
         if (PersonalCloudTarget() is { } target && Store is SqliteTaskStore sqliteStore &&
             !await sqliteStore.IsPersonalCloudTaskRecoveryCopyAsync(target.InstanceId, id, cancellationToken).ConfigureAwait(false))
         {
+            // A link that the cloud still has to drop goes first, or it could never restore the task.
+            await sqliteStore.PrepareSourceUnlinksAsync(target.InstanceId, target.DeviceId, string.Empty, cancellationToken).ConfigureAwait(false);
             var entityVersions = new Dictionary<string, long>(StringComparer.Ordinal);
             foreach (var task in plan.Tasks)
             {

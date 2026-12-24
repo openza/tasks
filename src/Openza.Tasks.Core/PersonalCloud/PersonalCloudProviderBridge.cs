@@ -42,6 +42,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
             return new(0, 0, 0, (await store.GetPendingPersonalCloudProviderCommandsAsync(connection.InstanceId, cancellationToken: cancellationToken).ConfigureAwait(false)).Count);
         var confirmed = 0; var rejected = 0; var uncertain = 0; var pending = 0; var cancelled = 0;
         var snapshots = new Dictionary<string, (PersonalCloudConfiguredProvider Configuration, IReadOnlyList<ProviderSourceItem> Tasks, DateTimeOffset ObservedAt)>();
+        var providerSnapshots = new Dictionary<string, ProviderSnapshot>(StringComparer.Ordinal);
         var catalogProjects = new Dictionary<string, IReadOnlyList<ProjectItem>>();
         var catalogLabels = new Dictionary<string, IReadOnlyList<string>>();
         foreach (var configuration in providers)
@@ -58,6 +59,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
                         (task.ProviderConnectionId is null || task.ProviderConnectionId == configuration.Provider.ProviderConnectionId))
                     .Select(task => TaskSyncEngine.ToProviderSourceItem(task, configuration.Provider.ProviderConnectionId, projects)).ToArray();
                 snapshots.Add(configuration.Provider.IntegrationId, (configuration, sources, observedAt));
+                providerSnapshots[configuration.Provider.IntegrationId] = snapshot;
                 catalogProjects[configuration.Provider.IntegrationId] = snapshot.Projects;
                 catalogLabels[configuration.Provider.IntegrationId] = snapshot.Labels.Select(l => l.Name).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Take(32).ToArray();
             }
@@ -78,7 +80,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
         if (commands.Count == 0) break;
         report?.Invoke($"{confirmed + rejected + uncertain + pending} provider requests checked");
         afterRequestedSequence = commands[^1].RequestedChangeSeq;
-        var lookups = await LookUpAbsentSourcesAsync(commands, snapshots, cancellationToken).ConfigureAwait(false);
+        var lookups = await LookUpAbsentSourcesAsync(commands, snapshots, providerSnapshots, cancellationToken).ConfigureAwait(false);
         foreach (var request in commands)
         {
             if (knownSources.Count(item => item.Source.IntegrationKind == request.Source.IntegrationKind &&
@@ -94,7 +96,8 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
                     else pending++;
                     continue;
                 }
-                if (lookup.State == ProviderTaskState.Completed && request.Command == "complete")
+                // Completed long ago, so the snapshot no longer lists it. A reopen is sent to the app; it is never dropped here.
+                if (lookup.State == ProviderTaskState.Completed)
                     matches = [lookup.Source with { CompletionState = TaskCompletionState.Completed }];
             }
             if (matches.Length != 1 || string.IsNullOrWhiteSpace(matches[0].ProviderTaskId)) { pending++; continue; }
@@ -117,7 +120,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
             }
             if (attempt.State == "cancelled")
             {
-                await store.CloseSupersededProviderCommandAsync(connection.InstanceId, request, cancellationToken).ConfigureAwait(false);
+                await store.CloseSupersededProviderCommandAsync(connection.InstanceId, request, null, cancellationToken).ConfigureAwait(false);
                 continue;
             }
             if (attempt.State is "outcome" or "settled") { pending++; continue; }
@@ -129,6 +132,8 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
                 if (claim.Command != attempt.Command) throw new PersonalCloudK0ContractException("invalid_request", "Claim command changed.");
                 if (claim.State == "cancelled")
                 {
+                    // Only a request that really existed has a claim: it was dismissed, or a newer request will follow.
+                    await store.CloseSupersededProviderCommandAsync(connection.InstanceId, request, "cancelled", cancellationToken).ConfigureAwait(false);
                     await store.TransitionPersonalCloudProviderAttemptAsync(attempt.ClaimId, attempt.State, "cancelled", cancellationToken).ConfigureAwait(false);
                     pending++; continue;
                 }
@@ -146,9 +151,10 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
             {
                 if (exception.Code == "command_superseded")
                 {
-                    // The cloud has no such request, for example after a task was reopened in the connected app itself.
+                    // The cloud has no such request, for example after a task was reopened in the connected app itself,
+                    // or it ended elsewhere: dismissed or refused on another computer.
+                    await store.CloseSupersededProviderCommandAsync(connection.InstanceId, request, exception.RequestState, CancellationToken.None).ConfigureAwait(false);
                     await store.TransitionPersonalCloudProviderAttemptAsync(attempt.ClaimId, attempt.State, "cancelled", CancellationToken.None).ConfigureAwait(false);
-                    await store.CloseSupersededProviderCommandAsync(connection.InstanceId, request, CancellationToken.None).ConfigureAwait(false);
                     continue;
                 }
                 pending++; continue;
@@ -226,7 +232,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
     private async Task<IReadOnlyDictionary<string, (ProviderSourceItem Source, ProviderTaskState State)>> LookUpAbsentSourcesAsync(
         IReadOnlyList<PersonalCloudProviderCommand> commands,
         IReadOnlyDictionary<string, (PersonalCloudConfiguredProvider Configuration, IReadOnlyList<ProviderSourceItem> Tasks, DateTimeOffset ObservedAt)> snapshots,
-        CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, ProviderSnapshot> providerSnapshots, CancellationToken cancellationToken)
     {
         var result = new Dictionary<string, (ProviderSourceItem, ProviderTaskState)>(StringComparer.Ordinal);
         foreach (var (integrationId, snapshot) in snapshots)
@@ -239,12 +245,22 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
                 .Where(item => item.IntegrationId == integrationId && item.ProviderConnectionId == provider.ProviderConnectionId)
                 .GroupBy(SafeIdentity, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
             var sources = absent.Where(command => known.ContainsKey(command.Source.ExternalIdHash))
-                .Select(command => (command.TaskId, Source: known[command.Source.ExternalIdHash])).ToArray();
-            if (sources.Length == 0) continue;
-            var states = await provider.LookUpTasksAsync(sources.Select(item => new ProviderTaskLookup(item.Source.ExternalId, item.Source.LastSeenAt)).ToArray(),
-                cancellationToken).ConfigureAwait(false);
-            foreach (var (taskId, source) in sources)
-                result[taskId] = (source, states.GetValueOrDefault(source.ExternalId));
+                .Select(command => (command.TaskId, command.Command, Source: known[command.Source.ExternalIdHash])).ToArray();
+            // The app already said that these are completed, so there is nothing left to ask. Reopening one is a real
+            // change in the app and needs the account that the task came from.
+            var stored = sources.Where(item => item.Source.CompletionState == TaskCompletionState.Completed &&
+                ProviderTaskLookups.IsConnectedAccount(item.Source, providerSnapshots[integrationId]) is var connected &&
+                (connected == true || connected is null && item.Command == "complete")).ToArray();
+            foreach (var item in stored) result[item.TaskId] = (item.Source, ProviderTaskState.Completed);
+            var unanswered = sources.Except(stored).ToArray();
+            var states = await ProviderTaskLookups.LookUpAsync(provider, providerSnapshots[integrationId],
+                unanswered.Select(item => item.Source).ToArray(), cancellationToken).ConfigureAwait(false);
+            foreach (var item in unanswered)
+            {
+                var state = states.GetValueOrDefault(item.Source.ExternalId);
+                result[item.TaskId] = (item.Source, state == ProviderTaskState.Gone && item.Source.CompletionState == TaskCompletionState.Completed
+                    ? ProviderTaskState.Unknown : state);
+            }
         }
         return result;
     }

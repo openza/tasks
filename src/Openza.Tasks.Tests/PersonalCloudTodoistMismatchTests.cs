@@ -169,7 +169,8 @@ public sealed class PersonalCloudTodoistMismatchTests(PersonalCloudTodoistMismat
         Assert.Null((await _other.Store.GetTaskAsync(kept.Id))!.SourceIntegrationId);
         Assert.Contains(await _other.Store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted }), task => task.Id == deleted.Id);
         foreach (var desktop in new[] { _linked, _other })
-            Assert.Empty(await desktop.Store.GetPersonalCloudTaskConflictsAsync(desktop.Profile.InstanceId));
+            Assert.DoesNotContain(await desktop.Store.GetPersonalCloudTaskConflictsAsync(desktop.Profile.InstanceId),
+                conflict => conflict.TaskId == kept.Id || conflict.TaskId == deleted.Id);
         Assert.Empty(_todoist.Writes);
     }
 
@@ -200,6 +201,194 @@ public sealed class PersonalCloudTodoistMismatchTests(PersonalCloudTodoistMismat
         }
     }
 
+    [LocalWorkerFact]
+    [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Dismissed_reopen_keeps_the_task_open_everywhere_until_Todoist_shows_it_open()
+    {
+        var task = await AdoptAsync("dismissed-reopen");
+        _todoist.Add("dismissed-reopen", "Synthetic dismissed-reopen").CompletedAt = DateTimeOffset.UtcNow.AddMinutes(-5);
+        await _linked.SyncAllAsync(_todoist);
+        // The second computer reads the same Todoist account but does not deliver requests.
+        await _other.SyncAsync();
+        await new TaskSyncEngine(_other.Store).SyncAsync(_todoist.Provider);
+        await _other.SyncAsync();
+        await OnWebAsync(task.Id, "task.reopen", now => new { reopenedAt = now });
+        await _linked.SyncAsync();
+
+        await _linked.Bridge.DismissAsync(task.Id);
+        for (var pass = 0; pass < 2; pass++)
+        {
+            await _linked.SyncAllAsync(_todoist);
+            await _other.SyncAsync();
+            await new TaskSyncEngine(_other.Store).SyncAsync(_todoist.Provider);
+            await _other.SyncAsync();
+        }
+
+        var cloud = await WebTaskAsync(task.Id);
+        Assert.Equal(("open", "cancelled"), (cloud.GetProperty("completionState").GetString(), cloud.GetProperty("externalCommand").GetProperty("state").GetString()));
+        foreach (var desktop in new[] { _linked, _other })
+            Assert.Equal(TaskCompletionState.Open, (await desktop.Store.GetTaskAsync(task.Id))!.CompletionState);
+        Assert.Empty(_todoist.Writes);
+
+        // Open in Todoist, then completed there: that completion counts again.
+        await Task.Delay(20);
+        _todoist.Add("dismissed-reopen", "Synthetic dismissed-reopen");
+        await _linked.SyncAllAsync(_todoist);
+        await Task.Delay(20);
+        _todoist.Add("dismissed-reopen", "Synthetic dismissed-reopen").CompletedAt = DateTimeOffset.UtcNow;
+        await _linked.SyncAllAsync(_todoist);
+        Assert.Equal("completed", (await WebTaskAsync(task.Id)).GetProperty("completionState").GetString());
+    }
+
+    [LocalWorkerFact]
+    [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Another_Todoist_account_leaves_requests_waiting_and_lists_nothing_as_missing()
+    {
+        var task = await AdoptAsync("account-a");
+        await CompleteOnWebAsync(task.Id);
+        var missing = (await _linked.Store.GetMissingProviderTasksAsync()).Count;
+        _todoist.Account = "synthetic-account-b";
+        try
+        {
+            await _linked.SyncAllAsync(_todoist);
+            Assert.Equal(missing, (await _linked.Store.GetMissingProviderTasksAsync()).Count);
+            Assert.Equal("pending_desktop", (await WebTaskAsync(task.Id)).GetProperty("externalCommand").GetProperty("state").GetString());
+        }
+        finally { _todoist.Account = "synthetic-account-a"; }
+        await _linked.SyncAllAsync(_todoist);
+        Assert.Equal("confirmed", (await WebTaskAsync(task.Id)).GetProperty("externalCommand").GetProperty("state").GetString());
+        Assert.Equal(["/tasks/account-a/close"], _todoist.Writes);
+        _todoist.Writes.Clear();
+    }
+
+    [LocalWorkerTheory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Deleted_task_that_was_linked_comes_back_with_Undo(bool olderWorker, bool syncBeforeUndo, bool syncAfterKeeping)
+    {
+        var id = $"undo-{olderWorker}-{syncBeforeUndo}-{syncAfterKeeping}";
+        var task = await AdoptAsync(id);
+        _todoist.Add(id, "Synthetic " + id).Deleted = true;
+        await _linked.SyncAllAsync(_todoist);
+        _linked.Transport.HidesSourceUnlink = olderWorker;
+        try
+        {
+            await _linked.Service.KeepMissingProviderTaskAsync(task.Id);
+            if (syncAfterKeeping) Assert.Null((await _linked.Client.SyncAsync()).BlockedCode);
+            await _linked.Service.DeleteTaskFromSnapshotAsync((await _linked.Store.GetTaskAsync(task.Id))!);
+            if (syncBeforeUndo) await SyncOnceAsync();
+            await _linked.Service.RestoreRecentlyDeletedTaskAsync(task.Id);
+            await SyncOnceAsync();
+        }
+        finally { _linked.Transport.HidesSourceUnlink = false; }
+        Assert.Equal("Synthetic " + id, (await _linked.Store.GetTaskAsync(task.Id))?.Title);
+        await _linked.SyncAllAsync(_todoist);
+        await _other.SyncAsync();
+        Assert.Equal(JsonValueKind.Null, (await WebTaskAsync(task.Id)).GetProperty("source").ValueKind);
+
+        async Task SyncOnceAsync() => Assert.Equal(olderWorker ? "upgrade_required" : null, (await _linked.Client.SyncAsync()).BlockedCode);
+
+        Assert.DoesNotContain(await _linked.Store.GetPersonalCloudTaskConflictsAsync(_linked.Profile.InstanceId), conflict => conflict.TaskId == task.Id);
+        foreach (var desktop in new[] { _linked, _other })
+            Assert.Contains(await desktop.Store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }), item => item.Title == "Synthetic " + id);
+    }
+
+    [LocalWorkerFact]
+    [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Duplicate_new_label_keeps_a_Space_chosen_later_and_frees_the_uploads_behind_it()
+    {
+        var name = $"Errand {Guid.NewGuid():N}";
+        await NewLabelAsync(_linked, name, SpaceIds.Default);
+        await _linked.SyncAsync();
+        var space = await NewSpaceAsync();
+        var mine = await NewLabelAsync(_other, name, SpaceIds.Default);
+        await _other.Store.ChangeLabelScopeAsync(mine with { SpaceId = space }, force: true, cloud: _other.Profile);
+        var behind = $"task_{Guid.NewGuid():N}";
+        await _other.Store.CreateRichTaskWithPersonalCloudIntentAsync(new TaskItem { Id = behind, Title = name, SpaceId = space, Labels = [mine with { SpaceId = space }] },
+            _other.Profile.InstanceId, _other.Profile.DeviceId);
+
+        await _other.SyncAsync();
+        await _linked.SyncAsync();
+
+        foreach (var desktop in new[] { _linked, _other })
+        {
+            Assert.Equal(space, Assert.Single(await desktop.Store.GetLabelsAsync(), label => label.Name == name).SpaceId);
+            Assert.Equal(name, Assert.Single((await desktop.Store.GetTaskAsync(behind))!.Labels).Name);
+        }
+        Assert.Empty(await _other.Store.GetSyncNoticesAsync());
+    }
+
+    [LocalWorkerFact]
+    [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Label_clashes_that_cannot_be_joined_are_settled_and_reported()
+    {
+        var name = $"Errand {Guid.NewGuid():N}";
+        var space = await NewSpaceAsync();
+        await NewLabelAsync(_linked, name, space);
+        await _linked.SyncAsync();
+
+        // A new label for all Spaces, brought by a scoped upload and by a task.
+        var all = await NewLabelAsync(_other, name, null);
+        var first = $"task_{Guid.NewGuid():N}";
+        await _other.Store.CreateRichTaskWithPersonalCloudIntentAsync(new TaskItem { Id = first, Title = name, SpaceId = SpaceIds.Default, Labels = [all] },
+            _other.Profile.InstanceId, _other.Profile.DeviceId);
+        await _other.SyncAsync();
+        Assert.Equal((all.Id, name + " (2)"), (await _other.Store.GetTaskAsync(first))!.Labels.Select(label => (label.Id, label.Name)).Single());
+        Assert.Single(await _other.Store.GetSyncNoticesAsync(), notice => notice.Message.Contains(name + " (2)"));
+
+        // A task that brings a new label of a name the cloud already has for all Spaces.
+        var shared = name + " shared";
+        await NewLabelAsync(_linked, shared, null);
+        await _linked.SyncAsync();
+        var embedded = new LabelItem { Id = $"label_{Guid.NewGuid():N}", Name = shared, IntegrationId = IntegrationIds.Local };
+        await _other.Store.UpsertLabelAsync(embedded);
+        var second = $"task_{Guid.NewGuid():N}";
+        await _other.Store.CreateRichTaskWithPersonalCloudIntentAsync(new TaskItem { Id = second, Title = name, SpaceId = space, Labels = [embedded] },
+            _other.Profile.InstanceId, _other.Profile.DeviceId);
+        await _other.SyncAsync();
+        Assert.Empty(await _other.Store.GetPersonalCloudTaskConflictsAsync(_other.Profile.InstanceId));
+        Assert.Equal(Assert.Single(await _linked.Store.GetLabelsAsync(), label => label.Name == shared).Id, Assert.Single((await _other.Store.GetTaskAsync(second))!.Labels).Id);
+
+        // Moving an existing label to a Space where another computer has just made one of that name.
+        var moving = name + " moving";
+        var existing = await NewLabelAsync(_other, moving, SpaceIds.Default);
+        var third = $"task_{Guid.NewGuid():N}";
+        await _other.Store.CreateRichTaskWithPersonalCloudIntentAsync(new TaskItem { Id = third, Title = name, SpaceId = SpaceIds.Default, Labels = [existing] },
+            _other.Profile.InstanceId, _other.Profile.DeviceId);
+        await _other.SyncAsync();
+        await NewLabelAsync(_linked, moving, space);
+        await _linked.Client.SyncAsync();
+        await _other.Store.ChangeLabelScopeAsync(existing with { SpaceId = space }, force: true, cloud: _other.Profile);
+        await _other.Service.UpdateTaskAsync(new UpdateTaskRequest { TaskId = third, Title = OptionalValue<string?>.Set(name + " edited") });
+        await _other.SyncAsync();
+        Assert.Equal((existing.Id, SpaceIds.Default), (await _other.Store.GetTaskAsync(third))!.Labels.Select(label => (label.Id, label.SpaceId)).Single());
+        Assert.Equal(name + " edited", (await WebTaskAsync(third)).GetProperty("title").GetString());
+        Assert.Empty(await _other.Store.GetPersonalCloudTaskConflictsAsync(_other.Profile.InstanceId));
+        Assert.Single(await _other.Store.GetSyncNoticesAsync(), notice => notice.Message.Contains($"“{moving}”"));
+        foreach (var notice in await _other.Store.GetSyncNoticesAsync()) await _other.Store.DismissSyncNoticeAsync(notice.Id);
+    }
+
+    private static async Task<LabelItem> NewLabelAsync(Desktop desktop, string name, string? spaceId)
+    {
+        var label = new LabelItem { Id = $"label_{Guid.NewGuid():N}", Name = name, SpaceId = spaceId, IntegrationId = IntegrationIds.Local };
+        await desktop.Store.UpsertLabelAsync(label);
+        await desktop.Store.QueueScopedLabelAsync(label, desktop.Profile, CancellationToken.None);
+        return label;
+    }
+
+    private async Task<string> NewSpaceAsync()
+    {
+        var space = await _linked.Service.CreateSpaceAsync($"Synthetic {Guid.NewGuid():N}");
+        await _linked.SyncAsync();
+        await _other.SyncAsync();
+        return space.Id;
+    }
+
     private async Task<TaskItem> AdoptAsync(string id, bool add = true)
     {
         if (add) _todoist.Add(id, "Synthetic " + id);
@@ -218,14 +407,16 @@ public sealed class PersonalCloudTodoistMismatchTests(PersonalCloudTodoistMismat
         return payload.GetProperty("tasks").EnumerateArray().Single(item => item.GetProperty("id").GetString() == id).Clone();
     }
 
-    private async Task CompleteOnWebAsync(string id)
+    private Task CompleteOnWebAsync(string id) => OnWebAsync(id, "task.complete", now => new { completedAt = now });
+
+    private async Task OnWebAsync(string id, string operation, Func<string, object> payload)
     {
         var now = PersonalCloudK0Mapper.FormatTimestamp(DateTimeOffset.UtcNow);
         using var response = await _web.PostAsJsonAsync("/v1/tasks/mutations", new
         {
             protocolVersion = 1, product = "tasks", instanceId = _linked.Profile.InstanceId, deviceId = fixture.WebActor, deviceSequence = ++fixture.WebSequence,
-            mutationId = $"mutation_{Guid.NewGuid():N}", operation = "task.complete", entityId = id,
-            baseEntityVersion = (await WebTaskAsync(id)).GetProperty("entityVersion").GetInt64(), payload = new { completedAt = now }, clientCreatedAt = now,
+            mutationId = $"mutation_{Guid.NewGuid():N}", operation, entityId = id,
+            baseEntityVersion = (await WebTaskAsync(id)).GetProperty("entityVersion").GetInt64(), payload = payload(now), clientCreatedAt = now,
         });
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
     }
@@ -279,14 +470,14 @@ public sealed class PersonalCloudTodoistMismatchTests(PersonalCloudTodoistMismat
             var store = new SqliteTaskStore(Path.Combine(_directory, file)) { PersonalCloudConnection = () => profile };
             await store.InitializeAsync();
             var desktop = new Desktop(store, new TaskApplicationService(store, () => profile), profile, new(http, identity, store, profile),
-                new(store, new(http, identity, profile), profile));
+                new(store, new(http, identity, profile), profile), transport);
             await desktop.SyncAsync();
             return desktop;
         }
     }
 
     internal sealed record Desktop(SqliteTaskStore Store, TaskApplicationService Service, PersonalCloudConnectionProfile Profile,
-        PersonalCloudSyncClient Client, PersonalCloudProviderBridge Bridge)
+        PersonalCloudSyncClient Client, PersonalCloudProviderBridge Bridge, DeviceTransport Transport)
     {
         public async Task SyncAsync()
         {
@@ -322,14 +513,27 @@ public sealed class PersonalCloudTodoistMismatchTests(PersonalCloudTodoistMismat
     }
 
     // The fixture's test mode names the calling computer in a header for requests to a connected app.
-    private sealed class DeviceTransport() : DelegatingHandler(new HttpClientHandler())
+    internal sealed class DeviceTransport() : DelegatingHandler(new HttpClientHandler())
     {
         public string? DeviceId { get; set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        /// <summary>Answers like a Worker from before computers could unlink a task.</summary>
+        public bool HidesSourceUnlink { get; set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (DeviceId is not null) request.Headers.Add("x-openza-test-device", DeviceId);
-            return base.SendAsync(request, cancellationToken);
+            var response = await base.SendAsync(request, cancellationToken);
+            if (!HidesSourceUnlink || request.RequestUri!.AbsolutePath != "/health") return response;
+            var health = System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken))!;
+            Assert.True(health["capabilities"]!.AsObject().Remove("sourceUnlink"));
+            response.Content = JsonContent.Create(health);
+            return response;
         }
+    }
+
+    private sealed class LocalWorkerTheoryAttribute : TheoryAttribute
+    {
+        public LocalWorkerTheoryAttribute() => Skip = new LocalWorkerFactAttribute().Skip;
     }
 
     private sealed class LocalWorkerFactAttribute : FactAttribute

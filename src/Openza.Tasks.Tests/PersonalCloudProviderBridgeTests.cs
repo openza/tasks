@@ -11,7 +11,7 @@ using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Tests;
 
-public sealed class PersonalCloudProviderBridgeTests : IDisposable
+public sealed partial class PersonalCloudProviderBridgeTests : IDisposable
 {
     [Fact]
     public async Task Fresh_pending_completion_with_live_source_and_no_attempt_is_delivered()
@@ -59,7 +59,7 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
         await store.UpsertProviderSourceItemAsync(new ProviderSourceItem
         {
             Id = "source_lookup", IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
-            ExternalId = "private-id", ProviderTaskId = "private-id", Title = "Provider title",
+            ExternalId = "private-id", ProviderTaskId = "private-id", Title = "Provider title", SourceAccount = "synthetic-account",
         });
         var provider = new FakeProvider { Tasks = [], Lookup = state };
         var result = await (await BridgeAsync(store, new DeliveryHandler())).RunAsync([new(provider, "synthetic-account")]);
@@ -690,14 +690,14 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
     private static string Golden(string name) => PersonalCloudK0Codec.Canonicalize(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "PersonalCloudK0", name)));
     private static string Receipt(string id, long sequence = 43) => PersonalCloudK0Codec.Serialize(new { protocolVersion = 1, product = "tasks", mutationId = id,
         outcome = "accepted", entityId = TaskId, entityVersion = 2, changeSeq = sequence, serverAcceptedAt = "2026-10-11T06:00:01.000Z" });
-    private static string CommandPage(long sequence, string state, string? error, long requested) => PersonalCloudK0Codec.Serialize(new
+    private static string CommandPage(long sequence, string state, string? error, long requested, string command = "complete") => PersonalCloudK0Codec.Serialize(new
     {
         protocolVersion = 1, product = "tasks", nextCheckpoint = sequence,
         changes = new[] { new PersonalCloudExternalCommandChangedChange
         {
             ProtocolVersion = 1, Product = "tasks", ChangeSeq = sequence, MutationId = $"mutation_result_{sequence}", Operation = "task.updatedOpenzaFields",
             EntityKind = "task", EntityId = TaskId, EntityVersion = 2, ServerAcceptedAt = "2026-10-11T06:00:02.000Z",
-            Payload = new(new(TaskId, new("complete", state, error) { RequestedChangeSeq = requested })),
+            Payload = new(new(TaskId, new(command, state, error) { RequestedChangeSeq = requested })),
         } },
     });
 
@@ -714,7 +714,7 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
         public bool FailureAfterEffect { get; set; }
         public HttpStatusCode? FailureStatus { get; set; }
         public HttpStatusCode? Rejection { get; set; }
-        public Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default) => Task.FromResult(new ProviderSnapshot(Tasks, [], []) { CompletedTasks = CompletedTasks });
+        public Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default) => Task.FromResult(new ProviderSnapshot(Tasks, [], []) { CompletedTasks = CompletedTasks, Account = "synthetic-account" });
         public Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default)
         {
             Assert.Equal("private-id", completion.ProviderTaskId); Actions++; ActionAt = DateTimeOffset.UtcNow;
@@ -733,10 +733,12 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
     {
         private PersonalCloudProviderClaim? _claim;
         public int Claims { get; private set; }
+        public string Command { get; set; } = "complete";
         public bool LoseStartResponse { get; set; }
         public bool LoseClaimResponse { get; set; }
         public bool LoseRetryResponse { get; set; }
         public bool Superseded { get; set; }
+        public string? EndedAs { get; set; }
         public bool BridgeCapability { get; set; } = true;
         public List<string> RetryIds { get; } = [];
         public void Release() => _claim = null;
@@ -751,10 +753,10 @@ public sealed class PersonalCloudProviderBridgeTests : IDisposable
             {
                 case "/v1/provider/commands/claim":
                     Claims++;
-                    if (Superseded) return Error("command_superseded");
+                    if (Superseded) return new(HttpStatusCode.Conflict) { Content = new StringContent(JsonSerializer.Serialize(new { error = new { code = "command_superseded", requestState = EndedAs } })) };
                     if (_claim is not null && _claim.ClaimId != body.GetProperty("claimId").GetString()) return Error("delivery_busy");
                     _claim ??= new(body.GetProperty("claimId").GetString()!, TaskId, body.GetProperty("requestedChangeSeq").GetInt64(), device,
-                        "complete", "todoist", Source.ExternalIdHash, "reserved");
+                        Command, "todoist", Source.ExternalIdHash, "reserved");
                     if (LoseClaimResponse) throw new HttpRequestException("Synthetic claim response lost.");
                     break;
                 case "/v1/provider/commands/start":

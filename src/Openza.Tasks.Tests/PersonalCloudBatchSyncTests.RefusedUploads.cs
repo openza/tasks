@@ -53,11 +53,10 @@ public sealed partial class PersonalCloudBatchSyncTests
         handler.ConflictEntity = mine.Id;
         handler.StrictSequencing = true;
 
-        // The other computer's label is not known here yet, so the label waits for the download.
+        // The other computer's label is not known here yet, so the label is settled after the download.
         handler.CurrentCheckpoint = 1;
         handler.ChangePageJson = PersonalCloudWorkspaceTests.Page(1, labels: [new { id = "label_cloud", name = "errand", spaceId = SpaceIds.Default,
             entityVersion = 1, deletedAt = (string?)null }]);
-        Assert.Equal("version_conflict", (await client.SyncAsync()).BlockedCode);
 
         var result = await client.SyncAsync();
 
@@ -70,6 +69,115 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Equal(("label_cloud", "errand"), (sent.GetProperty("id").GetString(), sent.GetProperty("name").GetString()));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Duplicate_new_label_keeps_the_Space_chosen_after_it_was_created(bool batch)
+    {
+        var (store, client, handler) = await CreateAsync(0);
+        await UseWorkspaceAsync(store, handler, batch);
+        var mine = await NewLabelAsync(store, SpaceIds.Default);
+        await store.ChangeLabelScopeAsync(mine with { SpaceId = "space_other" }, force: false, cloud: Cloud);
+        await store.CreateTaskWithPersonalCloudIntentAsync(new TaskItem { Id = "local_behind", Title = "Synthetic", SpaceId = SpaceIds.Default }, Instance, Device);
+        CloudHasLabel(handler, SpaceIds.Default);
+
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        var put = JsonDocument.Parse(Assert.Single(handler.Envelopes, json => json.Contains("label.put"))).RootElement;
+        Assert.Equal(("label_cloud", 1L), (put.GetProperty("entityId").GetString(), put.GetProperty("baseEntityVersion").GetInt64()));
+        Assert.Equal(("errand", "space_other"), (put.GetProperty("payload").GetProperty("label").GetProperty("name").GetString(),
+            put.GetProperty("payload").GetProperty("label").GetProperty("spaceId").GetString()));
+        var label = Assert.Single(await store.GetLabelsAsync(), label => label.Name == "errand");
+        Assert.Equal(("label_cloud", "space_other"), (label.Id, label.SpaceId));
+        Assert.Single(handler.Envelopes, json => json.Contains("local_behind"));
+        Assert.Empty(await store.GetSyncNoticesAsync());
+    }
+
+    [Fact]
+    public async Task New_label_for_all_Spaces_gets_another_name_when_a_Space_already_has_that_label()
+    {
+        var (store, client, handler) = await CreateAsync(0);
+        await UseWorkspaceAsync(store, handler, batch: false);
+        var mine = await NewLabelAsync(store, null);
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(new TaskItem { Id = "local_labelled", Title = "Synthetic", SpaceId = SpaceIds.Default, Labels = [mine] }, Instance, Device);
+        CloudHasLabel(handler, "space_other");
+        handler.ConflictUnless = "Errand (2)";
+
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        var label = Assert.Single((await store.GetTaskAsync("local_labelled"))!.Labels);
+        Assert.Equal(("label_mine", "Errand (2)"), (label.Id, label.Name));
+        Assert.All(handler.Envelopes.Where(json => json.Contains("label_mine")), json => Assert.Contains("Errand (2)", json));
+        Assert.Contains("“Errand (2)”", Assert.Single(await store.GetSyncNoticesAsync()).Message);
+    }
+
+    [Theory]
+    [InlineData("version_conflict")]
+    [InlineData("invalid_request")]
+    [InlineData("entity_not_found")]
+    public async Task Refused_Space_change_is_undone_and_reported_and_later_uploads_continue(string code)
+    {
+        var (store, client, handler) = await CreateAsync(0);
+        await UseWorkspaceAsync(store, handler, batch: false);
+        handler.CurrentCheckpoint = 1;
+        handler.ChangePageJson = PersonalCloudWorkspaceTests.Page(1, labels: [new { id = "label_mine", name = "Errand", spaceId = SpaceIds.Default,
+            entityVersion = 4, deletedAt = (string?)null }]);
+        await client.SyncAsync();
+        handler.ChangePageJson = null;
+        var label = Assert.Single(await store.GetLabelsAsync(), label => label.Id == "label_mine");
+        await store.ChangeLabelScopeAsync(label with { SpaceId = "space_other" }, force: true, cloud: Cloud);
+        await store.ChangeLabelScopeAsync(label with { SpaceId = null }, force: true, cloud: Cloud);
+        await store.CreateTaskWithPersonalCloudIntentAsync(new TaskItem { Id = "local_behind", Title = "Synthetic", SpaceId = SpaceIds.Default }, Instance, Device);
+        (handler.ConflictOperation, handler.ConflictEntity, handler.ConflictCode, handler.StrictSequencing) = ("label.put", "label_mine", code, true);
+
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Single(handler.Envelopes, json => json.Contains("local_behind"));
+        Assert.Equal(SpaceIds.Default, Assert.Single(await store.GetLabelsAsync(), label => label.Id == "label_mine").SpaceId);
+        var notice = Assert.Single(await store.GetSyncNoticesAsync());
+        Assert.Contains("“Errand”", notice.Message);
+        await store.DismissSyncNoticeAsync(notice.Id);
+        Assert.Empty(await store.GetSyncNoticesAsync());
+    }
+
+    [Fact]
+    public async Task Task_with_a_duplicate_new_label_is_sent_with_the_clouds_label()
+    {
+        var (store, client, handler) = await CreateAsync(0);
+        await UseWorkspaceAsync(store, handler, batch: false);
+        var mine = new LabelItem { Id = "label_mine", Name = "Errand", IntegrationId = IntegrationIds.Local };
+        await store.UpsertLabelAsync(mine);
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(new TaskItem { Id = "local_labelled", Title = "Synthetic", SpaceId = SpaceIds.Default, Labels = [mine] }, Instance, Device);
+        CloudHasLabel(handler, null);
+        (handler.ConflictOperation, handler.ConflictEntity, handler.ConflictUnless) = ("task.createRich", "local_labelled", "label_cloud");
+
+        var result = await client.SyncAsync();
+
+        Assert.Equal((null, 0), (result.BlockedCode, result.TaskConflictCount));
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Equal("label_cloud", Assert.Single((await store.GetTaskAsync("local_labelled"))!.Labels).Id);
+    }
+
+    private static readonly PersonalCloudConnectionProfile Cloud = new() { ServiceOrigin = new("https://synthetic.example.test/"), InstanceId = Instance,
+        DeviceId = Device, ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow };
+
+    private static async Task<LabelItem> NewLabelAsync(SqliteTaskStore store, string? spaceId)
+    {
+        var label = new LabelItem { Id = "label_mine", Name = "Errand", SpaceId = spaceId, IntegrationId = IntegrationIds.Local };
+        await store.UpsertLabelAsync(label);
+        await store.QueueScopedLabelAsync(label, Cloud, CancellationToken.None);
+        return label;
+    }
+
+    private static void CloudHasLabel(Handler handler, string? spaceId)
+    {
+        (handler.ConflictOperation, handler.ConflictEntity, handler.StrictSequencing, handler.CurrentCheckpoint) = ("label.put", "label_mine", true, 1);
+        handler.ChangePageJson = PersonalCloudWorkspaceTests.Page(1, labels: [new { id = "label_cloud", name = "errand", spaceId, entityVersion = 1, deletedAt = (string?)null }]);
+    }
+
     private static async Task UseWorkspaceAsync(SqliteTaskStore store, Handler handler, bool batch)
     {
         handler.SchemaVersion = 29;
@@ -79,7 +187,10 @@ public sealed partial class PersonalCloudBatchSyncTests
         await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath}");
         await connection.OpenAsync();
         var command = connection.CreateCommand();
-        command.CommandText = "UPDATE personal_cloud_workspace_capabilities SET hydrated=1";
+        command.CommandText = """
+            UPDATE personal_cloud_workspace_capabilities SET hydrated=1;
+            INSERT INTO spaces(id,name,created_at) VALUES('space_other','Other',1);
+            """;
         await command.ExecuteNonQueryAsync();
     }
 }

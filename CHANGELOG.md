@@ -12,7 +12,9 @@ All notable changes to Openza Tasks will be documented in this file.
 - A task completed in Todoist is also completed in Personal Cloud, on your other computers and on the web. Finishing one occurrence of a repeating task still only moves its date.
 - After a long time offline, tasks completed in Todoist are completed in Openza instead of losing their link.
 - Requests for a task that Todoist already completed, or no longer has, are settled instead of waiting forever, and they no longer block restoring a backup after Personal Cloud is disconnected.
-- Personal Cloud uploads continue after the cloud refuses a connected task's details, or when two computers create a label with the same name.
+- After you dismiss a request to reopen a task, or Todoist refuses it, the task stays open instead of being completed again.
+- Signing in to another Todoist account no longer makes tasks of the first account look deleted.
+- Personal Cloud uploads continue after the cloud refuses a connected task's details or a label. When a label's name or Space had to change, the Sync page tells you.
 
 ## [1.8.1] - 2026-12-19
 

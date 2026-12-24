@@ -154,6 +154,69 @@ public sealed class TodoistMissingTaskTests : IDisposable
     }
 
     [Fact]
+    public async Task Task_last_seen_before_the_periods_that_were_searched_is_not_called_gone()
+    {
+        var states = await _todoist.Provider.LookUpTasksAsync([new("ancient", DateTimeOffset.UtcNow.AddYears(-12)), new("recent", DateTimeOffset.UtcNow)]);
+
+        Assert.Equal(ProviderTaskState.Unknown, states.GetValueOrDefault("ancient"));
+        Assert.Equal(ProviderTaskState.Gone, states["recent"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Tasks_of_another_account_are_not_called_deleted(bool recordedBeforeAccountsWereKnown)
+    {
+        var (store, task) = await LinkedAsync();
+        if (recordedBeforeAccountsWereKnown) await ExecuteAsync(store, "UPDATE provider_source_items SET source_account=NULL");
+        _todoist.Account = "synthetic-account-b";
+
+        for (var refresh = 0; refresh < 2; refresh++) Assert.Equal(0, (await SyncAsync(store)).MissingTasks);
+        Assert.Equal((TaskCompletionState.Open, "one"), ((await store.GetTaskAsync(task.Id))!.CompletionState, (await store.GetTaskAsync(task.Id))!.SourceExternalId));
+
+        // Back in the first account, a deletion is seen as before.
+        _todoist.Account = "synthetic-account-a";
+        Reset("one").Deleted = true;
+        Assert.Equal(1, (await SyncAsync(store)).MissingTasks);
+    }
+
+    [Fact]
+    public async Task Nothing_is_called_deleted_while_the_account_is_unknown()
+    {
+        var (store, _) = await LinkedAsync();
+        Reset("one").Deleted = true;
+        _todoist.AccountIsUnavailable = true;
+        Assert.Equal(0, (await SyncAsync(store)).MissingTasks);
+
+        _todoist.AccountIsUnavailable = false;
+        Assert.Equal(1, (await SyncAsync(store)).MissingTasks);
+    }
+
+    [Fact]
+    public async Task Shared_task_recorded_before_accounts_were_known_stays_linked_until_it_is_seen_again()
+    {
+        var (store, _) = await LinkedAsync();
+        Reset("one").Shared = true;
+        await SyncAsync(store);
+        await ExecuteAsync(store, "UPDATE provider_source_items SET source_account=NULL");
+        // Another account can see this project too, so the project does not say whose task it was.
+        Reset("one").Deleted = true;
+        Assert.Equal(0, (await SyncAsync(store)).MissingTasks);
+
+        Reset("one").Shared = true;
+        await SyncAsync(store);
+        Reset("one").Deleted = true;
+        Assert.Equal(1, (await SyncAsync(store)).MissingTasks);
+    }
+
+    [Fact]
+    public async Task Account_is_stored_only_as_a_hash()
+    {
+        var (store, _) = await LinkedAsync();
+        Assert.DoesNotContain("synthetic-account", (await ScalarAsync(store, "SELECT source_account FROM provider_source_items"))!);
+    }
+
+    [Fact]
     public async Task Many_missing_tasks_are_checked_over_several_refreshes()
     {
         var tasks = Enumerable.Range(0, TodoistProvider.MaxLookupsPerSync + 10).Select(index => new ProviderTaskLookup($"gone_{index}", DateTimeOffset.UtcNow)).ToArray();
@@ -212,6 +275,8 @@ public sealed class TodoistMissingTaskTests : IDisposable
         await ExecuteAsync(store, $"""
             ALTER TABLE personal_cloud_provider_observed_reopens DROP COLUMN observation;
             ALTER TABLE provider_source_items DROP COLUMN missing_since;
+            ALTER TABLE provider_source_items DROP COLUMN source_account;
+            DROP TABLE provider_ignored_completions; DROP TABLE sync_notices;
             INSERT INTO personal_cloud_provider_observed_reopens(instance_id,task_id,observation_id,observed_at) VALUES('instance_missing','{task.Id}','mutation_before_upgrade',1);
             PRAGMA user_version=23;
             """);
@@ -234,6 +299,15 @@ public sealed class TodoistMissingTaskTests : IDisposable
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync()) result.Add(reader.GetString(0));
         return result;
+    }
+
+    private static async Task<string?> ScalarAsync(SqliteTaskStore store, string sql)
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath};Pooling=False");
+        await connection.OpenAsync();
+        var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return (await command.ExecuteScalarAsync())?.ToString();
     }
 
     private static Task SetLastSeenAsync(SqliteTaskStore store, DateTimeOffset at) =>

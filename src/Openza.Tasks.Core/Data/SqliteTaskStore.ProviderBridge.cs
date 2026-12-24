@@ -146,6 +146,15 @@ public sealed partial class SqliteTaskStore
         cancel.Parameters.AddWithValue("@i", instanceId); cancel.Parameters.AddWithValue("@t", taskId);
         cancel.Parameters.AddWithValue("@q", sequence); cancel.Parameters.AddWithValue("@s", state);
         await cancel.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        var current = connection.CreateCommand();
+        current.CommandText = "SELECT 1 FROM personal_cloud_provider_commands WHERE instance_id=@i AND task_id=@t AND requested_seq=@q AND command=@c AND state=@s";
+        current.Parameters.AddWithValue("@i", instanceId); current.Parameters.AddWithValue("@t", taskId);
+        current.Parameters.AddWithValue("@q", sequence); current.Parameters.AddWithValue("@c", operation); current.Parameters.AddWithValue("@s", state);
+        if (await current.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null) return;
+        if (operation == "reopen" && state is "rejected" or "cancelled")
+            await IgnoreProviderCompletionAsync(connection, instanceId, taskId, sequence, cancellationToken).ConfigureAwait(false);
+        else if (operation == "complete" || state == "confirmed")
+            await StopIgnoringProviderCompletionAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task RecordProviderBridgeChangeAsync(SqliteConnection connection, string instanceId,
@@ -157,6 +166,7 @@ public sealed partial class SqliteTaskStore
             await SaveBridgeSourceAsync(connection, instanceId, change.EntityId, refreshed.Payload.Task.Source, cancellationToken).ConfigureAwait(false);
         if (change is PersonalCloudTaskCompletedChange or PersonalCloudTaskReopenedChange)
         {
+            await StopIgnoringProviderCompletionAsync(connection, change.EntityId, cancellationToken).ConfigureAwait(false);
             await ForgetObservedCompletionConfirmationAsync(connection, change.EntityId, cancellationToken).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, """
                 DELETE FROM personal_cloud_provider_observed_reopens WHERE instance_id=@i AND task_id=@t AND observation='completed'

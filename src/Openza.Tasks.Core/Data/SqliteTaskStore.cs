@@ -515,7 +515,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             SELECT id, integration_id, provider_connection_id, external_id, provider_task_id, title, description,
                    source_project_id, source_project_name, parent_external_id, suggested_space_id, priority, completion_state,
                    planned_on, planned_at, deadline_on, deadline_at, source_url,
-                   recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at
+                   recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at, source_account
             FROM provider_source_items
             WHERE (@integration_id IS NULL OR integration_id = @integration_id)
               AND (
@@ -4907,7 +4907,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             SELECT id, integration_id, provider_connection_id, external_id, provider_task_id, title, description,
                    source_project_id, source_project_name, parent_external_id, suggested_space_id, priority, completion_state,
                    planned_on, planned_at, deadline_on, deadline_at, source_url,
-                   recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at
+                   recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at, source_account
             FROM provider_source_items
             WHERE id = @id
             """;
@@ -4923,7 +4923,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             SELECT id, integration_id, provider_connection_id, external_id, provider_task_id, title, description,
                    source_project_id, source_project_name, parent_external_id, suggested_space_id, priority, completion_state,
                    planned_on, planned_at, deadline_on, deadline_at, source_url,
-                   recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at
+                   recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at, source_account
             FROM provider_source_items
             WHERE provider_connection_id = @provider_connection_id AND external_id = @external_id
             """;
@@ -4957,13 +4957,14 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             INSERT INTO provider_source_items (id, integration_id, provider_connection_id, external_id, provider_task_id, title, description,
                                                source_project_id, source_project_name, parent_external_id, suggested_space_id, priority, completion_state,
                                                planned_on, planned_at, deadline_on, deadline_at,
-                                               source_url, recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at)
+                                               source_url, recurrence_rule, snapshot_json, adoption_state, adopted_task_id, first_seen_at, last_seen_at, updated_at, source_account)
             VALUES (@id, @integration_id, @provider_connection_id, @external_id, @provider_task_id, @title, @description,
                     @source_project_id, @source_project_name, @parent_external_id, @suggested_space_id, @priority, @completion_state,
                     @planned_on, @planned_at, @deadline_on, @deadline_at,
-                    @source_url, @recurrence_rule, @snapshot_json, @adoption_state, @adopted_task_id, @first_seen_at, @last_seen_at, @updated_at)
+                    @source_url, @recurrence_rule, @snapshot_json, @adoption_state, @adopted_task_id, @first_seen_at, @last_seen_at, @updated_at, @source_account)
             ON CONFLICT(provider_connection_id, external_id) DO UPDATE SET
                 missing_since = NULL,
+                source_account = COALESCE(excluded.source_account, provider_source_items.source_account),
                 provider_task_id = excluded.provider_task_id,
                 title = CASE
                     WHEN EXISTS (SELECT 1 FROM pending_task_title_updates WHERE task_id = provider_source_items.adopted_task_id)
@@ -5043,6 +5044,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         command.Parameters.AddWithValue("@first_seen_at", ToDbDate(source.FirstSeenAt));
         command.Parameters.AddWithValue("@last_seen_at", source.LastSeenAt.ToUnixTimeMilliseconds());
         command.Parameters.AddWithValue("@updated_at", ToDbValue(source.UpdatedAt));
+        command.Parameters.AddWithValue("@source_account", ToDbValue(source.SourceAccount));
         command.Parameters.AddWithValue("@max_retry", TaskSyncEngine.MaxProviderWriteAttempts);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -5072,6 +5074,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             }
         }
         var completionInFlight = await IsProviderCompletionIntentInFlightAsync(connection, source.AdoptedTaskId!, cancellationToken).ConfigureAwait(false);
+        if (source.CompletionState == TaskCompletionState.Open)
+            await StopIgnoringProviderCompletionAsync(connection, source.AdoptedTaskId!, cancellationToken).ConfigureAwait(false);
+        else if (await IsProviderCompletionIgnoredAsync(connection, source.AdoptedTaskId!, cancellationToken).ConfigureAwait(false))
+            completionInFlight = true; // The task keeps the state it has in Openza, and nothing is reported.
         var confirmedAt = await GetProviderStateConfirmedAtAsync(connection, source.AdoptedTaskId!, cancellationToken).ConfigureAwait(false);
         var cloudManagedCommand = connection.CreateCommand();
         cloudManagedCommand.CommandText = "SELECT EXISTS(SELECT 1 FROM personal_cloud_entity_versions WHERE product='tasks' AND entity_id=@task_id)";
@@ -5313,6 +5319,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         FirstSeenAt = ReadDate(reader, 22) ?? DateTimeOffset.UtcNow,
         LastSeenAt = ReadDate(reader, 23) ?? DateTimeOffset.UtcNow,
         UpdatedAt = ReadDate(reader, 24),
+        SourceAccount = GetNullableString(reader, 25),
     };
 
     private static TaskExternalLinkInfo ReadTaskExternalLink(IDataRecord reader) => new()

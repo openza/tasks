@@ -263,6 +263,29 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(HasMissingProviderTasks));
     }
 
+    public System.Collections.ObjectModel.ObservableCollection<Openza.Tasks.Core.Data.SyncNotice> SyncChangeNotices { get; } = [];
+    public bool HasSyncChangeNotices => SyncChangeNotices.Count > 0;
+
+    public async Task RefreshSyncChangeNoticesAsync()
+    {
+        if (_store is not Openza.Tasks.Core.Data.SqliteTaskStore store) return;
+        var items = await Task.Run(() => store.GetSyncNoticesAsync());
+        SyncChangeNotices.Clear();
+        foreach (var item in items) SyncChangeNotices.Add(item);
+        OnPropertyChanged(nameof(HasSyncChangeNotices));
+    }
+
+    public async Task DismissSyncChangeNoticeAsync(long id)
+    {
+        if (_store is not Openza.Tasks.Core.Data.SqliteTaskStore store) return;
+        try
+        {
+            await Task.Run(() => store.DismissSyncNoticeAsync(id));
+            await RefreshSyncChangeNoticesAsync();
+        }
+        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
+    }
+
     public async Task ReviewMissingProviderTaskAsync(string taskId, bool delete)
     {
         if (!await _syncGate.WaitAsync(0)) return;

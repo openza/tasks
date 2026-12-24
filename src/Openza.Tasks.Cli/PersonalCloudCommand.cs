@@ -112,6 +112,8 @@ internal static partial class OpenzaCli
                 providers = result.Providers,
                 personalCloud = result.PersonalCloud,
                 providerBridge = result.ProviderBridge,
+                notices = context.Store is Openza.Tasks.Core.Data.SqliteTaskStore local
+                    ? (await local.GetSyncNoticesAsync(cancellationToken).ConfigureAwait(false)).Select(notice => notice.Message).ToArray() : [],
                 error = timedOut is null ? result.PersonalCloudError : $"{timedOut.Phase} sync phase timed out.",
                 errorCode = timedOut is null ? result.PersonalCloudErrorCode : "sync_timeout",
             };
