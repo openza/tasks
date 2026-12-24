@@ -22,6 +22,12 @@ All notable changes to Openza Tasks will be documented in this file.
 - Signing in to another Todoist account no longer makes tasks of the first account look deleted.
 - Personal Cloud uploads continue after the cloud refuses a connected task's details or a label. When a label's name or Space had to change, the Sync page tells you.
 - Personal Cloud no longer says "Connected" while changes still wait to upload, or while conflicting edits need a decision. Reaching a daily limit shows when uploads resume instead of an error code.
+- Backups from a computer that used Personal Cloud can be restored on a new computer. Openza restores the data without the old computer's cloud connection and says what to connect again.
+- A backup from another computer can be restored when it has changes waiting for Todoist or Microsoft To Do. Openza keeps those changes under Failed provider changes in Sync and never sends them by itself. Use Send or Discard for each one, or `openza sync failed send` and `discard`.
+- A failed or cancelled restore leaves the current database unchanged. Restore stops if another program is still using it. A backup that Openza can't open, or that a newer version of Openza Tasks made, is refused before anything is replaced.
+- Restoring an old backup keeps its Recently deleted tasks for at least another week instead of erasing them.
+- A cloud task restored from Recently deleted while Personal Cloud is disconnected no longer disappears. Connecting to the same cloud again restores it there too.
+- Read-only backup files can be restored on Windows. Private copies left by a restore that stopped unexpectedly are removed at the next restore.
 
 ## [1.8.1] - 2026-12-19
 

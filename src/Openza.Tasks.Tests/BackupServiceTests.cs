@@ -483,7 +483,7 @@ public sealed class BackupServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Restore_refuses_incompatible_personal_cloud_identities()
+    public async Task Restore_keeps_the_live_cloud_identity_when_the_snapshot_has_another()
     {
         var currentPath = await CreateDatabaseAsync("identity-current.db", taskId: "task_current_identity");
         var restorePoint = await CreateDatabaseAsync("identity-snapshot.db", taskId: "task_snapshot_identity");
@@ -497,16 +497,19 @@ public sealed class BackupServiceTests : IDisposable
         await snapshotStore.SetPersonalCloudInitialSyncPhaseAsync("instance_snapshot", "device_snapshot", PersonalCloudInitialSyncPhase.Complete);
         var service = CreateService(currentPath);
 
-        var exception = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => service.RestoreBackupAsync(restorePoint));
+        var result = await service.RestoreBackupAsync(restorePoint);
 
-        Assert.Equal("identity_mismatch", exception.Code);
-        Assert.NotNull(await currentStore.GetTaskAsync("task_current_identity"));
-        Assert.Null(await currentStore.GetTaskAsync("task_snapshot_identity"));
-        Assert.Empty(service.ListBackupInfo());
+        Assert.True(result.DetachedFromPersonalCloud);
+        Assert.Null(await currentStore.GetTaskAsync("task_current_identity"));
+        Assert.NotNull(await currentStore.GetTaskAsync("task_snapshot_identity"));
+        Assert.Null(await currentStore.GetPersonalCloudInitialSyncProgressAsync("instance_snapshot", "device_snapshot"));
+        Assert.Equal(PersonalCloudInitialSyncPhase.Complete,
+            (await currentStore.GetPersonalCloudInitialSyncProgressAsync("instance_current", "device_current"))!.Phase);
+        Assert.Equal(BackupReasons.PreRestore, Assert.Single(service.ListBackupInfo()).Reason);
     }
 
     [Fact]
-    public async Task Restore_refuses_cloud_snapshot_when_live_database_is_missing_but_restores_local_snapshot()
+    public async Task Restore_accepts_cloud_and_local_snapshots_when_live_database_is_missing()
     {
         const string instanceId = "instance_00000000000000000000000000000065";
         const string deviceId = "device_00000000000000000000000000000065";
@@ -518,15 +521,15 @@ public sealed class BackupServiceTests : IDisposable
         var missingCloudDatabase = Path.Combine(_directory, "missing-live-cloud.db");
         var cloudService = CreateService(missingCloudDatabase);
 
-        var exception = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => cloudService.RestoreBackupAsync(cloudSnapshot));
+        Assert.NotNull((await cloudService.RestoreBackupAsync(cloudSnapshot)).Notice);
 
-        Assert.Equal("pending_intents", exception.Code);
-        Assert.Contains("live database is missing", exception.Message);
-        Assert.False(File.Exists(missingCloudDatabase));
+        var restoredCloudStore = new SqliteTaskStore(missingCloudDatabase);
+        Assert.NotNull(await restoredCloudStore.GetTaskAsync("cloud_snapshot_task"));
+        Assert.Null(await restoredCloudStore.GetPersonalCloudInitialSyncProgressAsync(instanceId, deviceId));
 
         var localSnapshot = await CreateDatabaseAsync("missing-live-local-snapshot.db", taskId: "local_snapshot_task");
         var missingLocalDatabase = Path.Combine(_directory, "missing-live-local.db");
-        await CreateService(missingLocalDatabase).RestoreBackupAsync(localSnapshot);
+        Assert.Null((await CreateService(missingLocalDatabase).RestoreBackupAsync(localSnapshot)).Notice);
 
         Assert.True(File.Exists(missingLocalDatabase));
         Assert.NotNull(await new SqliteTaskStore(missingLocalDatabase).GetTaskAsync("local_snapshot_task"));
@@ -753,13 +756,13 @@ public sealed class BackupServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task FindLatestRestorableBackup_skips_cloud_snapshot_when_live_database_is_missing()
+    public async Task FindLatestRestorableBackup_offers_cloud_snapshot_when_live_database_is_missing()
     {
         const string instanceId = "instance_00000000000000000000000000000066";
         const string deviceId = "device_00000000000000000000000000000066";
         var backupDirectory = Path.Combine(_directory, "missing-live-discovery-backups");
         var localPath = await CreateDatabaseAsync("discovery-local.db", taskId: "local_snapshot_task");
-        var localSnapshot = await CreateService(localPath, backupDirectory).CreateBackupAsync(BackupReasons.Manual);
+        await CreateService(localPath, backupDirectory).CreateBackupAsync(BackupReasons.Manual);
         await Task.Delay(25);
         var cloudPath = await CreateDatabaseAsync("discovery-cloud.db", taskId: "cloud_snapshot_task");
         var cloudStore = new SqliteTaskStore(cloudPath);
@@ -773,7 +776,7 @@ public sealed class BackupServiceTests : IDisposable
         Assert.Equal(cloudSnapshot, service.ListBackupInfo()[0].Path);
         var candidate = await service.FindLatestRestorableBackupAsync();
 
-        Assert.Equal(localSnapshot, candidate?.Path);
+        Assert.Equal(cloudSnapshot, candidate?.Path);
         Assert.False(File.Exists(missingDatabasePath));
     }
 
@@ -878,6 +881,18 @@ public sealed class BackupServiceTests : IDisposable
         Assert.DoesNotContain(viewModel.Tasks, item => item.Task.Id == "task_current");
         Assert.Contains(diagnostics, message => message.Contains("retention", StringComparison.OrdinalIgnoreCase));
         Assert.Contains("Database restored", viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Null(viewModel.LastRestore!.Notice);
+        Assert.False(viewModel.IsStatusMessagePersistent);
+
+        // A backup from a computer that used Personal Cloud also says what to reconnect.
+        var cloudPath = await CreateDatabaseAsync("retention-failure-cloud.db", taskId: "task_from_cloud");
+        await new SqliteTaskStore(cloudPath).BeginPersonalCloudInitialSyncAsync("instance_example", "device_example");
+        Assert.True(await viewModel.RestoreDatabaseAsync(cloudPath));
+        Assert.Contains("connect Personal Cloud in Settings", viewModel.LastRestore!.Notice, StringComparison.Ordinal);
+        Assert.Contains(viewModel.LastRestore!.Notice!, viewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.True(viewModel.IsStatusMessagePersistent);
+        viewModel.DismissStatusMessage();
+        Assert.Empty(viewModel.StatusMessage);
     }
 
     private BackupService CreateService(

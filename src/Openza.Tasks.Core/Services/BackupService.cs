@@ -2,9 +2,11 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.PersonalCloud;
+using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Core.Services;
 
@@ -19,6 +21,7 @@ public sealed class BackupService(
     Action<string>? retentionCleanupDiagnostic = null)
 {
     private static readonly JsonSerializerOptions MetadataJsonOptions = new() { WriteIndented = true };
+    private static readonly string[] SqliteFileSuffixes = ["", "-journal", "-wal", "-shm"];
 
     private sealed record PersonalCloudRestoreState(
         HashSet<string> InstanceIds,
@@ -148,7 +151,7 @@ public sealed class BackupService(
             {
                 try
                 {
-                    await EnsurePersonalCloudRestoreIsSafeAsync(
+                    await EnsureRestoreIsSafeAsync(
                         File.Exists(DatabasePath) ? DatabasePath : null, backup.Path, cancellationToken).ConfigureAwait(false);
                 }
                 catch (PersonalCloudK0ContractException)
@@ -239,61 +242,65 @@ public sealed class BackupService(
         return Task.CompletedTask;
     }
 
-    public async Task RestoreBackupAsync(string sourcePath, CancellationToken cancellationToken = default,
+    public async Task<RestoreResult> RestoreBackupAsync(string sourcePath, CancellationToken cancellationToken = default,
         IProgress<RestoreStage>? progress = null)
     {
         using var replacementLease = AcquireDatabaseReplacementLease();
         cancellationToken.ThrowIfCancellationRequested();
         progress?.Report(RestoreStage.Verifying);
+        DeleteAbandonedRestoreCopies(sourcePath);
         ValidateSqliteFile(sourcePath);
         if (PersonalCloudConnected?.Invoke() == true)
             throw new PersonalCloudK0ContractException("cloud_connected",
                 "Restore is refused while Personal Cloud is connected because rollback isn't supported with the cloud on yet. Disconnect Personal Cloud before restoring.");
-        if (File.Exists(DatabasePath))
+        var liveDatabasePath = File.Exists(DatabasePath) ? DatabasePath : null;
+        if (liveDatabasePath is not null)
             await RecoverLiveDatabaseBeforeRestoreAsync(cancellationToken).ConfigureAwait(false);
-        await EnsurePersonalCloudRestoreIsSafeAsync(
-            File.Exists(DatabasePath) ? DatabasePath : null,
-            sourcePath,
-            cancellationToken).ConfigureAwait(false);
-        Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath) ?? ".");
+        var sameCloudDevice = await EnsureRestoreIsSafeAsync(liveDatabasePath, sourcePath, cancellationToken).ConfigureAwait(false);
+        var databaseDirectory = Path.GetDirectoryName(DatabasePath) ?? ".";
+        Directory.CreateDirectory(databaseDirectory);
 
         string? safetyBackupPath = null;
-        if (File.Exists(DatabasePath))
-        {
-            progress?.Report(RestoreStage.CreatingSafetyPoint);
-            safetyBackupPath = await CreateBackupAsync(BackupReasons.PreRestore, pruneAfterCreate: false, cancellationToken).ConfigureAwait(false);
-        }
-
-        progress?.Report(RestoreStage.Replacing);
-        var restoreTempPath = Path.Combine(
-            Path.GetDirectoryName(DatabasePath) ?? ".",
-            $".{Path.GetFileName(DatabasePath)}.restore.{Guid.NewGuid():N}.tmp");
+        var result = new RestoreResult();
+        var restoreTempPath = Path.Combine(databaseDirectory, $".{Path.GetFileName(DatabasePath)}.restore.{Guid.NewGuid():N}.tmp");
         try
         {
+            // Finish and check everything on a private copy. The live database changes only
+            // in the final move, so a failed or cancelled restore cannot damage it.
             File.Copy(sourcePath, restoreTempPath, overwrite: false);
-            SqliteConnection.ClearAllPools();
-            File.Copy(restoreTempPath, DatabasePath, overwrite: true);
-            PrivateFilePermissions.EnsureFile(DatabasePath);
-            if (safetyBackupPath is not null)
-                await PreservePersonalCloudSequenceStateAsync(safetyBackupPath, DatabasePath, cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            if (!string.IsNullOrWhiteSpace(safetyBackupPath) && File.Exists(safetyBackupPath))
+            File.SetAttributes(restoreTempPath, FileAttributes.Normal); // A copy keeps the backup's read-only flag.
+            PrivateFilePermissions.EnsureFile(restoreTempPath);
+            await EnsurePreparedCopyIsUsableAsync(restoreTempPath, cancellationToken).ConfigureAwait(false);
+            if (!sameCloudDevice)
             {
-                SqliteConnection.ClearAllPools();
-                File.Copy(safetyBackupPath, DatabasePath, overwrite: true);
-                PrivateFilePermissions.EnsureFile(DatabasePath);
+                var (kept, cannotSend) = await RestoredProviderWrites.KeepAsync(restoreTempPath, cancellationToken).ConfigureAwait(false);
+                await using var connection = await OpenConnectionAsync(restoreTempPath, SqliteOpenMode.ReadWrite, cancellationToken).ConfigureAwait(false);
+                result = await PersonalCloudBackupDetachment.DetachAsync(connection, cancellationToken).ConfigureAwait(false);
+                result = result with { WaitingAppChangeCount = kept, UnsendableAppChangeCount = cannotSend };
             }
 
-            throw;
+            await using (var connection = await OpenConnectionAsync(restoreTempPath, SqliteOpenMode.ReadWrite, cancellationToken).ConfigureAwait(false))
+                await RestoredProviderWrites.RequireNewPullAsync(connection, cancellationToken).ConfigureAwait(false);
+
+            if (liveDatabasePath is not null)
+            {
+                progress?.Report(RestoreStage.CreatingSafetyPoint);
+                safetyBackupPath = await CreateBackupAsync(BackupReasons.PreRestore, pruneAfterCreate: false, cancellationToken).ConfigureAwait(false);
+                await PreservePersonalCloudSequenceStateAsync(safetyBackupPath, restoreTempPath, cancellationToken).ConfigureAwait(false);
+                result = result with { SafetyPointCreated = true };
+            }
+            ValidateSqliteFile(restoreTempPath);
+
+            progress?.Report(RestoreStage.Replacing);
+            using (var stream = new FileStream(restoreTempPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                stream.Flush(flushToDisk: true);
+            SqliteConnection.ClearAllPools();
+            await ReplaceDatabaseFileAsync(restoreTempPath, DatabasePath, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            if (File.Exists(restoreTempPath))
-            {
-                File.Delete(restoreTempPath);
-            }
+            foreach (var suffix in SqliteFileSuffixes)
+                TryDeleteFile(restoreTempPath + suffix);
         }
 
         try
@@ -305,6 +312,123 @@ public sealed class BackupService(
             RetentionCleanupDiagnostic(
                 $"Database restore completed, but restore-point retention cleanup could not finish ({exception.GetType().Name}); retention limits may not have been met.");
         }
+
+        return result;
+    }
+
+    // A crash can leave a private copy of the user's data behind. The replacement lease
+    // means no other restore can still be using one.
+    private void DeleteAbandonedRestoreCopies(string sourcePath)
+    {
+        var directory = Path.GetFullPath(Path.GetDirectoryName(DatabasePath) ?? ".");
+        if (!Directory.Exists(directory)) return;
+        var name = new Regex($@"\A\.{Regex.Escape(Path.GetFileName(DatabasePath))}\.restore\.[0-9a-f]{{32}}\.tmp(-journal|-wal|-shm)?\z", RegexOptions.CultureInvariant);
+        foreach (var path in Directory.GetFiles(directory).Where(path => name.IsMatch(Path.GetFileName(path))))
+            if (!string.Equals(path, Path.GetFullPath(sourcePath), StringComparison.OrdinalIgnoreCase))
+                TryDeleteFile(path);
+    }
+
+    // Cleanup must not hide the error that ended a restore. The next restore tries again.
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return;
+            File.SetAttributes(path, FileAttributes.Normal);
+            File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("A temporary restore file could not be removed ({0}).", exception.GetType().Name);
+        }
+    }
+
+    // Upgrades the copy to the current schema and reads the user's data from it. SQLite's own
+    // integrity check cannot tell whether Openza can use the file.
+    private static async Task EnsurePreparedCopyIsUsableAsync(string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await KeepRecentlyDeletedTasksAsync(path, cancellationToken).ConfigureAwait(false);
+            var store = new SqliteTaskStore(path);
+            await store.InitializeAsync(cancellationToken).ConfigureAwait(false);
+            await store.GetSpacesAsync(includeArchived: true, cancellationToken).ConfigureAwait(false);
+            await store.GetProjectsAsync(includeArchived: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await store.GetTaskAsync(string.Empty, cancellationToken).ConfigureAwait(false); // Reads every task row.
+        }
+        catch (Exception exception) when (exception is SqliteException or InvalidOperationException or InvalidCastException or FormatException)
+        {
+            throw new InvalidDataException(
+                "Restore is refused because Openza can't read this backup. Your current data was not changed. Choose another backup.", exception);
+        }
+    }
+
+    // Opening a store erases tasks deleted more than 30 days ago, which in an old backup can be all of
+    // them. Time in the backup must not count: the newest deletion becomes today, or later when the
+    // oldest would otherwise have less than a week left. All dates move by the same amount.
+    private static async Task KeepRecentlyDeletedTasksAsync(string path, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(path, SqliteOpenMode.ReadWrite, cancellationToken).ConfigureAwait(false);
+        if (!await TableExistsAsync(connection, "recently_deleted_tasks", cancellationToken).ConfigureAwait(false)) return;
+        var now = DateTimeOffset.UtcNow;
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH shift(ms) AS MATERIALIZED (
+                SELECT MAX(0,@now-MAX(deleted_at),@oldest-MIN(deleted_at)) FROM recently_deleted_tasks)
+            UPDATE recently_deleted_tasks SET deleted_at=deleted_at+(SELECT ms FROM shift)
+            """;
+        command.Parameters.AddWithValue("@now", now.ToUnixTimeMilliseconds());
+        command.Parameters.AddWithValue("@oldest", now.AddDays(-23).ToUnixTimeMilliseconds());
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task ReplaceDatabaseFileAsync(string preparedPath, string databasePath, CancellationToken cancellationToken)
+    {
+        // SQLite would apply a journal left by the old database to the new one and damage it, so
+        // journals go before the move: a crash cannot leave the new database next to an old one.
+        // Every attempt first finishes recovery and proves that nobody is writing. The old database
+        // is therefore complete without its journals if the move fails.
+        // Windows refuses the move while another reader briefly has the database open.
+        for (var attempt = 1; ; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (File.Exists(databasePath))
+                    await FinishRecoveryWithoutOtherUsersAsync(databasePath, cancellationToken).ConfigureAwait(false);
+                foreach (var suffix in SqliteFileSuffixes.Where(suffix => suffix.Length > 0))
+                    File.Delete(databasePath + suffix);
+                File.Move(preparedPath, databasePath, overwrite: true);
+                return;
+            }
+            catch (Exception exception) when (attempt < 10 &&
+                (exception is IOException or UnauthorizedAccessException || IsDatabaseInUse(exception)))
+            {
+                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+            }
+            catch (SqliteException exception) when (IsDatabaseInUse(exception))
+            {
+                throw new PersonalCloudK0ContractException("database_in_use",
+                    "Restore is refused because another program is using your Openza data. Close other Openza windows and commands, then restore again. Nothing was changed.");
+            }
+        }
+    }
+
+    private static bool IsDatabaseInUse(Exception exception) => exception is SqliteException { SqliteErrorCode: 5 or 6 }; // Busy or locked.
+
+    private static async Task FinishRecoveryWithoutOtherUsersAsync(string databasePath, CancellationToken cancellationToken)
+    {
+        SqliteConnection.ClearAllPools();
+        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 1,
+        }.ToString());
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await ExecuteScalarAsync(connection, "BEGIN EXCLUSIVE", cancellationToken).ConfigureAwait(false);
+        await ExecuteScalarAsync(connection, "ROLLBACK", cancellationToken).ConfigureAwait(false);
+        // In write-ahead mode, committed data can still be in the side file. This does nothing in other modes.
+        if (Convert.ToInt64(await ExecuteScalarAsync(connection, "PRAGMA wal_checkpoint(TRUNCATE)", cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture) != 0)
+            throw new SqliteException("The database is in use.", 5);
     }
 
     private static async Task PreservePersonalCloudSequenceStateAsync(
@@ -351,16 +475,6 @@ public sealed class BackupService(
         await using var transaction = await restored.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         if (deviceSequences.Count > 0)
         {
-            var create = restored.CreateCommand();
-            create.CommandText = """
-                CREATE TABLE IF NOT EXISTS personal_cloud_device_state (
-                    instance_id TEXT NOT NULL,
-                    device_id TEXT NOT NULL,
-                    next_device_sequence INTEGER NOT NULL CHECK (next_device_sequence > 0),
-                    PRIMARY KEY (instance_id, device_id)
-                )
-                """;
-            await create.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             foreach (var sequence in deviceSequences)
             {
                 var upsert = restored.CreateCommand();
@@ -378,25 +492,13 @@ public sealed class BackupService(
         }
         if (reportSequences.Count > 0)
         {
-            var create = restored.CreateCommand();
-            create.CommandText = """
-                CREATE TABLE IF NOT EXISTS personal_cloud_initial_sync (
-                    instance_id TEXT NOT NULL,
-                    device_id TEXT NOT NULL,
-                    seed_end_sequence INTEGER,
-                    phase TEXT NOT NULL DEFAULT 'Preparing',
-                    error_code TEXT,
-                    report_sequence INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (instance_id, device_id)
-                )
-                """;
-            await create.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            // The live state was checked before this point: only completed initial syncs get here.
             foreach (var sequence in reportSequences)
             {
                 var upsert = restored.CreateCommand();
                 upsert.CommandText = """
-                    INSERT INTO personal_cloud_initial_sync(instance_id,device_id,report_sequence)
-                    VALUES(@i,@d,@q)
+                    INSERT INTO personal_cloud_initial_sync(instance_id,device_id,phase,report_sequence)
+                    VALUES(@i,@d,'Complete',@q)
                     ON CONFLICT(instance_id,device_id) DO UPDATE
                     SET report_sequence=MAX(report_sequence,excluded.report_sequence)
                     """;
@@ -415,52 +517,58 @@ public sealed class BackupService(
         await ExecuteScalarAsync(connection, "PRAGMA user_version", cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task EnsurePersonalCloudRestoreIsSafeAsync(
+    // Returns true when the restore point came from this computer's own Personal Cloud
+    // device. Any other backup is restored as local data, without its cloud identity.
+    private static async Task<bool> EnsureRestoreIsSafeAsync(
         string? currentDatabasePath,
         string restorePointPath,
         CancellationToken cancellationToken)
     {
+        await using (var connection = await OpenConnectionAsync(restorePointPath, SqliteOpenMode.ReadOnly, cancellationToken).ConfigureAwait(false))
+        {
+            var version = Convert.ToInt64(await ExecuteScalarAsync(connection, "PRAGMA user_version", cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
+            // Opening it here would mark it as this version's schema, and the newer app could no longer upgrade it correctly.
+            if (version > SqliteTaskStore.CurrentSchemaVersion)
+                throw new PersonalCloudK0ContractException("backup_too_new",
+                    "Restore is refused because this backup was made by a newer version of Openza Tasks. Update Openza Tasks on this computer, then restore again. Nothing was changed.");
+        }
+        var current = new PersonalCloudRestoreState([], []);
         if (currentDatabasePath is not null)
-            await EnsureNoPendingProviderWritesAsync(currentDatabasePath, cancellationToken).ConfigureAwait(false);
-        await EnsureNoPendingProviderWritesAsync(restorePointPath, cancellationToken).ConfigureAwait(false);
-        if (currentDatabasePath is not null)
+        {
+            if (await HasPendingProviderWritesAsync(currentDatabasePath, cancellationToken).ConfigureAwait(false))
+                throw new PersonalCloudK0ContractException("pending_provider_writes",
+                    "Restore is refused because this computer still has changes waiting to be sent to a connected app. Sync the connected app, then restore again. Nothing was changed.");
             await EnsureNoPendingPersonalCloudIntentsAsync(currentDatabasePath, cancellationToken).ConfigureAwait(false);
-        await EnsureNoPendingPersonalCloudIntentsAsync(restorePointPath, cancellationToken).ConfigureAwait(false);
+            current = await ReadPersonalCloudRestoreStateAsync(currentDatabasePath, requireSettled: true, cancellationToken).ConfigureAwait(false);
+        }
 
-        var current = currentDatabasePath is null
-            ? new PersonalCloudRestoreState([], [])
-            : await ReadPersonalCloudRestoreStateAsync(currentDatabasePath, cancellationToken).ConfigureAwait(false);
-        var restorePoint = await ReadPersonalCloudRestoreStateAsync(restorePointPath, cancellationToken).ConfigureAwait(false);
-        if (currentDatabasePath is null && (restorePoint.InstanceIds.Count > 0 || restorePoint.Identities.Count > 0))
-        {
-            throw new PersonalCloudK0ContractException("pending_intents",
-                "Restore is refused because the live database is missing and the selected restore point contains Personal Cloud state whose accepted sequence high-water marks cannot be verified. Recover the live database or restore a local-only snapshot. Restore points do not roll back Personal Cloud.");
-        }
-        if (currentDatabasePath is not null &&
-            (current.InstanceIds.Count > 0 || restorePoint.InstanceIds.Count > 0) &&
-            (!current.InstanceIds.SetEquals(restorePoint.InstanceIds) ||
-             !current.Identities.SetEquals(restorePoint.Identities)))
-        {
-            throw new PersonalCloudK0ContractException("identity_mismatch",
-                "Restore is refused because the live database and selected restore point contain different Personal Cloud identities. Restore points replace local data only and do not roll back Personal Cloud.");
-        }
+        var restorePoint = await ReadPersonalCloudRestoreStateAsync(restorePointPath, requireSettled: false, cancellationToken).ConfigureAwait(false);
+        // Only its own cloud identity proves that a backup came from another computer. Its waiting
+        // changes are then kept for the user to send or discard. This computer's may already be sent.
+        var provablyOtherComputer = restorePoint.Identities.Count > 0 && !restorePoint.Identities.Overlaps(current.Identities);
+        if (!provablyOtherComputer && await HasPendingProviderWritesAsync(restorePointPath, cancellationToken).ConfigureAwait(false))
+            throw new PersonalCloudK0ContractException("pending_provider_writes",
+                "Restore is refused because this backup contains changes that were still waiting to be sent to a connected app. Choose another backup, or sync the connected app on the computer that made this one and back up again. Nothing was changed.");
+
+        if (current.Identities.Count == 0 ||
+            !current.InstanceIds.SetEquals(restorePoint.InstanceIds) || !current.Identities.SetEquals(restorePoint.Identities))
+            return false;
+
+        await EnsureNoPendingPersonalCloudIntentsAsync(restorePointPath, cancellationToken).ConfigureAwait(false);
+        await ReadPersonalCloudRestoreStateAsync(restorePointPath, requireSettled: true, cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
-    private static async Task EnsureNoPendingProviderWritesAsync(string databasePath, CancellationToken cancellationToken)
+    private static async Task<bool> HasPendingProviderWritesAsync(string databasePath, CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(databasePath, SqliteOpenMode.ReadOnly, cancellationToken).ConfigureAwait(false);
-        long pendingCount = 0;
         foreach (var table in new[] { "pending_completions", "pending_task_date_updates", "pending_task_title_updates" })
         {
             if (!await HasTableAsync(connection, table, cancellationToken).ConfigureAwait(false)) continue;
-            var command = connection.CreateCommand();
-            command.CommandText = $"SELECT COUNT(*) FROM {table}";
-            pendingCount += Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
+            if (Convert.ToInt64(await ExecuteScalarAsync(connection, $"SELECT EXISTS(SELECT 1 FROM {table})", cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture) != 0)
+                return true;
         }
-
-        if (pendingCount > 0)
-            throw new PersonalCloudK0ContractException("pending_provider_writes",
-                "Restore is refused because the live database or selected restore point contains pending provider writes. Run provider sync or choose a restore point without queued provider changes before restoring.");
+        return false;
     }
 
     private static async Task EnsureNoPendingPersonalCloudIntentsAsync(string databasePath, CancellationToken cancellationToken)
@@ -479,6 +587,7 @@ public sealed class BackupService(
 
     private static async Task<PersonalCloudRestoreState> ReadPersonalCloudRestoreStateAsync(
         string databasePath,
+        bool requireSettled,
         CancellationToken cancellationToken)
     {
         var instanceIds = new HashSet<string>(StringComparer.Ordinal);
@@ -538,7 +647,7 @@ public sealed class BackupService(
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 var identity = (reader.GetString(0), reader.GetString(1));
-                if (!string.Equals(reader.GetString(2), "Complete", StringComparison.OrdinalIgnoreCase))
+                if (requireSettled && !string.Equals(reader.GetString(2), "Complete", StringComparison.OrdinalIgnoreCase))
                     throw CreateUncertainPersonalCloudStateException();
                 instanceIds.Add(identity.Item1);
                 identities.Add(identity);

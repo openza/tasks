@@ -197,6 +197,19 @@ public sealed partial class SqliteTaskStore
                 await DeleteTaskRowAsync(connection, id, cancellationToken).ConfigureAwait(false);
                 continue;
             }
+            // A cloud that is not connected now still has the task as deleted. Its mark would hide the task,
+            // so keep that only in the cached record. Pairing with that cloud again sends the restore.
+            await WorkspaceExecuteAsync(connection, """
+                INSERT INTO personal_cloud_workspace_records(instance_id,kind,entity_id,entity_version,canonical_json)
+                SELECT instance_id,'tasks',entity_id,entity_version,json_object('deletedAt',strftime('%Y-%m-%dT%H:%M:%fZ',deleted_at/1000.0,'unixepoch'),
+                    'entityVersion',entity_version,'id',entity_id)
+                FROM personal_cloud_tombstones WHERE product='tasks' AND entity_id=@id
+                ON CONFLICT(instance_id,kind,entity_id) DO UPDATE SET entity_version=excluded.entity_version,
+                  canonical_json=json_set(canonical_json,'$.entityVersion',excluded.entity_version,
+                    '$.deletedAt',json_extract(excluded.canonical_json,'$.deletedAt'))
+                WHERE personal_cloud_workspace_records.entity_version<=excluded.entity_version;
+                DELETE FROM personal_cloud_tombstones WHERE product='tasks' AND entity_id=@id;
+                """, cancellationToken, ("@id", id)).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, """
                 WITH eligible_projects AS (
                     SELECT p.id,p.space_id FROM projects p JOIN spaces s ON s.id=p.space_id
@@ -268,6 +281,77 @@ public sealed partial class SqliteTaskStore
         }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return entries.Count - kept;
+    }
+
+    /// <summary>
+    /// Queues the restores that were made while this cloud was not connected. Without them the task stays deleted
+    /// in the cloud, and the cloud's own clean-up later erases it here too. Run before the first sync after pairing.
+    /// </summary>
+    public async Task<int> StageUnconnectedTaskRestoresAsync(string instanceId, string deviceId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT r.canonical_json FROM personal_cloud_workspace_records r JOIN tasks t ON t.id=r.entity_id
+            WHERE r.instance_id=@i AND r.kind='tasks' AND json_extract(r.canonical_json,'$.deletedAt') IS NOT NULL
+              AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=r.entity_id)
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks' AND entity_id=r.entity_id)
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_entity_versions e WHERE e.instance_id=@i AND e.product='tasks'
+                AND e.entity_id=r.entity_id AND e.entity_version>r.entity_version)
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_outbox WHERE instance_id=@i AND entity_id=r.entity_id AND acknowledged_at IS NULL)
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id=r.entity_id)
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        var records = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var record = JsonNode.Parse(reader.GetString(0))!.AsObject();
+                records[record["id"]!.GetValue<string>()] = record;
+            }
+        if (records.Count == 0) return 0;
+        var tasks = (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false)).ToDictionary(task => task.Id, StringComparer.Ordinal);
+        int Depth(string id)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            while (seen.Add(id) && tasks.TryGetValue(id, out var task) && task.ParentId is { } parent) id = parent;
+            return seen.Count;
+        }
+        var canPatch = await WorkspaceEnabledAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
+        foreach (var (id, record) in records.OrderBy(entry => Depth(entry.Key)))
+        {
+            var version = record["entityVersion"]!.GetValue<long>();
+            await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.restore", id, version, new { }, cancellationToken).ConfigureAwait(false);
+            // The cloud answers with its own copy, which would replace edits made since the restore.
+            var edits = canPatch && tasks.TryGetValue(id, out var task) ? ChangedTaskFields(task, record) : [];
+            if (edits.Count > 0)
+                await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.patch", id, version + 1, new { fields = edits }, cancellationToken).ConfigureAwait(false);
+        }
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return records.Count;
+    }
+
+    private static JsonObject ChangedTaskFields(TaskItem task, JsonObject record)
+    {
+        var fields = JsonSerializer.SerializeToNode(new Dictionary<string, object?>
+        {
+            ["title"] = task.Title, ["notes"] = task.Notes, ["workflowStatus"] = task.WorkflowStatus.ToStorageValue(), ["priority"] = task.Priority,
+            ["plannedOn"] = task.PlannedAt is null ? DayString(task.PlannedOn) : null, ["plannedAt"] = MomentString(task.PlannedAt),
+            ["deadlineOn"] = task.DeadlineAt is null ? DayString(task.DeadlineOn) : null, ["deadlineAt"] = MomentString(task.DeadlineAt),
+            ["scheduledStart"] = MomentString(task.ScheduledStart), ["scheduledEnd"] = MomentString(task.ScheduledEnd),
+            ["durationMinutes"] = task.DurationMinutes, ["recurrenceRule"] = task.RecurrenceRule,
+        })!.AsObject();
+        // The connected app owns the title of a linked task.
+        if (task.SourceIntegrationId is not null) fields.Remove("title");
+        bool Differs(string name) => record.ContainsKey(name) && !JsonNode.DeepEquals(fields[name], record[name]);
+        // A date is a day or an exact time, so both halves go together.
+        var planned = Differs("plannedOn") || Differs("plannedAt");
+        var deadline = Differs("deadlineOn") || Differs("deadlineAt");
+        foreach (var name in fields.Select(field => field.Key).ToArray())
+            if (!(name.StartsWith("planned", StringComparison.Ordinal) ? planned : name.StartsWith("deadline", StringComparison.Ordinal) ? deadline : Differs(name)))
+                fields.Remove(name);
+        return fields;
     }
 
     private static async Task ApplyCloudTaskTombstoneAsync(SqliteConnection connection, string instanceId,

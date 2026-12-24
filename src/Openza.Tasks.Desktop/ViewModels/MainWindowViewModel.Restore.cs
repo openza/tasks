@@ -22,6 +22,9 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    /// <summary>What the last successful restore did and what the user must reconnect.</summary>
+    public RestoreResult? LastRestore { get; private set; }
+
     public bool CanManageSelectedRestorePoint => SelectedRestoreBackup?.Local is not null;
 
     private void RebuildRestoreBackups()
@@ -71,10 +74,12 @@ public sealed partial class MainWindowViewModel
             ? $"\nFile last modified: {RestoreBackupRow.RelativeDate(File.GetLastWriteTime(file!), now)}."
             : "";
 
+        var safetyPoint = File.Exists(_backupService.Value?.DatabasePath) ? " Openza creates a local safety restore point first." : "";
         return $"{snapshot}: {RestoreBackupRow.Counts(tasks, projects, spaces)}.{fileDate}\n"
             + $"Your data now: {RestoreBackupRow.Counts(currentTasks, currentProjects, currentSpaces)}.\n\n"
-            + "Changes made since the backup will be replaced. Openza creates a local safety restore point first.\n\n"
+            + $"Changes made since the backup will be replaced.{safetyPoint}\n\n"
             + "This does not roll back Personal Cloud or connected apps. Disconnect Personal Cloud before restoring. "
-            + "Sign-ins are not restored; you may need to reconnect apps.";
+            + "Sign-ins are not restored; you may need to reconnect apps. "
+            + "A backup from another computer restores its data, but not its Personal Cloud connection.";
     }
 }

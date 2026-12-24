@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <None Include="Fixtures\**\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\**\*.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\**\*.sha256" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

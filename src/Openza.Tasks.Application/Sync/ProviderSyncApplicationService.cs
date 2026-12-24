@@ -52,6 +52,8 @@ public sealed class ProviderSyncApplicationService(
             return "Authentication required (HTTP 401). Reconnect the provider account.";
         if (errorMessage.StartsWith("Permission denied (HTTP 403)", StringComparison.Ordinal))
             return "Permission denied (HTTP 403). Check provider access.";
+        if (errorMessage.StartsWith(RestoredProviderWrites.Marker, StringComparison.Ordinal))
+            return "Not sent (from a restored backup). See sync failed list to send or discard it.";
         return "Provider write failed. See sync failed list for details.";
     }
 
