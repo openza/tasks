@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Openza.Tasks.Core.Services;
 
 namespace Openza.Tasks.Desktop.Dialogs;
@@ -12,7 +13,7 @@ public sealed class RestoreProgressWindow : Window
     private readonly ProgressBar _progressBar = new() { IsIndeterminate = true };
     private readonly Button _cancel = new() { Content = "Cancel download", IsCancel = true };
     private readonly Button _close = new() { Content = "Close", IsDefault = true, IsVisible = false };
-    private readonly TextBlock _result = new() { Text = "Backup restored.", IsVisible = false };
+    private readonly TextBlock _result = new() { Text = "Backup restored.", IsVisible = false, TextWrapping = TextWrapping.Wrap };
     private bool _finished;
 
     public RestoreProgressWindow(bool fromOneDrive, CancellationTokenSource downloadCancellation)
@@ -68,7 +69,7 @@ public sealed class RestoreProgressWindow : Window
                 : step.Stage == stage ? $"In progress: {step.Label}" : $"Waiting: {step.Label}";
     }
 
-    public void Finish(bool restored)
+    public void Finish(bool restored, RestoreResult? result = null)
     {
         _finished = true;
         if (!restored)
@@ -76,9 +77,10 @@ public sealed class RestoreProgressWindow : Window
             Close();
             return;
         }
-        foreach (var step in _steps) step.Text.Text = $"Done: {step.Label}";
+        foreach (var step in _steps) step.Text.Text = $"{(step.Stage == RestoreStage.CreatingSafetyPoint && result is { SafetyPointCreated: false } ? "Not needed" : "Done")}: {step.Label}";
         _progressBar.IsVisible = false;
         _cancel.IsVisible = false;
+        if (result?.Notice is not null) _result.Text = "Backup restored. " + string.Join("\n\n", result.NoticeParagraphs);
         _result.IsVisible = true;
         _close.IsVisible = true;
         _close.Focus();

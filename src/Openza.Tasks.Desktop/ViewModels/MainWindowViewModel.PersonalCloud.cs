@@ -264,6 +264,8 @@ public sealed partial class MainWindowViewModel
     public async Task RefreshFailedProviderWritesAsync()
     {
         var items = await Task.Run(() => new ProviderWriteFailureApplicationService(_store).ListAsync());
+        // Rebuilding an unchanged list would move the keyboard focus out of it.
+        if (FailedProviderWrites.SequenceEqual(items)) return;
         FailedProviderWrites.Clear();
         foreach (var item in items)
             FailedProviderWrites.Add(item);
@@ -282,6 +284,27 @@ public sealed partial class MainWindowViewModel
         }
         catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
         finally { IsSyncing = false; _syncGate.Release(); }
+    }
+
+    public async Task SendFailedProviderWriteAsync(string id)
+    {
+        if (!await _syncGate.WaitAsync(0)) return;
+        IsSyncing = true;
+        try
+        {
+            var (found, refusal) = await new ProviderWriteFailureApplicationService(_store).SendAsync(id);
+            if (!found) return;
+            if (refusal is not null)
+            {
+                SetPersistentStatusMessage(refusal);
+                await RefreshFailedProviderWritesAsync();
+                return;
+            }
+        }
+        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); return; }
+        finally { IsSyncing = false; _syncGate.Release(); }
+        await RefreshFailedProviderWritesAsync();
+        await RunTodoistSyncAsync();
     }
 
     private async Task UpsertSpaceWithCloudAsync(Openza.Tasks.Core.Models.SpaceItem space)

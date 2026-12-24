@@ -150,6 +150,7 @@ public sealed partial class MainWindow : Window
                 await new ConfirmWindow("Restore previous tasks?", "This database is empty. A previous local restore point is available. Restore it before continuing?", "Restore", showCancel: true).ShowDialog<bool>(this))
             {
                 if (!await ViewModel.RestoreDatabaseAsync(recovery.Path)) recoveryError = ViewModel.StatusMessage;
+                else if (ViewModel.LastRestore is { Notice: not null } result) await new ConfirmWindow("Backup restored", string.Join("\n\n", result.NoticeParagraphs), "Close", showCancel: false).ShowDialog<bool>(this);
             }
         }
         catch (Exception exception)
@@ -272,6 +273,8 @@ public sealed partial class MainWindow : Window
                 // Conflicts first: an emptied queue alone would read as "Connected".
                 await ViewModel.RefreshPersonalCloudTaskConflictsAsync(onlyIfChanged: true);
                 await ViewModel.RefreshCloudBacklogAsync();
+                // Another window or the CLI may have made a kept change sendable.
+                await ViewModel.RefreshFailedProviderWritesAsync();
                 if (SyncWorkspace.IsVisible) await ViewModel.RefreshShownProviderRequestsAsync();
             }
         }
@@ -1049,6 +1052,12 @@ public sealed partial class MainWindow : Window
     {
         if (sender is Control { DataContext: Openza.Tasks.Core.Models.FailedProviderWrite write })
             await ViewModel.DiscardFailedProviderWriteAsync(write.Id);
+    }
+
+    private async void OnSendFailedProviderWriteClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: Openza.Tasks.Core.Models.FailedProviderWrite write })
+            await ViewModel.SendFailedProviderWriteAsync(write.Id);
     }
 
     private async void OnSyncNavigationClicked(object? sender, RoutedEventArgs e)
@@ -2305,7 +2314,7 @@ public sealed partial class MainWindow : Window
         var closed = window.ShowDialog(this);
         var restored = false;
         try { restored = await restore(window, progress, cancellation.Token); }
-        finally { window.Finish(restored); }
+        finally { window.Finish(restored, ViewModel.LastRestore); }
         await closed;
     }
 

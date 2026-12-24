@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Application.Runtime;
 using Openza.Tasks.Application.Tasks;
+using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 
@@ -1025,6 +1026,71 @@ public sealed partial class CliContractTests
         Assert.Equal(fileName, restoredJson.RootElement.GetProperty("data").GetProperty("fileName").GetString());
         Assert.NotNull(await store.GetTaskAsync(beforeId));
         Assert.Null(await store.GetTaskAsync(afterId));
+    }
+
+    [Fact]
+    public async Task Restore_point_refuses_an_unreadable_or_newer_backup_as_a_restricted_operation()
+    {
+        var store = await CreateStoreAsync();
+        var created = await RunAsync("restore-point", "create", "--format", "json");
+        AssertSuccess(created);
+        using var createdJson = JsonDocument.Parse(created.Stdout);
+        var fileName = createdJson.RootElement.GetProperty("data").GetProperty("fileName").GetString()!;
+        var directory = Path.Combine(_directory, "restore-points");
+        await File.WriteAllTextAsync(Path.Combine(directory, "unreadable.db"), "This is not a database.");
+        await using (var connection = new SqliteConnection($"Data Source={Path.Combine(directory, fileName)};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = $"PRAGMA user_version={SqliteTaskStore.CurrentSchemaVersion + 1}";
+            await command.ExecuteNonQueryAsync();
+        }
+
+        AssertCliError(await RunAsync("restore-point", "restore", "unreadable.db", "--yes", "--format", "json"), 6, "backup_unreadable");
+        AssertCliError(await RunAsync("restore-point", "restore", fileName, "--yes", "--format", "json"), 6, "backup_too_new");
+        Assert.NotEmpty(await store.GetSpacesAsync());
+    }
+
+    [Theory]
+    [InlineData(IntegrationIds.Todoist, "todoist_default", "Todoist", "The next Todoist sync sends it")]
+    [InlineData(IntegrationIds.MicrosoftToDo, "mstodo_default", "Microsoft To Do", "The app sends it at its next sync")]
+    public async Task Sync_failed_send_needs_confirmation_and_a_recent_sync_then_queues_the_change(string provider, string connection, string name, string nextStep)
+    {
+        var old = await CreateStoreAsync();
+        await old.SetIntegrationConfiguredAsync(provider, true);
+        var source = new ProviderSourceItem
+        {
+            Id = "source_waiting", IntegrationId = provider, ProviderConnectionId = connection, ExternalId = "remote_waiting",
+            ProviderTaskId = "remote_waiting", Title = "From Todoist", LastSeenAt = DateTimeOffset.UtcNow.AddDays(-1),
+        };
+        await old.UpsertProviderSourceItemAsync(source);
+        var task = (await old.AdoptProviderSourceItemAsync(source.Id))!;
+        await old.CompleteTaskAsync(task.Id);
+        await old.QueueCompletionAsync(new() { Id = "completion_waiting", TaskId = task.Id, Provider = provider, ProviderTaskId = "remote_waiting", Completed = true });
+        await old.BeginPersonalCloudInitialSyncAsync("instance_old_example", "device_old_example");
+        var points = Path.Combine(_directory, "restore-points");
+        Directory.CreateDirectory(points);
+        SqliteConnection.ClearAllPools();
+        File.Move(old.DatabasePath, Path.Combine(points, "other-computer.db"));
+        var store = await CreateStoreAsync();
+
+        var restored = await RunAsync("restore-point", "restore", "other-computer.db", "--yes", "--format", "json");
+        Assert.Equal(0, restored.ExitCode);
+        Assert.Contains($"1 change was still waiting for {name}", restored.Stderr, StringComparison.Ordinal);
+        Assert.Contains("openza sync failed list", restored.Stderr, StringComparison.Ordinal);
+        Assert.Contains("completion_waiting", (await RunAsync("sync", "failed", "list")).Stdout, StringComparison.Ordinal);
+        AssertCliError(await RunAsync("sync", "failed", "send", "completion_waiting", "--format", "json"), 5, "confirmation_required");
+        AssertCliError(await RunAsync("sync", "failed", "send", "unknown", "--yes", "--format", "json"), 3, "not_found_or_ambiguous");
+        AssertCliError(await RunAsync("sync", "failed", "send", "completion_waiting", "--yes", "--format", "json"), 6, "change_not_sendable");
+        Assert.Empty(await store.GetPendingCompletionsAsync(provider));
+
+        await store.UpsertProviderSourceItemAsync(source with { LastSeenAt = DateTimeOffset.UtcNow.AddSeconds(2) });
+        Assert.Contains($"Send it to {name}", (await RunAsync("sync", "failed", "list")).Stdout, StringComparison.Ordinal);
+        var sent = await RunAsync("sync", "failed", "send", "completion_waiting", "--yes");
+        AssertSuccess(sent);
+        Assert.Contains(nextStep, sent.Stdout, StringComparison.Ordinal);
+        Assert.Equal("remote_waiting", Assert.Single(await store.GetPendingCompletionsAsync(provider)).ProviderTaskId);
+        Assert.Empty(await store.GetFailedProviderWritesAsync());
     }
 
     [Fact]
