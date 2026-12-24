@@ -1073,6 +1073,7 @@
                                 <Button AutomationProperties.Name="Refresh OneDrive backups" Click="OnRefreshCloudClicked" Content="Refresh"/>
                             </WrapPanel>
                             <SelectableTextBlock IsVisible="{Binding HasOneDriveAccount}" Text="{Binding CloudStatus}" TextWrapping="Wrap"/>
+                            <Button IsVisible="{Binding IsOneDriveSignInOffered}" Content="Sign in to OneDrive" Click="OnConnectOneDriveClicked"/>
                             <ListBox x:Name="RestoreBackupList" AutomationProperties.Name="Restore backups" MaxHeight="300"
                                      ItemsSource="{Binding RestoreBackups}" SelectedItem="{Binding SelectedRestoreBackup}">
                                 <ListBox.Styles>

@@ -166,7 +166,11 @@ public sealed partial class MainWindow : Window
         var continuityNotices = _preferencesStore.Load().WindowsContinuityNotices;
         if (continuityNotices.Count > 0) ViewModel.ReportError(string.Join(" ", continuityNotices));
         if (ViewModel.SessionCloudNotice is { } sessionNotice) ViewModel.ReportError(sessionNotice);
-        if (ViewModel.StartupView == "Settings") OnSettingsClicked(this, new RoutedEventArgs());
+        if (ViewModel.StartupView == "Settings")
+        {
+            // Opening Settings during startup also saves it as the last view. Do not open it again.
+            if (!SettingsWorkspace.IsVisible) OnSettingsClicked(this, new RoutedEventArgs());
+        }
         else if (ViewModel.StartupView == "Sync") OnSyncNavigationClicked(this, new RoutedEventArgs());
         await InitializeWhatsNewAsync();
         if (ViewModel.AutomaticSyncEnabled) OnAutomaticSyncTick(this, EventArgs.Empty);
@@ -864,8 +868,10 @@ public sealed partial class MainWindow : Window
         UpdateWorkspaceNavigation();
         _connectedPaneOpen = false;
         ViewModel.LoadRestorePoints();
+        // Choosing to restore is an explicit request for the list, even with OneDrive backup off.
+        // Start before the first wait, so this cannot replace the result of a Refresh the user clicks.
+        var refreshBackups = showRestore ? ViewModel.RefreshCloudBackupsAsync() : ViewModel.RefreshCloudBackupsOnOpenAsync();
         await RefreshLabelsAsync();
-        var refreshBackups = ViewModel.RefreshCloudBackupsAsync();
         var preferences = _preferencesStore.Load();
         ShellThemePicker.SelectedIndex = preferences.Theme switch
         {

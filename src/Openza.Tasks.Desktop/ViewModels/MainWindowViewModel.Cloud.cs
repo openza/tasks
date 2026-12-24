@@ -19,6 +19,7 @@ public sealed partial class MainWindowViewModel
     public bool OneDriveEnabled => _preferencesStore.Load().OneDriveEnabled;
     public bool OneDriveEncrypted => _preferencesStore.Load().OneDriveEncrypted;
     public bool HasOneDriveAccount => _preferencesStore.Load().OneDriveAccount is not null;
+    public bool IsOneDriveSignInOffered => HasOneDriveAccount && !OneDriveEnabled && _oneDriveLastChecked is null;
     public string OneDriveLastCheckedText => _oneDriveLastChecked is { } checkedAt
         ? FormatOneDriveLastChecked(DateTimeOffset.Now - checkedAt)
         : "Not checked yet";
@@ -32,7 +33,11 @@ public sealed partial class MainWindowViewModel
         _ => $"Checked {(int)age.TotalDays} days ago",
     };
 
-    public void RefreshOneDriveCheckTime() => OnPropertyChanged(nameof(OneDriveLastCheckedText));
+    public void RefreshOneDriveCheckTime()
+    {
+        OnPropertyChanged(nameof(OneDriveLastCheckedText));
+        OnPropertyChanged(nameof(IsOneDriveSignInOffered));
+    }
 
     public async Task ConnectMicrosoftAsync(string feature, Func<SignInCode, Task> showCode, CancellationToken cancellationToken)
     {
@@ -96,6 +101,7 @@ public sealed partial class MainWindowViewModel
             throw new InvalidOperationException("Connect a OneDrive account first.");
         await _preferencesStore.UpdateAsync(preferences => preferences with { OneDriveEnabled = enabled });
         OnPropertyChanged(nameof(OneDriveEnabled));
+        OnPropertyChanged(nameof(IsOneDriveSignInOffered));
         if (enabled) await UploadCloudBackupsAsync(createNew: false);
     }
 
@@ -145,6 +151,16 @@ public sealed partial class MainWindowViewModel
         }
         catch (Exception exception) { CloudStatus = $"Cloud backup failed: {exception.Message}"; ReportError(CloudStatus); }
         finally { _cloudGate.Release(); }
+    }
+
+    /// <summary>Loads the backup list when Settings opens, but only contacts OneDrive if backup is on.</summary>
+    public Task RefreshCloudBackupsOnOpenAsync()
+    {
+        if (OneDriveEnabled) return RefreshCloudBackupsAsync();
+        // Keep a list or result the user already asked for, and any backup activity still running.
+        if (HasOneDriveAccount && _oneDriveLastChecked is null && _cloudGate.CurrentCount > 0)
+            CloudStatus = "OneDrive backup is off. Sign in to turn it on or to restore a backup.";
+        return Task.CompletedTask;
     }
 
     public async Task RefreshCloudBackupsAsync()
