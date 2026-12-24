@@ -68,6 +68,9 @@ public sealed partial class PersonalCloudSetupService
                     cancellationToken: cancellationToken).ConfigureAwait(false);
                 heartbeat = HeartbeatAsync(current, client, heartbeatCancellation.Token);
             }
+            // The baseline below would otherwise delete these tasks again.
+            if (tracking && initial!.Total is null)
+                await taskStore.StageUnconnectedTaskRestoresAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
             var firstPass = await client.SyncAsync(cancellationToken).ConfigureAwait(false);
             uploaded = firstPass.PushedMutations;
             downloaded = firstPass.PulledChanges;

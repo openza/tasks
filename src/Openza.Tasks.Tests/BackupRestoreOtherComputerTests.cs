@@ -1059,12 +1059,16 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
         var cloud = new Cloud([CloudTask("task_replicated", "Replicated", 1), CloudTask("task_deleted_later", "Deleted later", 1), CloudTask("task_labelled", "task_labelled", 1),
             .. deleted.Select(id => CloudTask(id, id, 2, ("deletedAt", stamp)))])
         {
+            SupportsTrash = true,
             Tombstones = [.. deleted.Select(id => new { entityKind = "task", entityId = id, entityVersion = 2, deletedAt = stamp, purgeAfter = (string?)null, restorable = true })],
         };
         Assert.Null((await PairAndSyncAsync(live, cloud)).BlockedCode);
-        Assert.Equal(deleted.Order(StringComparer.Ordinal), (await DeletedTasksAsync(live)).Select(task => task.Id).Order(StringComparer.Ordinal));
+        // Only the restore made on this computer is sent. The old computer's waiting restore is not.
+        Assert.Equal(["task_brought_back", "task_purged", "task_trash_edited"], (await DeletedTasksAsync(live)).Select(task => task.Id).Order(StringComparer.Ordinal));
+        Assert.NotNull(await live.GetTaskAsync("task_trashed"));
         Assert.NotNull(await live.GetTaskAsync("task_labelled"));
-        Assert.DoesNotContain(cloud.Mutations, mutation => deleted.Contains(mutation.GetProperty("entityId").GetString()));
+        var sent = Assert.Single(cloud.Mutations, mutation => deleted.Contains(mutation.GetProperty("entityId").GetString()));
+        Assert.Equal(("task_trashed", "task.restore"), (sent.GetProperty("entityId").GetString(), sent.GetProperty("operation").GetString()));
         Assert.All(cloud.Mutations, mutation => Assert.Equal(NewDevice, mutation.GetProperty("deviceId").GetString()));
     }
 
@@ -1086,6 +1090,133 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
         Assert.Equal("pending_intents", exception.Code);
         Assert.Equal(before, Hash(store.DatabasePath));
     }
+
+    // The user deletes a task, the cloud confirms it, and Personal Cloud is then disconnected.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deleted_cloud_task_restored_without_a_connection_is_visible(bool fromBackup)
+    {
+        var store = await CreateStoreWithDeletedTaskAsync();
+        if (fromBackup)
+        {
+            var service = CreateService(store.DatabasePath);
+            var backup = await service.CreateBackupAsync();
+            await store.UpsertTaskAsync(new TaskItem { Id = "task_after_backup", Title = "Later" });
+            SqliteConnection.ClearAllPools();
+            Assert.False((await service.RestoreBackupAsync(backup)).DetachedFromPersonalCloud);
+            await store.InitializeAsync();
+        }
+        Assert.Null(await store.GetTaskAsync("task_replicated"));
+
+        await new TaskApplicationService(store).RestoreRecentlyDeletedTaskAsync("task_replicated");
+
+        Assert.NotNull(await store.GetTaskAsync("task_replicated"));
+        Assert.Contains(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }), task => task.Id == "task_replicated");
+        Assert.Empty(await DeletedTasksAsync(store));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pairing_the_same_cloud_again_sends_the_restore_and_later_edits(bool hasBaseline)
+    {
+        var store = await CreateStoreWithDeletedTaskAsync(hasBaseline);
+        await RestoreAndEditWithoutConnectionAsync(store);
+        var cloud = CloudWithDeletedTask();
+
+        Assert.Null((await PairAndSyncAsync(store, cloud)).BlockedCode);
+
+        var sent = cloud.Mutations.Where(mutation => mutation.GetProperty("entityId").GetString() == "task_replicated").ToArray();
+        Assert.Equal(["task.restore", "task.patch"], sent.Select(mutation => mutation.GetProperty("operation").GetString()));
+        Assert.Equal((2, NewDevice), (sent[0].GetProperty("baseEntityVersion").GetInt64(), sent[0].GetProperty("deviceId").GetString()));
+        Assert.Equal("Edited without a connection", sent[1].GetProperty("payload").GetProperty("fields").GetProperty("title").GetString());
+        Assert.Equal("Edited without a connection", (await store.GetTaskAsync("task_replicated"))?.Title);
+        Assert.Empty(await DeletedTasksAsync(store));
+
+        // The next sync has nothing left to send.
+        var count = cloud.Mutations.Count;
+        await SyncAsync(store, cloud);
+        Assert.Equal(count, cloud.Mutations.Count);
+        Assert.NotNull(await store.GetTaskAsync("task_replicated"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cloud_that_refuses_the_restore_leaves_the_task_until_the_user_decides(bool hasBaseline)
+    {
+        var store = await CreateStoreWithDeletedTaskAsync(hasBaseline);
+        await RestoreAndEditWithoutConnectionAsync(store);
+        var cloud = CloudWithDeletedTask();
+        cloud.RefuseRestore = true;
+
+        await PairAndSyncAsync(store, cloud);
+
+        Assert.Equal("Edited without a connection", (await store.GetTaskAsync("task_replicated"))?.Title);
+        Assert.Equal("task_replicated", Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(OldInstance)).TaskId);
+
+        await store.ResolvePersonalCloudTaskConflictAsync(OldInstance, "task_replicated", keepDesktop: false);
+        Assert.Null(await store.GetTaskAsync("task_replicated"));
+        Assert.Equal("task_replicated", Assert.Single(await DeletedTasksAsync(store)).Id);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Another_cloud_receives_the_restored_task_as_a_new_task(bool restoreWhileConnected)
+    {
+        const string other = "instance_another_cloud_example";
+        var store = await CreateStoreWithDeletedTaskAsync();
+        if (!restoreWhileConnected) await RestoreAndEditWithoutConnectionAsync(store);
+        var cloud = new Cloud { Instance = other };
+        Assert.Null((await PairAndSyncAsync(store, cloud)).BlockedCode);
+        if (restoreWhileConnected)
+        {
+            Assert.DoesNotContain(cloud.Mutations, mutation => mutation.GetProperty("entityId").GetString() == "task_replicated");
+            Assert.Equal(1, await store.ChangeRecentlyDeletedAsync("task_replicated", permanently: false, other, NewDevice));
+            Assert.NotNull(await store.GetTaskAsync("task_replicated"));
+            await SyncAsync(store, cloud);
+        }
+
+        Assert.NotNull(await store.GetTaskAsync("task_replicated"));
+        Assert.Equal("task.createRich", Assert.Single(cloud.Mutations, mutation => mutation.GetProperty("entityId").GetString() == "task_replicated").GetProperty("operation").GetString());
+    }
+
+    private async Task<SqliteTaskStore> CreateStoreWithDeletedTaskAsync(bool hasBaseline = false)
+    {
+        var store = await CreateOldComputerStoreAsync("live.db");
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(OldInstance, true, false);
+        if (hasBaseline) await ExecuteAsync(store.DatabasePath, "UPDATE personal_cloud_workspace_capabilities SET hydrated=1");
+        await new TaskApplicationService(store, () => new()
+        {
+            InstanceId = OldInstance, DeviceId = OldDevice, ServiceOrigin = new("https://synthetic.example.test/"), ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow,
+        }).DeleteTaskAsync("task_replicated");
+        var deletion = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(OldInstance, OldDevice));
+        await store.AcknowledgePersonalCloudMutationAsync(OldInstance, OldDevice, PersonalCloudK0Codec.Serialize(new K0MutationReceipt
+        {
+            ProtocolVersion = 1, Product = "tasks", MutationId = deletion.MutationId, Outcome = "accepted", EntityId = deletion.EntityId,
+            EntityVersion = 2, ChangeSeq = 2, ServerAcceptedAt = Stamp,
+        }));
+        await store.EnsureNoPendingPersonalCloudIntentsAsync();
+        SqliteConnection.ClearAllPools();
+        Assert.Equal("task_replicated", Assert.Single(await DeletedTasksAsync(store)).Id);
+        return store;
+    }
+
+    private static async Task RestoreAndEditWithoutConnectionAsync(SqliteTaskStore store)
+    {
+        await new TaskApplicationService(store).RestoreRecentlyDeletedTaskAsync("task_replicated");
+        var task = await store.GetTaskAsync("task_replicated");
+        Assert.NotNull(task);
+        await store.UpsertTaskAsync(task with { Title = "Edited without a connection" });
+    }
+
+    private static Cloud CloudWithDeletedTask() => new(CloudTask("task_replicated", "Replicated", 2, ("deletedAt", Stamp)), CloudTask("task_deleted_later", "Deleted later", 1))
+    {
+        Checkpoint = 1, SupportsTrash = true,
+        Tombstones = [new { entityKind = "task", entityId = "task_replicated", entityVersion = 2, deletedAt = Stamp, purgeAfter = (string?)null, restorable = true }],
+    };
 
     private static Task<IReadOnlyList<TaskItem>> DeletedTasksAsync(SqliteTaskStore store) =>
         store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted, IncludeSubtasks = true });
@@ -1154,10 +1285,22 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
         var identity = new PersonalCloudDeviceIdentityClient(http, new InMemoryCredentialStore());
         var origin = new Uri("https://synthetic.example.test/");
         await identity.PairAsync(origin, "synthetic-one-time-grant-123456789", "New computer", false);
-        await store.BeginPersonalCloudInitialSyncAsync(OldInstance, cloud.Device);
+        await store.BeginPersonalCloudInitialSyncAsync(cloud.Instance, cloud.Device);
+        return await SyncAsync(store, cloud, http, identity);
+    }
+
+    private static async Task<PersonalCloudSyncResult> SyncAsync(SqliteTaskStore store, Cloud cloud, HttpClient? http = null, PersonalCloudDeviceIdentityClient? identity = null)
+    {
+        var origin = new Uri("https://synthetic.example.test/");
+        http ??= new HttpClient(cloud);
+        if (identity is null)
+        {
+            identity = new(http, new InMemoryCredentialStore());
+            await identity.PairAsync(origin, "synthetic-one-time-grant-123456789", "New computer", false);
+        }
         return await new PersonalCloudSetupService(null!, "test", connectionStore: new Connection(new()
         {
-            ServiceOrigin = origin, InstanceId = OldInstance, DeviceId = cloud.Device, ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow,
+            ServiceOrigin = origin, InstanceId = cloud.Instance, DeviceId = cloud.Device, ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow,
         }), deviceIdentity: identity, syncHttp: http, taskStore: store).SyncAsync();
     }
 
@@ -1313,32 +1456,38 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
     private sealed class Cloud(params object[] tasks) : HttpMessageHandler
     {
         private static readonly string[] EmptySections = "taskLabels sourceDescriptors externalCommands scopes catalog intents routes".Split(' ');
-        private const long Checkpoint = 9;
+        private object[] _tasks = tasks;
+        public long Checkpoint { get; init; } = 9;
+        public string Instance { get; init; } = OldInstance;
+        public bool SupportsTrash { get; init; }
+        public bool RefuseRestore { get; set; }
         public List<JsonElement> Mutations { get; } = [];
         public string Device { get; init; } = NewDevice;
         public object[] Spaces { get; init; } = [PersonalCloudWorkspaceTests.Space()];
         public object[] Projects { get; init; } = [PersonalCloudWorkspaceTests.Project()];
         public object[] Labels { get; init; } = [];
-        public object[] Tombstones { get; init; } = [];
+        public object[] Tombstones { get; set; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             switch (request.RequestUri!.AbsolutePath)
             {
                 case "/auth/pair":
-                    return Json($$"""{"protocolVersion":1,"instanceId":"{{OldInstance}}","deviceId":"{{Device}}","refreshCredential":"synthetic-refresh-123456789012345","capabilities":["desktop_sync"],"refreshExpiresAt":"2099-01-01T00:00:00Z"}""");
+                    return Json($$"""{"protocolVersion":1,"instanceId":"{{Instance}}","deviceId":"{{Device}}","refreshCredential":"synthetic-refresh-123456789012345","capabilities":["desktop_sync"],"refreshExpiresAt":"2099-01-01T00:00:00Z"}""");
                 case "/auth/device/token":
                     return Json("""{"protocolVersion":1,"accessToken":"synthetic-access-123456789012345","expiresAt":"2099-01-01T00:00:00Z","capabilities":["desktop_sync"]}""");
                 case "/health":
-                    return Json("""{"status":"ok","protocolVersion":1,"product":"tasks","artifactVersion":"test","schemaVersion":29,"capabilities":{"workspace":{"protocolVersion":1,"path":"/v1/tasks/mutations","schemaVersion":29},"labelSpaces":{"protocolVersion":1}}}""");
+                    var schema = SupportsTrash ? 31 : 29;
+                    var trash = SupportsTrash ? ""","projectMove":{"protocolVersion":1},"taskTrash":{"protocolVersion":1}""" : "";
+                    return Json($$$"""{"status":"ok","protocolVersion":1,"product":"tasks","artifactVersion":"test","schemaVersion":{{{schema}}},"capabilities":{"workspace":{"protocolVersion":1,"path":"/v1/tasks/mutations","schemaVersion":{{{schema}}}},"labelSpaces":{"protocolVersion":1}{{{trash}}}}}""");
                 case "/sync/bootstrap":
                     var snapshot = EmptySections.ToDictionary(name => name, _ => (object)Array.Empty<object>());
                     snapshot["spaces"] = Spaces;
                     snapshot["projects"] = Projects;
                     snapshot["labels"] = Labels;
                     snapshot["tombstones"] = Tombstones;
-                    snapshot["tasks"] = tasks;
-                    return Json(PersonalCloudK0Codec.Serialize(new { protocolVersion = 1, product = "tasks", checkpoint = 9, snapshot }));
+                    snapshot["tasks"] = _tasks;
+                    return Json(PersonalCloudK0Codec.Serialize(new { protocolVersion = 1, product = "tasks", checkpoint = Checkpoint, snapshot }));
                 case "/sync/changes":
                     return Json($$"""{"protocolVersion":1,"product":"tasks","changes":[],"nextCheckpoint":{{Checkpoint}}}""");
                 case "/sync/checkpoints":
@@ -1350,6 +1499,20 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
                     {
                         var mutation = document.RootElement.Clone();
                         Mutations.Add(mutation);
+                        if (mutation.GetProperty("operation").GetString() == "task.restore")
+                        {
+                            if (RefuseRestore) return Json("""{"error":{"code":"invalid_transition","retryable":false}}""", HttpStatusCode.Conflict);
+                            var id = mutation.GetProperty("entityId").GetString();
+                            Tombstones = [.. Tombstones.Where(item => JsonSerializer.SerializeToElement(item).GetProperty("entityId").GetString() != id)];
+                            _tasks = [.. _tasks.Select(task => ((Dictionary<string, object?>)task)["id"]!.ToString() == id ? With(task, ("deletedAt", null), ("entityVersion", 3)) : task)];
+                        }
+                        if (mutation.GetProperty("operation").GetString() == "task.patch")
+                        {
+                            var id = mutation.GetProperty("entityId").GetString();
+                            var fields = mutation.GetProperty("payload").GetProperty("fields").EnumerateObject().Select(field => (field.Name, (object?)field.Value.Clone()))
+                                .Append(("entityVersion", mutation.GetProperty("baseEntityVersion").GetInt64() + 1)).ToArray();
+                            _tasks = [.. _tasks.Select(task => ((Dictionary<string, object?>)task)["id"]!.ToString() == id ? With(task, fields) : task)];
+                        }
                         var version = mutation.GetProperty("baseEntityVersion");
                         return Json(JsonSerializer.Serialize(new
                         {

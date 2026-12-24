@@ -89,7 +89,7 @@ internal static class PersonalCloudBackupDetachment
     ];
 
     // personal_cloud_replica_entities, _entity_versions, _workspace_records, _task_recovery and
-    // most _tombstones stay on purpose. They record what the cloud already had, so the
+    // _tombstones stay on purpose. They record what the cloud already had, so the
     // next baseline updates those items by ID and removes the ones deleted since.
     public static async Task<RestoreResult> DetachAsync(SqliteConnection connection, CancellationToken cancellationToken)
     {
@@ -125,6 +125,15 @@ internal static class PersonalCloudBackupDetachment
             };
         }
 
+        // Without its cached record, pairing does not send a restore that only the old computer had queued.
+        var forget = connection.CreateCommand();
+        forget.CommandText = """
+            DELETE FROM personal_cloud_workspace_records WHERE kind='tasks' AND entity_id IN (
+                SELECT entity_id FROM personal_cloud_outbox WHERE acknowledged_at IS NULL AND operation='task.restore'
+                UNION SELECT entity_id FROM personal_cloud_task_conflicts WHERE json_extract(canonical_json,'$.operation')='task.restore')
+            """;
+        await forget.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
         var removed = 0;
         foreach (var table in DeviceStateTables)
         {
@@ -132,11 +141,6 @@ internal static class PersonalCloudBackupDetachment
             delete.CommandText = $"DELETE FROM {table}";
             removed += await delete.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
-        // Without a connection, nothing clears the cloud's mark on a deleted task. Restoring that task from
-        // Recently deleted would then hide it. The trash entry already says that it is deleted.
-        var unmark = connection.CreateCommand();
-        unmark.CommandText = "DELETE FROM personal_cloud_tombstones WHERE product='tasks' AND entity_id IN (SELECT task_id FROM recently_deleted_tasks)";
-        await unmark.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return result with { DetachedFromPersonalCloud = removed > 0 };
     }
