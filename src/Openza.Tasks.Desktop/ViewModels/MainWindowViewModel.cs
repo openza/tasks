@@ -2518,7 +2518,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Completes or reopens a task from its ring without opening it. The open task, if any,
+    /// Completes or reopens a task from its ring without opening it. Another open task
     /// stays open; save its edits first.
     /// </summary>
     public async Task<bool> ToggleTaskCompletionAsync(TaskItem task)

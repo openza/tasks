@@ -1791,7 +1791,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         control.IsEnabled = false;
         try
         {
-            await ViewModel.ToggleSelectedCompletionAsync();
+            // Save the open task's edits before its ring completes it.
+            if (await ViewModel.SaveSelectedAsync()) await ViewModel.ToggleSelectedCompletionAsync();
         }
         finally
         {

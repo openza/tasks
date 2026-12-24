@@ -56,13 +56,16 @@ public sealed class TaskListItemViewModel
         ? $"{start.LocalDateTime:HH:mm} – {(Task.ScheduledEnd ?? start.AddHours(1)).LocalDateTime:HH:mm}"
         : string.Empty;
     public string MetadataText => FormatMetadata(IsProjectView ? string.Empty : ProjectName);
+    // Subtasks in the open task have no ring, so their details still name the status.
+    public string SubtaskMetadataText => FormatMetadata(IsProjectView ? string.Empty : ProjectName, includeStatus: true);
     public string RowMetadataText => ShowProjectLink ? FormatMetadata(string.Empty) : MetadataText;
     public bool ShowRowMetadataPanel => ShowProjectLink || RowMetadataText.Length > 0;
 
-    private string FormatMetadata(string projectName) => string.Join(" · ", new[]
+    private string FormatMetadata(string projectName, bool includeStatus = false) => string.Join(" · ", new[]
     {
         projectName,
         Task.EffectiveRecurrenceRule is null ? DateText : $"Repeating {DateText}".Trim(),
+        includeStatus ? StatusText : string.Empty,
         (Task.SourceIntegrationId ?? Task.IntegrationId) == IntegrationIds.Local ? string.Empty : SourceText,
         LabelSummaryText,
         SubtaskProgressText,
@@ -74,6 +77,14 @@ public sealed class TaskListItemViewModel
         1 => "Urgent",
         2 => "High",
         _ => "",
+    };
+    public string StatusText => Task.IsCompleted ? string.Empty : Task.WorkflowStatus switch
+    {
+        TaskWorkflowStatus.Next when ViewKind != TaskListKind.NextActions => "Next",
+        TaskWorkflowStatus.Waiting when ViewKind != TaskListKind.Waiting => "Waiting",
+        TaskWorkflowStatus.Someday when ViewKind != TaskListKind.Someday => "Someday",
+        TaskWorkflowStatus.Inbox when ViewKind != TaskListKind.Inbox => "Status: Inbox",
+        _ => string.Empty,
     };
     // The ring shows the status, so screen readers hear it with the row's name.
     public string RingStatusName => Task.IsCompleted ? "Completed" : Views.StatusRing.StatusName(Task.WorkflowStatus);

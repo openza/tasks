@@ -138,4 +138,19 @@ public sealed partial class DesktopControlBehaviorTests
         // The ring shows the status, so the row's text does not repeat it.
         Assert.Empty(open.MetadataText);
     }
+
+    [Theory]
+    [InlineData(TaskWorkflowStatus.Waiting, "Waiting")]
+    [InlineData(TaskWorkflowStatus.Next, "Next")]
+    [InlineData(TaskWorkflowStatus.Someday, "Someday")]
+    [InlineData(TaskWorkflowStatus.Inbox, "Status: Inbox")]
+    [InlineData(TaskWorkflowStatus.None, "")]
+    public void Subtasks_without_a_ring_still_name_their_status(TaskWorkflowStatus status, string expected)
+    {
+        var row = new TaskListItemViewModel(new TaskItem { WorkflowStatus = status }, null);
+        Assert.Equal(expected, row.SubtaskMetadataText);
+        Assert.Empty(row.MetadataText);
+        var completed = new TaskListItemViewModel(new TaskItem { WorkflowStatus = status, CompletionState = TaskCompletionState.Completed }, null);
+        Assert.Empty(completed.SubtaskMetadataText);
+    }
 }

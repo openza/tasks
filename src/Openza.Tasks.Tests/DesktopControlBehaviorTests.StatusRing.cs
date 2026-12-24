@@ -49,6 +49,22 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Pressing_the_open_tasks_own_ring_saves_its_edits_before_completing_it() => Run(async context =>
+    {
+        var open = context.Vm.Tasks.Single(task => task.Task.Id == "task-0");
+        await context.Vm.SelectTaskAsync(open);
+        await Until(() => !context.Vm.IsUpdatingDetails && !context.Vm.IsBusy);
+        context.Vm.DetailNotes = "Unsaved synthetic edit";
+
+        await ClickSelectionTarget(context.Window, () => context.Window.FindControl<Border>("DetailsPane")!
+            .GetVisualDescendants().OfType<StatusRing>().First(ring => ring.IsEffectivelyVisible));
+        await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.IsCompleted);
+        await Until(() => !context.Vm.IsBusy);
+
+        Assert.Equal("Unsaved synthetic edit", (await context.Store.GetTaskAsync("task-0"))!.Notes);
+    });
+
+    [Fact]
     public Task Pressing_a_ring_with_no_task_open_does_not_open_one() => Run(async context =>
     {
         Assert.Null(context.Vm.SelectedTask);
