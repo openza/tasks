@@ -1451,6 +1451,24 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnTaskRowPointerEntered(object? sender, RoutedEventArgs e) => BuildRowActions(sender);
+
+    // The row itself takes the focus when arrowing through the list, and its contents when tabbing.
+    private void OnTaskListGotFocus(object? sender, RoutedEventArgs e) =>
+        BuildRowActions((e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true));
+
+    // Seven buttons and their menus on every row made a change of list slow, so a row gets them when it
+    // is first pointed at or focused. A recycled row keeps them, bound to its new task.
+    private void BuildRowActions(object? row)
+    {
+        if (row is not Control control ||
+            control.GetVisualDescendants().OfType<StackPanel>().FirstOrDefault(panel => panel.Classes.Contains("quick-actions"))
+                is not { Children.Count: 0 } host)
+            return;
+        var template = (Avalonia.Controls.Templates.IDataTemplate)Resources["TaskRowActions"]!;
+        host.Children.Add(template.Build(host.DataContext)!);
+    }
+
     private async void OnTaskRowTapped(object? sender, TappedEventArgs e)
     {
         if (ViewModel.IsRecentlyDeletedView || (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) != 0 ||

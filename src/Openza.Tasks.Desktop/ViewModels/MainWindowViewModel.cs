@@ -269,8 +269,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<ProjectOptionViewModel> ProjectOptions { get; } = [];
     public ObservableCollection<SpaceNavigationItemViewModel> SpaceItems { get; } = [];
     public ObservableCollection<SpaceNavigationItemViewModel> EditableSpaceItems { get; } = [];
-    public ObservableCollection<TaskListItemViewModel> Tasks { get; } = [];
-    public ObservableCollection<TaskListEntryViewModel> TaskEntries { get; } = [];
+    private readonly RowCollection<TaskListItemViewModel> _taskRows = [];
+    private readonly RowCollection<TaskListEntryViewModel> _entryRows = [];
+    public ObservableCollection<TaskListItemViewModel> Tasks => _taskRows;
+    public ObservableCollection<TaskListEntryViewModel> TaskEntries => _entryRows;
     public CalendarDayViewModel CalendarDay { get; } = new();
     public ObservableCollection<LabelOptionViewModel> LabelFilterOptions { get; } = [];
     public ObservableCollection<string> LabelSuggestions { get; } = [];
@@ -3053,27 +3055,38 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _labels.AddRange(allLabels);
         var projectNames = projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
 
-        CalendarDay.SetDayTasks(snapshot.AllSpaceTasks
-            .Where(task => _currentSpaceId is null || task.SpaceId == _currentSpaceId)
-            .Select(task => new TaskListItemViewModel(
-                task,
-                projectNames.GetValueOrDefault(task.ProjectId ?? string.Empty),
-                TaskListKind.Calendar)), context);
-        CalendarDay.SetTodayTaskSource(snapshot.AllSpaceTasks
-            .Where(task => (_currentSpaceId is null || task.SpaceId == _currentSpaceId) && task.IntegrationId == IntegrationIds.Local)
-            .Select(task => new TaskListItemViewModel(
-                task,
-                projectNames.GetValueOrDefault(task.ProjectId ?? string.Empty),
-                TaskListKind.Today)), _currentSpaceId);
+        // Calendar items cost a pass over every task, and nothing but Calendar shows them. Opening
+        // Calendar is a refresh of its own, so they are filled before it is on screen.
+        if (IsCalendarView)
+        {
+            CalendarDay.SetDayTasks(snapshot.AllSpaceTasks
+                .Where(task => _currentSpaceId is null || task.SpaceId == _currentSpaceId)
+                .Select(task => new TaskListItemViewModel(
+                    task,
+                    projectNames.GetValueOrDefault(task.ProjectId ?? string.Empty),
+                    TaskListKind.Calendar)), context);
+            CalendarDay.SetTodayTaskSource(snapshot.AllSpaceTasks
+                .Where(task => (_currentSpaceId is null || task.SpaceId == _currentSpaceId) && task.IntegrationId == IntegrationIds.Local)
+                .Select(task => new TaskListItemViewModel(
+                    task,
+                    projectNames.GetValueOrDefault(task.ProjectId ?? string.Empty),
+                    TaskListKind.Today)), _currentSpaceId);
+        }
 
         ReconcileItems(ProjectOptions, projects.Where(project => !project.IsArchived)
                 .Select(project => new ProjectOptionViewModel(project)).Prepend(new ProjectOptionViewModel(null)),
             option => option.ProjectId ?? string.Empty, (existing, updated) => existing.UpdateFrom(updated));
 
         var viewKind = query.Kind;
-        ReconcileItems(Tasks, visibleRows, row => row.Task.Id,
-            (existing, updated) => existing.HasSameContent(updated) ? existing : updated);
-        BuildTaskEntries(projects);
+        // Another list's rows share nothing worth keeping. Within one list they are matched up, which
+        // keeps the selection, keyboard focus and scroll position.
+        if (contextChanged) ReplaceRows(visibleRows, projects);
+        else
+        {
+            ReconcileItems(Tasks, visibleRows, row => row.Task.Id,
+                (existing, updated) => existing.HasSameContent(updated) ? existing : updated);
+            BuildTaskEntries(projects);
+        }
         _hasReadList = true;
         var taskCountText = $"{Tasks.Count} task{(Tasks.Count == 1 ? string.Empty : "s")}";
         _calendarListSubtitle = viewKind == TaskListKind.Inbox ? $"{taskCountText} · {SubtitleFor(viewKind)}" : taskCountText;
@@ -3857,6 +3870,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     // The window wraps row updates so a half-reconciled selection is not acted on.
     internal Action<Action> PublishTaskRows { get; set; } = update => update();
+
+    private void ReplaceRows(IReadOnlyList<TaskListItemViewModel> rows, IReadOnlyList<ProjectItem> projects) => PublishTaskRows(() =>
+    {
+        _taskRows.ReplaceAll(rows);
+        _entryRows.ReplaceAll(EnumerateTaskEntries(projects).ToArray());
+    });
 
     private void BuildTaskEntries(IReadOnlyList<ProjectItem> projects) => PublishTaskRows(() =>
         ReconcileItems(TaskEntries, EnumerateTaskEntries(projects),

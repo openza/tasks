@@ -21,6 +21,60 @@
     SizeChanged="OnWindowSizeChanged"
     KeyDown="OnWindowKeyDown">
 
+    <Window.Resources>
+        <!-- A row's buttons and their menus, built when the row is first pointed at or focused. -->
+        <DataTemplate x:Key="TaskRowActions">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change date for {0}'}" ToolTip.Tip="Change date" IsEnabled="{Binding Task.CanEditDate}">
+                    <Button.Flyout>
+                        <Flyout Placement="Bottom" Opened="OnRowDateFlyoutOpened">
+                            <StackPanel Width="270" Spacing="8">
+                                <CalendarDatePicker AutomationProperties.Name="Choose a date" HorizontalAlignment="Stretch" PlaceholderText="Choose a date" SelectedDateChanged="OnRowDateChanged"/>
+                                <Button HorizontalAlignment="Stretch" Click="OnClearRowDateClicked" Content="Clear date"/>
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                    <ic:FluentIcon Icon="Calendar" FontSize="16" />
+                </Button>
+                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change project for {0}'}" Click="OnRowProjectButtonClicked" ToolTip.Tip="Change project">
+                    <ic:FluentIcon Icon="FolderOpen" FontSize="16" />
+                </Button>
+                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change labels for {0}'}" Click="OnRowLabelsButtonClicked" ToolTip.Tip="Change labels">
+                    <ic:FluentIcon Icon="TagEdit" FontSize="16" />
+                </Button>
+                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change status for {0}'}" ToolTip.Tip="Change status">
+                    <Button.Flyout>
+                        <MenuFlyout Placement="Bottom">
+                            <MenuItem Header="Inbox" Tag="0" Click="OnRowStatusClicked"/>
+                            <MenuItem Header="Next" Tag="1" Click="OnRowStatusClicked"/>
+                            <MenuItem Header="Waiting For" Tag="2" Click="OnRowStatusClicked"/>
+                            <MenuItem Header="Someday" Tag="3" Click="OnRowStatusClicked"/>
+                            <MenuItem Header="None" Tag="5" Click="OnRowStatusClicked"/>
+                        </MenuFlyout>
+                    </Button.Flyout>
+                    <ic:FluentIcon Icon="TaskListSquare" FontSize="16" />
+                </Button>
+                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change priority for {0}'}" ToolTip.Tip="Change priority">
+                    <Button.Flyout>
+                        <MenuFlyout Placement="Bottom">
+                            <MenuItem Header="Urgent" Tag="1" Click="OnRowPriorityClicked"/>
+                            <MenuItem Header="High" Tag="2" Click="OnRowPriorityClicked"/>
+                            <MenuItem Header="Normal" Tag="3" Click="OnRowPriorityClicked"/>
+                            <MenuItem Header="Low" Tag="4" Click="OnRowPriorityClicked"/>
+                        </MenuFlyout>
+                    </Button.Flyout>
+                    <ic:FluentIcon Icon="Flag" FontSize="16" />
+                </Button>
+                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Move {0} to another Space'}" Click="OnRowMoveSpaceButtonClicked" ToolTip.Tip="Move to Space">
+                    <ic:FluentIcon Icon="FolderArrowRight" FontSize="16" />
+                </Button>
+                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Delete {0}'}" Click="OnRowDeleteClicked" ToolTip.Tip="Delete task">
+                    <ic:FluentIcon Icon="DeleteDismiss" FontSize="16" />
+                </Button>
+            </StackPanel>
+        </DataTemplate>
+    </Window.Resources>
+
     <Grid x:Name="ShellGrid" Background="{DynamicResource OpenzaAppCanvasBrush}">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="208" />
@@ -457,7 +511,7 @@
                                 Background="Transparent"
                                 BorderThickness="0"
                                 ItemsSource="{Binding TaskEntries}" ContextRequested="OnTaskRowContextRequested"
-                                SelectionChanged="OnTaskEntrySelectionChanged">
+                                SelectionChanged="OnTaskEntrySelectionChanged" GotFocus="OnTaskListGotFocus">
                                 <ListBox.ItemContainerTheme>
                                     <ControlTheme TargetType="ListBoxItem">
                                         <Setter Property="Padding" Value="0" />
@@ -479,7 +533,7 @@
                                                     <TextBlock Grid.Column="2" Classes="metadata" Text="{Binding GroupCount}" />
                                                 </Grid>
                                             </Button>
-                                            <Border Classes="task-row" MinHeight="60" Padding="10,10" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,0,0,1" CornerRadius="{DynamicResource OpenzaRowCornerRadius}" IsVisible="{Binding IsTask}" Tapped="OnTaskRowTapped">
+                                            <Border Classes="task-row" MinHeight="60" Padding="10,10" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,0,0,1" CornerRadius="{DynamicResource OpenzaRowCornerRadius}" IsVisible="{Binding IsTask}" Tapped="OnTaskRowTapped" PointerEntered="OnTaskRowPointerEntered">
                                                 <Grid ColumnDefinitions="24,*,Auto,24" ColumnSpacing="12">
                                                     <CheckBox Width="24" Height="32" VerticalAlignment="Center" IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}" AutomationProperties.Name="{Binding Task.Title, StringFormat='Complete {0}'}" IsChecked="{Binding Task.IsCompleted, Mode=OneWay}" Click="OnTaskCompletionClicked" />
                                                     <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
@@ -501,54 +555,7 @@
                                                             <Button Content="Restore" Click="OnRestoreDeletedTaskClicked" />
                                                             <Button Content="Delete permanently" Click="OnPurgeDeletedTaskClicked" />
                                                         </StackPanel>
-                                                        <StackPanel Width="260" Classes="quick-actions" Orientation="Horizontal" Spacing="4" IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}">
-                                                            <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change date for {0}'}" ToolTip.Tip="Change date" IsEnabled="{Binding Task.CanEditDate}">
-                                                                <Button.Flyout>
-                                                                    <Flyout Placement="Bottom" Opened="OnRowDateFlyoutOpened">
-                                                                        <StackPanel Width="270" Spacing="8">
-                                                                            <CalendarDatePicker AutomationProperties.Name="Choose a date" HorizontalAlignment="Stretch" PlaceholderText="Choose a date" SelectedDateChanged="OnRowDateChanged"/>
-                                                                            <Button HorizontalAlignment="Stretch" Click="OnClearRowDateClicked" Content="Clear date"/>
-                                                                        </StackPanel>
-                                                                    </Flyout>
-                                                                </Button.Flyout>
-                                                                <ic:FluentIcon Icon="Calendar" FontSize="16" />
-                                                            </Button>
-                                                            <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change project for {0}'}" Click="OnRowProjectButtonClicked" ToolTip.Tip="Change project">
-                                                                <ic:FluentIcon Icon="FolderOpen" FontSize="16" />
-                                                            </Button>
-                                                            <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change labels for {0}'}" Click="OnRowLabelsButtonClicked" ToolTip.Tip="Change labels">
-                                                                <ic:FluentIcon Icon="TagEdit" FontSize="16" />
-                                                            </Button>
-                                                            <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change status for {0}'}" ToolTip.Tip="Change status">
-                                                                <Button.Flyout>
-                                                                    <MenuFlyout Placement="Bottom">
-                                                                        <MenuItem Header="Inbox" Tag="0" Click="OnRowStatusClicked"/>
-                                                                        <MenuItem Header="Next" Tag="1" Click="OnRowStatusClicked"/>
-                                                                        <MenuItem Header="Waiting For" Tag="2" Click="OnRowStatusClicked"/>
-                                                                        <MenuItem Header="Someday" Tag="3" Click="OnRowStatusClicked"/>
-                                                                        <MenuItem Header="None" Tag="5" Click="OnRowStatusClicked"/>
-                                                                    </MenuFlyout>
-                                                                </Button.Flyout>
-                                                                <ic:FluentIcon Icon="TaskListSquare" FontSize="16" />
-                                                            </Button>
-                                                            <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change priority for {0}'}" ToolTip.Tip="Change priority">
-                                                                <Button.Flyout>
-                                                                    <MenuFlyout Placement="Bottom">
-                                                                        <MenuItem Header="Urgent" Tag="1" Click="OnRowPriorityClicked"/>
-                                                                        <MenuItem Header="High" Tag="2" Click="OnRowPriorityClicked"/>
-                                                                        <MenuItem Header="Normal" Tag="3" Click="OnRowPriorityClicked"/>
-                                                                        <MenuItem Header="Low" Tag="4" Click="OnRowPriorityClicked"/>
-                                                                    </MenuFlyout>
-                                                                </Button.Flyout>
-                                                                <ic:FluentIcon Icon="Flag" FontSize="16" />
-                                                            </Button>
-                                                            <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Move {0} to another Space'}" Click="OnRowMoveSpaceButtonClicked" ToolTip.Tip="Move to Space">
-                                                                <ic:FluentIcon Icon="FolderArrowRight" FontSize="16" />
-                                                            </Button>
-                                                            <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Delete {0}'}" Click="OnRowDeleteClicked" ToolTip.Tip="Delete task">
-                                                                <ic:FluentIcon Icon="DeleteDismiss" FontSize="16" />
-                                                            </Button>
-                                                        </StackPanel>
+                                                        <StackPanel Width="260" MinHeight="32" Classes="quick-actions" Orientation="Horizontal" Spacing="4" IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}" />
                                                     </Grid>
                                                     <views:TaskSelectionCheckBox Grid.Column="3" Classes="task-selection" Width="24" VerticalAlignment="Center" AutomationProperties.Name="{Binding Task.Title, StringFormat='Select {0}'}" IsChecked="{Binding $parent[ListBoxItem].IsSelected, Mode=OneWay}" />
                                                 </Grid>

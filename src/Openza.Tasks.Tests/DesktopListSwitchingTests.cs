@@ -1,3 +1,7 @@
+using Avalonia.Input;
+using Avalonia.Headless;
+using Avalonia;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Reflection;
 using Avalonia.Automation;
@@ -148,6 +152,8 @@ public sealed class DesktopListSwitchingTests(EditorTestSession fixture)
 
         if (space) await vm.SelectSpaceAsync(vm.SpaceItems.Single(item => item.SpaceId == "other"));
         else await vm.SelectNavigationAsync(context.List(TaskListKind.Waiting));
+        // The window reads the old space again when the picker moves back.
+        await Until(() => !vm.IsListPending && !vm.IsBusy);
 
         Assert.Equal(before, context.Shown());
         Assert.Same(highlight, vm.SelectedSidebarNavigation);
@@ -264,6 +270,94 @@ public sealed class DesktopListSwitchingTests(EditorTestSession fixture)
         context.Release();
         await starting;
         Assert.False(vm.ShowEmptyState);
+    });
+
+    [Fact]
+    public Task Changing_list_replaces_the_rows_in_one_step() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var rows = new List<NotifyCollectionChangedAction>();
+        var entries = new List<NotifyCollectionChangedAction>();
+        vm.Tasks.CollectionChanged += (_, e) => rows.Add(e.Action);
+        vm.TaskEntries.CollectionChanged += (_, e) => entries.Add(e.Action);
+
+        await vm.SelectNavigationAsync(context.List(TaskListKind.Open));
+        Assert.Equal(NotifyCollectionChangedAction.Reset, Assert.Single(rows));
+        Assert.Equal(NotifyCollectionChangedAction.Reset, Assert.Single(entries));
+
+        rows.Clear();
+        entries.Clear();
+        await vm.ApplySearchAsync();
+        Assert.Empty(rows);
+        Assert.Empty(entries);
+    });
+
+    [Fact]
+    public Task Calendar_items_are_built_only_for_Calendar_and_follow_changes_made_elsewhere() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var calendar = vm.CalendarDay;
+        // The window opened on Inbox, which has a task planned today elsewhere in the space.
+        Assert.Empty(calendar.BlockPickerTasks);
+        Assert.Empty(calendar.FilteredTodayTasks);
+        Assert.Empty(calendar.Blocks);
+
+        await vm.SelectNavigationAsync(context.List(TaskListKind.Calendar));
+        Assert.Contains(calendar.BlockPickerTasks, row => row.Task.Id == "next");
+        Assert.Contains(calendar.FilteredTodayTasks, row => row.Task.Id == "next");
+
+        await vm.SelectNavigationAsync(context.List(TaskListKind.Inbox));
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        await context.Store.UpsertTaskAsync(new TaskItem
+        {
+            Id = "block", Title = "Planned block", PlannedOn = today,
+            ScheduledStart = new DateTimeOffset(DateTime.Today.AddHours(10)),
+            ScheduledEnd = new DateTimeOffset(DateTime.Today.AddHours(11)),
+        });
+        await context.Store.CompleteTaskAsync("next");
+
+        await vm.SelectNavigationAsync(context.List(TaskListKind.Calendar));
+        Assert.Contains(calendar.FilteredTodayTasks, row => row.Task.Id == "block");
+        Assert.DoesNotContain(calendar.FilteredTodayTasks, row => row.Task.Id == "next");
+        Assert.DoesNotContain(calendar.BlockPickerTasks, row => row.Task.Id == "next");
+        Assert.Contains(calendar.Blocks, block => block.Task.Id == "block");
+
+        // And while Calendar itself is on screen.
+        await context.Store.UpsertTaskAsync(new TaskItem { Id = "late", Title = "Added outside", PlannedOn = today });
+        await vm.ApplySearchAsync();
+        Assert.Contains(calendar.FilteredTodayTasks, row => row.Task.Id == "late");
+    });
+
+    [Fact]
+    public Task Row_buttons_are_built_when_a_row_is_pointed_at_or_focused() => Run(async context =>
+    {
+        var window = context.Window;
+        var list = window.FindControl<ListBox>("TaskList")!;
+        await context.Vm.SelectNavigationAsync(context.List(TaskListKind.Open));
+        window.UpdateLayout();
+        Button[] Actions() => list.GetVisualDescendants().OfType<Button>().Where(button => button.Classes.Contains("row-action")).ToArray();
+        Control Named(string name) => list.GetVisualDescendants().OfType<Control>().First(control => AutomationProperties.GetName(control) == name);
+        Assert.Empty(Actions());
+
+        // Something inside a row takes the focus.
+        Named("Complete Captured").Focus();
+        window.UpdateLayout();
+        Assert.Equal(7, Actions().Length);
+        var delete = (Button)Named("Delete Captured");
+        Assert.True(delete.Focus(NavigationMethod.Tab));
+        Assert.Same(delete, window.FocusManager!.GetFocusedElement());
+
+        // The row itself takes the focus, as when arrowing through the list.
+        Named("Complete Next one").FindAncestorOfType<ListBoxItem>()!.Focus();
+        window.UpdateLayout();
+        Assert.Equal(14, Actions().Length);
+        Assert.Contains(Actions(), button => AutomationProperties.GetName(button) == "Delete Next one");
+
+        // Pointer.
+        var other = Named("Complete No project");
+        window.MouseMove(other.TranslatePoint(new Point(60, 10), window)!.Value);
+        window.UpdateLayout();
+        Assert.Equal(21, Actions().Length);
     });
 
     private Task Run(Func<Context, Task> action) => fixture.Session.Dispatch(async () =>

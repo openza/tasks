@@ -505,7 +505,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     {
         Button RowButton(string action)
         {
-            context.Window.UpdateLayout();
+            FocusRow(context.Window, "Control test 0");
             return context.Window.FindControl<ListBox>("TaskList")!.GetVisualDescendants().OfType<Button>()
                 .Single(button => AutomationProperties.GetName(button) == $"Change {action} for Control test 0");
         }
@@ -540,9 +540,19 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         dateFlyout.Hide();
     });
 
+    // A row builds its buttons when it is first pointed at or focused.
+    private static void FocusRow(Window window, string title)
+    {
+        window.UpdateLayout();
+        window.FindControl<ListBox>("TaskList")!.GetVisualDescendants().OfType<CheckBox>()
+            .Single(box => AutomationProperties.GetName(box) == $"Complete {title}").Focus();
+        window.UpdateLayout();
+    }
+
     [Fact]
     public Task Row_date_flyout_recovers_from_an_external_date_change_without_reopening() => Run(async context =>
     {
+        FocusRow(context.Window, "Control test 0");
         var dateTrigger = context.Window.FindControl<ListBox>("TaskList")!.GetVisualDescendants().OfType<Button>()
             .Single(button => AutomationProperties.GetName(button) == "Change date for Control test 0");
         var flyout = (Flyout)dateTrigger.Flyout!;
@@ -755,7 +765,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     {
         Button Row(string name)
         {
-            context.Window.UpdateLayout();
+            FocusRow(context.Window, "Control test 0");
             return context.Window.FindControl<ListBox>("TaskList")!.GetVisualDescendants().OfType<Button>()
                 .Single(button => AutomationProperties.GetName(button) == name);
         }
