@@ -1,0 +1,289 @@
+using Microsoft.Data.Sqlite;
+using Openza.Tasks.Application.Tasks;
+using Openza.Tasks.Core.Data;
+using Openza.Tasks.Core.Models;
+
+namespace Openza.Tasks.Tests;
+
+public sealed class RepeatingTaskServiceTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "openza-repeat-tests", Guid.NewGuid().ToString("N"));
+    private static readonly DateOnly Today = DateOnly.FromDateTime(DateTime.Now);
+
+    [Fact]
+    public async Task Finishing_a_repeating_task_files_it_and_creates_the_next_round()
+    {
+        var (store, service) = await CreateAsync();
+        await store.UpsertProjectAsync(new ProjectItem { Id = "home", Name = "Home" });
+        var rule = RepeatRule.Daily(2);
+        var task = await service.CreateTaskAsync(new CreateTaskRequest
+        {
+            Title = "Water the plants", Notes = "Balcony too", Project = "home", Status = TaskWorkflowStatus.Next,
+            Priority = 2, PlannedOn = Today, DeadlineOn = Today.AddDays(1), Labels = ["garden"],
+        });
+        task = await service.UpdateTaskAsync(new UpdateTaskRequest { TaskId = task.Id, RecurrenceRule = OptionalValue<string?>.Set(rule.ToString()) });
+
+        var done = await service.SetCompletedAsync(task.Id, true);
+
+        Assert.True(done.IsCompleted);
+        Assert.Equal(rule.ToString(), done.RecurrenceRule);
+        var next = await store.GetTaskAsync(TaskApplicationService.NextRoundId(task.Id));
+        Assert.NotNull(next);
+        Assert.True(next!.IsOpen);
+        Assert.Equal("Water the plants", next.Title);
+        Assert.Equal("Balcony too", next.Notes);
+        Assert.Equal("home", next.ProjectId);
+        Assert.Equal(TaskWorkflowStatus.Next, next.WorkflowStatus);
+        Assert.Equal(2, next.Priority);
+        Assert.Equal(Today.AddDays(2), next.PlannedOn);
+        Assert.Equal(Today.AddDays(3), next.DeadlineOn);
+        Assert.Equal(["garden"], next.Labels.Select(label => label.Name));
+        Assert.Equal(rule.ToString(), next.RecurrenceRule);
+    }
+
+    [Fact]
+    public async Task Finishing_late_gives_one_next_round()
+    {
+        var (_, service) = await CreateAsync();
+        var task = await CreateRepeatingAsync(service, RepeatRule.Daily(), Today.AddDays(-10));
+
+        await service.SetCompletedAsync(task.Id, true);
+
+        var open = await OpenRoundsAsync(service, "Repeat me");
+        Assert.Equal([Today.AddDays(1)], open.Select(round => round.PlannedOn));
+    }
+
+    [Fact]
+    public async Task Reopening_takes_back_an_unchanged_next_round_and_finishing_again_makes_it_again()
+    {
+        var (store, service) = await CreateAsync();
+        var task = await CreateRepeatingAsync(service, RepeatRule.Daily(), Today);
+
+        await service.SetCompletedAsync(task.Id, true);
+        await service.SetCompletedAsync(task.Id, false);
+
+        var rounds = await OpenRoundsAsync(service, "Repeat me");
+        Assert.Equal([task.Id], rounds.Select(round => round.Id));
+        Assert.Null(await store.GetTaskAsync(TaskApplicationService.NextRoundId(task.Id)));
+
+        await service.SetCompletedAsync(task.Id, true);
+        rounds = await OpenRoundsAsync(service, "Repeat me");
+        Assert.Equal([Today.AddDays(1)], rounds.Select(round => round.PlannedOn));
+    }
+
+    [Fact]
+    public async Task Reopening_keeps_a_next_round_that_was_changed()
+    {
+        var (_, service) = await CreateAsync();
+        var task = await CreateRepeatingAsync(service, RepeatRule.Daily(), Today);
+        await service.SetCompletedAsync(task.Id, true);
+        var nextId = TaskApplicationService.NextRoundId(task.Id);
+        await service.UpdateTaskAsync(new UpdateTaskRequest { TaskId = nextId, Notes = OptionalValue<string?>.Set("Use rain water") });
+
+        await service.SetCompletedAsync(task.Id, false);
+
+        var rounds = await OpenRoundsAsync(service, "Repeat me");
+        Assert.Equal(2, rounds.Count);
+        Assert.Contains(rounds, round => round.Id == nextId && round.Notes == "Use rain water");
+
+        // Finishing it again does not make a second next round.
+        await service.SetCompletedAsync(task.Id, true);
+        Assert.Equal([nextId], (await OpenRoundsAsync(service, "Repeat me")).Select(round => round.Id));
+    }
+
+    [Fact]
+    public async Task Bulk_finish_and_undo_follow_the_same_rules()
+    {
+        var (_, service) = await CreateAsync();
+        var task = await CreateRepeatingAsync(service, RepeatRule.Daily(), Today);
+
+        var result = await service.EditTasksAsync([task.Id], new UpdateTaskRequest { TaskId = task.Id, Completed = OptionalValue<bool>.Set(true) });
+        Assert.Equal([Today.AddDays(1)], (await OpenRoundsAsync(service, "Repeat me")).Select(round => round.PlannedOn));
+
+        await service.UndoTasksAsync(result.Undo);
+        Assert.Equal([task.Id], (await OpenRoundsAsync(service, "Repeat me")).Select(round => round.Id));
+    }
+
+    [Fact]
+    public async Task Deleting_a_repeating_task_ends_the_repeat()
+    {
+        var (_, service) = await CreateAsync();
+        var task = await CreateRepeatingAsync(service, RepeatRule.Daily(), Today);
+
+        await service.DeleteTaskAsync(task.Id);
+
+        Assert.Empty(await OpenRoundsAsync(service, "Repeat me"));
+    }
+
+    [Fact]
+    public async Task The_last_counted_round_makes_no_next_round()
+    {
+        var (_, service) = await CreateAsync();
+        var task = await CreateRepeatingAsync(service, RepeatRule.Daily().WithCount(2), Today);
+
+        await service.SetCompletedAsync(task.Id, true);
+        var second = Assert.Single(await OpenRoundsAsync(service, "Repeat me"));
+        Assert.Equal(1, RepeatRule.Parse(second.RecurrenceRule!).Count);
+
+        await service.SetCompletedAsync(second.Id, true);
+        Assert.Empty(await OpenRoundsAsync(service, "Repeat me"));
+    }
+
+    [Fact]
+    public async Task Skip_moves_to_the_next_date_without_finishing()
+    {
+        var (_, service) = await CreateAsync();
+        var task = await CreateRepeatingAsync(service, RepeatRule.Daily().WithCount(3), Today, deadline: Today.AddDays(2));
+
+        var skipped = await service.SkipRoundAsync(task.Id);
+
+        Assert.True(skipped.IsOpen);
+        Assert.Equal(Today.AddDays(1), skipped.PlannedOn);
+        Assert.Equal(Today.AddDays(3), skipped.DeadlineOn);
+        Assert.Equal(2, RepeatRule.Parse(skipped.RecurrenceRule!).Count);
+        Assert.Single(await OpenRoundsAsync(service, "Repeat me"));
+
+        skipped = await service.SkipRoundAsync(task.Id);
+        await Assert.ThrowsAsync<OperationRestrictedException>(() => service.SkipRoundAsync(task.Id));
+    }
+
+    [Fact]
+    public async Task Stop_repeating_keeps_the_task_and_finishing_it_makes_no_next_round()
+    {
+        var (_, service) = await CreateAsync();
+        var task = await CreateRepeatingAsync(service, RepeatRule.Daily(), Today);
+
+        var stopped = await service.StopRepeatingAsync(task.Id);
+        Assert.Null(stopped.RecurrenceRule);
+        Assert.Equal(Today, stopped.PlannedOn);
+
+        await service.SetCompletedAsync(task.Id, true);
+        Assert.Empty(await OpenRoundsAsync(service, "Repeat me"));
+    }
+
+    [Fact]
+    public async Task A_repeat_on_a_task_without_a_date_gets_the_first_matching_day()
+    {
+        var (_, service) = await CreateAsync();
+        var task = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Bins" });
+        var weekday = Today.AddDays(3).DayOfWeek;
+
+        var updated = await service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            RecurrenceRule = OptionalValue<string?>.Set(RepeatRule.Weekly([weekday]).ToString()),
+        });
+
+        Assert.Equal(Today.AddDays(3), updated.PlannedOn);
+    }
+
+    [Fact]
+    public async Task Changing_one_rounds_date_keeps_the_pattern()
+    {
+        var (_, service) = await CreateAsync();
+        var monday = Today.AddDays(((int)DayOfWeek.Monday - (int)Today.DayOfWeek + 7) % 7 + 7);
+        var task = await CreateRepeatingAsync(service, RepeatRule.Weekly([DayOfWeek.Monday]), monday);
+        await service.UpdateTaskAsync(new UpdateTaskRequest { TaskId = task.Id, PlannedOn = OptionalValue<DateOnly?>.Set(monday.AddDays(2)) });
+
+        await service.SetCompletedAsync(task.Id, true);
+
+        Assert.Equal([monday.AddDays(7)], (await OpenRoundsAsync(service, "Repeat me")).Select(round => round.PlannedOn));
+    }
+
+    [Theory]
+    [InlineData("every monday")]
+    [InlineData("openza-repeat/1;FREQ=WEEKLY")]
+    public async Task Invalid_repeats_are_refused(string text)
+    {
+        var (_, service) = await CreateAsync();
+        var task = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Bins" });
+
+        await Assert.ThrowsAsync<ArgumentException>(() => service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            RecurrenceRule = OptionalValue<string?>.Set(text),
+        }));
+    }
+
+    [Fact]
+    public async Task Provider_repeats_are_left_alone()
+    {
+        var (store, service) = await CreateAsync();
+        var source = new ProviderSourceItem
+        {
+            Id = "source", IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
+            ExternalId = "remote", ProviderTaskId = "remote", Title = "Provider task",
+            CompletionState = TaskCompletionState.Open,
+        };
+        await store.UpsertProviderSourceItemAsync(source);
+        var task = (await store.AdoptProviderSourceItemAsync(source.Id))!;
+
+        await Assert.ThrowsAsync<OperationRestrictedException>(() => service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id,
+            RecurrenceRule = OptionalValue<string?>.Set(RepeatRule.Daily().ToString()),
+        }));
+    }
+
+    [Fact]
+    public async Task With_personal_cloud_the_next_round_is_queued_with_the_finish_and_taken_back_with_the_reopen()
+    {
+        Directory.CreateDirectory(_directory);
+        var store = new SqliteTaskStore(Path.Combine(_directory, "cloud.db"));
+        await store.InitializeAsync();
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync("instance_repeat", true, true);
+        await store.ApplyPersonalCloudChangePageAsync("instance_repeat", "device_repeat",
+            PersonalCloudWorkspaceTests.Page(1, [PersonalCloudWorkspaceTests.Space()]));
+        var cloud = new Openza.Tasks.Core.PersonalCloud.PersonalCloudConnectionProfile
+        {
+            InstanceId = "instance_repeat", DeviceId = "device_repeat", ArtifactVersion = "test",
+            ConnectedAt = DateTimeOffset.UtcNow, ServiceOrigin = new Uri("https://synthetic.invalid"),
+        };
+        var service = new TaskApplicationService(store, () => cloud);
+        var task = await CreateRepeatingAsync(service, RepeatRule.Daily(), Today);
+        var queued = (await store.GetPendingPersonalCloudOutboxAsync("instance_repeat", "device_repeat")).Count;
+
+        await service.SetCompletedAsync(task.Id, true);
+
+        var nextId = TaskApplicationService.NextRoundId(task.Id);
+        var pending = (await store.GetPendingPersonalCloudOutboxAsync("instance_repeat", "device_repeat")).Skip(queued).ToArray();
+        Assert.Equal(["task.complete", "task.createRich"], pending.Select(entry => entry.Operation));
+        Assert.Equal(nextId, pending[1].EntityId);
+        Assert.Contains(RepeatRule.Daily().ToString(), pending[1].CanonicalJson);
+
+        await service.SetCompletedAsync(task.Id, false);
+
+        Assert.Null(await store.GetTaskAsync(nextId));
+        Assert.Equal([task.Id], (await OpenRoundsAsync(service, "Repeat me")).Select(round => round.Id));
+
+        // Finishing again makes a fresh next round rather than reusing the deleted one.
+        await service.SetCompletedAsync(task.Id, true);
+        var again = Assert.Single(await OpenRoundsAsync(service, "Repeat me"));
+        Assert.Equal(TaskApplicationService.NextRoundId(task.Id, 1), again.Id);
+        Assert.Equal(Today.AddDays(1), again.PlannedOn);
+    }
+
+    private static async Task<TaskItem> CreateRepeatingAsync(TaskApplicationService service, RepeatRule rule, DateOnly date, DateOnly? deadline = null)
+    {
+        var task = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Repeat me", PlannedOn = date, DeadlineOn = deadline });
+        return await service.UpdateTaskAsync(new UpdateTaskRequest { TaskId = task.Id, RecurrenceRule = OptionalValue<string?>.Set(rule.ToString()) });
+    }
+
+    private static async Task<IReadOnlyList<TaskItem>> OpenRoundsAsync(TaskApplicationService service, string title) =>
+        (await service.Store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All, IncludeSubtasks = true }))
+            .Where(task => task.Title == title && task.IsOpen).OrderBy(task => task.PlannedOn).ToArray();
+
+    private async Task<(SqliteTaskStore Store, TaskApplicationService Service)> CreateAsync()
+    {
+        Directory.CreateDirectory(_directory);
+        var store = new SqliteTaskStore(Path.Combine(_directory, "tasks.db"));
+        await store.InitializeAsync();
+        return (store, new TaskApplicationService(store));
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_directory)) Directory.Delete(_directory, true);
+    }
+}
