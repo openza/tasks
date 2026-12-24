@@ -555,7 +555,7 @@
                                 </ListBox.ItemTemplate>
                             </views:TaskListBox>
 
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" IsVisible="{Binding HasNoTasks}">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" IsVisible="{Binding ShowEmptyState}">
                                 <ic:FluentIcon HorizontalAlignment="Center" Icon="CheckmarkCircle" FontSize="38" Foreground="{DynamicResource OpenzaTextTertiaryBrush}" />
                                 <TextBlock HorizontalAlignment="Center" FontSize="24" FontWeight="SemiBold" Text="{Binding EmptyStateTitle}" />
                                 <TextBlock MaxWidth="460" HorizontalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding EmptyStateMessage}" TextAlignment="Center" TextWrapping="Wrap" />

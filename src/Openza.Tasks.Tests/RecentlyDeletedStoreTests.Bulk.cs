@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Openza.Tasks.Application.Tasks;
+using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
 
@@ -102,4 +103,93 @@ public sealed partial class RecentlyDeletedStoreTests
         }
         Assert.InRange(total, 1, PersonalCloudMutationCost.DailyWriteCredits);
     }
+
+    [Fact]
+    public async Task Bulk_label_add_queues_only_the_labels_the_cloud_does_not_have()
+    {
+        var store = Store(); await store.InitializeAsync();
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
+        // Version 0 global labels reach a desktop only through bootstrap.
+        await store.ReplacePersonalCloudWorkspaceFromBootstrapAsync(Instance, Device, PersonalCloudK0Codec.Serialize(new
+        {
+            protocolVersion = 1, product = "tasks", checkpoint = 1,
+            snapshot = new
+            {
+                spaces = new[] { PersonalCloudWorkspaceTests.Space() }, projects = new[] { PersonalCloudWorkspaceTests.Project() },
+                tasks = new[] { PersonalCloudWorkspaceTests.TaskRecord("task_one"), PersonalCloudWorkspaceTests.TaskRecord("task_two") },
+                labels = new[] { CloudLabel("label_shared", "Shared") }, taskLabels = Array.Empty<object>(),
+                tombstones = Array.Empty<object>(), sourceDescriptors = Array.Empty<object>(), externalCommands = Array.Empty<object>(),
+                scopes = Array.Empty<object>(), catalog = Array.Empty<object>(), intents = Array.Empty<object>(), routes = Array.Empty<object>(),
+            },
+        }));
+        var service = new TaskApplicationService(store, Profile);
+
+        var result = await service.EditTasksAsync(["task_one", "task_two"], new UpdateTaskRequest { TaskId = "task_one" },
+            labels: new TaskLabelChange(["Shared", "Brand new"], []));
+
+        Assert.All(result.Items, item => Assert.Null(item.Error));
+        var queued = await store.GetPendingPersonalCloudOutboxAsync(Instance, Device);
+        var added = (await store.GetLabelsAsync()).Single(label => label.Name == "Brand new").Id;
+        Assert.Equal([$"label.put {added}", "task.patch task_one", "task.patch task_two"],
+            queued.Select(entry => $"{entry.Operation} {entry.EntityId}"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Held_label_edit_is_parked_with_the_conflicted_edit_it_follows(bool otherTaskToo)
+    {
+        var store = await CloudStoreAsync(otherTaskToo ? ["task_test", "task_other"] : ["task_test"]);
+        var service = new TaskApplicationService(store, Profile);
+        await service.UpdateTaskAsync(new() { TaskId = "task_test", Priority = OptionalValue<int>.Set(1) });
+        var priority = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        var ids = otherTaskToo ? new[] { "task_test", "task_other" } : ["task_test"];
+        var result = await service.EditTasksAsync(ids, new UpdateTaskRequest { TaskId = "task_test" },
+            labels: new TaskLabelChange(["Mine"], []));
+        Assert.All(result.Items, item => Assert.Null(item.Error));
+        // The older Worker: the bulk label edits are held.
+        Assert.True((await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, true, true, default, true)).Deferred);
+        // Another computer swapped a label, so the priority edit is refused.
+        Assert.True(await store.ParkPersonalCloudTaskConflictAsync(priority));
+        var theirs = With(PersonalCloudWorkspaceTests.TaskRecord("task_test", version: 2),
+            ("labels", new[] { new { id = "label_theirs", name = "Theirs" } }));
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, PersonalCloudWorkspaceTests.Page(2, tasks: [theirs]));
+
+        var upgraded = await store.PreparePersonalCloudLabelQueueAsync(Instance, Device, true, true, default, true, true);
+
+        Assert.DoesNotContain(upgraded.Pending, entry => entry.EntityId == "task_test");
+        Assert.Equal(otherTaskToo ? 1 : 0, upgraded.Pending.Count(entry => entry.EntityId == "task_other"));
+        Assert.Equal(2L, await ScalarAsync(store, "SELECT COUNT(*) FROM personal_cloud_task_conflicts WHERE entity_id='task_test'"));
+        var conflict = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.False(conflict.CanKeepDesktop);
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, conflict.TaskId, keepDesktop: false, expectedRevision: conflict.RevisionToken);
+        Assert.Equal("label_theirs", Assert.Single((await store.GetTaskAsync("task_test"))!.Labels).Id);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Bulk_undo_never_creates_a_label_in_place_of_one_that_is_gone(bool limited)
+    {
+        var store = Store(); await store.InitializeAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "space_elsewhere", Name = "Elsewhere" });
+        var label = new LabelItem { Id = "label_gone", Name = "Gone" };
+        await store.UpsertTaskAsync(new TaskItem { Id = "first", Title = "First", Labels = [label] });
+        var service = new TaskApplicationService(store);
+        var result = await service.EditTasksAsync(["first"], new UpdateTaskRequest { TaskId = "first" },
+            labels: new TaskLabelChange([], ["Gone"]));
+        Assert.Null(Assert.Single(result.Items).Error);
+        if (limited) await store.ChangeLabelScopeAsync(label with { SpaceId = "space_elsewhere" }, force: true);
+        else await store.DeleteLabelAsync(label.Id);
+        var before = (await store.GetLabelsAsync()).Select(item => item.Id).ToArray();
+
+        var undone = Assert.Single(await service.UndoTasksAsync(result.Undo));
+
+        Assert.StartsWith("Not undone", undone.Error);
+        Assert.Equal(before, (await store.GetLabelsAsync()).Select(item => item.Id));
+        Assert.Empty((await store.GetTaskAsync("first"))!.Labels);
+    }
+
+    private static object CloudLabel(string id, string name) =>
+        new { id, name, spaceId = (string?)null, entityVersion = 0, deletedAt = (string?)null };
 }

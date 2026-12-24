@@ -94,6 +94,27 @@ public sealed partial class SqliteTaskStore
             new { label = new { name = label.Name, spaceId = label.SpaceId, allowRemoval } }, cancellationToken).ConfigureAwait(false);
     }
 
+    // Cloud labels at version 0 have no record of their own, so bootstrap and pull note them as "cloudLabels".
+    private static async Task<bool> CloudHasLabelAsync(SqliteConnection connection, string instanceId, string labelId,
+        CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM personal_cloud_workspace_records
+                    WHERE instance_id=@i AND kind='cloudLabels' AND entity_id=@l)
+                OR EXISTS(SELECT 1 FROM personal_cloud_workspace_records r, json_each(r.canonical_json,'$.labels') l
+                    WHERE r.instance_id=@i AND r.kind='tasks' AND json_extract(l.value,'$.id')=@l)
+                OR EXISTS(SELECT 1 FROM personal_cloud_outbox WHERE instance_id=@i AND acknowledged_at IS NOT NULL
+                    AND operation='task.addLabel' AND json_extract(canonical_json,'$.payload.label.id')=@l)
+                OR EXISTS(SELECT 1 FROM personal_cloud_outbox o, json_each(o.canonical_json,'$.payload.task.labels') l
+                    WHERE o.instance_id=@i AND o.acknowledged_at IS NOT NULL AND o.operation='task.createRich'
+                      AND json_extract(l.value,'$.id')=@l)
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@l", labelId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;
+    }
+
     public async Task QueueScopedLabelAsync(LabelItem label, PersonalCloudConnectionProfile cloud, CancellationToken cancellationToken)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);

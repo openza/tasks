@@ -110,11 +110,11 @@ public sealed partial class MainWindow
             return Task.CompletedTask;
         }
         if (owner is GlobalSearchWindow search)
-            search.ShowBulkStatus(MainWindowViewModel.BulkSummary(results), ViewModel.ShowUndoTaskBulkAction);
+            search.ShowBulkStatus(ViewModel.LastBulkSummary, ViewModel.ShowUndoTaskBulkAction);
         var failures = results.Where(item => item.Error is not null).ToArray();
         return failures.Length == 0 ? Task.CompletedTask :
             new ConfirmWindow(undo ? "Bulk Undo results" : "Bulk action results",
-                $"{MainWindowViewModel.BulkSummary(results)}.\n" +
+                $"{ViewModel.LastBulkSummary}.\n" +
                 string.Join("\n", failures.Select(item => $"{item.Title}: {item.Error}")), "Close", false).ShowDialog<bool>(owner);
     }
 
