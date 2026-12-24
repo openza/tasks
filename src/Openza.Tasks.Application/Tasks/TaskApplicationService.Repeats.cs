@@ -52,7 +52,10 @@ public sealed partial class TaskApplicationService
         if (!HasOpenzaRepeat(task) || !task.IsOpen)
             throw new OperationRestrictedException("Only an open repeating task can be skipped.");
         var rule = RepeatRule.Parse(task.RecurrenceRule!);
-        var next = NextRoundDates(task, rule, LocalToday())
+        // An "after finishing" repeat counts from today, but a skip never moves a task earlier.
+        var current = task.PlannedOn ?? LocalDay(task.PlannedAt) ?? task.DeadlineOn ?? LocalDay(task.DeadlineAt);
+        var countFrom = rule.Mode == RepeatMode.AfterCompletion && current > LocalToday() ? current.Value : LocalToday();
+        var next = NextRoundDates(task, rule, countFrom)
             ?? throw new OperationRestrictedException("This is the last time this task repeats. Delete it or stop repeating instead.");
         return await UpdateTaskAsync(new UpdateTaskRequest
         {
@@ -82,7 +85,8 @@ public sealed partial class TaskApplicationService
         var text = request.RecurrenceRule.Value;
         if (string.IsNullOrWhiteSpace(text))
         {
-            if (original.RecurrenceRule is not null && !HasOpenzaRepeat(original))
+            if (original.RecurrenceRule is not null &&
+                (original.IntegrationId != IntegrationIds.Local || TaskFieldCapabilities.IsProviderLinked(original)))
                 throw new OperationRestrictedException("This repeat belongs to the app the task came from; change it there.");
             return request with { RecurrenceRule = OptionalValue<string?>.Set(null) };
         }
@@ -147,6 +151,14 @@ public sealed partial class TaskApplicationService
                     continue;
             }
         }
+        // Every derived ID is taken, for example after finishing and undoing many times with
+        // Personal Cloud. Still make the next round; it just can't be taken back automatically.
+        if (cloud is not null && !await sqlite.SupportsPersonalCloudWorkspaceAsync(cloud.InstanceId, cancellationToken).ConfigureAwait(false))
+            return;
+        var fallbackNow = DateTimeOffset.UtcNow;
+        var fallback = expected with { Id = "task_" + Guid.NewGuid().ToString("N"), CreatedAt = fallbackNow, UpdatedAt = fallbackNow };
+        await CreateRoundTaskAsync(sqlite, fallback, cancellationToken).ConfigureAwait(false);
+        await CopySubtasksAsync(sqlite, round.Id, fallback, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task TakeBackNextRoundAsync(SqliteTaskStore sqlite, TaskItem round, CancellationToken cancellationToken)
@@ -188,19 +200,29 @@ public sealed partial class TaskApplicationService
         foreach (var source in await ReadDescendantsAsync(roundId, cancellationToken).ConfigureAwait(false))
         {
             if (source.ParentId is null || !newIds.TryGetValue(source.ParentId, out var parentId)) continue;
-            for (var attempt = 0; attempt < NextRoundIdAttempts; attempt++)
+            string? copyId = null;
+            for (var attempt = 0; attempt < NextRoundIdAttempts && copyId is null; attempt++)
             {
                 var id = NextRoundId(source.Id, attempt);
                 var use = await sqlite.GetTaskIdUseAsync(id, cloud?.InstanceId, cancellationToken).ConfigureAwait(false);
-                if (use == TaskIdUse.Active) { newIds[source.Id] = id; break; }
-                if (use != TaskIdUse.Free) continue;
-                var now = DateTimeOffset.UtcNow;
-                await CreateRoundTaskAsync(sqlite, SubtaskCopy(source, next, parentId) with { Id = id, CreatedAt = now, UpdatedAt = now },
-                    cancellationToken).ConfigureAwait(false);
-                newIds[source.Id] = id;
-                break;
+                // Already made under this round, for example by another computer.
+                if (use == TaskIdUse.Active && (await Store.GetTaskAsync(id, cancellationToken).ConfigureAwait(false))?.ParentId == parentId)
+                    copyId = id;
+                else if (use == TaskIdUse.Free)
+                    copyId = await CreateSubtaskCopyAsync(sqlite, source, next, parentId, id, cancellationToken).ConfigureAwait(false);
             }
+            newIds[source.Id] = copyId ?? await CreateSubtaskCopyAsync(sqlite, source, next, parentId,
+                "task_" + Guid.NewGuid().ToString("N"), cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private async Task<string> CreateSubtaskCopyAsync(SqliteTaskStore sqlite, TaskItem source, TaskItem next, string parentId, string id,
+        CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await CreateRoundTaskAsync(sqlite, SubtaskCopy(source, next, parentId) with { Id = id, CreatedAt = now, UpdatedAt = now },
+            cancellationToken).ConfigureAwait(false);
+        return id;
     }
 
     private async Task<bool> HasUnchangedSubtaskCopiesAsync(string roundId, TaskItem next, CancellationToken cancellationToken)

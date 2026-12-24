@@ -91,6 +91,29 @@ public sealed class RepeatingTaskServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Skipping_an_after_finishing_repeat_never_moves_it_earlier()
+    {
+        var (_, service) = await CreateAsync();
+        var task = await CreateRepeatingAsync(service, RepeatRule.AfterCompletion(RepeatFrequency.Daily, 3), Today.AddDays(10));
+
+        var skipped = await service.SkipRoundAsync(task.Id);
+
+        Assert.Equal(Today.AddDays(13), skipped.PlannedOn);
+    }
+
+    [Fact]
+    public async Task Old_repeat_text_on_a_local_task_can_be_cleared()
+    {
+        var (store, service) = await CreateAsync();
+        var task = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Legacy" });
+        await store.UpsertTaskAsync((await store.GetTaskAsync(task.Id))! with { RecurrenceRule = "FREQ=WEEKLY" });
+
+        var cleared = await service.UpdateTaskAsync(new UpdateTaskRequest { TaskId = task.Id, RecurrenceRule = OptionalValue<string?>.Set(null) });
+
+        Assert.Null(cleared.RecurrenceRule);
+    }
+
+    [Fact]
     public async Task Finishing_late_gives_one_next_round()
     {
         var (_, service) = await CreateAsync();
