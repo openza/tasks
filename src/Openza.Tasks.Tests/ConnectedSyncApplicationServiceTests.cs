@@ -77,6 +77,33 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         Assert.Equal(expected, result.PersonalCloud.RemainingChanges);
     }
 
+    [Fact]
+    public async Task Phase_changes_stay_on_the_callers_context_when_the_follow_up_fails_without_a_bridge_run()
+    {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
+        var passes = 0;
+        // An unfinished first sync skips the bridge, so its "Skipped" state is published after the follow-up.
+        var cloud = new Cloud(_trace)
+        {
+            OnSync = _ => ++passes == 1
+                ? Task.FromResult(new PersonalCloudSyncResult(1, 0, 1)
+                {
+                    RemainingChanges = 3,
+                    InitialSyncProgress = new("synthetic-instance", "synthetic-device", PersonalCloudInitialSyncPhase.Uploading, 1, 4),
+                })
+                : Task.FromException<PersonalCloudSyncResult>(new InvalidOperationException("Synthetic follow-up failure")),
+        };
+        var service = await CreateAsync(new(_trace), cloud);
+        var contexts = new List<SynchronizationContext?>();
+
+        var result = await service.RunAsync(phaseChanged: _ => contexts.Add(SynchronizationContext.Current));
+
+        Assert.Equal("Synthetic follow-up failure", result.PersonalCloudError);
+        Assert.DoesNotContain("bridge", _trace);
+        Assert.All(contexts, context => Assert.Same(ui, context));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -131,7 +131,7 @@ public sealed class ConnectedSyncApplicationService(
                     try
                     {
                         var waiting = await Task.Run(() => local.GetPersonalCloudWaitingChangesAsync(
-                            connection.InstanceId, connection.DeviceId, CancellationToken.None)).ConfigureAwait(false);
+                            connection.InstanceId, connection.DeviceId, CancellationToken.None));
                         cloudResult = cloudResult! with { RemainingChanges = waiting.Ready };
                     }
                     catch (Exception exception)
