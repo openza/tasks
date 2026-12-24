@@ -1077,6 +1077,7 @@ public sealed partial class CliContractTests
         var restored = await RunAsync("restore-point", "restore", "other-computer.db", "--yes", "--format", "json");
         Assert.Equal(0, restored.ExitCode);
         Assert.Contains($"1 change was still waiting for {name}", restored.Stderr, StringComparison.Ordinal);
+        Assert.Contains("openza sync failed list", restored.Stderr, StringComparison.Ordinal);
         Assert.Contains("completion_waiting", (await RunAsync("sync", "failed", "list")).Stdout, StringComparison.Ordinal);
         AssertCliError(await RunAsync("sync", "failed", "send", "completion_waiting", "--format", "json"), 5, "confirmation_required");
         AssertCliError(await RunAsync("sync", "failed", "send", "unknown", "--yes", "--format", "json"), 3, "not_found_or_ambiguous");

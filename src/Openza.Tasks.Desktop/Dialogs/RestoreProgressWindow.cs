@@ -80,7 +80,7 @@ public sealed class RestoreProgressWindow : Window
         foreach (var step in _steps) step.Text.Text = $"{(step.Stage == RestoreStage.CreatingSafetyPoint && result is { SafetyPointCreated: false } ? "Not needed" : "Done")}: {step.Label}";
         _progressBar.IsVisible = false;
         _cancel.IsVisible = false;
-        if (result?.Notice is { } notice) _result.Text = $"Backup restored. {notice}";
+        if (result?.Notice is not null) _result.Text = "Backup restored. " + string.Join("\n\n", result.NoticeParagraphs);
         _result.IsVisible = true;
         _close.IsVisible = true;
         _close.Focus();

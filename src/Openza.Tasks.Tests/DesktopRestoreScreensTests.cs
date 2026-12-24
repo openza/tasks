@@ -30,12 +30,31 @@ public sealed class DesktopRestoreScreensTests(EditorTestSession fixture)
             window.Finish(true, result);
             window.UpdateLayout();
 
-            Assert.Contains($"Backup restored. {result.Notice}", Texts(window));
+            Assert.Equal(4, result.NoticeParagraphs.Count);
+            Assert.Contains("Backup restored. " + string.Join("\n\n", result.NoticeParagraphs), Texts(window));
+            Assert.DoesNotContain(Texts(window), text => text?.Contains("openza sync", StringComparison.Ordinal) == true);
             Save(window, "restore-window.png");
         }
         finally { window.Close(); }
         return true;
     }, CancellationToken.None);
+
+    [Theory]
+    [InlineData(0, 0, 0, 0, 2)]
+    [InlineData(1, 0, 0, 0, 3)]
+    [InlineData(0, 1, 0, 0, 3)]
+    [InlineData(0, 0, 1, 0, 3)]
+    [InlineData(0, 0, 0, 1, 3)]
+    [InlineData(1, 1, 1, 1, 4)]
+    public void Restore_message_leaves_out_paragraphs_that_do_not_apply(int items, int deletions, int restores, int waiting, int paragraphs)
+    {
+        var result = new RestoreResult(true, items, deletions, "Todoist", WaitingAppChangeCount: waiting, UnsentCloudRestoreCount: restores);
+
+        Assert.Equal(paragraphs, result.NoticeParagraphs.Count);
+        Assert.All(result.NoticeParagraphs, text => Assert.Equal(text.Trim(), text));
+        Assert.Equal(string.Join(" ", result.NoticeParagraphs), result.Notice);
+        Assert.Empty(new RestoreResult().NoticeParagraphs);
+    }
 
     [Fact]
     public Task Kept_changes_say_whether_they_can_be_sent() => fixture.Session.Dispatch(async () =>
@@ -87,10 +106,26 @@ public sealed class DesktopRestoreScreensTests(EditorTestSession fixture)
             workspace.GetVisualDescendants().OfType<TextBlock>().First(text => text.Text == "Failed provider changes").BringIntoView();
             window.UpdateLayout();
             Save(window, "send-or-discard.png");
+            // The change that can't be sent offers only Discard.
+            Assert.Equal(["Discard completion for Book the meeting room", "Discard title change for Water the plants", "Send title change for Water the plants"], ButtonNames(workspace));
+
+            // Editing the title makes the waiting change out of date; setting it back makes it sendable again.
+            foreach (var (edited, canSend) in new[] { ("Water the garden", false), ("Water the plants", true) })
+            {
+                await store.UpsertTaskAsync((await store.GetTaskAsync(linked.Id))! with { Title = edited });
+                for (var attempt = 0; attempt < 400 && viewModel.FailedProviderWrites.Any(write => write.CanSend) != canSend; attempt++)
+                    await Task.Delay(25);
+                window.UpdateLayout();
+                Assert.Equal(canSend ? 3 : 2, ButtonNames(workspace).Count);
+            }
         }
         finally { window?.Close(); await Task.Delay(100); TestDirectory.Delete(directory); }
         return true;
     }, CancellationToken.None);
+
+    private static List<string?> ButtonNames(Avalonia.Visual root) =>
+        root.GetVisualDescendants().OfType<Button>().Where(button => button.Content is "Send" or "Discard" && button.IsEffectivelyVisible)
+            .Select(Avalonia.Automation.AutomationProperties.GetName).Order(StringComparer.Ordinal).ToList();
 
     private static List<string?> Texts(Avalonia.Visual root) =>
         root.GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text).ToList();

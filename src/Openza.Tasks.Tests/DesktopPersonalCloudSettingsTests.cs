@@ -307,11 +307,17 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
             {
                 var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
                 await store.InitializeAsync();
-                await store.UpsertTaskAsync(new TaskItem { Id = "task_named", Title = "Synthetic task" });
+                await store.SetIntegrationConfiguredAsync(IntegrationIds.Todoist, true);
+                await store.UpsertProviderSourceItemAsync(new()
+                {
+                    Id = "source_named", IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
+                    ExternalId = "remote_named", ProviderTaskId = "remote_named", Title = "Synthetic task",
+                });
+                var linked = (await store.AdoptProviderSourceItemAsync("source_named"))!;
                 var completion = new PendingCompletion
                 {
-                    Id = "completion_named", TaskId = "task_named", Provider = IntegrationIds.Todoist,
-                    ProviderTaskId = "remote_named", Completed = true, RetryCount = TaskSyncEngine.MaxProviderWriteAttempts,
+                    Id = "completion_named", TaskId = linked.Id, Provider = IntegrationIds.Todoist,
+                    ProviderTaskId = "remote_named", Completed = false, RetryCount = TaskSyncEngine.MaxProviderWriteAttempts,
                 };
                 await store.QueueCompletionAsync(completion);
                 Assert.True(await store.MovePendingCompletionToFailedAsync(completion, RestoredProviderWrites.Marker, DateTimeOffset.UtcNow));
@@ -331,7 +337,7 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                     names = workspace.GetVisualDescendants().OfType<Button>().Where(button => button.Content is "Send" or "Discard" && button.IsVisible)
                         .Select(Avalonia.Automation.AutomationProperties.GetName).ToList();
                 }
-                Assert.Equal(["Send completion for Synthetic task", "Discard completion for Synthetic task"], names);
+                Assert.Equal(["Send reopening for Synthetic task", "Discard reopening for Synthetic task"], names);
                 return true;
             }
             finally { window?.Close(); TestDirectory.Delete(directory); }

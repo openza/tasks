@@ -82,7 +82,7 @@ public static class RestoredProviderWrites
     }
 
     /// <summary>Says what a kept change is and whether it can be sent now.</summary>
-    public static async Task<string> DescribeAsync(ITaskStore store, FailedProviderWrite write, CancellationToken cancellationToken = default)
+    public static async Task<(string Text, bool CanSend)> DescribeAsync(ITaskStore store, FailedProviderWrite write, CancellationToken cancellationToken = default)
     {
         var date = write.PlannedAt is { } time ? time.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
             : write.PlannedOn?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -92,8 +92,8 @@ public static class RestoredProviderWrites
             ProviderWriteTypes.DateUpdate => date is null ? "Remove the date" : $"Change the date to {date}",
             _ => $"Change the title to \"{write.Title}\"",
         };
-        return $"{Marker}: {change}. " + (await FindRefusalAsync(store, write, cancellationToken).ConfigureAwait(false)
-            ?? $"Send it to {IntegrationIds.DisplayName(write.Provider)}, or discard it.");
+        var refusal = await FindRefusalAsync(store, write, cancellationToken).ConfigureAwait(false);
+        return ($"{Marker}: {change}. " + (refusal ?? $"Send it to {IntegrationIds.DisplayName(write.Provider)}, or discard it."), refusal is null);
     }
 
     /// <summary>

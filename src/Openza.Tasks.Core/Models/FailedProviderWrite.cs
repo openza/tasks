@@ -35,6 +35,10 @@ public sealed record FailedProviderWrite
         _ => "change",
     }) + $" for {TaskTitle}";
 
+    /// <summary>Whether Send would work now. Set when the list is read; a sync or a new connection can change it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanSend { get; init; }
+
     /// <summary>The change was still waiting on another computer when it made the restored backup.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsFromRestoredBackup => ErrorMessage.StartsWith(Sync.RestoredProviderWrites.Marker, StringComparison.Ordinal);

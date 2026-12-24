@@ -20,32 +20,51 @@ public sealed record RestoreResult(
     int UnsentCloudRestoreCount = 0)
 {
     /// <summary>Plain-language follow-up for the user, or null when nothing needs reconnecting.</summary>
-    public string? Notice => !DetachedFromPersonalCloud ? null
-        : "Your tasks, projects, Spaces and labels are back on this computer. This backup came from a different Personal Cloud connection, so Personal Cloud is not connected here. "
-            + $"To sync again, connect Personal Cloud in Settings{(ConnectedApps is null ? "" : $", and reconnect {ConnectedApps}")}. "
-            + "Connect before you make changes: items also in the cloud will change to the cloud version, and items deleted there since the backup will be removed."
-            + UnsentCloudItemCount switch
-            {
-                0 => "",
-                1 => " 1 item had changes that never reached the cloud. They are on this computer, but the cloud version replaces them if it has that item.",
-                _ => $" {UnsentCloudItemCount} items had changes that never reached the cloud. They are on this computer, but the cloud version replaces them if it has those items.",
-            }
-            + UnsentCloudDeletionCount switch
-            {
-                0 => "",
-                1 => " 1 deletion never reached the cloud, so that item may come back when you connect.",
-                _ => $" {UnsentCloudDeletionCount} deletions never reached the cloud, so those items may come back when you connect.",
-            }
-            + UnsentCloudRestoreCount switch
-            {
-                0 => "",
-                1 => " 1 task was brought back from Recently deleted, but the cloud still has it as deleted. It is on this computer until you connect. Connecting deletes it again.",
-                _ => $" {UnsentCloudRestoreCount} tasks were brought back from Recently deleted, but the cloud still has them as deleted. They are on this computer until you connect. Connecting deletes them again.",
-            }
-            + (WaitingAppChangeCount == 0 ? ""
-                : $" {Changes(WaitingAppChangeCount)} still waiting for {ConnectedApps ?? "a connected app"} and {(WaitingAppChangeCount == 1 ? "was" : "were")} not sent. "
-                    + "To send or discard each one, open Sync and look under Failed provider changes, or run 'openza sync failed list'."
+    public string? Notice => DetachedFromPersonalCloud ? string.Join(" ", NoticeParagraphs) : null;
+
+    /// <summary>The same text as <see cref="Notice"/>, one topic at a time. Topics that don't apply are left out.</summary>
+    public IReadOnlyList<string> NoticeParagraphs
+    {
+        get
+        {
+            if (!DetachedFromPersonalCloud) return [];
+            List<string> paragraphs =
+            [
+                "Your tasks, projects, Spaces and labels are back on this computer.",
+                "This backup came from a different Personal Cloud connection, so Personal Cloud is not connected here. "
+                    + $"To sync again, connect Personal Cloud in Settings{(ConnectedApps is null ? "" : $", and reconnect {ConnectedApps}")}. "
+                    + "Connect before you make changes: items also in the cloud will change to the cloud version, and items deleted there since the backup will be removed.",
+            ];
+            string[] unsent =
+            [
+                UnsentCloudItemCount switch
+                {
+                    0 => "",
+                    1 => "1 item had changes that never reached the cloud. They are on this computer, but the cloud version replaces them if it has that item.",
+                    _ => $"{UnsentCloudItemCount} items had changes that never reached the cloud. They are on this computer, but the cloud version replaces them if it has those items.",
+                },
+                UnsentCloudDeletionCount switch
+                {
+                    0 => "",
+                    1 => "1 deletion never reached the cloud, so that item may come back when you connect.",
+                    _ => $"{UnsentCloudDeletionCount} deletions never reached the cloud, so those items may come back when you connect.",
+                },
+                UnsentCloudRestoreCount switch
+                {
+                    0 => "",
+                    1 => "1 task was brought back from Recently deleted, but the cloud still has it as deleted. It is on this computer until you connect. Connecting deletes it again.",
+                    _ => $"{UnsentCloudRestoreCount} tasks were brought back from Recently deleted, but the cloud still has them as deleted. They are on this computer until you connect. Connecting deletes them again.",
+                },
+            ];
+            if (unsent.Any(text => text.Length > 0))
+                paragraphs.Add(string.Join(" ", unsent.Where(text => text.Length > 0)));
+            if (WaitingAppChangeCount > 0)
+                paragraphs.Add($"{Changes(WaitingAppChangeCount)} still waiting for {ConnectedApps ?? "a connected app"} and {(WaitingAppChangeCount == 1 ? "was" : "were")} not sent. "
+                    + "To send or discard each one, open Sync and look under Failed provider changes."
                     + (UnsendableAppChangeCount == 0 ? "" : $" {UnsendableAppChangeCount} of them can't be sent as things are; the list says why."));
+            return paragraphs;
+        }
+    }
 
     private static string Changes(int count) => count == 1 ? "1 change was" : $"{count} changes were";
 }

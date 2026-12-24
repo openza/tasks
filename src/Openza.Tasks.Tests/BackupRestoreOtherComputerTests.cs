@@ -307,7 +307,7 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
             Assert.Equal((1, 0), (result.WaitingAppChangeCount, result.UnsendableAppChangeCount));
             Assert.Contains("1 change was still waiting for Todoist and was not sent", result.Notice, StringComparison.Ordinal);
             Assert.Contains("Failed provider changes", result.Notice, StringComparison.Ordinal);
-            Assert.Contains("sync failed list", result.Notice, StringComparison.Ordinal);
+            Assert.DoesNotContain("openza sync", result.Notice, StringComparison.Ordinal);
             Assert.Equal(backupHash, Hash(old.DatabasePath));
             var changes = new ProviderWriteFailureApplicationService(live);
             var entry = Assert.Single(await changes.ListAsync());
@@ -551,6 +551,7 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
         await viewModel.InitializeAsync();
         await viewModel.RefreshFailedProviderWritesAsync();
         var entry = Assert.Single(viewModel.FailedProviderWrites);
+        Assert.False(entry.CanSend);
 
         await viewModel.SendFailedProviderWriteAsync(entry.Id);
         Assert.Contains("Sync Todoist first", viewModel.StatusMessage, StringComparison.Ordinal);
@@ -559,7 +560,7 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
         await Task.Delay(1100);
         await viewModel.RunTodoistSyncAsync();
         Assert.Empty(provider.Writes);
-        Assert.Single(viewModel.FailedProviderWrites);
+        Assert.True(Assert.Single(viewModel.FailedProviderWrites).CanSend); // The sync itself updated the list.
         await viewModel.SendFailedProviderWriteAsync(entry.Id);
         Assert.Equal("remote_waiting title=New title", Assert.Single(provider.Writes));
         Assert.Empty(viewModel.FailedProviderWrites);
