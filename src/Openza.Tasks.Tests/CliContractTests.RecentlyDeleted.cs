@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Credentials;
+using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Desktop.Services;
 using Openza.Tasks.Desktop.ViewModels;
@@ -57,5 +59,17 @@ public sealed partial class CliContractTests
         Assert.Contains("pending_intents", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("deleted\":true", result.Stdout, StringComparison.Ordinal);
         Assert.NotNull(await store.GetTaskAsync("conflicted"));
+
+        await store.UpsertTaskAsync(new TaskItem { Id = "settled", Title = "Synthetic" });
+        var batch = await RunAsync("task", "delete", "conflicted", "settled", "--permanent", "--yes", "--format", "json");
+
+        Assert.NotEqual(0, batch.ExitCode);
+        using var results = JsonDocument.Parse(batch.Stdout);
+        var rows = results.RootElement.GetProperty("data").EnumerateArray().ToArray();
+        Assert.Equal("pending_intents", rows[0].GetProperty("code").GetString());
+        Assert.Equal(0, rows[1].GetProperty("exitCode").GetInt32());
+        Assert.NotNull(await store.GetTaskAsync("conflicted"));
+        Assert.Null(await store.GetTaskAsync("settled"));
+        Assert.Empty(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted }));
     }
 }

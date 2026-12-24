@@ -147,11 +147,15 @@ public sealed partial class TaskApplicationService
         var selected = selection.ToHashSet(StringComparer.Ordinal);
         var results = new Dictionary<string, TaskBulkItemResult>(StringComparer.Ordinal);
         var coveredBy = new Dictionary<string, string>(StringComparer.Ordinal);
+        IReadOnlyList<TaskItem> trash = selection.All(byId.ContainsKey) ? []
+            : await ListTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted, IncludeSubtasks = true }, cancellationToken);
         foreach (var id in selection)
         {
             if (!byId.TryGetValue(id, out var task))
             {
-                results[id] = new TaskBulkItemResult(id, id, "Task not found.");
+                results[id] = trash.FirstOrDefault(item => item.Id == id) is { } deleted
+                    ? new TaskBulkItemResult(id, deleted.Title, "This task is in Recently deleted.")
+                    : new TaskBulkItemResult(id, id, "Task not found.");
                 continue;
             }
             if (includeTree && TopSelectedAncestor(task) is { } root)

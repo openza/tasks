@@ -1544,7 +1544,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnUndoTaskDeleteClicked(object? sender, RoutedEventArgs e)
     {
-        if (ViewModel.TaskDeletionUndoId is { } id)
+        if (ViewModel is { CanUndoTaskDeletion: true, TaskDeletionUndoId: { } id })
             await ChangeTrashAsync(id, permanently: false);
     }
 

@@ -176,6 +176,53 @@ public sealed class PersonalCloudSharedWorkerAcceptanceTests
             Assert.Null(await second.Store.GetTaskAsync(child.Id));
             Assert.Empty(await DeletedIdsAsync(second.Store));
 
+            // A synced bulk delete is undone as one batch, with its parents, project and labels.
+            var project = await first.Service.CreateProjectAsync(null, "Synthetic project");
+            await first.Service.CreateLabelAsync("Synthetic label");
+            var batchParent = await first.Service.CreateTaskAsync(new() { Title = "Batch parent", Project = project.Id, Labels = ["Synthetic label"] });
+            var batchChild = await first.Service.CreateTaskAsync(new() { Title = "Batch child", ParentId = batchParent.Id });
+            var batchOther = await first.Service.CreateTaskAsync(new() { Title = "Batch other", Project = project.Id, Labels = ["Synthetic label"] });
+            var batch = new[] { batchParent.Id, batchChild.Id, batchOther.Id };
+            await first.SyncAsync();
+            var deletion = await first.Service.DeleteTasksAsync(batch);
+            Assert.All(deletion.Items, item => Assert.Null(item.Error));
+            await first.SyncAsync();
+            await second.SyncAsync();
+            Assert.Equal(batch.Order(), await DeletedIdsAsync(second.Store));
+            Assert.All(await first.Service.UndoTasksAsync(deletion.Undo), item => Assert.Null(item.Error));
+            await first.SyncAsync();
+            await second.SyncAsync();
+            foreach (var device in new[] { first, second })
+            {
+                Assert.Empty(await DeletedIdsAsync(device.Store));
+                Assert.Equal(batchParent.Id, (await device.Store.GetTaskAsync(batchChild.Id))!.ParentId);
+                foreach (var id in new[] { batchParent.Id, batchOther.Id })
+                {
+                    var restored = (await device.Store.GetTaskAsync(id))!;
+                    Assert.Equal(project.Id, restored.ProjectId);
+                    Assert.Equal("Synthetic label", Assert.Single(restored.Labels).Name);
+                }
+            }
+
+            // A task deleted on the other desktop is reported, and the rest of the batch still syncs.
+            await second.Service.DeleteTaskAsync(batchOther.Id);
+            await second.SyncAsync();
+            await first.SyncAsync();
+            var edit = await first.Service.EditTasksAsync([batchParent.Id, batchOther.Id],
+                new() { TaskId = batchParent.Id, Labels = OptionalValue<IReadOnlyList<string>>.Set([]), Priority = OptionalValue<int>.Set(1) });
+            Assert.Null(edit.Items[0].Error);
+            Assert.Equal("Batch other", edit.Items[1].Title);
+            Assert.NotNull(edit.Items[1].Error);
+            await first.SyncAsync();
+            await second.Service.RestoreRecentlyDeletedTaskAsync(batchOther.Id);
+            await second.SyncAsync();
+            await first.SyncAsync();
+            foreach (var device in new[] { first, second })
+            {
+                Assert.Empty((await device.Store.GetTaskAsync(batchParent.Id))!.Labels);
+                Assert.Single((await device.Store.GetTaskAsync(batchOther.Id))!.Labels);
+            }
+
             // Delete and purge queued together, as task delete --permanent does.
             await second.Service.DeleteTaskSubtreeWithSummaryAsync(parent.Id, permanently: true);
             await second.SyncAsync();
