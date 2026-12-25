@@ -70,7 +70,11 @@ public sealed partial class SqliteTaskStore
         var command = connection.CreateCommand();
         command.CommandText = "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_cloud_pairing_comparison')";
         if (Convert.ToInt64(command.ExecuteScalar()) != 0) return false;
-        command.CommandText = "SELECT EXISTS(SELECT 1 FROM personal_cloud_pairing_comparison WHERE instance_id=@i AND device_id=@d AND state IN ('downloading','awaiting_choice'))";
+        // A first sync that is already complete never holds, whatever an unfinished comparison says.
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM personal_cloud_pairing_comparison WHERE instance_id=@i AND device_id=@d AND state IN ('downloading','awaiting_choice'))
+            AND NOT EXISTS(SELECT 1 FROM personal_cloud_initial_sync WHERE instance_id=@i AND device_id=@d AND phase='Complete')
+            """;
         command.Parameters.AddWithValue("@i", instanceId);
         command.Parameters.AddWithValue("@d", deviceId);
         return Convert.ToInt64(command.ExecuteScalar()) != 0;
