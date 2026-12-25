@@ -1,3 +1,4 @@
+using Openza.Tasks.Core.Sync;
 using System.Reflection;
 using Microsoft.Identity.Client;
 using Openza.Tasks.Core.Credentials;
@@ -74,9 +75,9 @@ public sealed class DesktopMicrosoftAuthService(ICredentialStore credentials) : 
         {
             var app = CreateClient(feature);
             var saved = (await app.GetAccountsAsync().ConfigureAwait(false)).FirstOrDefault(item => item.HomeAccountId.Identifier == account.HomeAccountId);
-            if (saved is null) throw new InvalidOperationException("Sign in to your Microsoft account again.");
+            if (saved is null) throw new ProviderSignInRequiredException("Sign in to your Microsoft account again.");
             try { return (await app.AcquireTokenSilent(Scopes(feature), saved).ExecuteAsync(cancellationToken).ConfigureAwait(false)).AccessToken; }
-            catch (MsalUiRequiredException) { throw new InvalidOperationException("Sign in to your Microsoft account again."); }
+            catch (MsalUiRequiredException) { throw new ProviderSignInRequiredException("Sign in to your Microsoft account again."); }
         }
         finally { _gate.Release(); }
     }

@@ -89,5 +89,9 @@ public sealed record SyncSummary(
 
     public static string? ErrorCodeFor(Exception exception) =>
         exception is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden }
+            or ProviderSignInRequiredException || exception.InnerException is ProviderSignInRequiredException
             ? AuthenticationRequiredCode : null;
 }
+
+/// <summary>The saved sign-in for a connected account is gone or expired; only signing in again fixes it.</summary>
+public sealed class ProviderSignInRequiredException(string message) : InvalidOperationException(message);

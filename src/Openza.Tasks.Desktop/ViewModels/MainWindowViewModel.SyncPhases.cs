@@ -53,8 +53,7 @@ public sealed partial class MainWindowViewModel
     {
         // An error message from an older version of this flow must not linger over the list either.
         if (_isSyncError) DismissStatusMessage();
-        var decisions = IsPersonalCloudConnected ? PersonalCloudTaskConflicts.Count : 0;
-        SetSyncRunProblems(DescribeSyncProblems(result, cloudError, decisions));
+        SetSyncRunResult(result, cloudError);
     }
 
     private static string SyncPhaseName(ConnectedSyncPhase phase) => phase switch

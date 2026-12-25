@@ -51,6 +51,7 @@ public sealed partial class MainWindowViewModel
         var hadConflicts = HasPersonalCloudTaskConflicts;
         UpdateInPlace(PersonalCloudTaskConflicts, conflicts, IsSameConflict);
         OnPropertyChanged(nameof(HasPersonalCloudTaskConflicts));
+        RebuildSyncProblems();
         OnPropertyChanged(nameof(PersonalCloudStatusText));
         if (conflicts.Count > 0) PersonalCloudSummaryText = CurrentTaskConflictSummary(conflicts.Count);
         else if (hadConflicts && IsPersonalCloudConnected)
