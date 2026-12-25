@@ -23,6 +23,9 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Equal("Change project", dialog.Title);
         SaveFrame(dialog, $"{prefix}_1_project");
         dialog.Close();
+        await context.Vm.CreateSpaceAsync("Second space");
+        await Until(() => context.Vm.HasSeveralSpaces && !context.Vm.IsBusy);
+        context.Window.UpdateLayout();
         var picker = context.Window.FindControl<ComboBox>("SpacePicker")!;
         var selectedTitle = picker.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == context.Vm.SelectedSpace!.Title);
         Assert.True(selectedTitle.Bounds.Width >= selectedTitle.DesiredSize.Width);
@@ -62,6 +65,9 @@ public sealed partial class DesktopControlBehaviorTests
     [InlineData("A long Space name for planning projects across the whole team", true)]
     public Task Space_picker_constrains_long_names_without_clipping_short_names(string name, bool trimmed) => Run(async context =>
     {
+        // The picker shows only with two or more spaces.
+        await context.Vm.CreateSpaceAsync("Second space");
+        await Until(() => context.Vm.HasSeveralSpaces && !context.Vm.IsBusy);
         await context.Vm.RenameSpaceAsync(context.Vm.SelectedSpace!, name);
         await Task.Delay(80);
         context.Window.UpdateLayout();
@@ -82,6 +88,9 @@ public sealed partial class DesktopControlBehaviorTests
     [Fact]
     public Task Long_space_names_trim_in_dropdown_and_collapsed_menu() => Run(async context =>
     {
+        // The picker shows only with two or more spaces.
+        await context.Vm.CreateSpaceAsync("Second space");
+        await Until(() => context.Vm.HasSeveralSpaces && !context.Vm.IsBusy);
         const string name = "Northern Operations and International Delivery Coordination";
         await context.Vm.RenameSpaceAsync(context.Vm.SelectedSpace!, name);
         var picker = context.Window.FindControl<ComboBox>("SpacePicker")!;

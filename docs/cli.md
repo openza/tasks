@@ -256,6 +256,14 @@ must include `Z` or an explicit UTC offset. JSON task output adds nullable
 Reminders stay on this device and do not send notifications or sync through
 Personal Cloud.
 
+`task checklist ID` lists a task's checklist items (its direct subtasks) in their
+shared order. `task move-item ID` moves one item among the items of its task with
+exactly one of `--first`, `--last`, `--up`, `--down`, `--before OTHER` or
+`--after OTHER`, and prints the checklist in its new order. Use `--revision N`
+to refuse the move if the item changed. Exit codes: 2 for a task that is not an
+item, a missing choice or an item of another task, 3 not found, 4 changed
+meanwhile. The order stays on this computer until Personal Cloud supports it.
+
 `task delete ID --dry-run` reports the task title and count of all subtasks
 (descendants, including nested levels) without changing data and does not
 require `--yes`. `task delete ID` moves the task and its descendants to Recently

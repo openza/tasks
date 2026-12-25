@@ -267,6 +267,7 @@ public sealed partial class TaskApplicationService
         WorkflowStatus = source.WorkflowStatus,
         CompletionState = TaskCompletionState.Open,
         DurationMinutes = source.DurationMinutes,
+        ChecklistOrder = source.ChecklistOrder,
         Labels = source.Labels,
     };
 
@@ -279,7 +280,7 @@ public sealed partial class TaskApplicationService
         var seen = new HashSet<string>(StringComparer.Ordinal) { rootId };
         var queue = new Queue<string>([rootId]);
         while (queue.TryDequeue(out var parent))
-            foreach (var child in children[parent].OrderBy(task => task.CreatedAt).ThenBy(task => task.Id, StringComparer.Ordinal))
+            foreach (var child in children[parent].Order(ChecklistOrdering.Comparer))
                 if (seen.Add(child.Id)) { result.Add(child); queue.Enqueue(child.Id); }
         return result;
     }

@@ -111,6 +111,60 @@ public sealed class DesktopThemeTests(EditorTestSession fixture)
         }
     }
 
+    [Theory]
+    [InlineData("Light")]
+    [InlineData("Dark")]
+    public void Charcoal_sidebar_text_and_focus_are_readable_on_every_sidebar_surface(string theme)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "../../../../../src/Openza.Tasks.Desktop/Styles/DesignTokens.axaml");
+        var document = XDocument.Load(Path.GetFullPath(path));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var dictionary = document.Descendants().Single(node => node.Name.LocalName == "ResourceDictionary" &&
+            (string?)node.Attribute(x + "Key") == theme);
+        Color Brush(string key) => Color.Parse((string)dictionary.Elements()
+            .Single(node => (string?)node.Attribute(x + "Key") == "OpenzaSidebar" + key + "Brush").Attribute("Color")!);
+
+        foreach (var surface in new[] { "Background", "Hover" })
+        {
+            Assert.True(Contrast(Brush("Text"), Brush(surface)) >= 4.5, $"Text on {surface}");
+            Assert.True(Contrast(Brush("Count"), Brush(surface)) >= 4.5, $"Count on {surface}");
+            Assert.True(Contrast(Brush("Focus"), Brush(surface)) >= 3, $"Focus on {surface}");
+        }
+        foreach (var surface in new[] { "Selected", "SelectedHover" })
+        {
+            Assert.True(Contrast(Brush("SelectedText"), Brush(surface)) >= 4.5, $"Selected text on {surface}");
+            Assert.True(Contrast(Brush("Focus"), Brush(surface)) >= 3, $"Focus on {surface}");
+        }
+    }
+
+    [Fact]
+    public void High_contrast_sidebar_uses_system_colours_and_highlights_the_chosen_list()
+    {
+        var resources = DesktopThemeController.CreateResources(Black);
+        Color Brush(string key) => Assert.IsType<SolidColorBrush>(resources["OpenzaSidebar" + key + "Brush"]).Color;
+        Assert.Equal(Colors.Black, Brush("Background"));
+        Assert.Equal(Colors.White, Brush("Text"));
+        Assert.Equal(Colors.White, Brush("Count"));
+        Assert.Equal(Colors.Yellow, Brush("Selected"));
+        Assert.Equal(Colors.Black, Brush("SelectedText"));
+    }
+
+    private static double Contrast(Color first, Color second)
+    {
+        static double Luminance(Color color)
+        {
+            static double Channel(byte value)
+            {
+                var c = value / 255.0;
+                return c <= 0.03928 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+            }
+            return 0.2126 * Channel(color.R) + 0.7152 * Channel(color.G) + 0.0722 * Channel(color.B);
+        }
+        var (light, dark) = (Luminance(first), Luminance(second));
+        if (light < dark) (light, dark) = (dark, light);
+        return (light + 0.05) / (dark + 0.05);
+    }
+
     [Fact]
     public async Task Existing_dialog_updates_system_colors_live_and_restores_preference_when_contrast_ends()
     {

@@ -33,6 +33,16 @@
             <SolidColorBrush x:Key="OpenzaPanelHoverBrush" Color="#E2E8F0" />
             <SolidColorBrush x:Key="OpenzaPanelFieldBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="OpenzaPanelFocusBrush" Color="#64748B" />
+            <!-- The charcoal sidebar keeps its own colours, so nothing meant for the light page lands on it. -->
+            <SolidColorBrush x:Key="OpenzaSidebarBackgroundBrush" Color="#1E293B" />
+            <SolidColorBrush x:Key="OpenzaSidebarHoverBrush" Color="#293649" />
+            <SolidColorBrush x:Key="OpenzaSidebarSelectedBrush" Color="#3A495F" />
+            <SolidColorBrush x:Key="OpenzaSidebarSelectedHoverBrush" Color="#44546B" />
+            <SolidColorBrush x:Key="OpenzaSidebarSeparatorBrush" Color="#36445A" />
+            <SolidColorBrush x:Key="OpenzaSidebarTextBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="OpenzaSidebarSelectedTextBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="OpenzaSidebarCountBrush" Color="#B6C2D2" />
+            <SolidColorBrush x:Key="OpenzaSidebarFocusBrush" Color="#A9CFFA" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
             <SolidColorBrush x:Key="OpenzaAppCanvasBrush" Color="#0F172A" />
@@ -64,6 +74,16 @@
             <SolidColorBrush x:Key="OpenzaPanelHoverBrush" Color="#243044" />
             <SolidColorBrush x:Key="OpenzaPanelFieldBrush" Color="#121A28" />
             <SolidColorBrush x:Key="OpenzaPanelFocusBrush" Color="#94A3B8" />
+            <!-- The charcoal sidebar keeps its own colours, so nothing meant for the light page lands on it. -->
+            <SolidColorBrush x:Key="OpenzaSidebarBackgroundBrush" Color="#0B1019" />
+            <SolidColorBrush x:Key="OpenzaSidebarHoverBrush" Color="#172033" />
+            <SolidColorBrush x:Key="OpenzaSidebarSelectedBrush" Color="#243044" />
+            <SolidColorBrush x:Key="OpenzaSidebarSelectedHoverBrush" Color="#2C3A50" />
+            <SolidColorBrush x:Key="OpenzaSidebarSeparatorBrush" Color="#1F2A3C" />
+            <SolidColorBrush x:Key="OpenzaSidebarTextBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="OpenzaSidebarSelectedTextBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="OpenzaSidebarCountBrush" Color="#B6C2D2" />
+            <SolidColorBrush x:Key="OpenzaSidebarFocusBrush" Color="#A9CFFA" />
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
 
