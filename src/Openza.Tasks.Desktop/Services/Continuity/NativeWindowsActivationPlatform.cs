@@ -94,6 +94,8 @@ internal sealed class NativeWindowsActivationWindow(Window window) : IWindowsAct
     }
     public void Activate()
     {
+        // With quick add on, a closed window waits hidden by the clock; opening Openza again shows it.
+        if (!window.IsVisible) window.Show();
         window.Activate();
         if (window.TryGetPlatformHandle() is { } handle)
             WindowsActivationDiagnostics.Write($"foreground result={SetForegroundWindow(handle.Handle)}");
