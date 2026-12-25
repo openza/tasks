@@ -3356,11 +3356,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             SpaceId = selected.Task.SpaceId,
             ParentId = selected.Task.Id,
             Kind = TaskListKind.All,
-            SortMode = TaskSortMode.CreatedNewest,
-            SortDirection = TaskSortDirection.Descending,
             IncludeSubtasks = true,
         };
-        var items = await Task.Run(() => _store.GetTasksAsync(query));
+        var items = ChecklistOrdering.Sort(await Task.Run(() => _store.GetTasksAsync(query)));
         if (!ReferenceEquals(selected, SelectedTask)) return;
         Subtasks.Clear();
         foreach (var task in items)

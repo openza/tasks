@@ -11,7 +11,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore(string databasePath, bool readOnly = false, TimeProvider? timeProvider = null) : ITaskStore
 {
-    public const int CurrentSchemaVersion = 24;
+    public const int CurrentSchemaVersion = 25;
     public const int MinimumReadOnlySchemaVersion = 5;
 
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
@@ -5379,13 +5379,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
                                source_url, completion_state, workflow_status, planned_on, planned_at, deadline_on, deadline_at,
                                scheduled_start, scheduled_end, duration_minutes, recurrence_rule,
                                notes, provider_metadata, source_metadata, local_metadata,
-                               created_at, updated_at, completed_at, revision, reminder_at)
+                               created_at, updated_at, completed_at, revision, reminder_at, checklist_order)
             VALUES (@id, @external_id, @space_id, @integration_id, @provider_connection_id, @title, @description, @source_description, @project_id, @parent_id,
                     @priority, @source_integration_id, @source_connection_id, @source_external_id, @source_provider_task_id,
                     @source_url, @completion_state, @workflow_status, @planned_on, @planned_at, @deadline_on, @deadline_at,
                     @scheduled_start, @scheduled_end, @duration_minutes, @recurrence_rule,
                     @notes, @provider_metadata, @source_metadata, @local_metadata,
-                    @created_at, @updated_at, @completed_at, @revision, @reminder_at)
+                    @created_at, @updated_at, @completed_at, @revision, @reminder_at, @checklist_order)
             ON CONFLICT(id) DO UPDATE SET
                 external_id = excluded.external_id,
                 space_id = excluded.space_id,
@@ -5462,6 +5462,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         command.Parameters.AddWithValue("@completed_at", ToDbValue(task.CompletedAt));
         command.Parameters.AddWithValue("@revision", task.Revision);
         command.Parameters.AddWithValue("@reminder_at", ToDbReminderInstant(task.ReminderAt));
+        // Set on insert only: an update never erases the order, which only SetChecklistOrdersAsync changes.
+        command.Parameters.AddWithValue("@checklist_order", task.ChecklistOrder is { } order ? order : DBNull.Value);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -5805,6 +5807,18 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
+        if (!(await GetColumnNamesAsync(connection, "tasks", cancellationToken).ConfigureAwait(false)).Contains("checklist_order"))
+        {
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0025_checklist_order.sql")
+                ?? throw new InvalidOperationException("The checklist order migration script is missing.");
+            using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        // 1 once this computer has downloaded the whole cloud copy again with checklist order: changes it read
+        // before the cloud kept the order carried none.
+        await AddColumnIfMissingAsync(connection, "personal_cloud_workspace_capabilities", "checklist_order_hydrated", "INTEGER NOT NULL DEFAULT 0", cancellationToken).ConfigureAwait(false);
         await ExecutePragmaAsync(connection, $"PRAGMA user_version = {CurrentSchemaVersion}", cancellationToken).ConfigureAwait(false);
     }
 

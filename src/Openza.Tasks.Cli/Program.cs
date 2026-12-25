@@ -469,6 +469,8 @@ internal static partial class OpenzaCli
         task.Subcommands.Add(BuildTaskCompletionCommand("complete", true, format));
         task.Subcommands.Add(BuildTaskCompletionCommand("reopen", false, format));
         task.Subcommands.Add(BuildTaskSkipCommand(format));
+        task.Subcommands.Add(BuildTaskChecklistCommand(format));
+        task.Subcommands.Add(BuildTaskMoveItemCommand(format));
         task.Subcommands.Add(BuildTaskDeleteCommand(format));
         task.Subcommands.Add(BuildTaskRestoreCommand(format));
         return task;
@@ -693,6 +695,54 @@ internal static partial class OpenzaCli
         {
             var updated = await context.Service.SkipRoundAsync(parseResult.GetValue(id)!, parseResult.GetValue(revision), cancellationToken);
             await WriteTaskDetailsAsync(context, updated, cancellationToken);
+            return Success;
+        }, cancellationToken));
+        return command;
+    }
+
+    private static Command BuildTaskChecklistCommand(Option<string> format)
+    {
+        var id = new Argument<string>("id") { Description = "The task whose checklist items to list." };
+        var command = new Command("checklist", "List a task's checklist items (its direct subtasks) in their shared order.");
+        command.Arguments.Add(id);
+        command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
+        {
+            var parentId = parseResult.GetValue(id)!;
+            _ = await context.Service.GetTaskAsync(parentId, cancellationToken) ?? throw new KeyNotFoundException($"Task '{parentId}' was not found.");
+            var items = await context.Service.ListChecklistItemsAsync(parentId, cancellationToken);
+            WriteTaskList(context.Output, items, await context.Service.GetTaskChildCountsAsync(cancellationToken));
+            return Success;
+        }, cancellationToken));
+        return command;
+    }
+
+    private static Command BuildTaskMoveItemCommand(Option<string> format)
+    {
+        var id = new Argument<string>("id") { Description = "The checklist item (a subtask) to move." };
+        var first = new Option<bool>("--first") { Description = "Move it to the top of its checklist." };
+        var last = new Option<bool>("--last") { Description = "Move it to the bottom of its checklist." };
+        var up = new Option<bool>("--up") { Description = "Move it up one place." };
+        var down = new Option<bool>("--down") { Description = "Move it down one place." };
+        var before = new Option<string?>("--before") { Description = "Move it directly before this item of the same task." };
+        var after = new Option<string?>("--after") { Description = "Move it directly after this item of the same task." };
+        var revision = new Option<long?>("--revision") { Description = "Expected item revision for conflict detection." };
+        var command = new Command("move-item", "Move a checklist item among the items of its task. The order is shared with other views of this checklist. Prints the checklist in its new order.");
+        command.Arguments.Add(id);
+        foreach (var option in new Option[] { first, last, up, down, before, after, revision }) command.Options.Add(option);
+        command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
+        {
+            var chosen = new List<(ChecklistMove Move, string? RelativeTo)>();
+            if (parseResult.GetValue(first)) chosen.Add((ChecklistMove.First, null));
+            if (parseResult.GetValue(last)) chosen.Add((ChecklistMove.Last, null));
+            if (parseResult.GetValue(up)) chosen.Add((ChecklistMove.Up, null));
+            if (parseResult.GetValue(down)) chosen.Add((ChecklistMove.Down, null));
+            if (parseResult.GetValue(before) is { } beforeId) chosen.Add((ChecklistMove.Before, beforeId));
+            if (parseResult.GetValue(after) is { } afterId) chosen.Add((ChecklistMove.After, afterId));
+            if (chosen.Count != 1)
+                throw new ArgumentException("Choose exactly one of --first, --last, --up, --down, --before or --after.");
+            var items = await context.Service.MoveChecklistItemAsync(parseResult.GetValue(id)!, chosen[0].Move, chosen[0].RelativeTo,
+                parseResult.GetValue(revision), cancellationToken);
+            WriteTaskList(context.Output, items, await context.Service.GetTaskChildCountsAsync(cancellationToken));
             return Success;
         }, cancellationToken));
         return command;
