@@ -22,27 +22,45 @@ public sealed partial class SqliteTaskStore
         "scheduledStart", "scheduledEnd", "durationMinutes", "recurrenceRule", "projectId",
     ];
 
+    /// <summary>Details that change together: one copy's day is never paired with the other copy's time.</summary>
+    private static readonly string[][] JoinedTaskFieldGroups =
+    [
+        ["plannedOn", "plannedAt"], ["deadlineOn", "deadlineAt"], ["scheduledStart", "scheduledEnd", "durationMinutes"],
+        ["notes"], ["workflowStatus"], ["priority"], ["recurrenceRule"], ["projectId"],
+    ];
+
+    /// <summary>Details the connected app also holds, with the name the source snapshot gives each.</summary>
+    private static readonly Dictionary<string, string> JoinSourceFields = new(StringComparer.Ordinal)
+    {
+        ["plannedOn"] = "plannedOn", ["plannedAt"] = "plannedAt", ["deadlineOn"] = "deadlineOn", ["deadlineAt"] = "deadlineAt",
+        ["priority"] = "priority", ["recurrenceRule"] = "recurrenceRule",
+    };
+
     /// <summary>How the copy here joins the cloud copy, or null when it can't be joined without a person.</summary>
-    /// <param name="Fill">Details set only here, which the cloud copy gains.</param>
+    /// <param name="Fill">Details only this computer set or changed, which the cloud copy gains.</param>
     /// <param name="Differing">Details the two copies hold differently. Only the person chooses between them.</param>
+    /// <param name="Token">Changes whenever what the person would be choosing between changes.</param>
     private sealed record RefusedCopyJoin(string CloudTaskId, long CloudVersion, Dictionary<string, JsonNode?> Fill,
-        Dictionary<string, (JsonNode? Here, JsonNode? There)> Differing);
+        Dictionary<string, (JsonNode? Here, JsonNode? There)> Differing, string Token);
 
     /// <summary>
     /// Finds the cloud copy of a refused new connected-app task and works out what the copy here adds to it.
-    /// Returns null when the copies can't be joined at all, for example when the copy here has a label the cloud copy lacks.
+    /// Returns null when the copies can't be joined without losing something, for example when the copy here has a
+    /// label the cloud copy lacks or a Todoist write still waiting to go out.
     /// </summary>
     private static async Task<RefusedCopyJoin?> PlanRefusedCopyJoinAsync(SqliteConnection connection, string instanceId, ConflictState conflict,
         CancellationToken cancellationToken)
     {
         if (conflict.RejectionCode != "source_identity_conflict" || conflict.Cloud is not null || conflict.Dependents.Count > 0 ||
             conflict.TaskIds.Count != 1 || conflict.IsProjectEdit || conflict.IsProjectMove ||
-            conflict.CreatedTask is not { } created || conflict.CreatedSource is not { } source ||
+            conflict.CreatedTask is null || conflict.CreatedSource is not { } source ||
             // Single-task edits are folded into Fields and not listed; any other change parked behind the new task
             // (completing it, a label, a move, an edit of several tasks at once) leaves the conflict for the person.
             conflict.Operations is not ["task.createRich"])
             return null;
-        if (await TaskHasChildrenAsync(connection, conflict.Id, cancellationToken).ConfigureAwait(false)) return null;
+        if (await TaskHasChildrenAsync(connection, conflict.Id, cancellationToken).ConfigureAwait(false) ||
+            await HasProviderWritesAsync(connection, conflict.Id, cancellationToken).ConfigureAwait(false))
+            return null;
         var kind = JoinText(source["integrationKind"]); var hash = JoinText(source["externalIdHash"]);
         if (kind is null || hash is null) return null;
         var match = connection.CreateCommand();
@@ -60,45 +78,88 @@ public sealed partial class SqliteTaskStore
         match.Parameters.AddWithValue("@id", conflict.Id);
         match.Parameters.AddWithValue("@kind", kind);
         match.Parameters.AddWithValue("@hash", hash);
-        var matches = new List<JsonObject>();
+        var matches = new List<string>();
         await using (var reader = await match.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                matches.Add(JsonNode.Parse(reader.GetString(0))!.AsObject());
+                matches.Add(reader.GetString(0));
         if (matches.Count != 1) return null;
-        var cloud = matches[0];
+        var cloud = JsonNode.Parse(matches[0])!.AsObject();
         var cloudId = JoinText(cloud["id"])!;
         if (await TaskHasUploadsAsync(connection, instanceId, cloudId, cancellationToken).ConfigureAwait(false)) return null;
 
-        // The copy here as this computer last meant to send it: the new task, then the edits parked behind it.
-        var mine = created.DeepClone().AsObject();
-        foreach (var field in conflict.Fields) mine[field.Key] = field.Value?.DeepClone();
-        if (JoinText(mine["spaceId"]) != JoinText(cloud["spaceId"]) || JoinText(cloud["completionState"]) != "open" ||
+        // The copy here as it is now. A refresh from the connected app changes it without queuing anything.
+        var local = (await SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken, conflict.Id).ConfigureAwait(false)).FirstOrDefault();
+        var cloudLocal = (await SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken, cloudId).ConfigureAwait(false)).FirstOrDefault();
+        if (local is null || cloudLocal is null || local.ParentId is not null || local.IsCompleted ||
+            local.SpaceId != JoinText(cloud["spaceId"]) || JoinText(cloud["completionState"]) != "open" ||
+            local.ReminderAt is not null && cloudLocal.ReminderAt is not null && local.ReminderAt != cloudLocal.ReminderAt ||
             !await LabelsAlreadyOnCloudCopyAsync(connection, conflict.Id, cloud, cancellationToken).ConfigureAwait(false))
             return null;
+        var mine = TaskRecordFields(local);
 
         var fill = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
         var differing = new Dictionary<string, (JsonNode? Here, JsonNode? There)>(StringComparer.Ordinal);
-        foreach (var name in JoinableTaskFields)
+        foreach (var group in JoinedTaskFieldGroups)
         {
-            var here = mine[name]; var there = cloud[name];
-            if (JsonNode.DeepEquals(here, there) || IsUnset(name, here) && IsUnset(name, there)) continue;
-            // Set only in the cloud copy. If this computer cleared it, that was its own edit of a value it had.
-            if (IsUnset(name, here) && !conflict.Fields.ContainsKey(name)) continue;
-            // Set only here: the cloud copy gains it.
-            if (IsUnset(name, there) && !IsUnset(name, here)) { fill[name] = here?.DeepClone(); continue; }
-            differing[name] = (here?.DeepClone(), there?.DeepClone());
+            var changed = group.Where(name => !SameValue(name, mine[name], cloud[name])).ToArray();
+            if (changed.Length == 0) continue;
+            // The cloud copy gains a detail only when it has nothing there and this computer set or changed it after
+            // adding. A value the copy here still holds from the connected app may be one the other computer cleared.
+            var takeHere = group.All(name => IsUnset(name, cloud[name])) &&
+                changed.All(name => conflict.Fields.ContainsKey(name) ||
+                    JoinSourceFields.TryGetValue(name, out var sourceName) && !SameValue(name, mine[name], source[sourceName]));
+            foreach (var name in changed)
+                if (takeHere) fill[name] = mine[name]?.DeepClone();
+                else differing[name] = (mine[name]?.DeepClone(), cloud[name]?.DeepClone());
         }
-        // A day and its time are one choice: a time is never put on the other copy's day.
-        foreach (var (day, time) in new[] { ("plannedOn", "plannedAt"), ("deadlineOn", "deadlineAt") })
+        // A project the cloud doesn't have, or has deleted or archived, can't be put on the cloud copy.
+        var projectHere = fill.TryGetValue("projectId", out var filled) ? filled : differing.TryGetValue("projectId", out var both) ? both.Here : null;
+        if (JoinText(projectHere) is { } projectId && !await ProjectUsableAsync(connection, instanceId, projectId, local.SpaceId, cancellationToken).ConfigureAwait(false))
+            return null;
+        var token = PersonalCloudK0Codec.ComputeCanonicalHash(PersonalCloudK0Codec.Serialize(new
         {
-            if (!differing.ContainsKey(day) && !differing.ContainsKey(time)) continue;
-            foreach (var name in new[] { day, time })
-            {
-                fill.Remove(name);
-                if (!JsonNode.DeepEquals(mine[name], cloud[name])) differing[name] = (mine[name]?.DeepClone(), cloud[name]?.DeepClone());
-            }
+            cloud = matches[0], mine = mine.ToJsonString(), reminder = cloudLocal.ReminderAt?.ToUnixTimeMilliseconds(),
+        }));
+        return new(cloudId, cloud["entityVersion"]!.GetValue<long>(), fill, differing, token);
+    }
+
+    /// <summary>The details a person edits, in the form a Personal Cloud task record holds them.</summary>
+    private static JsonObject TaskRecordFields(TaskItem task) => JsonNode.Parse(PersonalCloudK0Codec.Serialize(new
+    {
+        projectId = task.ProjectId, workflowStatus = task.WorkflowStatus.ToStorageValue(), priority = task.Priority,
+        plannedOn = task.PlannedAt is null ? DayString(task.PlannedOn) : null, plannedAt = MomentString(task.PlannedAt),
+        deadlineOn = task.DeadlineAt is null ? DayString(task.DeadlineOn) : null, deadlineAt = MomentString(task.DeadlineAt),
+        scheduledStart = MomentString(task.ScheduledStart), scheduledEnd = MomentString(task.ScheduledEnd), durationMinutes = task.DurationMinutes,
+        recurrenceRule = task.RecurrenceRule, notes = task.Notes,
+    }))!.AsObject();
+
+    /// <summary>Equal, counting both empty as equal and comparing times as instants.</summary>
+    private static bool SameValue(string name, JsonNode? here, JsonNode? there)
+    {
+        if (IsUnset(name, here) && IsUnset(name, there) || JsonNode.DeepEquals(here, there)) return true;
+        return JoinText(here) is { } a && JoinText(there) is { } b && DateTimeOffset.TryParse(a, out var x) && DateTimeOffset.TryParse(b, out var y) &&
+            a.Contains('T') && b.Contains('T') && x == y;
+    }
+
+    private static async Task<bool> ProjectUsableAsync(SqliteConnection connection, string instanceId, string projectId, string? spaceId, CancellationToken cancellationToken)
+    {
+        var record = await ReadWorkspaceRecordAsync(connection, instanceId, "projects", projectId, cancellationToken).ConfigureAwait(false);
+        return record is { } value && value.GetProperty("deletedAt").ValueKind == JsonValueKind.Null &&
+            value.GetProperty("status").GetString() != "archived" && value.GetProperty("spaceId").GetString() == spaceId;
+    }
+
+    /// <summary>A Todoist or Microsoft To Do write for the task is waiting or failed; joining would lose it.</summary>
+    private static async Task<bool> HasProviderWritesAsync(SqliteConnection connection, string taskId, CancellationToken cancellationToken)
+    {
+        foreach (var table in new[] { "pending_completions", "pending_task_date_updates", "pending_task_title_updates", "failed_provider_writes" })
+        {
+            if (!await SqliteReadValues.TableExistsAsync(connection, table, cancellationToken).ConfigureAwait(false)) continue;
+            var command = connection.CreateCommand();
+            command.CommandText = $"SELECT EXISTS(SELECT 1 FROM {table} WHERE task_id=@id)";
+            command.Parameters.AddWithValue("@id", taskId);
+            if (Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0) return true;
         }
-        return new(cloudId, cloud["entityVersion"]!.GetValue<long>(), fill, differing);
+        return false;
     }
 
     /// <summary>
@@ -118,11 +179,11 @@ public sealed partial class SqliteTaskStore
             """, cancellationToken, ("@i", instanceId), ("@id", localId)).ConfigureAwait(false);
 
         // What only this computer keeps moves to the cloud copy here: time logged, checklist notes, links and a reminder.
+        // A row the cloud copy already has (the same link on both copies) is kept once.
+        foreach (var (table, column) in new[] { ("time_entries", "task_id"), ("task_enhancements", "task_id"), ("task_external_links", "task_id"), ("sync_notices", "entity_id") })
+            await WorkspaceExecuteAsync(connection, $"UPDATE OR IGNORE {table} SET {column}=@to WHERE {column}=@from; DELETE FROM {table} WHERE {column}=@from;",
+                cancellationToken, ("@from", localId), ("@to", cloudId)).ConfigureAwait(false);
         await WorkspaceExecuteAsync(connection, """
-            UPDATE time_entries SET task_id=@to WHERE task_id=@from;
-            UPDATE task_enhancements SET task_id=@to WHERE task_id=@from;
-            UPDATE task_external_links SET task_id=@to WHERE task_id=@from;
-            UPDATE sync_notices SET entity_id=@to WHERE entity_id=@from;
             UPDATE tasks SET reminder_at=(SELECT reminder_at FROM tasks WHERE id=@from), revision=revision+1
               WHERE id=@to AND reminder_at IS NULL AND (SELECT reminder_at FROM tasks WHERE id=@from) IS NOT NULL;
             """, cancellationToken, ("@from", localId), ("@to", cloudId)).ConfigureAwait(false);
@@ -138,7 +199,6 @@ public sealed partial class SqliteTaskStore
             DELETE FROM provider_ignored_completions WHERE task_id=@from;
             """, cancellationToken, ("@from", localId), ("@now", ToDbDate(DateTimeOffset.UtcNow)),
             ("@not_adopted", ProviderSourceAdoptionStates.NotAdopted)).ConfigureAwait(false);
-        await ClearPendingProviderWritesForDeletedTaskAsync(connection, localId, cancellationToken).ConfigureAwait(false);
         await WorkspaceExecuteAsync(connection, "DELETE FROM task_labels WHERE task_id=@from; DELETE FROM tasks WHERE id=@from;", cancellationToken,
             ("@from", localId)).ConfigureAwait(false);
 
@@ -154,6 +214,11 @@ public sealed partial class SqliteTaskStore
         await AppendWorkspaceMutationAsync(connection, instanceId, conflict.DeviceId, "task.patch", cloudId, join.CloudVersion,
             new { fields = fill }, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>The card's revision: for two copies being joined it also covers the cloud copy, so a choice never applies to details the card didn't show.</summary>
+    private static async Task<string> ConflictRevisionAsync(SqliteConnection connection, string instanceId, ConflictState conflict, CancellationToken cancellationToken) =>
+        await PlanRefusedCopyJoinAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false) is { } join
+            ? PersonalCloudK0Codec.ComputeCanonicalHash(PersonalCloudK0Codec.Serialize(new { conflict = conflict.RevisionToken, join = join.Token })) : conflict.RevisionToken;
 
     private static bool IsUnset(string name, JsonNode? value) =>
         value is null || value is JsonValue v && (v.TryGetValue<string>(out var text) && (text.Length == 0 || name == "workflowStatus" && text == "none"));

@@ -46,9 +46,7 @@ public sealed partial class SqliteTaskStore
             !rejected.Operation.StartsWith("task.", StringComparison.Ordinal) ||
             code is not ("version_conflict" or "entity_not_found" or "entity_exists" or "invalid_transition" or "parent_not_found" or "source_identity_conflict"))
             return false;
-        // A new task is refused this way when its Space is gone from Personal Cloud. Left in the queue, it would hold
-        // back every upload behind it on each sync, so it is parked for the person like any other refused new task.
-        if (code == "parent_not_found" && rejected.Operation is not ("task.setParent" or "task.create" or "task.createRich")) return false;
+        if (code == "parent_not_found" && rejected.Operation != "task.setParent") return false;
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         if (!await WorkspaceEnabledAsync(connection, rejected.InstanceId, cancellationToken).ConfigureAwait(false)) return false;
@@ -310,7 +308,7 @@ public sealed partial class SqliteTaskStore
                 result.Add(new(c.Id, name, differing)
                 {
                     Changes = ConflictChangeSummary(c),
-                    RevisionToken = c.RevisionToken,
+                    RevisionToken = await ConflictRevisionAsync(connection, instanceId, c, cancellationToken).ConfigureAwait(false),
                     ResolutionNotice = "Another computer added this task to Personal Cloud first, so there are two copies of it. " +
                         "Both choices join them into one task on all your computers. Choose which version of the details above to keep.",
                 });
@@ -537,7 +535,7 @@ public sealed partial class SqliteTaskStore
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var conflict = (await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)).SingleOrDefault(c => c.Id == taskId && !IsHeldForConnectedApps(c))
             ?? throw new PersonalCloudK0ContractException("entity_not_found", "This conflict no longer exists.");
-        if (expectedRevision is not null && !string.Equals(expectedRevision, conflict.RevisionToken, StringComparison.Ordinal))
+        if (expectedRevision is not null && !string.Equals(expectedRevision, await ConflictRevisionAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false), StringComparison.Ordinal))
             throw new PersonalCloudK0ContractException("conflict_changed", "This conflict changed. Review the refreshed card and choose again.");
         await ResolveTaskConflictAsync(connection, instanceId, conflict, keepDesktop, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
