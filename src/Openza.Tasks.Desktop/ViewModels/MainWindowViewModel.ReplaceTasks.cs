@@ -32,7 +32,10 @@ public sealed partial class MainWindowViewModel
         IsConnectingPersonalCloud = true;
         try
         {
-            if (_backupService.Value is { } backupService)
+            // Replacing removes tasks: without a saved copy it does not go ahead.
+            if (_backupService.Value is not { } backupService)
+                return new(ReplaceTasksOutcome.NeedsAttention, Message:
+                    "A copy of the tasks on this computer could not be saved here, so nothing was changed.");
             {
                 try { await Task.Run(() => backupService.CreatePreReplaceBackupAsync(cancellationToken), cancellationToken); }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
@@ -82,7 +85,7 @@ public sealed partial class MainWindowViewModel
             "A sync conflict is still open. Settle it on the Sync page first, then try again.",
         PersonalCloudK0ContractException { Code: PersonalCloudReplaceBlocker.ChangesWaiting } =>
             "Some changes on this computer haven't been uploaded to Personal Cloud yet. Sync first, then try again.",
-        PersonalCloudK0ContractException { Code: PersonalCloudReplaceBlocker.ProviderChangesWaiting } error => error.Message,
+        PersonalCloudK0ContractException { Code: PersonalCloudReplaceBlocker.ProviderChangesWaiting or PersonalCloudReplaceBlocker.CloudEmpty } error => error.Message,
         PersonalCloudK0ContractException { Code: "upgrade_required" } =>
             "Your Personal Cloud needs an update first. Choose Update in Manage Personal Cloud, then try again.",
         PersonalCloudK0ContractException { Code: "sync_busy" } => "A sync is running. Wait for it to finish, then try again.",

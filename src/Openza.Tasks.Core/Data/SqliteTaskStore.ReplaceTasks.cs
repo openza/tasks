@@ -31,12 +31,15 @@ public sealed record PersonalCloudReplaceBlocker(string Code, string? App = null
     public const string ChangesWaiting = "changes_waiting";
     /// <summary>Changes made here still wait to be sent to Todoist or Microsoft To Do.</summary>
     public const string ProviderChangesWaiting = "provider_changes_waiting";
+    /// <summary>The download has no task while this computer has some: never replace everything with nothing.</summary>
+    public const string CloudEmpty = "cloud_empty";
 
     public PersonalCloudK0ContractException ToException() => new(Code, Code switch
     {
         FirstSyncNotFinished => "The first sync with Personal Cloud has not finished. Finish it first, then try again.",
         ConflictsOpen => "A sync conflict is still open. Settle it first, then try again.",
         ChangesWaiting => "Some changes on this computer have not been uploaded yet. Sync first, then try again.",
+        CloudEmpty => "Your Personal Cloud has no tasks, so replacing would remove every task on this computer. Nothing was changed.",
         _ => $"Some changes still wait to be sent to {App ?? "Todoist or Microsoft To Do"}. Sync first, then try again.",
     });
 }
@@ -58,8 +61,13 @@ public sealed partial class SqliteTaskStore
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return PersonalCloudReplacePreview.From(await CompareWithStagedAsync(connection, instanceId, deviceId, transferId, cancellationToken).ConfigureAwait(false));
+        return EnsureCloudHasTasks(PersonalCloudReplacePreview.From(
+            await CompareWithStagedAsync(connection, instanceId, deviceId, transferId, cancellationToken).ConfigureAwait(false)));
     }
+
+    // A first sync has finished, so every task here was uploaded: an empty download is a fault, not a wish.
+    private static PersonalCloudReplacePreview EnsureCloudHasTasks(PersonalCloudReplacePreview preview) =>
+        preview.TasksInCloud == 0 && preview.TasksHere > 0 ? throw new PersonalCloudReplaceBlocker(PersonalCloudReplaceBlocker.CloudEmpty).ToException() : preview;
 
     /// <summary>
     /// Replaces this computer's tasks with a complete staged download, in one transaction, after checking again
@@ -74,7 +82,7 @@ public sealed partial class SqliteTaskStore
         if (await ReadReplaceBlockerAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false) is { } blocker)
             throw blocker.ToException();
         var match = await MatchWithStagedAsync(connection, instanceId, deviceId, transferId, cancellationToken).ConfigureAwait(false);
-        var preview = PersonalCloudReplacePreview.From(match.Counts);
+        var preview = EnsureCloudHasTasks(PersonalCloudReplacePreview.From(match.Counts));
         if (preview != shown) return new(true, preview);
         await RemoveTasksNotInCloudAsync(connection, match.SameId, cancellationToken).ConfigureAwait(false);
         await ApplyStagedWorkspaceBootstrapAsync(connection, transferId, instanceId, deviceId, cancellationToken).ConfigureAwait(false);

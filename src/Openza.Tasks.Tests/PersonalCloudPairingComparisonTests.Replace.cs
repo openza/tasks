@@ -85,6 +85,21 @@ public sealed partial class PersonalCloudPairingComparisonTests
         Assert.Equal(PersonalCloudReplaceBlocker.FirstSyncNotFinished, (await store.GetPersonalCloudReplaceBlockerAsync(Instance, Device))!.Code);
     }
 
+    [Fact]
+    public async Task An_empty_download_never_replaces_the_tasks_here()
+    {
+        var store = await PairedAndSyncedAsync();
+        var transfer = await StageAsync(store, 12, []);
+
+        var refused = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => store.PreviewPersonalCloudReplaceAsync(Instance, Device, transfer));
+        Assert.Equal(PersonalCloudReplaceBlocker.CloudEmpty, refused.Code);
+        refused = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() =>
+            store.ReplacePersonalCloudTasksAsync(Instance, Device, transfer, new PersonalCloudReplacePreview(2, 0, 0, 2, 0)));
+        Assert.Equal(PersonalCloudReplaceBlocker.CloudEmpty, refused.Code);
+        Assert.NotNull(await store.GetTaskAsync("task_test"));
+        Assert.NotNull(await store.GetTaskAsync("task_only_here"));
+    }
+
     /// <summary>Paired, first sync finished with task_test from the cloud; task_only_here was added here without an upload.</summary>
     private async Task<SqliteTaskStore> PairedAndSyncedAsync()
     {

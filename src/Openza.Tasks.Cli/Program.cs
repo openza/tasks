@@ -912,7 +912,7 @@ internal static partial class OpenzaCli
             "daily_quota_exceeded" or "local_budget_exceeded" or "local_operation_budget_exceeded" or
             "cloud_retry_backoff" or "fanout_bound_exceeded" or "catchup_status_unavailable" or
             PersonalCloudReplaceBlocker.FirstSyncNotFinished or PersonalCloudReplaceBlocker.ConflictsOpen or
-            PersonalCloudReplaceBlocker.ChangesWaiting or PersonalCloudReplaceBlocker.ProviderChangesWaiting => OperationRestricted,
+            PersonalCloudReplaceBlocker.ChangesWaiting or PersonalCloudReplaceBlocker.ProviderChangesWaiting or PersonalCloudReplaceBlocker.CloudEmpty => OperationRestricted,
         "invalid_request" => InvalidArguments,
         "sync_busy" or "database_in_use" or "connection_busy" or "cloud_dispatch_busy" => 7,
         _ => UnexpectedError,
