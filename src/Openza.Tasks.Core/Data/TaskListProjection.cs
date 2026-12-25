@@ -115,6 +115,8 @@ public static class TaskListProjection
                 TaskWorkflowStatus.Someday => counts with { Someday = counts.Someday + 1 },
                 _ => counts,
             };
+            if (HasRelevantDate(task, TaskDateScope.All))
+                projects[task.ProjectId!] = projects[task.ProjectId!] with { Dated = projects[task.ProjectId!].Dated + 1 };
         }
         return new(noProject, projects);
     }
