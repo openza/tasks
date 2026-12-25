@@ -93,6 +93,8 @@ public sealed partial class SqliteTaskStore
             checkpoint = reader.GetInt64(0); pages = reader.GetInt32(1);
         }
         await EnsureNoPendingPersonalCloudIntentsAsync(connection, instanceId, cancellationToken, allowHeldForConnectedApps: true).ConfigureAwait(false);
+        await RecordPersonalCloudPairingComparisonAsync(connection, instanceId, deviceId,
+            ReadStagedWorkspaceSnapshots(connection, transferId, pages, cancellationToken), cancellationToken).ConfigureAwait(false);
         await CreateIncomingWorkspaceTasksAsync(connection, cancellationToken).ConfigureAwait(false);
         var restorableIds = new HashSet<string>(StringComparer.Ordinal);
         for (var index = 0; index < pages; index++)
@@ -125,6 +127,19 @@ public sealed partial class SqliteTaskStore
         var read = connection.CreateCommand(); read.CommandText = "SELECT snapshot_json FROM personal_cloud_workspace_bootstrap_pages WHERE bootstrap_id=@b AND page_number=@p";
         read.Parameters.AddWithValue("@b", transferId); read.Parameters.AddWithValue("@p", page);
         return JsonDocument.Parse((string?)await read.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? throw PersonalCloudWorkspaceCodec.Invalid());
+    }
+
+    // One staged page in memory at a time.
+    private static IEnumerable<JsonElement> ReadStagedWorkspaceSnapshots(SqliteConnection connection, string transferId, int pages, CancellationToken cancellationToken)
+    {
+        for (var index = 0; index < pages; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var read = connection.CreateCommand(); read.CommandText = "SELECT snapshot_json FROM personal_cloud_workspace_bootstrap_pages WHERE bootstrap_id=@b AND page_number=@p";
+            read.Parameters.AddWithValue("@b", transferId); read.Parameters.AddWithValue("@p", index);
+            using var snapshot = JsonDocument.Parse((string?)read.ExecuteScalar() ?? throw PersonalCloudWorkspaceCodec.Invalid());
+            yield return snapshot.RootElement;
+        }
     }
 
     public async Task DiscardPersonalCloudWorkspaceBootstrapAsync(string transferId, CancellationToken cancellationToken = default)

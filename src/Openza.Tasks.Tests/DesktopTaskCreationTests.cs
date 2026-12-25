@@ -82,6 +82,9 @@ public sealed class DesktopTaskCreationTests : IDisposable
         var store = new SqliteTaskStore(Path.Combine(_directory, "space-restart.db"));
         var preferences = new DesktopPreferencesStore(Path.Combine(_directory, "space-restart.json"));
         await preferences.SaveAsync(new() { ShowGetStarted = false, AutomaticSyncEnabled = false });
+        // With one space the picker is hidden and that space stands in for "All spaces", so this needs two.
+        await store.InitializeAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "second", Name = "Second space" });
         var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), preferencesStore: preferences);
         await vm.InitializeAsync();
         await vm.SelectSpaceAsync(vm.SpaceItems.Single(item => item.SpaceId is null));

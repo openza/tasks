@@ -1847,15 +1847,22 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     }
 
     // Another list opens at its top, or at the task that is open in it once the refresh has chosen it.
-    // A refresh of the list on screen does not come here, so it keeps its place.
+    // That task's row is highlighted again, as it was before the list was left. A refresh of the list
+    // on screen does not come here, so it keeps its place.
     private void ShowNewListFromTop()
     {
         if (TaskList.Scroll is ScrollViewer scroll && scroll.Offset.Y != 0)
             scroll.Offset = new Vector(scroll.Offset.X, 0);
         Dispatcher.UIThread.Post(() =>
         {
-            if (ViewModel.SelectedTask is { } selected && TaskEntriesItem(selected.Task.Id) is { } entry)
-                TaskList.ScrollIntoView(entry);
+            if (ViewModel.SelectedTask is not { } selected || TaskEntriesItem(selected.Task.Id) is not { } entry) return;
+            if (TaskList.SelectedTaskCount == 0)
+            {
+                _changingTaskSelection = true;
+                try { TaskList.SelectedItem = entry; }
+                finally { _changingTaskSelection = false; }
+            }
+            TaskList.ScrollIntoView(entry);
         }, DispatcherPriority.Loaded);
     }
 
