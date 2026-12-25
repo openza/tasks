@@ -10,7 +10,7 @@ namespace Openza.Tasks.Tests;
 /// <summary>Tasks whose link to a connected app can't be removed yet, and the review cards on the Sync page.</summary>
 public sealed partial class DesktopCloudBacklogTests
 {
-    private const string LinkText = "2 changes waiting until a deleted task's link to its connected app can be removed. The reason is under Personal Cloud provider requests on the Sync page.";
+    private const string LinkText = "2 changes waiting until a deleted task's link to its connected app can be removed. The reason is under Waiting in Personal Cloud on the Sync page.";
 
     [Theory]
     [InlineData(0, 0, LinkText)]

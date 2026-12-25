@@ -833,7 +833,7 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
                 vm.ProviderRequests.Add(new("local-uncertain-ui", "Synthetic uncertain task", "Outcome uncertain. Stop and revoke the old desktop, check provider state, then reconcile in Personal Cloud. Automatic retry is blocked.", false));
                 window.UpdateLayout();
                 Button? retry = null;
-                while ((retry = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(button => Equals(button.Content, "Retry provider request"))) is null)
+                while ((retry = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(button => Avalonia.Automation.AutomationProperties.GetName(button) == "Retry provider request")) is null)
                     await Task.Delay(10, deadline.Token);
                 Assert.True(retry.IsVisible); Assert.True(retry.IsEnabled);
                 if (Environment.GetEnvironmentVariable("OPENZA_BRIDGE_UI_SCREENSHOT_PATH") is { Length: > 0 } screenshot)

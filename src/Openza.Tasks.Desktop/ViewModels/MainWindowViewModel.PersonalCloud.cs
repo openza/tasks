@@ -312,7 +312,7 @@ public sealed partial class MainWindowViewModel
         {
             if (!await new ProviderWriteFailureApplicationService(_store).DiscardAsync(id)) return;
             await RefreshFailedProviderWritesAsync();
-            StatusMessage = "Failed provider change discarded.";
+            StatusMessage = "Change discarded.";
         }
         catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
         finally { IsSyncing = false; _syncGate.Release(); }

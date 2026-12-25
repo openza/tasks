@@ -686,8 +686,9 @@
 
             <!-- In-shell Sync workspace -->
             <ScrollViewer x:Name="SyncWorkspace" IsVisible="False" VerticalScrollBarVisibility="Auto">
-                <StackPanel MaxWidth="960" Margin="28,28,28,40" HorizontalAlignment="Stretch" Spacing="28">
-                    <Grid ColumnDefinitions="*,Auto"><StackPanel Spacing="6"><TextBlock Classes="page-title" Text="Sync"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Use Openza Tasks locally, connect integrations, or prepare future automation routes." TextWrapping="Wrap"/></StackPanel><Button Grid.Column="1" Classes="accent" Click="OnSyncNowClicked" Content="Sync now" IsEnabled="{Binding !IsSyncing}"/></Grid>
+                <Grid Margin="32,28,32,40"><Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="820"/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
+                <StackPanel Spacing="20">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16"><StackPanel Spacing="6"><TextBlock Classes="page-title" Text="Sync"/><TextBlock x:Name="SyncPageNotice" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding SyncNotice}" IsVisible="{Binding SyncNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" TextWrapping="Wrap"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Your tasks stay on this computer. Sync swaps changes with the apps you connect." IsVisible="{Binding SyncNotice, Converter={x:Static StringConverters.IsNullOrEmpty}}" TextWrapping="Wrap"/></StackPanel><Button Grid.Column="1" VerticalAlignment="Top" Classes="accent" Click="OnSyncNowClicked" Content="Sync now" IsEnabled="{Binding !IsSyncing}"/></Grid>
                     <Border x:Name="SyncProblemsCard" Padding="20" Classes="settings-card" IsVisible="{Binding HasSyncProblems}">
                         <ItemsControl ItemsSource="{Binding SyncProblems}">
                             <ItemsControl.ItemTemplate>
@@ -739,8 +740,8 @@
                         </ItemsControl>
                     </StackPanel>
                     <TextBlock x:Name="SyncChangesWaitingLine" Text="{Binding CloudChangesWaitingText}" IsVisible="{Binding HasCloudChangesWaitingText}" TextWrapping="Wrap"/>
-                    <StackPanel Spacing="10">
-                        <TextBlock FontWeight="SemiBold" Text="Personal Cloud provider requests"/>
+                    <StackPanel Spacing="10" IsVisible="{Binding ProviderRequests.Count}">
+                        <TextBlock FontWeight="SemiBold" Text="Waiting in Personal Cloud"/>
                         <TextBlock x:Name="SyncProviderRequestsLine" Text="{Binding ProviderRequestsWaitingText}" IsVisible="{Binding HasProviderRequestsWaiting}" TextWrapping="Wrap"/>
                         <ItemsControl ItemsSource="{Binding ProviderRequests}">
                             <ItemsControl.ItemTemplate>
@@ -749,16 +750,15 @@
                                         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="16">
                                             <StackPanel Spacing="4"><TextBlock FontWeight="SemiBold" Text="{Binding Title}"/><TextBlock Text="{Binding Status}" TextWrapping="Wrap"/></StackPanel>
                                             <Button Grid.Column="2" Content="Dismiss" AutomationProperties.Name="{Binding Title, StringFormat='Dismiss request for {0}'}" IsVisible="{Binding CanDismiss}" IsEnabled="{Binding !$parent[Window].DataContext.IsSyncing}" Click="OnDismissProviderRequestClicked"/>
-                                            <Button Grid.Column="1" Content="Retry provider request" IsVisible="{Binding CanRetry}" IsEnabled="{Binding !$parent[Window].DataContext.IsSyncing}" Click="OnRetryProviderRequestClicked"/>
+                                            <Button Grid.Column="1" Content="Try again" AutomationProperties.Name="Retry provider request" IsVisible="{Binding CanRetry}" IsEnabled="{Binding !$parent[Window].DataContext.IsSyncing}" Click="OnRetryProviderRequestClicked"/>
                                         </Grid>
                                     </Border>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </StackPanel>
-                    <StackPanel Spacing="10">
-                        <TextBlock FontWeight="SemiBold" Text="Failed provider changes"/>
-                        <TextBlock IsVisible="{Binding !HasFailedProviderWrites}" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="No failed provider changes."/>
+                    <StackPanel Spacing="10" IsVisible="{Binding HasFailedProviderWrites}">
+                        <TextBlock FontWeight="SemiBold" Text="Changes not sent to connected apps"/>
                         <ItemsControl ItemsSource="{Binding FailedProviderWrites}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="coreModels:FailedProviderWrite">
@@ -780,35 +780,34 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </StackPanel>
-                    <StackPanel Spacing="10"><TextBlock FontWeight="SemiBold" Text="How Openza sync works"/><Border Padding="18" Classes="settings-card"><TextBlock Text="Local tasks  ·  Your offline Openza workspace is always available and remains the core task database." TextWrapping="Wrap"/></Border><Border Padding="18" Classes="settings-card"><TextBlock Text="Connected integrations  ·  Todoist and Microsoft To Do tasks are imported and completion changes are written back on sync." TextWrapping="Wrap"/></Border><Border Padding="18" Classes="settings-card"><TextBlock Text="Sync routes  ·  Future automation can route tasks between connected services and Openza." TextWrapping="Wrap"/></Border></StackPanel>
                     <StackPanel Spacing="10">
-                        <TextBlock FontWeight="SemiBold" Text="Integrations"/>
-                        <Border Padding="18" Classes="settings-card"><Grid ColumnDefinitions="*,Auto"><StackPanel><TextBlock FontWeight="SemiBold" Text="Connection status"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Manage provider connections in Settings."/></StackPanel><Button Grid.Column="1" Click="OnSettingsClicked" Content="Integration settings"/></Grid></Border>
-                        <Border Padding="18" Classes="settings-card">
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                <StackPanel Spacing="8">
-                                    <TextBlock FontWeight="SemiBold" Text="Sync phases"/>
-                                    <ItemsControl ItemsSource="{Binding SyncPhases}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,3">
-                                                    <StackPanel>
-                                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
-                                                        <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding Detail}" TextWrapping="Wrap"/>
-                                                    </StackPanel>
-                                                    <TextBlock Grid.Column="1" Text="{Binding Result}"/>
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                    <TextBlock Text="{Binding TodoistConnectionText, StringFormat='Todoist: {0}'}"/>
-                                    <TextBlock Text="{Binding MicrosoftConnectionText, StringFormat='Microsoft To Do: {0}'}"/>
-                                </StackPanel>
-                                <Button Grid.Column="1" VerticalAlignment="Top" Click="OnConnectedTasksClicked" Content="Open Inbox"/>
-                            </Grid>
+                        <Grid ColumnDefinitions="*,Auto"><TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="Connections"/><Button Grid.Column="1" Classes="task-project-link" Click="OnAppConnectionsClicked" Content="Manage in Settings"/></Grid>
+                        <Border Padding="16,14" Classes="settings-card">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnDefinitions="32,*,Auto" ColumnSpacing="14"><ic:FluentIcon Icon="Cloud" FontSize="18"/><TextBlock Grid.Column="1" VerticalAlignment="Center" FontWeight="SemiBold" Text="Personal Cloud"/><TextBlock Grid.Column="2" VerticalAlignment="Center" MaxWidth="360" TextWrapping="Wrap" TextAlignment="Right" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding PersonalCloudStatusText}"/></Grid>
+                                <Grid ColumnDefinitions="32,*,Auto" ColumnSpacing="14"><ic:FluentIcon Icon="CheckmarkCircle" FontSize="18"/><TextBlock Grid.Column="1" VerticalAlignment="Center" FontWeight="SemiBold" Text="Todoist"/><TextBlock Grid.Column="2" VerticalAlignment="Center" MaxWidth="360" TextWrapping="Wrap" TextAlignment="Right" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding TodoistConnectionText}"/></Grid>
+                                <Grid ColumnDefinitions="32,*,Auto" ColumnSpacing="14"><ic:FluentIcon Icon="TaskListSquare" FontSize="18"/><TextBlock Grid.Column="1" VerticalAlignment="Center" FontWeight="SemiBold" Text="Microsoft To Do"/><TextBlock Grid.Column="2" VerticalAlignment="Center" MaxWidth="360" TextWrapping="Wrap" TextAlignment="Right" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding MicrosoftConnectionText}"/></Grid>
+                            </StackPanel>
                         </Border>
                     </StackPanel>
+                    <StackPanel x:Name="SyncLastRun" Spacing="6" IsVisible="{Binding SyncPhases.Count}">
+                        <TextBlock FontWeight="SemiBold" Text="Last sync"/>
+                        <ItemsControl ItemsSource="{Binding SyncPhases}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,3">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+                                            <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding Detail}" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding Result}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
                 </StackPanel>
+                </Grid>
             </ScrollViewer>
 
             <!-- In-shell Settings workspace -->
