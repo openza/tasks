@@ -20,6 +20,14 @@ public sealed partial class TaskApplicationService(
         return await sqlite.GetPersonalCloudTaskConflictsAsync(target.InstanceId, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Tasks linked to a connected app that stay on this computer until it has access to connected apps.</summary>
+    public async Task<string?> DescribeTasksHeldForConnectedAppsAsync(CancellationToken cancellationToken = default)
+    {
+        if (Store is not SqliteTaskStore sqlite || PersonalCloudTarget() is not { } target) return null;
+        return SqliteTaskStore.DescribeHeldForConnectedApps(
+            await sqlite.GetHeldForConnectedAppsAsync(target.InstanceId, cancellationToken).ConfigureAwait(false));
+    }
+
     public async Task ResolvePersonalCloudTaskConflictAsync(string taskId, bool keepDesktop, string revisionToken, CancellationToken cancellationToken = default)
     {
         using var lease = AcquirePersonalCloudAuthoringLease();

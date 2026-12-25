@@ -372,7 +372,7 @@ public sealed partial class SqliteTaskStore
         var (checkpoint, snapshot) = PersonalCloudWorkspaceCodec.ParseBootstrap(json);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        await EnsureNoPendingPersonalCloudIntentsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
+        await EnsureNoPendingPersonalCloudIntentsAsync(connection, instanceId, cancellationToken, allowHeldForConnectedApps: true).ConfigureAwait(false);
         await CreateIncomingWorkspaceTasksAsync(connection, cancellationToken).ConfigureAwait(false);
         await AddIncomingWorkspaceTasksAsync(connection, snapshot, cancellationToken).ConfigureAwait(false);
         await PrepareWorkspaceBootstrapReplacementAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);

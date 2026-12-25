@@ -22,6 +22,9 @@ public sealed partial class PersonalCloudSyncClient
     private bool _supportsProviderCommandCancellation;
     private bool _supportsHistoricalCompletionImport;
     private string? _cloudArtifactVersion;
+    /// <summary>False when this computer was paired without access to connected apps. Changes only such a computer
+    /// may send then wait on this computer instead of stopping every later upload.</summary>
+    private bool _hasConnectedAppsAccess = true;
     private sealed class BatchEndpointUnavailableException : Exception { }
 
     private async Task<(int Pushed, string? Blocked, bool Parked)> PushPendingAsync(IReadOnlyList<PersonalCloudK1OutboxEntry> pending,
@@ -57,6 +60,9 @@ public sealed partial class PersonalCloudSyncClient
                     pending[pushed].MutationId, ObservationCapabilityKey(operation), cancellationToken).ConfigureAwait(false);
                 return (pushed, null, true);
             }
+            if (!_hasConnectedAppsAccess && SqliteTaskStore.NeedsConnectedAppsAccess(pending[pushed]) &&
+                await store.HoldForConnectedAppsAsync(pending[pushed], cancellationToken).ConfigureAwait(false))
+                return (pushed, null, true);
             if (!_supportsWorkspace && IsWorkspaceOperation(pending[pushed].Operation)) return (pushed, "upgrade_required", false);
             if (!_supportsLabelSpaces && pending[pushed].Operation == "label.put") return (pushed, "upgrade_required", false);
             if (!_supportsProjectMove && pending[pushed].Operation == "project.move") return (pushed, "upgrade_required", false);
@@ -73,6 +79,14 @@ public sealed partial class PersonalCloudSyncClient
                 {
                     _batchCapability = null;
                     continue; // Retry the exact persisted envelopes via the old endpoint; no new IDs/sequences.
+                }
+                catch (PersonalCloudK0ContractException exception) when (exception.Code == "unauthorized" && _hasConnectedAppsAccess &&
+                    value.Items.Any(SqliteTaskStore.NeedsConnectedAppsAccess))
+                {
+                    // The sign-in said this computer has access to connected apps, but the cloud refused such a change.
+                    // Treat it as a computer without that access for this pass; if the sign-in really ended, the next request says so.
+                    _hasConnectedAppsAccess = false;
+                    continue;
                 }
                 catch (PersonalCloudK0ContractException exception) when (IsPermanentMutationRejection(exception.Code))
                 { return (pushed, exception.Code, false); }
@@ -158,6 +172,14 @@ public sealed partial class PersonalCloudSyncClient
                 return (pushed, exception.Code, false);
             }
             catch (PersonalCloudK0ContractException exception) when (exception.Code == "unauthorized" &&
+                SqliteTaskStore.NeedsConnectedAppsAccess(mutation))
+            {
+                // Only computers with access to connected apps may send this change. If the sign-in really ended, the next request says so.
+                if (!await store.HoldForConnectedAppsAsync(mutation, cancellationToken).ConfigureAwait(false)) throw;
+                _hasConnectedAppsAccess = false;
+                return (pushed, null, true);
+            }
+            catch (PersonalCloudK0ContractException exception) when (exception.Code == "unauthorized" &&
                 mutation.Operation == PersonalCloudK0Protocol.SourceUnlinkOperation)
             {
                 // Some clouds let only computers with access to connected apps unlink a task. That must not stop everything else.
@@ -183,6 +205,19 @@ public sealed partial class PersonalCloudSyncClient
                 return (pushed, null, true);
         }
         return (pushed, null, false);
+    }
+
+    /// <summary>
+    /// Reads whether this computer may send changes that only computers with access to connected apps may send.
+    /// Once it may, tasks held for that reason are staged again from what they are now.
+    /// </summary>
+    private async Task PrepareConnectedAppsAccessAsync(CancellationToken cancellationToken)
+    {
+        var access = await identity.IssueAccessTokenAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false);
+        _hasConnectedAppsAccess = access.Capabilities.Contains("provider_bridge", StringComparer.Ordinal);
+        if (_hasConnectedAppsAccess && _supportsWorkspace &&
+            await store.ReleaseHeldForConnectedAppsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) > 0)
+            await store.StageUnpublishedTasksForPersonalCloudAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> WaitForCloudLabelsAsync(PersonalCloudK1OutboxEntry refused, string code, CancellationToken cancellationToken)
@@ -322,6 +357,7 @@ public sealed partial class PersonalCloudSyncClient
         for (var index = start; index < pending.Count && items.Count < capability.MaxMutations; index++)
         {
             if (!_supportsWorkspace && IsWorkspaceOperation(pending[index].Operation)) break;
+            if (!_hasConnectedAppsAccess && SqliteTaskStore.NeedsConnectedAppsAccess(pending[index])) break;
             if (!_supportsLabelSpaces && pending[index].Operation == "label.put") break;
             if (!_supportsProjectMove && pending[index].Operation == "project.move") break;
             if (PersonalCloudProviderObservationCodec.IsObservation(pending[index].Operation) || pending[index].Operation is
