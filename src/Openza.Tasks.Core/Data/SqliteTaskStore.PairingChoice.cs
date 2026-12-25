@@ -235,11 +235,14 @@ public sealed partial class SqliteTaskStore
         {
             var removed = connection.CreateCommand();
             removed.CommandText = """
-                DELETE FROM projects WHERE id NOT IN (SELECT entity_id FROM personal_cloud_workspace_records WHERE instance_id=@i AND kind='projects')
+                DELETE FROM projects WHERE integration_id=@local
+                  AND id NOT IN (SELECT entity_id FROM personal_cloud_workspace_records WHERE instance_id=@i AND kind='projects')
                   AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.project_id=projects.id)
                   AND NOT EXISTS(SELECT 1 FROM projects child WHERE child.parent_id=projects.id)
                 """;
             removed.Parameters.AddWithValue("@i", instanceId);
+            // Projects mirrored from Todoist or Microsoft To Do are never uploaded, so the cloud has no record of them.
+            removed.Parameters.AddWithValue("@local", IntegrationIds.Local);
             if (await removed.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0) break;
         }
         var spaces = connection.CreateCommand();

@@ -15,6 +15,8 @@ public sealed partial class PersonalCloudPairingComparisonTests
         var transfer = await StageAsync(store, 12, [WithTitle(PersonalCloudWorkspaceTests.TaskRecord(), "Example from the cloud"),
             PersonalCloudWorkspaceTests.TaskRecord("task_cloud_new")]);
 
+        await store.UpsertProjectAsync(new ProjectItem { Id = "project_todoist_empty", Name = "Empty in Todoist", IntegrationId = IntegrationIds.Todoist });
+        await store.UpsertProjectAsync(new ProjectItem { Id = "project_only_here", Name = "Only here" });
         var preview = await store.PreviewPersonalCloudReplaceAsync(Instance, Device, transfer);
         Assert.Equal(new PersonalCloudReplacePreview(TasksHere: 2, TasksInCloud: 2, Kept: 1, Removed: 1, Added: 1), preview);
         Assert.NotNull(await store.GetTaskAsync("task_only_here"));
@@ -25,6 +27,9 @@ public sealed partial class PersonalCloudPairingComparisonTests
         Assert.Equal(["task_cloud_new", "task_test"], (await store.GetTasksAsync(new TaskQuery { IncludeSubtasks = true }))
             .Where(task => task.IntegrationId == IntegrationIds.Local).Select(task => task.Id).Order());
         Assert.Equal("Example from the cloud", (await store.GetTaskAsync("task_test"))!.Title);
+        // An empty project made here goes; one mirrored from Todoist was never uploaded and stays.
+        Assert.Equal(0L, await ScalarAsync(store, "SELECT COUNT(*) FROM projects WHERE id='project_only_here'"));
+        Assert.Equal(1L, await ScalarAsync(store, "SELECT COUNT(*) FROM projects WHERE id='project_todoist_empty'"));
         Assert.Equal(12L, await ScalarAsync(store, $"SELECT last_change_seq FROM personal_cloud_checkpoints WHERE instance_id='{Instance}'"));
         Assert.Equal(0L, await ScalarAsync(store, "SELECT COUNT(*) FROM personal_cloud_workspace_bootstraps"));
         await store.StageUnpublishedTasksForPersonalCloudAsync(Instance, Device);
