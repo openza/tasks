@@ -112,6 +112,24 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Inactive_sidebar_keeps_the_count_colour_on_the_chosen_list() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        await Until(() => !vm.IsBusy);
+        context.Window.UpdateLayout();
+        var row = (ListBoxItem)navigation.ContainerFromItem(vm.SelectedNavigation!)!;
+        var count = row.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Classes.Contains("nav-count"));
+        Assert.True(context.Window.TryFindResource("OpenzaSidebarCountBrush", context.Window.ActualThemeVariant, out var countBrush));
+        Assert.True(context.Window.TryFindResource("OpenzaSidebarSelectedTextBrush", context.Window.ActualThemeVariant, out var selectedText));
+        Assert.Equal(selectedText, count.Foreground);
+
+        navigation.Classes.Add("navigation-inactive");
+        context.Window.UpdateLayout();
+        Assert.Equal(countBrush, count.Foreground);
+    });
+
+    [Fact]
     public Task Every_sidebar_list_still_opens_including_recently_deleted() => Run(async context =>
     {
         var vm = context.Vm;

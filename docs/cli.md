@@ -322,7 +322,9 @@ the ID and number of restored tasks. If their original project is gone, the
 affected tasks are restored to Inbox.
 
 Safety restore points created before restore, import, or migration retain the
-newest ten independently of event-backup retention. Failed provider writes are
+newest ten independently of event-backup retention. A `pre-pairing` restore point,
+saved by the desktop app before it pairs with Personal Cloud, is never removed by
+retention; only deleting it removes it. Failed provider writes are
 separate from active pending intent. Completion, date, and title updates are
 retried up to five counted attempts; HTTP 404/410 drops the obsolete write. HTTP 401/403
 errors appear in `sync status` and `sync failed list` without consuming retries;

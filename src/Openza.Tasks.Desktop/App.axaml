@@ -324,6 +324,9 @@
         <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem:selected TextBlock.nav-count">
             <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarSelectedTextBrush}" />
         </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList.navigation-inactive ListBoxItem:selected TextBlock.nav-count">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarCountBrush}" />
+        </Style>
         <!-- The space list opens over the page, so its rows keep the page colours. -->
         <Style Selector="Border.sidebar ComboBox.space-picker ComboBoxItem">
             <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />

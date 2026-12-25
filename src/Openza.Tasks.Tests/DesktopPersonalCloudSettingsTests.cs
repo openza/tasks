@@ -9,6 +9,7 @@ using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.Sync;
 using Openza.Tasks.Core.PersonalCloud;
+using Openza.Tasks.Core.Services;
 using Openza.Tasks.Desktop.ViewModels;
 using Openza.Tasks.Desktop.Shell;
 
@@ -1062,6 +1063,44 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
         Assert.Equal(1, service.PairCalls);
         Assert.Equal(1, service.SyncCalls);
         Assert.True(service.LastProviderBridge);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pairing_saves_a_copy_of_this_computers_tasks_first_or_changes_nothing(bool copyCanBeSaved)
+    {
+        var service = new StubSetupService(new PersonalCloudProvisioningResult(
+            new Uri("https://openza-personal-test.workers.dev/"), "worker", "database", "1.2.3",
+            new Uri("https://openza-personal-test.workers.dev/#setup=unused")));
+        var directory = Path.Combine(Path.GetTempPath(), $"openza-pre-pairing-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
+        await store.InitializeAsync();
+        await store.UpsertTaskAsync(new TaskItem { Id = "task_before_pairing", Title = "Synthetic task", SpaceId = SpaceIds.Default });
+        var backupDirectory = Path.Combine(directory, "restore-points");
+        if (!copyCanBeSaved) await File.WriteAllTextAsync(backupDirectory, "not a folder");
+        var backups = new BackupService(store.DatabasePath, backupDirectory);
+        var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), personalCloudSetup: service, backupService: backups);
+
+        var connection = await vm.PairExistingPersonalCloudAsync(
+            "https://openza-personal-test.workers.dev/", "pair-this-is-a-long-one-time-code", false);
+
+        if (copyCanBeSaved)
+        {
+            Assert.NotNull(connection);
+            Assert.Equal(1, service.PairCalls);
+            var copy = Assert.Single(backups.ListBackupInfo());
+            Assert.Equal(BackupReasons.PrePairing, copy.Reason);
+            Assert.Equal(1, copy.TaskCount);
+        }
+        else
+        {
+            Assert.Null(connection);
+            Assert.Equal(0, service.PairCalls);
+            Assert.Equal("Needs attention", vm.PersonalCloudStatusText);
+            Assert.Contains("Nothing was changed.", vm.PersonalCloudSummaryText, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
