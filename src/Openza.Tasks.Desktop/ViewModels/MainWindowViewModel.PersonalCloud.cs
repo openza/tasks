@@ -232,6 +232,8 @@ public sealed partial class MainWindowViewModel
             var result = limit is null ? await _personalCloudSetup!.SyncAsync(cancellationToken)
                 : await _personalCloudSetup!.SyncAsync(limit, cancellationToken);
             await RefreshExternalTaskChangesAsync();
+            // A pull can bring tasks that Connected listed before; its counts and notices must not keep offering them.
+            if (_hasReadConnectedTasks) await LoadConnectedTasksCoreAsync();
             await RefreshPersonalCloudSyncResultAsync(result);
             return result;
         }
