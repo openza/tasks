@@ -102,6 +102,7 @@ The current v1 columns are:
 | `task add`, `task update`, `task complete`, `task reopen` | same as `task show` |
 | `task delete` | `deleted`, `id` |
 | `task restore` | `id`, `restored` |
+| `task to-project` | `dry_run`, `task_id`, `project_id`, `project_name`, `moved_count`, `kept_count`, `original_deleted`, `restore_point`, `not_carried_over` |
 | `space list`, `project list` | `id`, `name`, `detail` |
 | `label list` | `id`, `name`, `detail`, `space_id` |
 | `space create`, `space rename`, `space archive` | `id`, `name`, `color`, `icon`, `sort_order`, `is_archived` |
@@ -264,6 +265,36 @@ one `task.delete` mutation for that entity, so subtree deletion stages one per
 task. JSON uses `title`,
 `subtaskCount` for previews and `deletedSubtaskCount` for completed deletions;
 the TSV v1 `deleted`, `id` columns remain frozen.
+
+`task to-project ID [--dry-run] [--revision N]` turns a task with checklist
+items (its subtasks) into a project. It first makes a restore point; if that
+fails, nothing else happens. Then, in one local transaction, it creates an
+active project in the task's Space, named with the task's title and with the
+task's notes as the project's notes, moves the items into it and moves the task
+to Recently deleted, where it can be restored. Unfinished items become project
+tasks with status Inbox and no parent; finished items keep their status. Items
+keep their dates, labels, priority and notes, and deeper items stay under their
+item and move with it, keeping their status. The new project is never nested,
+even when the task was in a project, and its name may repeat an existing one.
+The task's own Date, Deadline, labels, priority, repeat, reminder and time block
+stay on it in Recently deleted and are listed as not carried over; no next
+round of a repeating task is made. A task linked to Todoist or Microsoft To Do
+stays, still linked; its Openza items and copied Microsoft steps move. Items
+that are Todoist subtasks stay under the task and are reported as kept. Nothing
+is written to Todoist or Microsoft To Do. With Personal Cloud, the transaction
+queues the project, then one change per moved task (project, status and parent
+together), then the task's deletion.
+
+`--dry-run` lists the project name, the items that move with their new status,
+the items that stay and what is not carried over, without writing or making a
+restore point. Exit codes: 2 when the task has no items, 3 when it is not found,
+4 with "This task changed. Try again." when `--revision` does not match or the
+task or an item changed while it ran (nothing changes), and 6 when every item
+is a Todoist subtask. JSON reports `dryRun`, `taskId`, `projectId` (null for a
+dry run), `projectName`, `spaceId`, `movedTaskIds`, `keptTaskIds`, `moves`
+(`id`, `title`, `parentId`, `status`, `completed`), `kept` (`id`, `title`,
+`linkedTo`), `originalDeleted`, `restorePoint` (the restore point's file name,
+null for a dry run), `notCarriedOver` and `linkedTo`.
 
 `task update`, `task complete`, `task reopen`, and `task delete` accept multiple
 IDs. Multi-ID results are in input order, and the first failed result determines
