@@ -910,7 +910,9 @@ internal static partial class OpenzaCli
         "pending_intents" or "pending_provider_writes" or "backup_too_new" or "waiting_changes_conflict" or "provider_restricted" or "cloud_connected" or "invalid_transition" or
             "upgrade_required" or PersonalCloudSyncResult.LabelSpacesUpgradeCode or PersonalCloudSyncResult.ProjectMoveUpgradeCode or PersonalCloudSyncResult.TaskLinkWaitingCode or "bridge_upgrade_required" or "not_connected" or "dispatch_paused" or
             "daily_quota_exceeded" or "local_budget_exceeded" or "local_operation_budget_exceeded" or
-            "cloud_retry_backoff" or "fanout_bound_exceeded" or "catchup_status_unavailable" => OperationRestricted,
+            "cloud_retry_backoff" or "fanout_bound_exceeded" or "catchup_status_unavailable" or
+            PersonalCloudReplaceBlocker.FirstSyncNotFinished or PersonalCloudReplaceBlocker.ConflictsOpen or
+            PersonalCloudReplaceBlocker.ChangesWaiting or PersonalCloudReplaceBlocker.ProviderChangesWaiting or PersonalCloudReplaceBlocker.CloudEmpty => OperationRestricted,
         "invalid_request" => InvalidArguments,
         "sync_busy" or "database_in_use" or "connection_busy" or "cloud_dispatch_busy" => 7,
         _ => UnexpectedError,

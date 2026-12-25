@@ -36,6 +36,8 @@ openza personal-cloud status
 openza personal-cloud sync --yes
 openza personal-cloud conflicts list
 openza personal-cloud conflicts resolve TASK_ID --choice keep-desktop --revision REVISION_TOKEN
+openza personal-cloud replace-tasks --dry-run
+openza personal-cloud replace-tasks --yes --expect-removed 3
 openza cloud-budget status
 openza cloud-budget allow-once --mutation-id MUTATION_ID --sha256 EXACT_SHA256 --yes
 ```
@@ -118,6 +120,7 @@ The current v1 columns are:
 | `personal-cloud sync` | `success`, `provider_count`, `cloud_pushed`, `cloud_pulled`, `checkpoint`, `bridge_confirmed`, `bridge_rejected`, `bridge_uncertain`, `bridge_pending`, `error` |
 | `personal-cloud conflicts list` | `task_id`, `title`, `field_count`, `revision_token` |
 | `personal-cloud conflicts resolve` | `task_id`, `choice`, `resolved` |
+| `personal-cloud replace-tasks` | `replaced`, `tasks_here`, `tasks_in_cloud`, `removed`, `removed_from_recently_deleted`, `added`, `kept` |
 
 For example, `task show --format tsv` begins with:
 
@@ -569,6 +572,25 @@ returns unresolved task conflicts with revision tokens. Resolve one with
 `personal-cloud conflicts resolve TASK_ID --choice keep-desktop|keep-cloud
 --revision REVISION_TOKEN`; the revision token prevents resolving a card that
 changed after it was listed. Connect and disconnect remain desktop-only.
+
+`personal-cloud replace-tasks` replaces the tasks on this computer with the
+Personal Cloud's, like Settings → Manage Personal Cloud → Replace this
+computer's tasks. It downloads the cloud's tasks and prints how many tasks here
+will be removed (only here, or deleted in the cloud), how many in Recently
+deleted will be removed, how many will be added and how many are in both
+places. `--dry-run` stops there and changes nothing; without `--yes` it also
+stops, with exit code `5`. Pass the removed count you read as
+`--expect-removed N` (tasks plus Recently deleted): if the counts changed since,
+nothing is replaced and it exits with `counts_changed` (code `4`). With `--yes`
+it downloads again, saves a restore point marked "Before replacing tasks" that
+is kept until you delete it, then replaces the tasks. Nothing is uploaded and
+other computers don't change. To get the earlier tasks back, disconnect
+Personal Cloud in the app, restore that point, then pair again and choose
+"Combine both". It is refused, with exit code `6`, until the first sync has
+finished, and while a conflict is open or changes wait to be sent to Personal
+Cloud, Todoist or Microsoft To Do (`first_sync_not_finished`,
+`conflicts_open`, `changes_waiting`, `provider_changes_waiting`), and when the
+download has no task at all (`cloud_empty`).
 
 When only the CLI is used, task edits are local immediately. Queued Todoist
 completions, reopens, title edits, and date updates reach Todoist on explicit

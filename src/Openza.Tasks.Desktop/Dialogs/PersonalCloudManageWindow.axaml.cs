@@ -82,6 +82,14 @@ public sealed partial class PersonalCloudManageWindow : Window
         SetBusy(false);
     }
 
+    private async void OnReplaceTasksClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        SetBusy(true);
+        try { await new PersonalCloudReplaceTasksWindow(_viewModel).ShowDialog<bool>(this); }
+        finally { SetBusy(false); }
+    }
+
     private void OnDisconnectClicked(object? sender, RoutedEventArgs e) => DisconnectConfirmation.IsVisible = true;
     private void OnCancelDisconnectClicked(object? sender, RoutedEventArgs e) => DisconnectConfirmation.IsVisible = false;
 
@@ -116,6 +124,7 @@ public sealed partial class PersonalCloudManageWindow : Window
     {
         ExportButton.IsEnabled = !busy;
         UpdateButton.IsEnabled = !busy;
+        ReplaceTasksButton.IsEnabled = !busy;
         ConfirmDisconnectButton.IsEnabled = !busy;
         RemoveConfirmationText.IsEnabled = !busy;
         RemoveButton.IsEnabled = !busy && string.Equals(RemoveConfirmationText.Text, "REMOVE", StringComparison.Ordinal);

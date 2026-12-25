@@ -15,6 +15,7 @@ internal static partial class OpenzaCli
         command.Subcommands.Add(BuildPersonalCloudStatusCommand(format, dependencies));
         command.Subcommands.Add(BuildPersonalCloudSyncCommand(format, dependencies));
         command.Subcommands.Add(BuildPersonalCloudConflictsCommand(format));
+        command.Subcommands.Add(BuildPersonalCloudReplaceTasksCommand(format, dependencies));
         return command;
     }
 
