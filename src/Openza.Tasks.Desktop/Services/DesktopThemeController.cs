@@ -122,7 +122,7 @@ public sealed class DesktopThemeController : IDisposable
         // The sidebar uses the ordinary system colours: page colours, and the highlight for the chosen list.
         Brushes(colors.Background, "OpenzaSidebarBackgroundBrush", "OpenzaSidebarHoverBrush");
         Brushes(colors.Foreground, "OpenzaSidebarTextBrush", "OpenzaSidebarCountBrush", "OpenzaSidebarSeparatorBrush",
-            "OpenzaSidebarFocusBrush");
+            "OpenzaSidebarFocusBrush", "OpenzaSidebarAlertBrush");
         Brushes(colors.Highlight, "OpenzaSidebarSelectedBrush", "OpenzaSidebarSelectedHoverBrush");
         Brushes(colors.HighlightText, "OpenzaSidebarSelectedTextBrush");
         Brushes(colors.Highlight, "OpenzaAccentBrush", "OpenzaAccentHoverBrush", "OpenzaAccentPressedBrush");
