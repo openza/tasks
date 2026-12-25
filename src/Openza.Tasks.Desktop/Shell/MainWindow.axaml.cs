@@ -13,6 +13,7 @@ using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.Services;
+using Openza.Tasks.Desktop.Commands;
 using Openza.Tasks.Desktop.Dialogs;
 using Openza.Tasks.Desktop.Connected;
 using Openza.Tasks.Desktop.Services;
@@ -2021,7 +2022,11 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             QueueCalendarTodayCompletionPointerCleanup(pointerId);
         }
 
-        if (e.Key == Key.Escape)
+        // Only the exact keys count: Ctrl+Shift+N is not Ctrl+N, and Ctrl+Alt (AltGr on many
+        // Windows keyboards) types a character. See Commands/ShortcutCatalog.cs.
+        var command = ShortcutCatalog.Match(ShortcutScope.MainWindow, e.Key, e.KeyModifiers)?.Id;
+
+        if (command == ShortcutCatalog.StepBack)
         {
             if (TaskWorkspace.IsVisible && ActiveTaskListSelectionCount >= 2)
             {
@@ -2051,17 +2056,14 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             return;
         }
 
-        // Windows reports AltGr as Ctrl+Alt, so those keys are typed characters, not shortcuts.
-        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt);
-
-        if (ctrl && e.Key == Key.K)
+        if (command == ShortcutCatalog.SearchEverything)
         {
             await OpenGlobalSearchAsync();
             e.Handled = true;
             return;
         }
 
-        if (ctrl && e.Key == Key.N)
+        if (command == ShortcutCatalog.AddTask)
         {
             if (!TaskWorkspace.IsVisible)
             {
@@ -2074,7 +2076,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             return;
         }
 
-        if (ctrl && e.Key == Key.F)
+        if (command == ShortcutCatalog.FindInList)
         {
             if (TaskWorkspace.IsVisible)
             {
@@ -2085,7 +2087,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             return;
         }
 
-        if (ctrl && e.Key == Key.S)
+        if (command == ShortcutCatalog.SaveTask)
         {
             if (TaskWorkspace.IsVisible && ViewModel.HasSelectedTask)
             {
