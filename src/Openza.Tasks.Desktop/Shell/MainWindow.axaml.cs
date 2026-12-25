@@ -1596,8 +1596,13 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     private void OnTaskRowPointerEntered(object? sender, RoutedEventArgs e) => BuildRowActions(sender);
 
     // The row itself takes the focus when arrowing through the list, and its contents when tabbing.
-    private void OnTaskListGotFocus(object? sender, RoutedEventArgs e) =>
+    private void OnTaskListGotFocus(object? sender, RoutedEventArgs e)
+    {
+        // A row focused by a click keeps its details; focus from the keyboard shows Date and More,
+        // so they can be reached with Tab.
+        TaskList.Classes.Set("keyboard-focus", e is not FocusChangedEventArgs { NavigationMethod: NavigationMethod.Pointer });
         BuildRowActions((e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true));
+    }
 
     // Seven buttons and their menus on every row made a change of list slow, so a row gets them when it
     // is first pointed at or focused. A recycled row keeps them, bound to its new task.

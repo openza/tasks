@@ -206,10 +206,10 @@
             <Setter Property="IsVisible" Value="False" />
         </Style>
         <!-- An open (selected) row keeps its details; Date and More come with the pointer or the keyboard. -->
-        <Style Selector="Border.task-row:pointerover StackPanel.quick-actions, ListBoxItem:focus-visible Border.task-row StackPanel.quick-actions, Border.task-row StackPanel.quick-actions:focus-within">
+        <Style Selector="Border.task-row:pointerover StackPanel.quick-actions, ListBox.keyboard-focus ListBoxItem:focus-within Border.task-row StackPanel.quick-actions, Border.task-row StackPanel.quick-actions:focus-within">
             <Setter Property="IsVisible" Value="True" />
         </Style>
-        <Style Selector="Border.task-row:pointerover StackPanel.row-details, ListBoxItem:focus-visible Border.task-row StackPanel.row-details">
+        <Style Selector="Border.task-row:pointerover StackPanel.row-details, ListBox.keyboard-focus ListBoxItem:focus-within Border.task-row StackPanel.row-details">
             <Setter Property="IsVisible" Value="False" />
         </Style>
         <Style Selector="ListBox.hide-row-actions Border.task-row StackPanel.quick-actions">

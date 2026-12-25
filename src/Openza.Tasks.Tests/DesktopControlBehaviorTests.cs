@@ -78,7 +78,9 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     {
         var menu = (MenuFlyout)context.Window.GetVisualDescendants().OfType<Button>()
             .Single(button => AutomationProperties.GetAutomationId(button) == "ProjectSortButton").Flyout!;
-        foreach (var item in menu.Items.OfType<MenuItem>())
+        // One button holds Show and Sort by, as the list's one button holds its choices.
+        var sortItems = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Sort by")).Items.OfType<MenuItem>();
+        foreach (var item in sortItems)
         {
             var previous = context.Vm.ProjectSort;
             var tag = (string)item.Tag!;
@@ -91,14 +93,16 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
                 _ => context.Vm.ProjectSort.Mode.ToString() == tag,
             }));
         }
-        var filter = context.Window.FindControl<Border>("ProjectsPane")!.GetVisualDescendants().OfType<ComboBox>().Single();
-        for (var i = 0; i < filter.ItemCount; i++)
+        var showItems = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Show")).Items.OfType<MenuItem>().ToArray();
+        Assert.Equal(new[] { "Active", "All projects", "Completed", "Archived" }, showItems.Select(item => (string)item.Header!));
+        for (var i = 0; i < showItems.Length; i++)
         {
-            filter.SelectedIndex = i;
+            showItems[i].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Task.Delay(20);
             Assert.Equal(i, context.Vm.ProjectFilterIndex);
         }
-        filter.SelectedIndex = 0;
+        showItems[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Until(() => context.Vm.ProjectFilterIndex == 0);
         context.Window.FindControl<TextBox>("ProjectSearchBox")!.Text = "missing project";
         await Until(() => context.Vm.ProjectItems.Count == 0);
         context.Window.FindControl<TextBox>("ProjectSearchBox")!.Text = "";
