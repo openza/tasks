@@ -34,9 +34,8 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.False(synced);
     });
 
-    // Extra keys used to count as a match, so Ctrl+Shift+N also opened Add task.
+    // Extra keys used to count as a match, so Ctrl+Shift+N also opened Add task. It now adds a project.
     [Theory]
-    [InlineData(PhysicalKey.N)]
     [InlineData(PhysicalKey.K)]
     [InlineData(PhysicalKey.F)]
     [InlineData(PhysicalKey.S)]
