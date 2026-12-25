@@ -103,6 +103,7 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(OneDriveEnabled));
         OnPropertyChanged(nameof(IsOneDriveSignInOffered));
         if (enabled) await UploadCloudBackupsAsync(createNew: false);
+        else SetOneDriveProblem(null);
     }
 
     public async Task SetCloudEncryptionAsync(bool enabled, string? passphrase)
@@ -146,31 +147,35 @@ public sealed partial class MainWindowViewModel
             });
             LoadRestorePointsCore();
             var uploadedStatus = $"Backup uploaded · {DateTimeOffset.Now:g}";
+            SetOneDriveProblem(null);
             if (uploaded.Count == 0 || await RefreshCloudBackupsCoreAsync())
                 CloudStatus = uploadedStatus;
         }
-        catch (Exception exception) { CloudStatus = $"Cloud backup failed: {exception.Message}"; ReportError(CloudStatus); }
+        catch (Exception exception) { CloudStatus = $"Cloud backup failed: {exception.Message}"; SetOneDriveProblem(exception); }
         finally { _cloudGate.Release(); }
     }
 
     /// <summary>Loads the backup list when Settings opens, but only contacts OneDrive if backup is on.</summary>
     public Task RefreshCloudBackupsOnOpenAsync()
     {
-        if (OneDriveEnabled) return RefreshCloudBackupsAsync();
+        // Settings shows the result in the OneDrive card; a failure here must not also cover the task list.
+        if (OneDriveEnabled) return RefreshCloudBackupsAsync(quiet: true);
         // Keep a list or result the user already asked for, and any backup activity still running.
         if (HasOneDriveAccount && _oneDriveLastChecked is null && _cloudGate.CurrentCount > 0)
             CloudStatus = "OneDrive backup is off. Sign in to turn it on or to restore a backup.";
         return Task.CompletedTask;
     }
 
-    public async Task RefreshCloudBackupsAsync()
+    public async Task RefreshCloudBackupsAsync() => await RefreshCloudBackupsAsync(quiet: false);
+
+    private async Task RefreshCloudBackupsAsync(bool quiet)
     {
         if (!HasOneDriveAccount || !AllowSessionCloudAccess()) return;
         await _cloudGate.WaitAsync();
         try
         {
             CloudStatus = "Loading backups…";
-            if (await RefreshCloudBackupsCoreAsync())
+            if (await RefreshCloudBackupsCoreAsync(quiet))
                 CloudStatus = CloudBackups.Count switch
                 {
                     0 => "No OneDrive backups.",
@@ -181,7 +186,7 @@ public sealed partial class MainWindowViewModel
         finally { _cloudGate.Release(); }
     }
 
-    private async Task<bool> RefreshCloudBackupsCoreAsync()
+    private async Task<bool> RefreshCloudBackupsCoreAsync(bool quiet = false)
     {
         try
         {
@@ -189,6 +194,7 @@ public sealed partial class MainWindowViewModel
             CloudBackups.Clear();
             foreach (var backup in backups) CloudBackups.Add(backup);
             _oneDriveLastChecked = DateTimeOffset.Now;
+            SetOneDriveProblem(null);
             RefreshOneDriveCheckTime();
             RebuildRestoreBackups();
             return true;
@@ -196,7 +202,8 @@ public sealed partial class MainWindowViewModel
         catch (Exception exception)
         {
             CloudStatus = $"Couldn't load OneDrive backups: {exception.Message}";
-            ReportError(CloudStatus);
+            if (IsSignInRequired(exception)) SetOneDriveProblem(exception);
+            if (!quiet) ReportError(CloudStatus);
             return false;
         }
     }

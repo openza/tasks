@@ -39,6 +39,42 @@ public sealed class TaskListProjectionTests
         Assert.Equal(new[] { "inbox" }, Ids(rows.Where(task => task.SpaceId == "home").ToArray(), TaskListKind.Inbox));
     }
 
+    [Theory]
+    [InlineData(TaskWorkflowStatus.None)]
+    [InlineData(TaskWorkflowStatus.Inbox)]
+    [InlineData(TaskWorkflowStatus.Next)]
+    [InlineData(TaskWorkflowStatus.Waiting)]
+    [InlineData(TaskWorkflowStatus.Someday)]
+    public void Dated_views_show_a_task_whatever_its_status(TaskWorkflowStatus status)
+    {
+        TaskItem[] rows =
+        [
+            Row("today") with { WorkflowStatus = status, PlannedOn = Today, RecurrenceRule = "every day" },
+            Row("missed") with { WorkflowStatus = status, PlannedOn = Today.AddDays(-2) },
+        ];
+        Assert.Equal(new[] { "today" }, Ids(rows, TaskListKind.Today));
+        Assert.Equal(new[] { "missed" }, Ids(rows, TaskListKind.Overdue));
+        Assert.Equal(new[] { "missed", "today" }, Ids(rows, TaskListKind.Calendar));
+    }
+
+    [Fact]
+    public void Project_counts_include_open_dated_tasks_whatever_their_status()
+    {
+        TaskItem[] rows =
+        [
+            Row("bill") with { ProjectId = "home", WorkflowStatus = TaskWorkflowStatus.None, PlannedOn = Today, RecurrenceRule = "every month" },
+            Row("deadline") with { ProjectId = "home", WorkflowStatus = TaskWorkflowStatus.Someday, DeadlineOn = Today.AddDays(5) },
+            Row("block") with { ProjectId = "home", WorkflowStatus = TaskWorkflowStatus.Inbox, ScheduledStart = Moment(Today).AddHours(9) },
+            Row("undated") with { ProjectId = "home", WorkflowStatus = TaskWorkflowStatus.Inbox },
+            Row("done") with { ProjectId = "home", PlannedOn = Today, CompletionState = TaskCompletionState.Completed },
+            Row("item") with { ProjectId = "home", PlannedOn = Today, ParentId = "bill" },
+            Row("garden") with { ProjectId = "garden", WorkflowStatus = TaskWorkflowStatus.Next },
+        ];
+        var counts = TaskListProjection.CountProjectTasks(rows);
+        Assert.Equal(new OpenWorkflowCounts(None: 1, Inbox: 2, Next: 0, Waiting: 0, Someday: 1, Dated: 3), counts.ByProject["home"]);
+        Assert.Equal(0, counts.ByProject["garden"].Dated);
+    }
+
     [Fact]
     public void Dated_views_use_each_local_day_and_scheduled_start_not_end_or_duration()
     {

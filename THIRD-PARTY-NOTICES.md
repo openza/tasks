@@ -9,6 +9,7 @@ Openza Tasks depends on third-party packages and platform components. This file 
 | Avalonia, Avalonia.Desktop, Avalonia.Themes.Fluent | 12.1.0 | MIT | Cross-platform desktop UI |
 | Avalonia.Fonts.Inter | 12.1.0 | MIT package; Inter font is SIL OFL-1.1 | Bundled UI font |
 | FluentIcons.Avalonia | 2.1.335 | MIT | Fluent UI icons |
+| Markdig | 1.8.0 | BSD-2-Clause | Reading task notes written in Markdown |
 | CommunityToolkit.Mvvm | 8.4.2 | MIT | MVVM helpers |
 | CommunityToolkit.WinUI.Controls.SettingsControls | 8.2.250402 | MIT | Native settings controls |
 | Microsoft.Identity.Client | 4.84.0 | MIT | Microsoft account authentication |

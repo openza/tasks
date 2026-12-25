@@ -222,7 +222,9 @@ public sealed partial class DesktopControlBehaviorTests
         await Until(() => dialog.FindControl<TextBlock>("PairingError")!.IsVisible);
         Assert.True(dialog.FindControl<Button>("PairExistingButton")!.IsEnabled);
         Click(dialog, "Back"); Assert.False(dialog.FindControl<StackPanel>("PairPanel")!.IsVisible);
-        Click(dialog, "Cancel"); Assert.False(dialog.IsVisible);
+        dialog.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Cancel") && button.IsEffectivelyVisible)
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.False(dialog.IsVisible);
         Assert.NotNull(await context.Store.GetTaskAsync("task-0"));
     });
 

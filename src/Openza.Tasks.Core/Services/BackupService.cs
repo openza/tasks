@@ -61,6 +61,33 @@ public sealed class BackupService(
         return backupPath;
     }
 
+    /// <summary>
+    /// Saves this computer's tasks before it pairs with a Personal Cloud, so nothing the pairing changes is lost.
+    /// Returns null when there is nothing to keep. Throws when the copy cannot be made or checked; pairing must
+    /// then not go ahead.
+    /// </summary>
+    public Task<string?> CreatePrePairingBackupAsync(CancellationToken cancellationToken = default) =>
+        CreatePrePairingBackupAsync("Tasks on this computer before it paired with Personal Cloud", cancellationToken);
+
+    /// <summary>
+    /// Saves this computer's tasks just before the user's choice about them is applied. Kept like the copy made
+    /// before pairing, because tasks edited after pairing are only in this one.
+    /// </summary>
+    public Task<string?> CreatePrePairingChoiceBackupAsync(CancellationToken cancellationToken = default) =>
+        CreatePrePairingBackupAsync("Tasks on this computer before choosing what to do with them after pairing", cancellationToken);
+
+    private async Task<string?> CreatePrePairingBackupAsync(string note, CancellationToken cancellationToken)
+    {
+        if (await IsCurrentDatabaseFreshAsync(cancellationToken).ConfigureAwait(false)) return null;
+        var path = await CreateBackupAsync(BackupReasons.PrePairing, cancellationToken, note).ConfigureAwait(false);
+        if (ReadMetadata(path)?.IntegrityStatus != BackupIntegrityStatuses.Valid)
+        {
+            await DeleteBackupAsync(path, CancellationToken.None).ConfigureAwait(false);
+            throw new IOException("The copy of this computer's tasks could not be checked.");
+        }
+        return path;
+    }
+
     public IReadOnlyList<string> ListBackups()
         => ListBackups(ensureStoragePermissions: true);
 
@@ -798,7 +825,13 @@ public sealed class BackupService(
             retained.Add(backup.Path);
         }
 
-        foreach (var backup in backups.Where(backup => !IsDailyBackup(backup) && !IsSafetyBackup(backup)).Take(RetentionPolicy.EventBackups))
+        // A copy from before pairing is the only way back to this computer's own tasks; only the user removes it.
+        foreach (var backup in backups.Where(IsPrePairingBackup))
+        {
+            retained.Add(backup.Path);
+        }
+
+        foreach (var backup in backups.Where(backup => !IsDailyBackup(backup) && !IsSafetyBackup(backup) && !IsPrePairingBackup(backup)).Take(RetentionPolicy.EventBackups))
         {
             retained.Add(backup.Path);
         }
@@ -818,6 +851,9 @@ public sealed class BackupService(
             }
         }
     }
+
+    private static bool IsPrePairingBackup(BackupInfo backup) =>
+        string.Equals(backup.Reason, BackupReasons.PrePairing, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsDailyBackup(BackupInfo backup) =>
         string.Equals(backup.Reason, BackupReasons.Daily, StringComparison.OrdinalIgnoreCase);
@@ -1079,6 +1115,8 @@ public static class BackupReasons
     public const string PreImport = "pre-import";
     public const string PreMigration = "pre-migration";
     public const string PreCompaction = "pre-compaction";
+    /// <summary>This computer's tasks just before it paired with a Personal Cloud. Kept until the user deletes it.</summary>
+    public const string PrePairing = "pre-pairing";
     public const string Legacy = "legacy";
 }
 

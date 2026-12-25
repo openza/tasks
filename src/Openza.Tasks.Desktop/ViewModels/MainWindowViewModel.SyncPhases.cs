@@ -34,7 +34,7 @@ public sealed partial class MainWindowViewModel
         {
             ConnectedSyncPhaseOutcome.Running => "Running",
             ConnectedSyncPhaseOutcome.Succeeded => "Complete",
-            ConnectedSyncPhaseOutcome.TimedOut => "Timed out",
+            ConnectedSyncPhaseOutcome.TimedOut => "Took too long",
             ConnectedSyncPhaseOutcome.Failed => "Failed",
             _ => "Not run",
         }, status.Detail);
@@ -48,23 +48,22 @@ public sealed partial class MainWindowViewModel
             : $"{name}: {row.Result.ToLowerInvariant()}";
     }
 
+    /// <summary>Shows what went wrong on the Sync page and the Sync mark, never on top of the task list.</summary>
     private void PublishSyncErrors(ConnectedSyncResult result, string? cloudError = null, bool clearPrevious = false)
     {
-        if (StatusMessage == TaskRefreshedMessage) return;
-        var errors = result.Phases.Where(phase => phase.Outcome is ConnectedSyncPhaseOutcome.Failed or ConnectedSyncPhaseOutcome.TimedOut)
-            .Select(phase => $"{SyncPhaseName(phase.Phase)}: {phase.Error ?? "The phase timed out. Retry to continue."}").ToList();
-        if (cloudError is not null && !result.Phases.Any(phase => phase.Phase != ConnectedSyncPhase.Providers &&
-            phase.Outcome is ConnectedSyncPhaseOutcome.Failed or ConnectedSyncPhaseOutcome.TimedOut))
-            errors.Add($"Personal Cloud: {cloudError}");
-        if (errors.Count > 0) SetPersistentStatusMessage(string.Join(Environment.NewLine, errors), fromSync: true);
-        else if (clearPrevious && _isSyncError) DismissStatusMessage();
+        // An error message from an older version of this flow must not linger over the list either.
+        if (_isSyncError) DismissStatusMessage();
+        var decisions = IsPersonalCloudConnected ? PersonalCloudTaskConflicts.Count : 0;
+        SetSyncRunProblems(DescribeSyncProblems(result, cloudError, decisions));
     }
 
     private static string SyncPhaseName(ConnectedSyncPhase phase) => phase switch
     {
-        ConnectedSyncPhase.Providers => "Provider sync",
+        ConnectedSyncPhase.Providers => "Connected apps",
         ConnectedSyncPhase.PersonalCloud => "Personal Cloud",
-        ConnectedSyncPhase.ProviderBridge => "Provider bridge",
-        _ => "Personal Cloud follow-up",
+        ConnectedSyncPhase.ProviderBridge => "Connected apps through Personal Cloud",
+        _ => "Personal Cloud, remaining changes",
     };
+
+    internal const string TimedOutText = "it took too long, so sync stopped. Your changes are kept and go with the next sync.";
 }

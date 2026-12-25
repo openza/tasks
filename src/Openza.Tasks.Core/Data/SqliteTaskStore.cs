@@ -11,7 +11,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore(string databasePath, bool readOnly = false, TimeProvider? timeProvider = null) : ITaskStore
 {
-    public const int CurrentSchemaVersion = 25;
+    public const int CurrentSchemaVersion = 27;
     public const int MinimumReadOnlySchemaVersion = 5;
 
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
@@ -846,10 +846,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             return TaskWorkflowStatus.None;
         }
 
-        return ShouldBypassInbox(source) ? TaskWorkflowStatus.Someday : TaskWorkflowStatus.Inbox;
+        // A dated repeating task is tied to its day: it starts with no status so the date
+        // alone shows it in Calendar, Today and Overdue, outside Inbox, Next and Someday.
+        return IsDatedRepeat(source) ? TaskWorkflowStatus.None : TaskWorkflowStatus.Inbox;
     }
 
-    private static bool ShouldBypassInbox(ProviderSourceItem source) =>
+    private static bool IsDatedRepeat(ProviderSourceItem source) =>
         !string.IsNullOrWhiteSpace(source.RecurrenceRule) &&
         (source.PlannedOn is not null ||
             source.PlannedAt is not null ||
@@ -5822,6 +5824,24 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
+        if (!(await GetColumnNamesAsync(connection, "personal_cloud_pairing_comparison", cancellationToken).ConfigureAwait(false)).Contains("state"))
+        {
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0026_pairing_comparison.sql")
+                ?? throw new InvalidOperationException("The pairing comparison migration script is missing.");
+            using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (!(await GetColumnNamesAsync(connection, "personal_cloud_pairing_comparison", cancellationToken).ConfigureAwait(false)).Contains("transfer_id"))
+        {
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0027_pairing_choice.sql")
+                ?? throw new InvalidOperationException("The pairing choice migration script is missing.");
+            using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
         // 1 once this computer has downloaded the whole cloud copy again with checklist order: changes it read
         // before the cloud kept the order carried none.
         await AddColumnIfMissingAsync(connection, "personal_cloud_workspace_capabilities", "checklist_order_hydrated", "INTEGER NOT NULL DEFAULT 0", cancellationToken).ConfigureAwait(false);
@@ -6354,12 +6374,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         }
 
         // One-time repair for stores written before dated repeating tasks stopped landing in
-        // Inbox (schema 3 and earlier, which predate cloud sync). Later, Inbox is the user's choice.
+        // Inbox (schema 3 and earlier, which predate cloud sync). They get no status, as newly
+        // added dated repeats do. Later, Inbox is the user's choice.
         if (schemaVersion < 4)
         {
             await ExecuteNonQueryAsync(connection, """
                 UPDATE tasks
-                SET workflow_status = 'someday',
+                SET workflow_status = 'none',
                     updated_at = COALESCE(updated_at, strftime('%s', 'now'))
                 WHERE completion_state = 'open'
                   AND workflow_status = 'inbox'

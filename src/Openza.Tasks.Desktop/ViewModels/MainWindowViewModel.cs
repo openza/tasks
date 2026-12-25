@@ -77,6 +77,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string _detailNotes = string.Empty;
     private int _detailStatusIndex;
     private bool _detailWorkflowDraftPreservesCompletion;
+    private string _detailSaveText = string.Empty;
+    private string? _keptOpenRowId;
+    private TaskQuery? _lastShownQuery;
     private int _detailPriorityIndex = 1;
     private DateTimeOffset? _detailDate;
     private DateTimeOffset? _detailDeadline;
@@ -235,11 +238,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [
         new("Inbox", TaskListKind.Inbox, Icon.MailInbox),
         new("Next Actions", TaskListKind.NextActions, Icon.StarArrowRight),
+        new("Waiting For", TaskListKind.Waiting, Icon.ClockPause),
+        new("Someday", TaskListKind.Someday, Icon.ClockAlarm),
         new("Today", TaskListKind.Today, Icon.CalendarToday),
         new("Calendar", TaskListKind.Calendar, Icon.Calendar),
         new("Overdue", TaskListKind.Overdue, Icon.ClockWarning),
-        new("Waiting For", TaskListKind.Waiting, Icon.ClockPause),
-        new("Someday", TaskListKind.Someday, Icon.ClockAlarm),
         new("Projects", TaskListKind.Open, Icon.Folder),
         new("Completed", TaskListKind.Completed, Icon.CheckmarkCircle),
         new("Recently deleted", TaskListKind.Deleted, Icon.Delete),
@@ -269,6 +272,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<ProjectOptionViewModel> ProjectOptions { get; } = [];
     public ObservableCollection<SpaceNavigationItemViewModel> SpaceItems { get; } = [];
     public ObservableCollection<SpaceNavigationItemViewModel> EditableSpaceItems { get; } = [];
+
+    /// <summary>With one space there is nothing to switch, so the sidebar hides the space picker.</summary>
+    public bool HasSeveralSpaces => SpaceItems.Count(item => item.Space is not null) > 1;
+
+    /// <summary>The name of the space whose list is shown, for beside the list title.</summary>
+    public string ShownSpaceName => SpaceItems.FirstOrDefault(item => item.SpaceId == _currentSpaceId)?.Title ?? string.Empty;
+
+    public bool ShowsSpaceName => HasSeveralSpaces && ShownSpaceName.Length > 0;
     private readonly RowCollection<TaskListItemViewModel> _taskRows = [];
     private readonly RowCollection<TaskListEntryViewModel> _entryRows = [];
     public ObservableCollection<TaskListItemViewModel> Tasks => _taskRows;
@@ -306,6 +317,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var contextChanged = _selectedNavigation?.Kind != value?.Kind;
             if (SetProperty(ref _selectedNavigation, value))
             {
+                OnPropertyChanged(nameof(PageDateText));
                 if (contextChanged)
                 {
                     ClearProjectJump();
@@ -348,6 +360,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     _collapsedTaskGroups.Clear();
                 }
                 OnPropertyChanged(nameof(HasSelectedProject));
+                OnPropertyChanged(nameof(PageDateText));
                 OnPropertyChanged(nameof(CanGoToSelectedTaskProject));
                 OnPropertyChanged(nameof(IsGetStartedVisible));
                 OnPropertyChanged(nameof(SelectedProjectPaneRow));
@@ -369,11 +382,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 using var detailUpdate = BeginDetailUpdate();
                 if (taskChanged)
                 {
+                    if (_keptOpenRowId is not null && _keptOpenRowId != value?.Task.Id)
+                    {
+                        // The kept row goes where it belongs once its task is no longer open.
+                        _keptOpenRowId = null;
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = RefreshAsync());
+                    }
+                    DetailSaveText = string.Empty;
                     Subtasks.Clear();
                     RefreshVisibleSubtasks();
                     SetSelectedGitHubLink(null);
                 }
                 LoadDetails(value?.Task);
+                OnPropertyChanged(nameof(DetailWorkflowStatus));
                 OnPropertyChanged(nameof(HasSelectedTask));
                 OnPropertyChanged(nameof(HasNoSelectedTask));
                 OnPropertyChanged(nameof(CanGoToSelectedTaskProject));
@@ -587,9 +608,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 _collapsedTaskGroups.Clear();
                 OnPropertyChanged(nameof(GroupSummary));
+                OnPropertyChanged(nameof(IsGroupedByProject));
+                OnPropertyChanged(nameof(IsGroupedByDate));
             }
         }
     }
+
+    /// <summary>Rows grouped under project headings need not name their project again.</summary>
+    public bool IsGroupedByProject => GroupIndex == 2;
+
+    /// <summary>Rows under date headings need not repeat their date.</summary>
+    public bool IsGroupedByDate => GroupIndex == 1;
 
     public string GroupSummary => $"Group: {GroupIndex switch
     {
@@ -720,8 +749,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public string PageTitle
     {
         get => _pageTitle;
-        private set => SetProperty(ref _pageTitle, value);
+        private set
+        {
+            if (SetProperty(ref _pageTitle, value)) OnPropertyChanged(nameof(PageDateText));
+        }
     }
+
+    /// <summary>The day beside the Today title, such as "Fri 25 December"; empty on other lists.</summary>
+    public string PageDateText => SelectedProject is null && SelectedNavigation is { Kind: TaskListKind.Today } today &&
+        PageTitle == today.PageTitle
+        ? DateTime.Today.ToString("ddd d MMMM", System.Globalization.CultureInfo.CurrentCulture)
+        : string.Empty;
 
     public string PageSubtitle
     {
@@ -816,8 +854,36 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 if (_detailUpdateDepth == 0) _detailWorkflowDraftPreservesCompletion = false;
                 MarkDetailEdited();
+                OnPropertyChanged(nameof(DetailWorkflowStatus));
             }
         }
+    }
+
+    /// <summary>
+    /// The open task's workflow status, as the status row shows it. A completed task keeps
+    /// its workflow status, so choosing one here never reopens or completes the task, and
+    /// never changes its project.
+    /// </summary>
+    public TaskWorkflowStatus DetailWorkflowStatus
+    {
+        get => StatusFromIndex(DetailStatusIndex) is TaskItemStatus.Completed or TaskItemStatus.Cancelled
+            ? SelectedTask?.Task.WorkflowStatus ?? TaskWorkflowStatus.Inbox
+            : StatusFromIndex(DetailStatusIndex).ToWorkflowStatus();
+        set
+        {
+            if (value == DetailWorkflowStatus) return;
+            var keepCompletion = SelectedTask?.Task.IsCompleted == true &&
+                (_detailWorkflowDraftPreservesCompletion || StatusFromIndex(DetailStatusIndex) == TaskItemStatus.Completed);
+            DetailStatusIndex = StatusIndex(value.ToLegacyStatus(TaskCompletionState.Open));
+            if (keepCompletion) _detailWorkflowDraftPreservesCompletion = true;
+        }
+    }
+
+    /// <summary>"Saving…", "Saved" or "Not saved" for the open task; empty until it is edited.</summary>
+    public string DetailSaveText
+    {
+        get => _detailSaveText;
+        private set => SetProperty(ref _detailSaveText, value);
     }
 
     public int DetailPriorityIndex
@@ -1197,12 +1263,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _defaultSpaceId = spaces.FirstOrDefault()?.Id ?? SpaceIds.Default;
             LoadSpaceCollections(spaces);
             AutomaticSyncEnabled = preferences.AutomaticSyncEnabled;
-            var initialSpace = SpaceItems.FirstOrDefault(item => item.SpaceId == preferredSpaceId) ?? SpaceItems[0];
+            var initialSpace = ShownSpaceFor(preferredSpaceId);
+            if (preferredSpaceId is null && initialSpace.Space is not null)
+            {
+                var savedSpaceId = initialSpace.SpaceId;
+                await _preferencesStore.UpdateAsync(saved => saved with
+                {
+                    SelectedSpaceId = savedSpaceId,
+                    HasSelectedSpace = true,
+                });
+            }
             var counts = preferences.ShowGetStarted
                 ? await Task.Run(() => _store.GetTaskCountsAsync(initialSpace.SpaceId))
                 : null;
             SelectedSpace = initialSpace;
             _currentSpaceId = initialSpace.SpaceId;
+            OnPropertyChanged(nameof(ShownSpaceName));
+            OnPropertyChanged(nameof(ShowsSpaceName));
             _showFirstRunInbox = counts?.All == 0;
             SelectedNavigation = preferences.LastView == nameof(TaskListKind.NoProject)
                 ? _noProjectNavigation
@@ -1290,6 +1367,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void ToggleCalendarTodayPanel() => CalendarDay.ToggleTodayPanel();
 
     public void RefreshCalendarTime() => CalendarDay.SetNow(DateTimeOffset.Now);
+
+    /// <summary>After midnight (or waking from sleep on a new day), relative dates are read again.</summary>
+    public void RefreshForNewDay()
+    {
+        OnPropertyChanged(nameof(PageDateText));
+        foreach (var entry in TaskEntries) entry.RefreshTask();
+    }
 
     public Task SelectSpaceAsync(SpaceNavigationItemViewModel item)
     {
@@ -1390,8 +1474,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (wasCurrent) SelectedTask = null;
             await ReloadSpacesAsync(nextSpaceId);
             StatusMessage = "Space archived";
-            if (wasCurrent)
-                await ShowListAsync(new ListTarget(nextSpaceId, SelectedNavigation ?? OpenNavigation, null));
+            // Down to one space, "All spaces" gives way to that space, as the picker is hidden.
+            var shownSpaceId = ShownSpaceFor(nextSpaceId).SpaceId;
+            if (wasCurrent || shownSpaceId != _currentSpaceId)
+                await ShowListAsync(new ListTarget(shownSpaceId, SelectedNavigation ?? OpenNavigation, null));
             else
                 await RefreshAsyncCore(SelectedTask?.Task.Id);
             // After the rows, so counting what waits to upload does not hold them back.
@@ -2089,7 +2175,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             LastSyncResult = $"Sync failed: {exception.Message}";
             SyncNotice = "Sync failed";
-            if (StatusMessage != TaskRefreshedMessage) SetPersistentStatusMessage(LastSyncResult, fromSync: true);
+            SetSyncRunProblems([new SyncProblem("Sync didn't finish.", $"{exception.Message} Your changes are kept and go with the next sync.", false)]);
         }
         finally { IsSyncing = false; OnPropertyChanged(nameof(CanRetryInitialSync)); _syncGate.Release(); }
     }
@@ -2784,6 +2870,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (!ValidateDetailReminder() || !ValidateDetailSchedule()) return false;
         var taskId = SelectedTask.Task.Id;
         var valid = true;
+        var anySaved = false;
+        var saveTextBefore = DetailSaveText;
+        DetailSaveText = "Saving…";
         var succeeded = await RunBusyAsync(async () =>
         {
             if (SelectedTask?.Task is not { } baseline || baseline.Id != taskId) return;
@@ -2796,6 +2885,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 {
                     await _taskService.UpdateTaskFromSnapshotAsync(request, baseline);
                     savedChanges = true;
+                    anySaved = true;
                 }
 
                 if (draft.Version == _detailEditVersion && savedChanges)
@@ -2830,6 +2920,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 return;
             }
         });
+        // Say "Saved" only when something was saved, so opening a task does not claim it.
+        if (SelectedTask?.Task.Id == taskId)
+            DetailSaveText = !(succeeded && valid) ? "Not saved" : anySaved ? "Saved" : saveTextBefore;
         return succeeded && valid;
     }
 
@@ -3199,6 +3292,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var viewKind = query.Kind;
         // Another list's rows share nothing worth keeping. Within one list they are matched up, which
         // keeps the selection, keyboard focus and scroll position.
+        // The open task keeps its row in this list until the panel closes
+        // or another task opens, even if an edit means it no longer belongs here.
+        // A new search, filter or sort is the person's own choice, so the list follows it at once.
+        var sameQuery = query == _lastShownQuery;
+        _lastShownQuery = query;
+        _keptOpenRowId = null;
+        if (!contextChanged && sameQuery && SelectedTask?.Task.Id is { } openId && visibleRows.All(row => row.Task.Id != openId) &&
+            Tasks.FirstOrDefault(row => row.Task.Id == openId) is { } oldRow &&
+            snapshot.AllSpaceTasks.FirstOrDefault(task => task.Id == openId) is { IsCompleted: false } kept)
+        {
+            var names = projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
+            var keptRow = new TaskListItemViewModel(kept, names.GetValueOrDefault(kept.ProjectId ?? string.Empty), query.Kind, isProjectView,
+                subtaskProgress.GetValueOrDefault(kept.Id, string.Empty), matchingSubtasks.GetValueOrDefault(kept.Id, string.Empty));
+            var rows = visibleRows.ToList();
+            rows.Insert(Math.Min(Tasks.IndexOf(oldRow), rows.Count), keptRow);
+            visibleRows = rows.ToArray();
+            _keptOpenRowId = openId;
+        }
         if (contextChanged) ReplaceRows(visibleRows, projects);
         else
         {
@@ -3655,9 +3766,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var spaces = await Task.Run(() => _store.GetSpacesAsync());
         _defaultSpaceId = spaces.FirstOrDefault()?.Id ?? SpaceIds.Default;
         LoadSpaceCollections(spaces);
-        var shown = SpaceItems.FirstOrDefault(item => item.SpaceId == selectedSpaceId) ?? SpaceItems[0];
+        var shown = ShownSpaceFor(selectedSpaceId);
         if (commit) _currentSpaceId = shown.SpaceId;
         else LeaveMissingSpace(shown.SpaceId);
+        OnPropertyChanged(nameof(ShownSpaceName));
+        OnPropertyChanged(nameof(ShowsSpaceName));
         // A space the user has asked for and not yet seen stays in the picker, unless it has gone.
         var wanted = _asked is { } asked ? SpaceItems.FirstOrDefault(item => item.SpaceId == asked.SpaceId) : null;
         if (_asked is not null && wanted is null) CancelAskedList();
@@ -3668,6 +3781,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
             SelectedSpaceId = savedSpaceId,
             HasSelectedSpace = true,
         });
+    }
+
+    // With one space the picker is hidden, so "All spaces" cannot be left shown with no way out of it:
+    // adding a project needs a space. The only space stands in for it.
+    private SpaceNavigationItemViewModel ShownSpaceFor(string? spaceId)
+    {
+        var item = SpaceItems.FirstOrDefault(candidate => candidate.SpaceId == spaceId) ?? SpaceItems[0];
+        return item.Space is null && !HasSeveralSpaces &&
+            SpaceItems.FirstOrDefault(candidate => candidate.Space is not null) is { } only
+            ? only
+            : item;
     }
 
     private void LoadSpaceCollections(IReadOnlyList<SpaceItem> spaces)
@@ -3693,6 +3817,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             EditableSpaceItems.Add(item);
         }
         while (SpaceItems.Count > spaces.Count + 1) SpaceItems.RemoveAt(SpaceItems.Count - 1);
+        OnPropertyChanged(nameof(HasSeveralSpaces));
+        OnPropertyChanged(nameof(ShownSpaceName));
+        OnPropertyChanged(nameof(ShowsSpaceName));
     }
 
     private void RebuildProjectItems()
@@ -4027,10 +4154,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     // The window wraps row updates so a half-reconciled selection is not acted on.
     internal Action<Action> PublishTaskRows { get; set; } = update => update();
 
-    private void ReplaceRows(IReadOnlyList<TaskListItemViewModel> rows, IReadOnlyList<ProjectItem> projects) => PublishTaskRows(() =>
+    // The window clears the row selection first: the rows it keeps are about to show other tasks.
+    internal Action<Action> ReplaceTaskRows { get; set; } = update => update();
+
+    private void ReplaceRows(IReadOnlyList<TaskListItemViewModel> rows, IReadOnlyList<ProjectItem> projects) => ReplaceTaskRows(() =>
     {
         _taskRows.ReplaceAll(rows);
-        _entryRows.ReplaceAll(EnumerateTaskEntries(projects).ToArray());
+        _entryRows.Rebind(EnumerateTaskEntries(projects).ToArray(), (row, next) => row.Become(next));
     });
 
     private void BuildTaskEntries(IReadOnlyList<ProjectItem> projects) => PublishTaskRows(() =>
@@ -4063,6 +4193,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 }
                 group.Tasks.Add(task);
             }
+        }
+
+        // A project's own list grouped by project would only repeat the page title above its tasks.
+        if (groupMode == TaskGroupMode.Project && SelectedProject is not null && groups.Count == 1)
+        {
+            foreach (var task in groups.Values.First().Tasks)
+            {
+                yield return TaskListEntryViewModel.Item(task);
+            }
+            yield break;
         }
 
         foreach (var group in groups.Values.OrderBy(group => group.Assignment.SortKey, StringComparer.Ordinal).ThenBy(group => group.Assignment.Title, StringComparer.CurrentCultureIgnoreCase))

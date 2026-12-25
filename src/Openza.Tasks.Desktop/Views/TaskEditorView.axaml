@@ -4,200 +4,424 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ic="using:FluentIcons.Avalonia"
     xmlns:views="using:Openza.Tasks.Desktop.Views">
-    <Grid RowDefinitions="Auto,*,Auto">
-        <Border Padding="26,22" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,0,0,1">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
-                <views:StatusRing Width="26" Height="32" VerticalAlignment="Center" AutomationProperties.Name="Complete task" Status="{Binding SelectedTask.Task.WorkflowStatus}" IsChecked="{Binding SelectedTask.IsCompleted, Mode=OneWay}" Click="OnToggleCompletionClicked" />
-                <StackPanel Grid.Column="1" Spacing="4">
-                    <TextBox Padding="0" Background="Transparent" BorderThickness="0" FontSize="22" FontWeight="SemiBold" AutomationProperties.Name="Task title" IsReadOnly="{Binding IsDetailTitleReadOnly}" Text="{Binding DetailTitle, Mode=TwoWay}" TextWrapping="Wrap" LostFocus="OnDetailEditorLostFocus" />
-                    <TextBlock FontSize="13" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding SelectedTask.SourceText}" />
+    <UserControl.Styles>
+        <!-- The open task reads as a page about the task, not a form: fields have no boxes until
+             pointed at or typed in, and each detail is one line with its icon. -->
+        <Style Selector="TextBox">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Style Selector="^ /template/ Border#PART_BorderElement">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+            </Style>
+            <Style Selector="^:pointerover /template/ Border#PART_BorderElement">
+                <Setter Property="Background" Value="{DynamicResource OpenzaPanelHoverBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+            </Style>
+            <Style Selector="^:focus /template/ Border#PART_BorderElement">
+                <Setter Property="Background" Value="{DynamicResource OpenzaPanelFieldBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource OpenzaPanelFocusBrush}" />
+                <Setter Property="BorderThickness" Value="0,0,0,1" />
+            </Style>
+            <Style Selector="^:pointerover /template/ TextBlock#PART_Watermark, ^:focus /template/ TextBlock#PART_Watermark">
+                <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+            </Style>
+        </Style>
+        <Style Selector="ComboBox, CalendarDatePicker, TimePicker">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="TimePicker /template/ Button#PART_FlyoutButton">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="ComboBox /template/ Border#Background, CalendarDatePicker /template/ Border#Background">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="ComboBox:pointerover /template/ Border#Background, CalendarDatePicker:pointerover /template/ Border#Background">
+            <Setter Property="Background" Value="{DynamicResource OpenzaPanelHoverBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="TimePicker:pointerover /template/ Button#PART_FlyoutButton">
+            <Setter Property="Background" Value="{DynamicResource OpenzaPanelHoverBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="CalendarDatePicker /template/ TextBox#PART_TextBox /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="ComboBox, CalendarDatePicker, TimePicker, NumericUpDown, AutoCompleteBox">
+            <Setter Property="MinHeight" Value="30" />
+        </Style>
+        <Style Selector="AutoCompleteBox, NumericUpDown">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="TimePicker">
+            <Setter Property="MinWidth" Value="0" />
+        </Style>
+        <!-- The calendar button shows when the date is pointed at; pressing the date opens it too. -->
+        <Style Selector="CalendarDatePicker /template/ Button#PART_Button">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="CalendarDatePicker:pointerover /template/ Button#PART_Button, CalendarDatePicker:focus-within /template/ Button#PART_Button">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <!-- A date reads as words ("Today", "Fri 2 Jan"); the picker's own text shows only while typing. -->
+        <Style Selector="CalendarDatePicker.friendly /template/ TextBox#PART_TextBox">
+            <Setter Property="Foreground" Value="Transparent" />
+        </Style>
+        <Style Selector="Panel.friendly-date:focus-within CalendarDatePicker.friendly /template/ TextBox#PART_TextBox">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="TextBlock.friendly-text">
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="10,0,0,0" />
+        </Style>
+        <Style Selector="Panel.friendly-date:focus-within TextBlock.friendly-text">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <!-- Go to project waits until the project line is pointed at or focused; More has it too. -->
+        <Style Selector="Grid#DetailProjectLine Button#DetailGoToProjectButton">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="Grid#DetailProjectLine:pointerover Button#DetailGoToProjectButton, Grid#DetailProjectLine:focus-within Button#DetailGoToProjectButton">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="TextBlock.prompt">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="Expander">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="10,4,0,8" />
+        </Style>
+        <Style Selector="Expander /template/ ToggleButton#ExpanderHeader">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="Expander /template/ ToggleButton#ExpanderHeader:pointerover /template/ Border#ToggleButtonBackground">
+            <Setter Property="Background" Value="{DynamicResource OpenzaPanelHoverBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="Expander /template/ Border#ExpanderContent">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="Button.detail">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource OpenzaPanelHoverBrush}" />
+            </Style>
+        </Style>
+        <Style Selector="ic|FluentIcon.detail-icon">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="Width" Value="20" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="TextBlock.detail-note">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Margin" Value="10,0,0,0" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <!-- The status line's mark matches the other line icons. -->
+        <Style Selector="views|StatusMark.status-line-mark">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <!-- One choice in the status box: a plain menu row; the chosen one has a tick, no chip. -->
+        <Style Selector="RadioButton.status-choice">
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="8,0,10,0" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="StatusChoicePill" MinHeight="{TemplateBinding MinHeight}" Padding="{TemplateBinding Padding}"
+                            Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <ContentPresenter Name="StatusChoiceContent" VerticalAlignment="Center"
+                                              Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Foreground="{TemplateBinding Foreground}" />
+                            <ic:FluentIcon Name="StatusChoiceTick" Grid.Column="1" Icon="Checkmark" FontSize="14" VerticalAlignment="Center"
+                                           Foreground="{TemplateBinding Foreground}" IsVisible="False" />
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{DynamicResource OpenzaPanelHoverBrush}" />
+            </Style>
+            <Style Selector="^:checked /template/ ic|FluentIcon#StatusChoiceTick">
+                <Setter Property="IsVisible" Value="True" />
+            </Style>
+            <Style Selector="^:focus-visible">
+                <Setter Property="BorderBrush" Value="{DynamicResource OpenzaPanelFocusBrush}" />
+                <Setter Property="BorderThickness" Value="2" />
+            </Style>
+        </Style>
+    </UserControl.Styles>
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
+        <!-- Ring and title. The line that hangs from the ring holds everything about the task. -->
+        <Grid Margin="20,22,14,0" ColumnDefinitions="Auto,24,*,Auto" ColumnSpacing="12">
+            <!-- When the panel covers the list (narrow window), Back returns to it. -->
+            <Button x:Name="DetailBackButton" VerticalAlignment="Top" Margin="-8,0,-4,0" Classes="icon-command" IsVisible="False" AutomationProperties.Name="Back to list" ToolTip.Tip="Back to list" Click="OnCloseDetailsClicked"><ic:FluentIcon Icon="ArrowLeft" FontSize="18" /></Button>
+            <views:StatusRing Grid.Column="1" Width="24" Height="32" VerticalAlignment="Top" AutomationProperties.Name="Complete task" Status="{Binding SelectedTask.Task.WorkflowStatus}" IsChecked="{Binding SelectedTask.IsCompleted, Mode=OneWay}" Click="OnToggleCompletionClicked" />
+            <StackPanel Grid.Column="2" Spacing="2">
+                <TextBox x:Name="DetailTitleBox" Padding="4,3" FontSize="20" FontWeight="SemiBold" AutomationProperties.Name="Task title" IsReadOnly="{Binding IsDetailTitleReadOnly}" Text="{Binding DetailTitle, Mode=TwoWay}" TextWrapping="Wrap" LostFocus="OnDetailEditorLostFocus" />
+                <TextBlock Margin="4,0,0,0" FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" IsVisible="{Binding HasSourceTask}" Text="{Binding SelectedTask.SourceText, StringFormat='From {0}'}" />
+            </StackPanel>
+            <Button x:Name="DetailCloseButton" Grid.Column="3" VerticalAlignment="Top" AutomationProperties.Name="Close task details" Classes="icon-command" Click="OnCloseDetailsClicked" ToolTip.Tip="Close details"><ic:FluentIcon Icon="Dismiss" FontSize="18" /></Button>
+        </Grid>
+        <!-- The source date message is never hidden. -->
+        <Border Grid.Row="1" x:Name="SourceDateMessage" Margin="56,10,20,0" IsVisible="{Binding HasSourceDateMismatch}" Padding="12,10" Background="{DynamicResource OpenzaPanelFieldBrush}" CornerRadius="7">
+            <StackPanel Spacing="8">
+                <StackPanel Spacing="3">
+                    <TextBlock FontWeight="SemiBold" Text="{Binding SourceDateMismatchTitle}" TextWrapping="Wrap"/>
+                    <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding SourceDateMismatchMessage}" TextWrapping="Wrap"/>
                 </StackPanel>
-                <Button Grid.Column="2" VerticalAlignment="Center" AutomationProperties.Name="Close task details" Classes="icon-command" Click="OnCloseDetailsClicked" ToolTip.Tip="Close details"><ic:FluentIcon Icon="Dismiss" FontSize="18" /></Button>
-            </Grid>
+                <WrapPanel>
+                    <Button Margin="0,0,8,4" Click="OnUseSourceDatesClicked" Content="{Binding UseSourceDatesText}"/>
+                    <Button Margin="0,0,0,4" Click="OnKeepOpenzaDatesClicked" Content="Keep Openza date"/>
+                </WrapPanel>
+            </StackPanel>
         </Border>
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="24,16,24,24" Spacing="18">
-                <Grid x:Name="OrganizeFields" ColumnDefinitions="72,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="6">
-                    <TextBlock Classes="field-label" VerticalAlignment="Center" Text="Status" />
-                    <ComboBox Grid.Column="1" AutomationProperties.Name="Task status" SelectedIndex="{Binding DetailStatusIndex, Mode=TwoWay}" SelectionChanged="OnDetailEditorSelectionChanged"><ComboBoxItem Content="Inbox"/><ComboBoxItem Content="Next"/><ComboBoxItem Content="Waiting For"/><ComboBoxItem Content="Someday"/><ComboBoxItem Content="Completed"/><ComboBoxItem Content="None"/></ComboBox>
-                    <TextBlock Grid.Row="1" Classes="field-label" VerticalAlignment="Center" Text="Project"/>
-                    <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3">
-                        <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="Find or create project" Click="OnDetailProjectPickerClicked" ToolTip.Tip="{Binding DetailProject.Title}">
-                            <TextBlock Text="{Binding DetailProject.Title}" TextTrimming="CharacterEllipsis" />
-                        </Button>
-                        <Button x:Name="DetailGoToProjectButton" Classes="task-project-link" Content="Go to project →" IsVisible="{Binding CanGoToSelectedTaskProject}"
-                                AutomationProperties.Name="{Binding SelectedTask.GoToProjectAccessibleName}" Click="OnDetailGoToProjectClicked" />
-                    </StackPanel>
-                    <TextBlock Grid.Row="2" Classes="field-label" VerticalAlignment="Center" Text="Date"/>
-                    <CalendarDatePicker Grid.Row="2" Grid.Column="1" x:Name="DetailDatePicker" AutomationProperties.Name="Task date" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDate}" PlaceholderText="Choose a date" SelectedDate="{Binding DetailCalendarDate, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
-                    <TextBlock Grid.Row="3" Classes="field-label" VerticalAlignment="Center" Text="Deadline"/>
-                    <CalendarDatePicker Grid.Row="3" Grid.Column="1" x:Name="DetailDeadlinePicker" AutomationProperties.Name="Task deadline" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDeadline}" PlaceholderText="Choose a deadline" SelectedDate="{Binding DetailCalendarDeadline, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
-                    <TextBlock Grid.Row="4" Classes="field-label" VerticalAlignment="Center" Text="Priority"/>
-                    <ComboBox Grid.Row="4" Grid.Column="1" AutomationProperties.Name="Task priority" SelectedIndex="{Binding DetailPriorityIndex, Mode=TwoWay}" SelectionChanged="OnDetailEditorSelectionChanged"><ComboBoxItem Content="Urgent"/><ComboBoxItem Content="High"/><ComboBoxItem Content="Normal"/><ComboBoxItem Content="Low"/></ComboBox>
-                    <TextBlock Grid.Row="5" Classes="field-label" VerticalAlignment="Top" Margin="0,8,0,0" Text="Labels"/>
-                    <StackPanel Grid.Row="5" Grid.Column="1" Spacing="4">
-                        <ScrollViewer MaxHeight="64" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <ItemsControl ItemsSource="{Binding DetailLabelItems}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Button
-                                        Margin="0,3,6,0"
-                                        MinHeight="30"
-                                        MaxWidth="280"
-                                        AutomationProperties.Name="{Binding StringFormat='Remove label {0}'}"
-                                        Padding="10,5"
-                                        Background="{DynamicResource OpenzaChipBackgroundBrush}"
-                                        BorderBrush="{DynamicResource OpenzaBorderBrush}"
-                                        Click="OnRemoveDetailLabelClicked"
-                                        CornerRadius="15"
-                                        ToolTip.Tip="{Binding}">
-                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7"><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"/><TextBlock Grid.Column="1" FontSize="14" Text="&#x00D7;"/></Grid>
+        <ScrollViewer Grid.Row="2" x:Name="DetailScroller" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,0,0,20" Spacing="18">
+                <Border x:Name="DetailRail" Margin="31,0,8,0" Padding="12,2,0,6" BorderBrush="{DynamicResource OpenzaPanelRailBrush}" BorderThickness="2,0,0,0">
+                    <StackPanel Spacing="14">
+                        <!-- Notes read formatted; pressing them (or Tab) shows the Markdown as typed for editing. -->
+                        <Panel x:Name="DetailNotesHost">
+                            <TextBox x:Name="DetailNotesBox"
+                                Padding="10,6"
+                                AutomationProperties.Name="Task notes"
+                                MinHeight="32" MaxHeight="320" VerticalAlignment="Top"
+                                PlaceholderText="Notes" AcceptsReturn="True"
+                                VerticalContentAlignment="Top"
+                                ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                Text="{Binding DetailNotes, Mode=TwoWay}" TextWrapping="Wrap"
+                                LostFocus="OnDetailEditorLostFocus"/>
+                            <Border x:Name="DetailNotesReader" Classes="notes-reader" IsVisible="False" Padding="10,6"
+                                    Background="Transparent" Cursor="Ibeam"
+                                    PointerReleased="OnNotesReaderPointerReleased">
+                                <views:MarkdownView x:Name="DetailNotesView" LinkPressed="OnNotesLinkPressed" />
+                            </Border>
+                        </Panel>
+                        <views:TaskChecklistView x:Name="DetailChecklist" />
+                        <StackPanel x:Name="DetailLines" Spacing="2">
+                            <!-- Status: one line like the others; pressing it opens the five choices. -->
+                            <views:StatusPicker x:Name="DetailStatusPicker" Margin="8,0,0,0" SelectedStatus="{Binding DetailWorkflowStatus, Mode=TwoWay}" StatusChosen="OnDetailStatusChosen" />
+                            <!-- Project -->
+                            <Grid x:Name="DetailProjectLine" Margin="8,0,0,0" ColumnDefinitions="20,*,Auto" ColumnSpacing="3">
+                                <ic:FluentIcon Classes="detail-icon" Icon="Folder" ToolTip.Tip="Project" />
+                                <Button x:Name="DetailProjectButton" Grid.Column="1" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Find or create project" Click="OnDetailProjectPickerClicked" ToolTip.Tip="{Binding DetailProject.Title, StringFormat='Project: {0}'}">
+                                    <TextBlock Text="{Binding DetailProject.Title}" TextWrapping="Wrap" />
+                                </Button>
+                                <Button x:Name="DetailGoToProjectButton" Grid.Column="2" VerticalAlignment="Center" Classes="task-project-link" Content="Go to project →" IsVisible="{Binding CanGoToSelectedTaskProject}"
+                                        AutomationProperties.Name="{Binding SelectedTask.GoToProjectAccessibleName}" Click="OnDetailGoToProjectClicked" />
+                            </Grid>
+                            <!-- Date -->
+                            <Grid x:Name="DetailDateLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
+                                <ic:FluentIcon Classes="detail-icon" Icon="Calendar" ToolTip.Tip="Date" />
+                                <Panel Grid.Column="1" Classes="friendly-date">
+                                    <CalendarDatePicker Classes="friendly" x:Name="DetailDatePicker" AutomationProperties.Name="Task date" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDate}" PlaceholderText="Add date" ToolTip.Tip="Date" SelectedDate="{Binding DetailCalendarDate, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
+                                    <TextBlock Classes="friendly-text" Text="{Binding #DetailDatePicker.SelectedDate, Converter={x:Static views:FriendlyDates.Date}}" />
+                                </Panel>
+                            </Grid>
+                            <!-- Deadline -->
+                            <Grid x:Name="DetailDeadlineLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
+                                <ic:FluentIcon Classes="detail-icon" Icon="Flag" ToolTip.Tip="Deadline" />
+                                <Panel Grid.Column="1" Classes="friendly-date">
+                                    <CalendarDatePicker Classes="friendly" x:Name="DetailDeadlinePicker" AutomationProperties.Name="Task deadline" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDeadline}" PlaceholderText="Add deadline" ToolTip.Tip="Deadline" SelectedDate="{Binding DetailCalendarDeadline, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
+                                    <TextBlock Classes="friendly-text" Text="{Binding #DetailDeadlinePicker.SelectedDate, Converter={x:Static views:FriendlyDates.Date}}" />
+                                </Panel>
+                            </Grid>
+                            <!-- Time block -->
+                            <Grid x:Name="DetailTimeBlockLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
+                                <ic:FluentIcon Classes="detail-icon" Icon="CalendarClock" ToolTip.Tip="Time block. Plans a time block in Openza without changing the task's date, deadline, or connected apps." />
+                                <Button x:Name="DetailTimeBlockButton" Grid.Column="1" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Time block"
+                                        ToolTip.Tip="Plans a time block in Openza without changing the task's date, deadline, or connected apps.">
+                                    <Panel>
+                                        <TextBlock IsVisible="{Binding HasDetailSchedule}">
+                                            <TextBlock.Text>
+                                                <MultiBinding Converter="{x:Static views:FriendlyDates.TimeBlock}">
+                                                    <Binding Path="DetailScheduleDate" />
+                                                    <Binding Path="DetailScheduleTime" />
+                                                    <Binding Path="DetailScheduleDurationMinutes" />
+                                                    <Binding Path="DetailCalendarDate" />
+                                                </MultiBinding>
+                                            </TextBlock.Text>
+                                        </TextBlock>
+                                        <TextBlock Classes="prompt" IsVisible="{Binding !HasDetailSchedule}" Text="Add time block" />
+                                    </Panel>
+                                    <Button.Flyout>
+                                        <Flyout Placement="BottomEdgeAlignedLeft">
+                                            <StackPanel Spacing="8" MinWidth="240">
+                                                <CalendarDatePicker x:Name="DetailScheduleDatePicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Scheduled date" PlaceholderText="Day" SelectedDate="{Binding DetailScheduleDate, Mode=TwoWay}" SelectedDateChanged="OnScheduleDateChanged"/>
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasDetailSchedule}">
+                                                    <TimePicker x:Name="DetailScheduleTimePicker" HorizontalAlignment="Stretch" ClockIdentifier="24HourClock" AutomationProperties.Name="Scheduled start time" SelectedTime="{Binding DetailScheduleTime, Mode=TwoWay}" SelectedTimeChanged="OnScheduleTimeChanged"/>
+                                                    <NumericUpDown x:Name="DetailScheduleDurationPicker" Grid.Column="1" Width="96" ShowButtonSpinner="False" AutomationProperties.Name="Scheduled duration in minutes" ToolTip.Tip="Length in minutes" Minimum="1" Maximum="525600" Increment="15" PlaceholderText="30 min" FormatString="0 min" Value="{Binding DetailScheduleDurationMinutes, Mode=TwoWay}" ValueChanged="OnScheduleDurationChanged"/>
+                                                </Grid>
+                                                <Button x:Name="DetailUnscheduleButton" HorizontalAlignment="Left" AutomationProperties.Name="Unschedule task" Content="Remove time block" IsVisible="{Binding HasDetailSchedule}" Click="OnClearScheduleClicked" />
+                                            </StackPanel>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
+                            </Grid>
+                            <!-- Priority -->
+                            <Grid x:Name="DetailPriorityLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
+                                <ic:FluentIcon Classes="detail-icon" Icon="Important" ToolTip.Tip="Priority" />
+                                <ComboBox x:Name="DetailPriorityBox" Grid.Column="1" HorizontalAlignment="Left" AutomationProperties.Name="Task priority" ToolTip.Tip="Priority" SelectedIndex="{Binding DetailPriorityIndex, Mode=TwoWay}" SelectionChanged="OnDetailEditorSelectionChanged"><ComboBoxItem Content="Urgent priority"/><ComboBoxItem Content="High priority"/><ComboBoxItem Content="Normal priority"/><ComboBoxItem Content="Low priority"/></ComboBox>
+                            </Grid>
+                            <!-- Labels -->
+                            <Grid x:Name="DetailLabelsLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
+                                <ic:FluentIcon Classes="detail-icon" Icon="Tag" ToolTip.Tip="Labels" />
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <ItemsControl ItemsSource="{Binding DetailLabelItems}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button
+                                                    Margin="4,3,4,0"
+                                                    MinHeight="26"
+                                                    MaxWidth="280"
+                                                    AutomationProperties.Name="{Binding StringFormat='Remove label {0}'}"
+                                                    Padding="9,3"
+                                                    Background="{DynamicResource OpenzaChipBackgroundBrush}"
+                                                    BorderThickness="0"
+                                                    Click="OnRemoveDetailLabelClicked"
+                                                    CornerRadius="13"
+                                                    ToolTip.Tip="{Binding StringFormat='Remove label {0}'}">
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6"><TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"/><TextBlock Grid.Column="1" FontSize="14" Text="&#x00D7;"/></Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <AutoCompleteBox AutomationProperties.Name="Task labels"
+                                        x:Name="DetailLabelsBox"
+                                        ItemsSource="{Binding LabelSuggestions}"
+                                        MaxDropDownHeight="240"
+                                        MinimumPrefixLength="0"
+                                        PlaceholderText="Add label"
+                                        GotFocus="OnDetailLabelBoxGotFocus"
+                                        KeyDown="OnDetailLabelKeyDown"
+                                        SelectionChanged="OnDetailLabelSelectionChanged"/>
+                                </StackPanel>
+                            </Grid>
+                            <!-- Repeat -->
+                            <Grid x:Name="DetailRepeatLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
+                                <ic:FluentIcon Classes="detail-icon" Icon="ArrowRepeatAll" ToolTip.Tip="Repeat" />
+                                <views:RepeatPicker x:Name="DetailRepeatPicker" Grid.Column="1" DataContext="{Binding DetailRepeat}"/>
+                            </Grid>
+                            <!-- Reminder -->
+                            <Grid x:Name="DetailReminderLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
+                                <ic:FluentIcon Classes="detail-icon" Icon="Alert" ToolTip.Tip="Reminder. Stays on this device. Openza doesn't send reminder notifications yet." />
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <Button x:Name="DetailReminderButton" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Reminder">
+                                        <Panel>
+                                            <TextBlock IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                                <TextBlock.Text>
+                                                    <MultiBinding Converter="{x:Static views:FriendlyDates.Reminder}">
+                                                        <Binding Path="DetailReminderDate" />
+                                                        <Binding Path="DetailReminderTime" />
+                                                    </MultiBinding>
+                                                </TextBlock.Text>
+                                            </TextBlock>
+                                            <TextBlock Classes="prompt" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNull}}" Text="Add reminder" />
+                                        </Panel>
+                                        <Button.Flyout>
+                                            <Flyout Placement="BottomEdgeAlignedLeft">
+                                                <StackPanel Spacing="8" MinWidth="240">
+                                                    <CalendarDatePicker x:Name="DetailReminderPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Task reminder date" PlaceholderText="Day" SelectedDate="{Binding DetailReminderDate, Mode=TwoWay}" SelectedDateChanged="OnReminderDateChanged"/>
+                                                    <TimePicker x:Name="DetailReminderTimePicker" HorizontalAlignment="Stretch" ClockIdentifier="24HourClock" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" AutomationProperties.Name="Task reminder time" SelectedTime="{Binding DetailReminderTime, Mode=TwoWay}" SelectedTimeChanged="OnReminderTimeChanged"/>
+                                                    <Button HorizontalAlignment="Left" AutomationProperties.Name="Clear reminder" Content="Remove reminder" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" Click="OnClearReminderClicked" />
+                                                </StackPanel>
+                                            </Flyout>
+                                        </Button.Flyout>
                                     </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        </ScrollViewer>
-                        <AutoCompleteBox AutomationProperties.Name="Task labels"
-                            x:Name="DetailLabelsBox"
-                            ItemsSource="{Binding LabelSuggestions}"
-                            MaxDropDownHeight="240"
-                            MinimumPrefixLength="0"
-                            PlaceholderText="Find or create label"
-                            GotFocus="OnDetailLabelBoxGotFocus"
-                            KeyDown="OnDetailLabelKeyDown"
-                            SelectionChanged="OnDetailLabelSelectionChanged"/>
-                    </StackPanel>
-                </Grid>
-                <StackPanel Spacing="8">
-                    <TextBlock FontSize="16" FontWeight="SemiBold" Text="Notes"/>
-                    <TextBox x:Name="DetailNotesBox"
-                        AutomationProperties.Name="Task notes"
-                        MinHeight="36" MaxHeight="240"
-                        PlaceholderText="Add notes…" AcceptsReturn="True"
-                        VerticalContentAlignment="Top"
-                        ScrollViewer.VerticalScrollBarVisibility="Auto"
-                        Text="{Binding DetailNotes, Mode=TwoWay}" TextWrapping="Wrap"
-                        LostFocus="OnDetailEditorLostFocus"/>
-                </StackPanel>
-                <Grid ColumnDefinitions="72,*" ColumnSpacing="12">
-                    <TextBlock Classes="field-label" VerticalAlignment="Top" Margin="0,8,0,0" Text="Repeat"/>
-                    <views:RepeatPicker x:Name="DetailRepeatPicker" Grid.Column="1" DataContext="{Binding DetailRepeat}"/>
-                </Grid>
-                <Grid ColumnDefinitions="72,*" ColumnSpacing="12">
-                    <TextBlock Classes="field-label" VerticalAlignment="Top" Margin="0,8,0,0" Text="Schedule"/>
-                    <StackPanel Grid.Column="1" Spacing="6">
-                        <CalendarDatePicker x:Name="DetailScheduleDatePicker" AutomationProperties.Name="Scheduled date" HorizontalAlignment="Stretch" PlaceholderText="Choose a date" SelectedDate="{Binding DetailScheduleDate, Mode=TwoWay}" SelectedDateChanged="OnScheduleDateChanged"/>
-                        <WrapPanel Orientation="Horizontal">
-                            <TimePicker x:Name="DetailScheduleTimePicker" Margin="0,0,8,4" AutomationProperties.Name="Scheduled start time" SelectedTime="{Binding DetailScheduleTime, Mode=TwoWay}" SelectedTimeChanged="OnScheduleTimeChanged"/>
-                            <NumericUpDown x:Name="DetailScheduleDurationPicker" Width="116" Margin="0,0,8,4" AutomationProperties.Name="Scheduled duration in minutes" Minimum="1" Maximum="525600" Increment="15" PlaceholderText="30 min" Value="{Binding DetailScheduleDurationMinutes, Mode=TwoWay}" ValueChanged="OnScheduleDurationChanged"/>
-                            <Button x:Name="DetailUnscheduleButton" Margin="0,0,0,4" Content="Unschedule" AutomationProperties.Name="Unschedule task" IsVisible="{Binding HasDetailSchedule}" Click="OnClearScheduleClicked"/>
-                        </WrapPanel>
-                        <TextBlock Classes="field-label" TextWrapping="Wrap" Text="Plans a time block in Openza without changing the task's date, deadline, or connected apps."/>
-                    </StackPanel>
-                </Grid>
-                <Grid ColumnDefinitions="72,*" ColumnSpacing="12">
-                    <TextBlock Classes="field-label" VerticalAlignment="Top" Margin="0,8,0,0" Text="Reminder"/>
-                    <StackPanel Grid.Column="1" Spacing="6">
-                        <CalendarDatePicker x:Name="DetailReminderPicker" AutomationProperties.Name="Task reminder date" HorizontalAlignment="Stretch" PlaceholderText="Choose a reminder" SelectedDate="{Binding DetailReminderDate, Mode=TwoWay}" SelectedDateChanged="OnReminderDateChanged"/>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TimePicker x:Name="DetailReminderTimePicker" AutomationProperties.Name="Task reminder time" SelectedTime="{Binding DetailReminderTime, Mode=TwoWay}" SelectedTimeChanged="OnReminderTimeChanged"/>
-                            <Button Content="Clear" AutomationProperties.Name="Clear reminder" Click="OnClearReminderClicked"/>
+                                    <TextBlock Classes="detail-note" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" Text="Stays on this device. Openza doesn't send reminder notifications yet."/>
+                                </StackPanel>
+                            </Grid>
                         </StackPanel>
-                        <TextBlock Classes="field-label" TextWrapping="Wrap" Text="Stays on this device. Openza doesn't send reminder notifications yet."/>
-                    </StackPanel>
-                </Grid>
-                <Border IsVisible="{Binding HasSourceDateMismatch}" Padding="12" Background="{DynamicResource OpenzaElevatedSurfaceBrush}" BorderBrush="{DynamicResource OpenzaBorderBrush}" BorderThickness="1" CornerRadius="7">
-                    <StackPanel Spacing="10">
-                        <StackPanel Spacing="3">
-                            <TextBlock FontWeight="SemiBold" Text="{Binding SourceDateMismatchTitle}" TextWrapping="Wrap"/>
-                            <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding SourceDateMismatchMessage}" TextWrapping="Wrap"/>
-                        </StackPanel>
-                        <WrapPanel>
-                            <Button Margin="0,0,8,4" Click="OnUseSourceDatesClicked" Content="{Binding UseSourceDatesText}"/>
-                            <Button Margin="0,0,0,4" Click="OnKeepOpenzaDatesClicked" Content="Keep Openza date"/>
-                        </WrapPanel>
+                        <Button x:Name="DetailAddDetailButton" Classes="detail" Margin="1,-8,0,0" HorizontalAlignment="Left" AutomationProperties.Name="Add detail" IsVisible="False">
+                            <StackPanel Orientation="Horizontal" Spacing="16">
+                                <ic:FluentIcon Icon="Add" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" />
+                                <TextBlock Text="Add detail" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedLeft" />
+                            </Button.Flyout>
+                        </Button>
                     </StackPanel>
                 </Border>
-                <StackPanel IsVisible="{Binding HasSubtasks}" Spacing="8">
-                    <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock FontSize="16" FontWeight="SemiBold" Text="Subtasks"/>
-                        <Border Grid.Column="1" Padding="8,2" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="10"><TextBlock FontSize="12" Text="{Binding SubtasksProgressText}"/></Border>
-                    </Grid>
-                    <ItemsControl ItemsSource="{Binding VisibleSubtasks}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Margin="2,3" ColumnDefinitions="Auto,*" ColumnSpacing="9">
-                                    <CheckBox VerticalAlignment="Center" AutomationProperties.Name="{Binding Title, StringFormat='Complete {0}'}" IsChecked="{Binding IsCompleted, Mode=OneWay}" Click="OnSubtaskCompletionClicked"/>
-                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Title}" TextWrapping="Wrap"/>
-                                        <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" IsVisible="{Binding SubtaskMetadataText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding SubtaskMetadataText}" TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <Button HorizontalAlignment="Left" Padding="0,4" Background="Transparent" BorderThickness="0" Click="OnToggleSubtasksClicked" Content="{Binding SubtasksToggleText}" IsVisible="{Binding CanToggleSubtasks}"/>
-                </StackPanel>
-                <Expander Header="{Binding SourceTaskHeader}" IsExpanded="{Binding HasSourceDescription}" IsVisible="{Binding HasSourceTask}">
-                    <StackPanel Margin="0,10,0,0" Spacing="12">
-                        <StackPanel IsVisible="{Binding HasSourceDescription}" Spacing="6">
-                            <TextBlock Classes="field-label" Text="Source description" />
-                            <Border Padding="12" Background="{DynamicResource OpenzaElevatedSurfaceBrush}" BorderBrush="{DynamicResource OpenzaBorderBrush}" BorderThickness="1" CornerRadius="7">
+                <!-- Closed sections at the bottom -->
+                <StackPanel Margin="40,0,20,0" Spacing="6">
+                    <Expander x:Name="SourceSection" Header="{Binding SourceTaskHeader}" HorizontalAlignment="Stretch" IsVisible="{Binding HasSourceTask}">
+                        <StackPanel Spacing="12">
+                            <StackPanel IsVisible="{Binding HasSourceDescription}" Spacing="6">
+                                <TextBlock Classes="field-label" Text="Source description" />
                                 <StackPanel Spacing="6">
                                     <TextBlock Text="{Binding SourceTaskDescription}" TextWrapping="Wrap" />
                                     <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding SourceTaskDescriptionHint}" />
                                 </StackPanel>
-                            </Border>
-                        </StackPanel>
-                        <Border Padding="14" Background="{DynamicResource OpenzaElevatedSurfaceBrush}" BorderBrush="{DynamicResource OpenzaBorderBrush}" BorderThickness="1" CornerRadius="7">
-                            <StackPanel Spacing="12">
-                                <StackPanel Spacing="3"><TextBlock Classes="field-label" Text="Title"/><TextBlock FontWeight="SemiBold" Text="{Binding SourceTaskTitle}" TextWrapping="Wrap"/></StackPanel>
-                                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="20" RowSpacing="10">
-                                    <StackPanel Spacing="3"><TextBlock Classes="field-label" Text="Project"/><TextBlock Text="{Binding SourceTaskProject}" TextWrapping="Wrap"/></StackPanel>
-                                    <StackPanel Grid.Column="1" Spacing="3"><TextBlock Classes="field-label" Text="Date"/><TextBlock Text="{Binding SourceTaskDate}" TextWrapping="Wrap"/></StackPanel>
-                                    <StackPanel Grid.Row="1" Spacing="3"><TextBlock Classes="field-label" Text="Deadline"/><TextBlock Text="{Binding SourceTaskDeadline}" TextWrapping="Wrap"/></StackPanel>
-                                    <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3"><TextBlock Classes="field-label" Text="Priority"/><TextBlock Text="{Binding SourceTaskPriority}"/></StackPanel>
-                                    <StackPanel Grid.Row="2" Spacing="3"><TextBlock Classes="field-label" Text="Source"/><TextBlock Text="{Binding SourceTaskName}"/></StackPanel>
-                                    <StackPanel Grid.Row="2" Grid.Column="1" Spacing="3"><TextBlock Classes="field-label" Text="Created"/><TextBlock Text="{Binding SourceTaskCreated}" TextWrapping="Wrap"/></StackPanel>
-                                    <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Spacing="3"><TextBlock Classes="field-label" Text="Recurring"/><TextBlock Text="{Binding SourceTaskRecurrence}" TextWrapping="Wrap"/></StackPanel>
-                                </Grid>
                             </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </Expander>
-                <StackPanel IsVisible="{Binding HasLocalTaskMetadata}" Spacing="8">
-                    <TextBlock FontSize="16" FontWeight="SemiBold" Text="Task information" />
-                    <Border Padding="14" Background="{DynamicResource OpenzaElevatedSurfaceBrush}" BorderBrush="{DynamicResource OpenzaBorderBrush}" BorderThickness="1" CornerRadius="7">
+                            <StackPanel Spacing="3"><TextBlock Classes="field-label" Text="Title"/><TextBlock FontWeight="SemiBold" Text="{Binding SourceTaskTitle}" TextWrapping="Wrap"/></StackPanel>
+                            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="20" RowSpacing="10">
+                                <StackPanel Spacing="3"><TextBlock Classes="field-label" Text="Project"/><TextBlock Text="{Binding SourceTaskProject}" TextWrapping="Wrap"/></StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="3"><TextBlock Classes="field-label" Text="Date"/><TextBlock Text="{Binding SourceTaskDate}" TextWrapping="Wrap"/></StackPanel>
+                                <StackPanel Grid.Row="1" Spacing="3"><TextBlock Classes="field-label" Text="Deadline"/><TextBlock Text="{Binding SourceTaskDeadline}" TextWrapping="Wrap"/></StackPanel>
+                                <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3"><TextBlock Classes="field-label" Text="Priority"/><TextBlock Text="{Binding SourceTaskPriority}"/></StackPanel>
+                                <StackPanel Grid.Row="2" Spacing="3"><TextBlock Classes="field-label" Text="Source"/><TextBlock Text="{Binding SourceTaskName}"/></StackPanel>
+                                <StackPanel Grid.Row="2" Grid.Column="1" Spacing="3"><TextBlock Classes="field-label" Text="Created"/><TextBlock Text="{Binding SourceTaskCreated}" TextWrapping="Wrap"/></StackPanel>
+                                <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Spacing="3"><TextBlock Classes="field-label" Text="Recurring"/><TextBlock Text="{Binding SourceTaskRecurrence}" TextWrapping="Wrap"/></StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Expander>
+                    <Expander x:Name="TaskInformationSection" Header="Task information" HorizontalAlignment="Stretch" IsVisible="{Binding HasLocalTaskMetadata}">
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
                             <StackPanel Spacing="3"><TextBlock Classes="field-label" Text="Created"/><TextBlock Text="{Binding LocalTaskCreated}" TextWrapping="Wrap"/></StackPanel>
                             <StackPanel Grid.Column="1" Spacing="3"><TextBlock Classes="field-label" Text="Updated"/><TextBlock Text="{Binding LocalTaskUpdated}" TextWrapping="Wrap"/></StackPanel>
                         </Grid>
-                    </Border>
+                    </Expander>
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
-        <Border Grid.Row="2" Padding="18,14" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,1,0,0">
-            <Grid x:Name="DetailActionBar" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
-                <Button x:Name="DetailCopyButton" Classes="icon-command" AutomationProperties.Name="Copy task" ToolTip.Tip="Copy task">
-                    <ic:FluentIcon Icon="Copy" FontSize="18" />
-                    <Button.Flyout><MenuFlyout>
-                        <MenuItem Header="Copy title" Tag="title" Click="OnCopyTaskFieldClicked"/>
-                        <MenuItem Header="Copy notes" Tag="notes" Click="OnCopyTaskFieldClicked"/>
-                        <MenuItem Header="Copy source" Tag="source" IsVisible="{Binding HasSourceTask}" Click="OnCopyTaskFieldClicked"/>
-                        <MenuItem Header="Copy task information" Tag="metadata" Click="OnCopyTaskFieldClicked"/>
-                    </MenuFlyout></Button.Flyout>
-                </Button>
-                <Button x:Name="DetailGitHubButton" Grid.Column="1" Classes="icon-command" Click="OnGitHubActionClicked" AutomationProperties.Name="{Binding GitHubActionText}" ToolTip.Tip="{Binding GitHubActionText}"><ic:FluentIcon Icon="Branch" FontSize="18" /></Button>
-                <Button x:Name="DetailMoveButton" Grid.Column="2" Classes="icon-command" AutomationProperties.Name="Move to space" ToolTip.Tip="Move to space">
-                    <ic:FluentIcon Icon="FolderArrowRight" FontSize="18" />
-                    <Button.Flyout><Flyout><ItemsControl ItemsSource="{Binding EditableSpaceItems}"><ItemsControl.ItemTemplate><DataTemplate><Button MinWidth="160" Classes="menu-row" Click="OnMoveTaskToSpaceClicked" Content="{Binding Title}"/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></Flyout></Button.Flyout>
-                </Button>
-                <Button Grid.Column="4" Click="OnDeleteTaskClicked" Content="Delete"/>
-                <Button Grid.Column="5" Click="OnToggleCompletionClicked" Content="{Binding CompletionActionText}"/>
-            </Grid>
-        </Border>
+        <!-- Saved, and More -->
+        <Grid Grid.Row="3" x:Name="DetailActionBar" Margin="51,6,14,12" ColumnDefinitions="*,Auto">
+            <TextBlock x:Name="DetailSaveStatus" VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding DetailSaveText}" />
+            <Button x:Name="DetailMoreButton" Grid.Column="1" Classes="icon-command" AutomationProperties.Name="More task actions" ToolTip.Tip="More">
+                <ic:FluentIcon Icon="MoreHorizontal" FontSize="18" />
+                <Button.Flyout>
+                    <MenuFlyout Placement="TopEdgeAlignedRight" Opening="OnMoreMenuOpening">
+                        <MenuItem x:Name="DetailCopyMenu" Header="Copy">
+                            <MenuItem Header="Copy title" Tag="title" Click="OnCopyTaskFieldClicked"/>
+                            <MenuItem Header="Copy notes" Tag="notes" Click="OnCopyTaskFieldClicked"/>
+                            <MenuItem Header="Copy source" Tag="source" IsVisible="{Binding HasSourceTask}" Click="OnCopyTaskFieldClicked"/>
+                            <MenuItem Header="Copy task information" Tag="metadata" Click="OnCopyTaskFieldClicked"/>
+                        </MenuItem>
+                        <MenuItem x:Name="DetailGoToProjectMenuItem" Header="Go to project" IsVisible="{Binding CanGoToSelectedTaskProject}" Click="OnDetailGoToProjectClicked"/>
+                        <MenuItem x:Name="DetailMoveMenu" Header="Move to space"/>
+                        <MenuItem x:Name="DetailGitHubMenuItem" Header="{Binding GitHubActionText}" Click="OnGitHubActionClicked"/>
+                        <Separator/>
+                        <MenuItem x:Name="DetailDeleteMenuItem" Header="Delete" Click="OnDeleteTaskClicked"/>
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+        </Grid>
     </Grid>
 </UserControl>

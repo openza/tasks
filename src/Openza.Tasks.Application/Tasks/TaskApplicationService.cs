@@ -949,7 +949,50 @@ public sealed partial class TaskApplicationService(
         }, cancellationToken, immediate: true).ConfigureAwait(false);
     }
 
-    private PersonalCloudConnectionProfile? PersonalCloudTarget() => personalCloudConnection?.Invoke();
+    // While a computer that had tasks waits for the user's choice, edits are saved only here, as without
+    // Personal Cloud. The choice decides what happens to them.
+    private PersonalCloudConnectionProfile? PersonalCloudTarget() =>
+        personalCloudConnection?.Invoke() is { } target &&
+        !(Store is SqliteTaskStore sqlite && sqlite.IsPersonalCloudUploadHeldForPairing(target.InstanceId, target.DeviceId)) ? target : null;
+
+    /// <summary>
+    /// After "Combine both": applies again, as ordinary edits, what the user changed here before the choice on
+    /// tasks that are in both places. Only fields changed since pairing are sent, so the cloud's other changes
+    /// stay. A task the cloud deleted is left out. Returns how many tasks were edited.
+    /// </summary>
+    public async Task<int> ApplyEditsMadeBeforePairingChoiceAsync(IReadOnlyList<PersonalCloudPairingEdit> edits, CancellationToken cancellationToken = default)
+    {
+        var applied = 0;
+        foreach (var edit in edits)
+        {
+            if (await Store.GetTaskAsync(edit.TaskId, cancellationToken).ConfigureAwait(false) is not { } cloud) continue;
+            var (before, after) = (edit.AtPairing, edit.BeforeChoice);
+            OptionalValue<T> Changed<T>(T was, T now) => EqualityComparer<T>.Default.Equals(was, now) ? default : OptionalValue<T>.Set(now);
+            var labelsBefore = before.Labels.Select(label => label.Name).Order(StringComparer.Ordinal).ToArray();
+            var labelsAfter = after.Labels.Select(label => label.Name).Order(StringComparer.Ordinal).ToArray();
+            var request = new UpdateTaskRequest
+            {
+                TaskId = edit.TaskId,
+                ExpectedRevision = cloud.Revision,
+                Title = Changed<string?>(before.Title, after.Title),
+                Notes = Changed(before.Notes, after.Notes),
+                Project = Changed(before.ProjectId, after.ProjectId),
+                Status = Changed(before.WorkflowStatus, after.WorkflowStatus),
+                Completed = Changed(before.IsCompleted, after.IsCompleted),
+                Priority = Changed(before.Priority, after.Priority),
+                PlannedOn = Changed(before.PlannedOn, after.PlannedOn),
+                DeadlineOn = Changed(before.DeadlineOn, after.DeadlineOn),
+                RecurrenceRule = Changed(before.RecurrenceRule, after.RecurrenceRule),
+                Labels = labelsBefore.SequenceEqual(labelsAfter, StringComparer.Ordinal) ? default : OptionalValue<IReadOnlyList<string>>.Set(labelsAfter),
+            };
+            if (!request.Title.IsSpecified && !request.Notes.IsSpecified && !request.Project.IsSpecified && !request.Status.IsSpecified &&
+                !request.Completed.IsSpecified && !request.Priority.IsSpecified && !request.PlannedOn.IsSpecified && !request.DeadlineOn.IsSpecified &&
+                !request.RecurrenceRule.IsSpecified && !request.Labels.IsSpecified) continue;
+            await UpdateTaskAsync(request, cancellationToken).ConfigureAwait(false);
+            applied++;
+        }
+        return applied;
+    }
 
     private PersonalCloudConnectionLease? AcquirePersonalCloudAuthoringLease() => Store is SqliteTaskStore sqlite
         ? PersonalCloudConnectionLease.AcquireAuthoring(sqlite.DatabasePath) : null;

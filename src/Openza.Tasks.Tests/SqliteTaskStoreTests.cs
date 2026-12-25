@@ -1143,7 +1143,7 @@ public sealed class SqliteTaskStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task AdoptProviderSourceItem_adds_recurring_dated_source_task_to_someday()
+    public async Task AdoptProviderSourceItem_adds_recurring_dated_source_task_with_no_status()
     {
         var store = CreateStore();
         await store.InitializeAsync();
@@ -1169,11 +1169,22 @@ public sealed class SqliteTaskStoreTests : IDisposable
         Assert.Empty(inbox);
         var task = Assert.Single(all);
         Assert.Equal(added.Id, task.Id);
-        Assert.Equal(TaskWorkflowStatus.Someday, task.WorkflowStatus);
+        Assert.Equal(TaskWorkflowStatus.None, task.WorkflowStatus);
         Assert.Equal(TaskCompletionState.Open, task.CompletionState);
         Assert.Equal(new DateOnly(2026, 6, 6), task.PlannedOn);
         Assert.Equal("every 6th", task.SourceRecurrenceRule);
         Assert.Null(task.RecurrenceRule);
+
+        // The date does the work: Calendar always, Today on its day, Overdue once missed,
+        // and never the action lists.
+        Assert.Equal(added.Id, Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Calendar })).Id);
+        foreach (var kind in new[] { TaskListKind.NextActions, TaskListKind.Waiting, TaskListKind.Someday })
+        {
+            Assert.Empty(await store.GetTasksAsync(new TaskQuery { Kind = kind }));
+        }
+        Assert.Single(TaskListProjection.Build(all, new TaskQuery { Kind = TaskListKind.Today }, new DateOnly(2026, 6, 6)));
+        Assert.Single(TaskListProjection.Build(all, new TaskQuery { Kind = TaskListKind.Overdue }, new DateOnly(2026, 6, 7)));
+        Assert.Empty(TaskListProjection.Build(all, new TaskQuery { Kind = TaskListKind.Today }, new DateOnly(2026, 6, 5)));
     }
 
     [Theory]
@@ -1208,7 +1219,7 @@ public sealed class SqliteTaskStoreTests : IDisposable
         Assert.Empty(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Inbox, SpaceId = SpaceIds.Default }));
         var task = Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All, SpaceId = SpaceIds.Default }));
         Assert.Equal(added.Id, task.Id);
-        Assert.Equal(TaskWorkflowStatus.Someday, task.WorkflowStatus);
+        Assert.Equal(TaskWorkflowStatus.None, task.WorkflowStatus);
         Assert.Equal(source.PlannedOn, task.PlannedOn);
         Assert.Equal(source.DeadlineOn, task.DeadlineOn);
         Assert.Equal("every 6th", task.SourceRecurrenceRule);
@@ -1247,7 +1258,7 @@ public sealed class SqliteTaskStoreTests : IDisposable
         var task = Assert.Single(workTasks);
         Assert.Equal(source.AdoptedTaskId, task.Id);
         Assert.Equal("space_work", task.SpaceId);
-        Assert.Equal(TaskWorkflowStatus.Someday, task.WorkflowStatus);
+        Assert.Equal(TaskWorkflowStatus.None, task.WorkflowStatus);
     }
 
     [Fact]
@@ -1501,7 +1512,7 @@ public sealed class SqliteTaskStoreTests : IDisposable
         var child = await store.AdoptProviderSourceItemAsync("source_child");
         Assert.NotNull(parent);
         Assert.NotNull(child);
-        Assert.Equal(TaskWorkflowStatus.Someday, parent.WorkflowStatus);
+        Assert.Equal(TaskWorkflowStatus.None, parent.WorkflowStatus);
         Assert.Equal(TaskWorkflowStatus.Inbox, child.WorkflowStatus);
 
         await store.InitializeAsync();
@@ -1513,7 +1524,7 @@ public sealed class SqliteTaskStoreTests : IDisposable
         Assert.Equal(parent.Id, relinked.ParentId);
         Assert.Equal(parent.SpaceId, relinked.SpaceId);
         Assert.Equal(parent.ProjectId, relinked.ProjectId);
-        Assert.Equal(TaskWorkflowStatus.Someday, relinked.WorkflowStatus);
+        Assert.Equal(TaskWorkflowStatus.None, relinked.WorkflowStatus);
         Assert.Empty(inbox);
     }
 
@@ -1628,7 +1639,7 @@ public sealed class SqliteTaskStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Initialize_moves_recurring_dated_inbox_tasks_to_someday_when_upgrading_an_old_database()
+    public async Task Initialize_moves_recurring_dated_inbox_tasks_to_no_status_when_upgrading_an_old_database()
     {
         var store = CreateStore();
         await store.InitializeAsync();
@@ -1654,7 +1665,7 @@ public sealed class SqliteTaskStoreTests : IDisposable
         var all = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All });
 
         Assert.Empty(inbox);
-        Assert.Equal(TaskWorkflowStatus.Someday, Assert.Single(all).WorkflowStatus);
+        Assert.Equal(TaskWorkflowStatus.None, Assert.Single(all).WorkflowStatus);
     }
 
     [Fact]

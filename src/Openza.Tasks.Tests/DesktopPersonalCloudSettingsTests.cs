@@ -9,13 +9,14 @@ using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.Sync;
 using Openza.Tasks.Core.PersonalCloud;
+using Openza.Tasks.Core.Services;
 using Openza.Tasks.Desktop.ViewModels;
 using Openza.Tasks.Desktop.Shell;
 
 namespace Openza.Tasks.Tests;
 
 [Collection(nameof(EditorTestCollection))]
-public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
+public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
 {
     [Theory]
     [InlineData(false, false)]
@@ -51,8 +52,13 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
 
                 await vm.RunTodoistSyncAsync();
-                Assert.Contains("Synthetic sync failure.", vm.StatusMessage);
-                Assert.True(vm.IsStatusMessagePersistent);
+                // The failure waits on the Sync page and the Sync mark; nothing covers the task list.
+                Assert.DoesNotContain("Synthetic sync failure.", vm.StatusMessage);
+                Assert.False(vm.IsStatusMessagePersistent);
+                var problem = Assert.Single(vm.SyncProblems);
+                Assert.Equal("Personal Cloud didn't finish syncing.", problem.Title);
+                Assert.Contains("Synthetic sync failure.", problem.Detail);
+                Assert.False(vm.ShowNeedsYouLine);
 
                 if (taskConflict)
                 {
@@ -72,9 +78,10 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                         .Invoke(window, [null, EventArgs.Empty]);
                     Assert.False(row.IsVisible);
                     await vm.RunTodoistSyncAsync();
-                    Assert.Contains("Synthetic sync failure.", vm.StatusMessage);
-                    Assert.True(vm.IsStatusMessagePersistent);
-                    Assert.True(row.IsVisible);
+                    Assert.DoesNotContain("Synthetic sync failure.", vm.StatusMessage);
+                    Assert.False(row.IsVisible);
+                    Assert.True(window.FindControl<Avalonia.Controls.Shapes.Ellipse>("SyncProblemMark")!.IsVisible);
+                    Assert.False(window.FindControl<Border>("NeedsYouLine")!.IsVisible);
                     return true;
                 }
 
@@ -82,8 +89,10 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 await vm.RunTodoistSyncAsync();
 
                 Assert.Equal("Sync complete", vm.SyncNotice);
-                Assert.Equal(taskConflict ? "This task was updated elsewhere. The view has been refreshed." : "", vm.StatusMessage);
+                if (taskConflict) Assert.Equal("This task was updated elsewhere. The view has been refreshed.", vm.StatusMessage);
+                Assert.DoesNotContain("Synthetic sync failure.", vm.StatusMessage);
                 Assert.False(vm.IsStatusMessagePersistent);
+                Assert.Empty(vm.SyncProblems);
                 return true;
             }
             finally
@@ -1064,6 +1073,44 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
         Assert.True(service.LastProviderBridge);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pairing_saves_a_copy_of_this_computers_tasks_first_or_changes_nothing(bool copyCanBeSaved)
+    {
+        var service = new StubSetupService(new PersonalCloudProvisioningResult(
+            new Uri("https://openza-personal-test.workers.dev/"), "worker", "database", "1.2.3",
+            new Uri("https://openza-personal-test.workers.dev/#setup=unused")));
+        var directory = Path.Combine(Path.GetTempPath(), $"openza-pre-pairing-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
+        await store.InitializeAsync();
+        await store.UpsertTaskAsync(new TaskItem { Id = "task_before_pairing", Title = "Synthetic task", SpaceId = SpaceIds.Default });
+        var backupDirectory = Path.Combine(directory, "restore-points");
+        if (!copyCanBeSaved) await File.WriteAllTextAsync(backupDirectory, "not a folder");
+        var backups = new BackupService(store.DatabasePath, backupDirectory);
+        var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), personalCloudSetup: service, backupService: backups);
+
+        var connection = await vm.PairExistingPersonalCloudAsync(
+            "https://openza-personal-test.workers.dev/", "pair-this-is-a-long-one-time-code", false);
+
+        if (copyCanBeSaved)
+        {
+            Assert.NotNull(connection);
+            Assert.Equal(1, service.PairCalls);
+            var copy = Assert.Single(backups.ListBackupInfo());
+            Assert.Equal(BackupReasons.PrePairing, copy.Reason);
+            Assert.Equal(1, copy.TaskCount);
+        }
+        else
+        {
+            Assert.Null(connection);
+            Assert.Equal(0, service.PairCalls);
+            Assert.Equal("Needs attention", vm.PersonalCloudStatusText);
+            Assert.Contains("Nothing was changed.", vm.PersonalCloudSummaryText, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task Personal_Cloud_pairing_alone_enables_first_use_sync_until_disconnected()
     {
@@ -1239,7 +1286,7 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
         public Task OpenAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public int SyncCalls { get; private set; }
         public Func<CancellationToken, Task<PersonalCloudSyncResult>>? SyncAction { get; set; }
-        public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
+        public virtual Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
         {
             SyncCalls++;
             return SyncAction?.Invoke(cancellationToken) ?? Task.FromResult(syncResult ?? new PersonalCloudSyncResult(0, 0, 0));

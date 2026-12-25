@@ -147,6 +147,12 @@ public sealed record DesktopPreferences
     public Dictionary<string, DesktopTaskViewPreferences> TaskViewSettings { get; init; } = new(StringComparer.Ordinal);
     public IReadOnlyList<string> WindowsContinuityNotices { get; init; } = [];
     public bool WindowsCloudRecoveryRequired { get; init; }
+    /// <summary>Quick add: a key that adds a task to the Inbox from anywhere. Off until turned on.</summary>
+    public bool QuickAddEnabled { get; init; }
+    public string QuickAddKey { get; init; } = DefaultQuickAddKey;
+    /// <summary>Start Openza by the clock, without its window, when the person signs in. Off until turned on.</summary>
+    public bool StartAtSignIn { get; init; }
+    public const string DefaultQuickAddKey = "Ctrl+Alt+Space";
 }
 
 public sealed record DesktopTaskViewPreferences

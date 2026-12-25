@@ -81,6 +81,13 @@ public sealed record SyncSummary(
     /// <summary>Linked tasks that the app no longer has and the user has not reviewed yet.</summary>
     public int MissingTasks { get; init; }
     public IReadOnlyList<string> MicrosoftToDoListIds { get; init; } = [];
+    /// <summary>The connected app refused its saved sign-in; only connecting it again fixes that.</summary>
+    public const string AuthenticationRequiredCode = "authentication_required";
+
     public static SyncSummary Failed(string provider, Exception exception) =>
-        new(provider, false, 0, 0, 0, 0, 0, 0, exception.Message);
+        new(provider, false, 0, 0, 0, 0, 0, 0, exception.Message) { ErrorCode = ErrorCodeFor(exception) };
+
+    public static string? ErrorCodeFor(Exception exception) =>
+        exception is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden }
+            ? AuthenticationRequiredCode : null;
 }

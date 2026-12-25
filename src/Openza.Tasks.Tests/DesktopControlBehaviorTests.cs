@@ -19,6 +19,7 @@ using Openza.Tasks.Desktop.Dialogs;
 using Openza.Tasks.Desktop.Services;
 using Openza.Tasks.Desktop.Shell;
 using Openza.Tasks.Desktop.ViewModels;
+using Openza.Tasks.Desktop.Views;
 
 namespace Openza.Tasks.Tests;
 
@@ -77,7 +78,9 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     {
         var menu = (MenuFlyout)context.Window.GetVisualDescendants().OfType<Button>()
             .Single(button => AutomationProperties.GetAutomationId(button) == "ProjectSortButton").Flyout!;
-        foreach (var item in menu.Items.OfType<MenuItem>())
+        // One button holds Show and Sort by, as the list's one button holds its choices.
+        var sortItems = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Sort by")).Items.OfType<MenuItem>();
+        foreach (var item in sortItems)
         {
             var previous = context.Vm.ProjectSort;
             var tag = (string)item.Tag!;
@@ -90,14 +93,16 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
                 _ => context.Vm.ProjectSort.Mode.ToString() == tag,
             }));
         }
-        var filter = context.Window.FindControl<Border>("ProjectsPane")!.GetVisualDescendants().OfType<ComboBox>().Single();
-        for (var i = 0; i < filter.ItemCount; i++)
+        var showItems = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Show")).Items.OfType<MenuItem>().ToArray();
+        Assert.Equal(new[] { "Active", "All projects", "Completed", "Archived" }, showItems.Select(item => (string)item.Header!));
+        for (var i = 0; i < showItems.Length; i++)
         {
-            filter.SelectedIndex = i;
+            showItems[i].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Task.Delay(20);
             Assert.Equal(i, context.Vm.ProjectFilterIndex);
         }
-        filter.SelectedIndex = 0;
+        showItems[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Until(() => context.Vm.ProjectFilterIndex == 0);
         context.Window.FindControl<TextBox>("ProjectSearchBox")!.Text = "missing project";
         await Until(() => context.Vm.ProjectItems.Count == 0);
         context.Window.FindControl<TextBox>("ProjectSearchBox")!.Text = "";
@@ -310,7 +315,8 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.True(editor.IsFocused);
         editor.Text = notes;
-        Assert.True(context.Window.FindControl<TextBox>("SearchBox")!.Focus());
+        context.Window.OpenListSearch();
+        Assert.True(context.Window.FindControl<TextBox>("SearchBox")!.IsFocused);
         await UntilAsync(async () => (await context.Store.GetProjectAsync("project"))?.Description == notes);
         await Until(() => Equals(edit.Content, "Edit notes") && toggle.IsVisible);
         Assert.Equal(2, preview.MaxLines);
@@ -323,7 +329,8 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         Assert.Equal(2, preview.MaxLines);
         edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         editor.Text = "";
-        Assert.True(context.Window.FindControl<TextBox>("SearchBox")!.Focus());
+        context.Window.OpenListSearch();
+        Assert.True(context.Window.FindControl<TextBox>("SearchBox")!.IsFocused);
         await UntilAsync(async () => (await context.Store.GetProjectAsync("project"))?.Description is null);
         await Until(() => Equals(edit.Content, "Add notes…") && !toggle.IsVisible);
     });
@@ -705,10 +712,9 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         await Task.CompletedTask;
     });
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task Inspector_completion_button_and_checkbox_complete_and_reopen(bool checkbox) => Run(async context =>
+    // The open task's ring is its only completion control: the footer has Saved and More.
+    [Fact]
+    public Task Inspector_ring_completes_and_reopens() => Run(async context =>
     {
         foreach (var completed in new[] { true, false })
         {
@@ -717,8 +723,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
             await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
             context.Window.UpdateLayout();
             var pane = context.Window.FindControl<Border>("DetailsPane")!;
-            Button control = checkbox ? pane.GetVisualDescendants().OfType<CheckBox>().Single() :
-                FindButton(pane, completed ? "Complete" : "Reopen");
+            Button control = pane.GetVisualDescendants().OfType<StatusRing>().Single();
             control.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.IsCompleted == completed);
             await Until(() => !context.Vm.IsBusy && control.IsEnabled);
@@ -740,7 +745,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
             var input = Named<TextBox>(name); Assert.True(input.Focus());
             await Task.Delay(50);
             input.Text = value;
-            context.Window.FindControl<TextBox>("SearchBox")!.Focus();
+            context.Window.OpenListSearch();
             TaskItem? observed = null;
             await UntilAsync(async () =>
             {
@@ -778,7 +783,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await UntilAsync(async () => !(await context.Store.GetTaskAsync("task-0"))!.Labels.Any(label => label.Name == "new"),
             () => $"labels={context.Vm.DetailLabels}; selected={context.Vm.SelectedTask?.Task.Id}; status={context.Vm.StatusMessage}; button enabled={remove.IsEnabled}");
-        var copy = (MenuFlyout)FindButton(pane, "Copy task").Flyout!;
+        var copy = context.Window.EditorMoreMenuItem("Copy");
         Assert.NotNull(context.Window.Clipboard);
         foreach (var item in copy.Items.OfType<MenuItem>().Where(item => item.IsVisible))
         {

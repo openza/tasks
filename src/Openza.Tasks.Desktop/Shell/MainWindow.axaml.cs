@@ -13,6 +13,7 @@ using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.Services;
+using Openza.Tasks.Desktop.Commands;
 using Openza.Tasks.Desktop.Dialogs;
 using Openza.Tasks.Desktop.Connected;
 using Openza.Tasks.Desktop.Services;
@@ -38,9 +39,13 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     private readonly SemaphoreSlim _taskSelectionGate = new(1, 1);
     private bool _connectedPaneOpen;
     private bool _navigationCollapsed;
+    // A task open beside the projects list shrinks the sidebar to icons, so projects and tasks keep their room.
+    private bool _reviewCompactsNavigation;
+    private bool _navigationKeptOpen;
     private bool _narrowProjectsOpen;
     private bool _automaticSyncRunning;
     private bool _taskCompletionInProgress;
+    private bool _listSearchOpen;
     private bool _changingListFilters;
     private bool _applyingListOptions;
     private bool _pendingListOptionsApply;
@@ -67,6 +72,9 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         Interval = TimeSpan.FromMinutes(1),
     };
     private readonly DispatcherTimer _oneDriveCheckTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    // Notices a new day, so "Today", "Tomorrow" and the date beside Today stay true.
+    private readonly DispatcherTimer _dayTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private DateTime _shownDay = DateTime.Today;
     private readonly DispatcherTimer _cloudPauseTimer = new();
     private readonly DispatcherTimer _databaseChangeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private TaskDatabaseChangeMonitor? _databaseChangeMonitor;
@@ -80,6 +88,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     {
         _preferencesStore = viewModel.PreferencesStore;
         InitializeComponent();
+        InitializeQuickAdd();
+        InitializeShortcuts();
         TaskList.AddHandler(KeyDownEvent, OnTaskListKeyDownTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         ViewModel = viewModel;
         DataContext = viewModel;
@@ -91,6 +101,12 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         TaskEditor.Host = this;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         ViewModel.PublishTaskRows = PublishTaskRows;
+        ViewModel.ReplaceTaskRows = update => PublishTaskRows(() =>
+        {
+            TaskList.Selection.Clear();
+            update();
+            ShowNewListFromTop();
+        });
         _taskSelectionContext = (ViewModel.SelectedNavigation?.Kind, ViewModel.SelectedProject?.Project.Id, ViewModel.IsCalendarTimelineView);
         TaskList.SelectionCleared += OnTaskSelectionCleared;
         CalendarDayView.TaskSelected += OnCalendarTaskSelected;
@@ -117,6 +133,16 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         _cloudPauseTimer.Tick += OnCloudPauseTick;
         _oneDriveCheckTimer.Tick += OnOneDriveCheckTick;
         _databaseChangeTimer.Tick += OnDatabaseChangeTick;
+        _dayTimer.Tick += OnDayTimerTick;
+        _dayTimer.Start();
+    }
+
+    private void OnDayTimerTick(object? sender, EventArgs e)
+    {
+        if (DateTime.Today == _shownDay) return;
+        _shownDay = DateTime.Today;
+        ViewModel.RefreshForNewDay();
+        TaskEditor.RefreshFriendlyDates();
     }
 
     public MainWindowViewModel ViewModel { get; }
@@ -147,6 +173,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         if (!await ViewModel.InitializeAsync()) return;
         AutomaticSyncToggle.IsChecked = ViewModel.AutomaticSyncEnabled;
         _initialized = true;
+        StartQuickAdd();
         // A click made during startup moved a highlight and nothing else.
         ShowWantedInControls();
         if (File.Exists(ViewModel.DatabasePath))
@@ -242,6 +269,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         _taskSearchTimer.Tick -= OnTaskSearchTick;
         _calendarClockTimer.Stop();
         _calendarClockTimer.Tick -= OnCalendarClockTick;
+        _dayTimer.Stop();
+        _dayTimer.Tick -= OnDayTimerTick;
         _cloudPauseTimer.Stop();
         _cloudPauseTimer.Tick -= OnCloudPauseTick;
         _oneDriveCheckTimer.Stop();
@@ -311,6 +340,13 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             return;
         }
 
+        // With quick add on, closing the window keeps Openza by the clock; Quit on its icon closes it.
+        if (e.CloseReason == WindowCloseReason.WindowClosing && KeepsRunningByTheClock)
+        {
+            Hide();
+            return;
+        }
+
         _closingAfterSave = true;
         var bounds = WindowState == WindowState.Normal ? Bounds.Size : _normalWindowSize;
         await _preferencesStore.UpdateAsync(preferences => preferences with
@@ -330,16 +366,24 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private void OnNavigationCollapseClicked(object? sender, RoutedEventArgs e)
     {
-        _navigationCollapsed = !_navigationCollapsed;
-        ShellGrid.Classes.Set("navigation-compact", _navigationCollapsed);
-        ShellGrid.ColumnDefinitions[0].Width = new GridLength(
-            _navigationCollapsed ? CompactNavigationWidth : ExpandedNavigationWidth);
-        ToolTip.SetTip(
-            NavigationCollapseButton,
-            _navigationCollapsed ? "Expand navigation" : "Collapse navigation");
-        Avalonia.Automation.AutomationProperties.SetName(
-            NavigationCollapseButton, _navigationCollapsed ? "Expand navigation" : "Collapse navigation");
+        // While a review shrinks the sidebar on its own, the button opens it again and keeps it open.
+        if (_reviewCompactsNavigation && !_navigationCollapsed)
+            _navigationKeptOpen = !_navigationKeptOpen;
+        else
+        {
+            _navigationCollapsed = !_navigationCollapsed;
+            _navigationKeptOpen = false;
+        }
         UpdateWorkbenchLayout();
+    }
+
+    private void ApplyNavigationWidth(bool compact)
+    {
+        ShellGrid.Classes.Set("navigation-compact", compact);
+        ShellGrid.ColumnDefinitions[0].Width = new GridLength(compact ? CompactNavigationWidth : ExpandedNavigationWidth);
+        var label = compact ? "Expand navigation" : "Collapse navigation";
+        ToolTip.SetTip(NavigationCollapseButton, label);
+        Avalonia.Automation.AutomationProperties.SetName(NavigationCollapseButton, label);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -474,9 +518,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private void UpdateWorkbenchLayout()
     {
-        var navigationWidth = _navigationCollapsed ? CompactNavigationWidth : ExpandedNavigationWidth;
-        var width = Math.Max(0, ClientSize.Width - navigationWidth);
-        if (width <= 0)
+        if (ClientSize.Width <= 0)
         {
             return;
         }
@@ -486,23 +528,38 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
                 ViewModel.SelectedNavigation?.Kind is TaskListKind.Open or TaskListKind.NoProject);
         var showDetails = TaskWorkspace.IsVisible && ViewModel.HasSelectedTask && !_connectedPaneOpen &&
             !ViewModel.IsRecentlyDeletedView && ActiveTaskListSelectionCount < 2;
+        // Weekly review: projects, their tasks and the open task sit side by side; only the sidebar gives way.
+        _reviewCompactsNavigation = showProjects && showDetails && ClientSize.Width - CompactNavigationWidth >= 900;
+        if (!_reviewCompactsNavigation) _navigationKeptOpen = false;
+        var compactNavigation = _navigationCollapsed || (_reviewCompactsNavigation && !_navigationKeptOpen);
+        ApplyNavigationWidth(compactNavigation);
+        var navigationWidth = compactNavigation ? CompactNavigationWidth : ExpandedNavigationWidth;
+        var width = Math.Max(0, ClientSize.Width - navigationWidth);
         var narrow = width < 900;
         if (narrow && _showProjectJumpList)
             showDetails = false;
-        var secondaryWidth = showDetails || _connectedPaneOpen ? Math.Clamp(width * 0.4, 420, 520) : 0;
-        // Three panes must leave enough room for readable task titles and commands.
-        var projectWidth = showProjects && (secondaryWidth == 0 || width >= 1240) ? 280 : 0;
-        var narrowProjectWidth = narrow && showProjects && _narrowProjectsOpen ? Math.Min(300, width * 0.42) : 0;
+        var secondaryWidth = _connectedPaneOpen || (showDetails && !showProjects) ? Math.Clamp(width * 0.4, 440, 520) : showDetails ? 440 : 0;
+        // Project names get room to show whole; beside an open task the projects list narrows before the
+        // task list gets too narrow for readable titles, and steps aside only when even that won't fit.
+        var projectWidth = !showProjects ? 0
+            : secondaryWidth == 0 ? Math.Min(400, width * 0.4)
+            : width - secondaryWidth - 420 >= 260 ? Math.Min(400, width - secondaryWidth - 420) : 0;
+        var narrowProjectWidth = narrow && showProjects && _narrowProjectsOpen ? Math.Min(400, width * 0.42) : 0;
         var listWidth = narrow ? width - narrowProjectWidth : width - secondaryWidth - projectWidth;
         // Date and More stay on pointing unless the list is too narrow for them; More is also the right-click menu.
         TaskList.Classes.Set("hide-row-actions", listWidth < 480);
+        // A narrow list (an open task beside it) leaves the project out of rows; the open task names it.
+        TaskList.Classes.Set("narrow-rows", listWidth < 640);
+        // A wide list has room for most project names in full.
+        TaskList.Classes.Set("wide-rows", listWidth >= 1000);
         UpdateTaskFilterLayout(listWidth < 1000);
         Grid.SetRow(TaskHeaderCommands, narrowProjectWidth > 0 ? 2 : 0);
-        Grid.SetRowSpan(TaskHeaderCommands, narrowProjectWidth > 0 ? 1 : 2);
+        Grid.SetRowSpan(TaskHeaderCommands, 1);
         Grid.SetColumn(TaskHeaderCommands, narrowProjectWidth > 0 ? 0 : 1);
         Grid.SetColumnSpan(TaskHeaderCommands, narrowProjectWidth > 0 ? 2 : 1);
 
         ProjectsCommand.IsVisible = narrow && showProjects && !showDetails && !_connectedPaneOpen;
+        TaskEditor.CoversList = narrow && showDetails;
 
         if (narrow && (showDetails || _connectedPaneOpen))
         {
@@ -528,6 +585,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             WorkbenchGrid.ColumnDefinitions[2].Width = new GridLength(0);
             WorkbenchGrid.ColumnDefinitions[3].Width = new GridLength(0);
             ProjectsPane.IsVisible = showProjects && _narrowProjectsOpen;
+            if (ProjectsPane.IsVisible) UpdateProjectOptionsNotice();
             TaskListPane.IsVisible = true;
             DetailsPane.IsVisible = false;
             ConnectedPane.IsVisible = false;
@@ -545,6 +603,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             ? new GridLength(secondaryWidth)
             : new GridLength(0);
         ProjectsPane.IsVisible = projectWidth > 0;
+        if (ProjectsPane.IsVisible) UpdateProjectOptionsNotice();
         TaskListPane.IsVisible = true;
         DetailsPane.IsVisible = showDetails;
         ConnectedPane.IsVisible = _connectedPaneOpen;
@@ -619,12 +678,33 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private void UpdateTaskFilterLayout(bool compact)
     {
-        // The search box shares its row with the one sort, group and filter button.
-        SearchBox.Width = compact ? double.NaN : 460;
-        SearchBox.MaxWidth = compact ? double.PositiveInfinity : 480;
-        SearchBox.HorizontalAlignment = compact ? Avalonia.Layout.HorizontalAlignment.Stretch : Avalonia.Layout.HorizontalAlignment.Left;
-        Grid.SetColumnSpan(SearchBox, compact ? 2 : 1);
-        Grid.SetColumn(TaskFilterCommands, compact ? 2 : 1);
+        // Search opens in the header, beside its icon; a narrow list gives it less room.
+        SearchBox.Width = compact ? 180 : 240;
+    }
+
+    /// <summary>Opens the list's search box in the header and puts the cursor in it.</summary>
+    public void OpenListSearch()
+    {
+        _listSearchOpen = true;
+        UpdateListSearchVisibility();
+        SearchBox.Focus();
+        SearchBox.SelectAll();
+    }
+
+    // The header shows a search icon; the box takes its place while it is open or holds text.
+    private void UpdateListSearchVisibility()
+    {
+        var open = _listSearchOpen || !string.IsNullOrEmpty(SearchBox.Text);
+        SearchBox.IsVisible = open;
+        SearchToggleButton.IsVisible = !open;
+    }
+
+    private void OnSearchToggleClicked(object? sender, RoutedEventArgs e) => OpenListSearch();
+
+    private void OnSearchLostFocus(object? sender, RoutedEventArgs e)
+    {
+        _listSearchOpen = false;
+        UpdateListSearchVisibility();
     }
 
     private void UpdateConnectedPaneForCurrentView(bool autoOpen)
@@ -779,14 +859,83 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             _ => settings,
         };
         await ViewModel.SetProjectSortAsync(settings);
+        UpdateProjectOptionsNotice();
     }
 
     private async void OnProjectSearchChanged(object? sender, TextChangedEventArgs e)
     {
+        if (!ProjectSearchBox.IsFocused) UpdateProjectSearchVisibility();
         if (_initialized)
         {
             await ViewModel.ApplyProjectFilterAsync();
         }
+    }
+
+    // Like the list's search: an icon until it is opened or holds text.
+    private bool _projectSearchOpen;
+
+    private void UpdateProjectSearchVisibility()
+    {
+        var open = _projectSearchOpen || !string.IsNullOrEmpty(ProjectSearchBox.Text);
+        ProjectSearchBox.IsVisible = open;
+        ProjectSearchToggleButton.IsVisible = !open;
+    }
+
+    private void OnProjectSearchToggleClicked(object? sender, RoutedEventArgs e)
+    {
+        _projectSearchOpen = true;
+        UpdateProjectSearchVisibility();
+        ProjectSearchBox.Focus();
+    }
+
+    private void OnProjectSearchLostFocus(object? sender, RoutedEventArgs e)
+    {
+        _projectSearchOpen = false;
+        UpdateProjectSearchVisibility();
+    }
+
+    private async void OnProjectShowClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: string tag } || !int.TryParse(tag, out var index)) return;
+        ViewModel.ProjectFilterIndex = index;
+        UpdateProjectOptionsNotice();
+        if (_initialized) await ViewModel.ApplyProjectFilterAsync();
+    }
+
+    private void OnProjectOptionsMenuOpening(object? sender, EventArgs e)
+    {
+        foreach (var item in ProjectShowMenu.Items.OfType<MenuItem>())
+            item.IsChecked = item.Tag is string tag && tag == ViewModel.ProjectFilterIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var item in ProjectSortMenu.Items.OfType<MenuItem>())
+        {
+            if (item.Tag is not string tag) continue;
+            item.ToggleType = tag == "Favorites" ? MenuItemToggleType.CheckBox : MenuItemToggleType.Radio;
+            item.IsChecked = tag switch
+            {
+                "Ascending" => ViewModel.ProjectSort.HasDirection && !ViewModel.ProjectSort.Descending,
+                "Descending" => ViewModel.ProjectSort.HasDirection && ViewModel.ProjectSort.Descending,
+                "Favorites" => ViewModel.ProjectSort.FavoritesFirst,
+                _ => ViewModel.ProjectSort.Mode.ToString() == tag,
+            };
+        }
+    }
+
+    // Active projects in the usual order need no words; anything else is said under the title.
+    private void UpdateProjectOptionsNotice()
+    {
+        var parts = new List<string>();
+        var show = ViewModel.ProjectFilterIndex switch { 1 => "All projects", 2 => "Completed projects", 3 => "Archived projects", _ => null };
+        if (show is not null) parts.Add(show);
+        if (ViewModel.ProjectSort.HasDirection)
+            parts.Add($"Sorted by {ViewModel.ProjectSort.Mode switch
+            {
+                ProjectSortMode.Name => "name",
+                ProjectSortMode.Created => "created date",
+                ProjectSortMode.Updated => "updated date",
+                _ => "open tasks",
+            }}{(ViewModel.ProjectSort.Descending ? ", descending" : string.Empty)}");
+        ProjectOptionsNotice.Text = string.Join(" · ", parts);
+        ProjectOptionsNotice.IsVisible = parts.Count > 0;
     }
 
     private async void OnProjectFilterChanged(object? sender, SelectionChangedEventArgs e)
@@ -957,12 +1106,23 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             await ViewModel.ResolvePersonalCloudTaskConflictAsync(conflict.TaskId, false, conflict.RevisionToken);
     }
 
+    private async void OnChoosePairingClicked(object? sender, RoutedEventArgs e)
+    {
+        if (await ViewModel.GetWaitingPairingChoiceAsync() is { } waiting)
+            await new PersonalCloudSetupWindow(ViewModel, waitingChoice: waiting).ShowDialog(this);
+    }
+
     private async void OnConnectPersonalCloudClicked(object? sender, RoutedEventArgs e)
     {
         if (!ViewModel.CanConnectPersonalCloud) return;
         if (_preferencesStore.Load().WindowsCloudRecoveryRequired)
         {
             await new PersonalCloudSetupWindow(ViewModel, pairExisting: true).ShowDialog(this);
+            return;
+        }
+        if (ViewModel.IsPersonalCloudConnected && await ViewModel.GetWaitingPairingChoiceAsync() is { } waiting)
+        {
+            await new PersonalCloudSetupWindow(ViewModel, waitingChoice: waiting).ShowDialog(this);
             return;
         }
         if (ViewModel.IsPersonalCloudConnected)
@@ -1014,6 +1174,16 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         if (sender is Control { DataContext: Openza.Tasks.Core.Models.FailedProviderWrite write })
             await ViewModel.SendFailedProviderWriteAsync(write.Id);
     }
+
+    private async void OnNeedsYouFixClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.FirstNeedsYouProblem is { OpensSettings: true }) await OpenSettingsAsync();
+        else OnSyncNavigationClicked(sender, e);
+    }
+
+    private void OnHideNeedsYouClicked(object? sender, RoutedEventArgs e) => ViewModel.HideNeedsYouLine();
+
+    private async void OnSyncProblemSettingsClicked(object? sender, RoutedEventArgs e) => await OpenSettingsAsync();
 
     private async void OnSyncNavigationClicked(object? sender, RoutedEventArgs e)
     {
@@ -1245,7 +1415,13 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     async void ITaskEditorHost.OnMoveTaskToSpaceClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { DataContext: SpaceNavigationItemViewModel targetSpace })
+        var targetSpace = sender switch
+        {
+            MenuItem { Tag: SpaceNavigationItemViewModel space } => space,
+            Button { DataContext: SpaceNavigationItemViewModel space } => space,
+            _ => null,
+        };
+        if (targetSpace is not null)
         {
             await ViewModel.MoveSelectedTaskToSpaceAsync(targetSpace);
         }
@@ -1253,6 +1429,13 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private async void OnSearchKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && !string.IsNullOrEmpty(SearchBox.Text))
+        {
+            e.Handled = true;
+            SearchBox.Text = string.Empty;
+            return;
+        }
+
         if (e.Key != Key.Enter)
         {
             return;
@@ -1266,12 +1449,15 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private void OnTaskSearchTextChanged(object? sender, TextChangedEventArgs e)
     {
+        if (!SearchBox.IsFocused) UpdateListSearchVisibility();
         if (!_initialized || _changingListFilters)
         {
             return;
         }
 
         ViewModel.SearchText = SearchBox.Text ?? string.Empty;
+        // A focused box stays open while its query is cleared, so a new one can be typed.
+        if (!SearchBox.IsFocused) UpdateListSearchVisibility();
         _taskSearchTimer.Stop();
         _taskSearchTimer.Start();
     }
@@ -1459,6 +1645,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         if (DataContext is not MainWindowViewModel) return;
         var count = ActiveTaskListSelectionCount;
         TaskSelectionBar.IsVisible = count >= 2;
+        // The select boxes on every row show only while several tasks are being selected.
+        TaskList.Classes.Set("multi-selecting", count >= 2);
         TaskBulkActions.IsVisible = !ViewModel.IsRecentlyDeletedView;
         TaskSelectionCount.Text = count >= 2 ? $"{count} selected" : null;
         UpdateWorkbenchLayout();
@@ -1483,8 +1671,13 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     private void OnTaskRowPointerEntered(object? sender, RoutedEventArgs e) => BuildRowActions(sender);
 
     // The row itself takes the focus when arrowing through the list, and its contents when tabbing.
-    private void OnTaskListGotFocus(object? sender, RoutedEventArgs e) =>
+    private void OnTaskListGotFocus(object? sender, RoutedEventArgs e)
+    {
+        // A row focused by a click keeps its details; focus from the keyboard shows Date and More,
+        // so they can be reached with Tab.
+        TaskList.Classes.Set("keyboard-focus", e is not FocusChangedEventArgs { NavigationMethod: NavigationMethod.Pointer });
         BuildRowActions((e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true));
+    }
 
     // Seven buttons and their menus on every row made a change of list slow, so a row gets them when it
     // is first pointed at or focused. A recycled row keeps them, bound to its new task.
@@ -1649,6 +1842,11 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         }
 
         e.Handled = true;
+        await PickProjectForRowAsync(item);
+    }
+
+    private async Task PickProjectForRowAsync(TaskListItemViewModel item)
+    {
         var options = ViewModel.GetProjectOptionsForSpace(item.Task.SpaceId)
             .Select(option => new PickerOption(option.ProjectId ?? string.Empty, option.Title))
             .ToList();
@@ -1824,6 +2022,26 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
         _showProjectJumpList = false;
         UpdateWorkbenchLayout();
+    }
+
+    // Another list opens at its top, or at the task that is open in it once the refresh has chosen it.
+    // That task's row is highlighted again, as it was before the list was left. A refresh of the list
+    // on screen does not come here, so it keeps its place.
+    private void ShowNewListFromTop()
+    {
+        if (TaskList.Scroll is ScrollViewer scroll && scroll.Offset.Y != 0)
+            scroll.Offset = new Vector(scroll.Offset.X, 0);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ViewModel.SelectedTask is not { } selected || TaskEntriesItem(selected.Task.Id) is not { } entry) return;
+            if (TaskList.SelectedTaskCount == 0)
+            {
+                _changingTaskSelection = true;
+                try { TaskList.SelectedItem = entry; }
+                finally { _changingTaskSelection = false; }
+            }
+            TaskList.ScrollIntoView(entry);
+        }, DispatcherPriority.Loaded);
     }
 
     private TaskListEntryViewModel? TaskEntriesItem(string? taskId) =>
@@ -2021,81 +2239,51 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             QueueCalendarTodayCompletionPointerCleanup(pointerId);
         }
 
-        if (e.Key == Key.Escape)
+        // Only the exact keys count: Ctrl+Shift+K is not Ctrl+K, and Ctrl+Alt (AltGr on many
+        // Windows keyboards) types a character. See Commands/ShortcutCatalog.cs.
+        if (MatchShortcut(e) is not { } command)
         {
-            if (TaskWorkspace.IsVisible && ActiveTaskListSelectionCount >= 2)
-            {
+            return;
+        }
+
+        switch (command.Id)
+        {
+            case ShortcutCatalog.StepBack:
                 e.Handled = true;
-                if (ViewModel.IsCalendarTimelineView) CalendarDayView.ClearTaskSelection();
-                else TaskList.ClearTaskSelection();
+                await StepBackAsync();
                 return;
-            }
-            if (TaskWorkspace.IsVisible)
-            {
-                if (!await ViewModel.SaveSelectedAsync())
+            case ShortcutCatalog.SearchEverything:
+                e.Handled = true;
+                await OpenGlobalSearchAsync();
+                return;
+            case ShortcutCatalog.AddTask:
+                e.Handled = true;
+                if (!TaskWorkspace.IsVisible)
                 {
-                    e.Handled = true;
-                    return;
+                    ShowTaskWorkspace();
+                    var inbox = ViewModel.NavigationItems.First(item => item.Kind == Openza.Tasks.Core.Data.TaskListKind.Inbox);
+                    await ViewModel.SelectNavigationAsync(inbox);
                 }
-
-                ViewModel.SearchText = string.Empty;
-                _taskSearchTimer.Stop();
-                await ViewModel.ApplySearchAsync();
-                TaskList.SelectedItem = null;
-                ViewModel.CloseTaskDetails();
-                _connectedPaneOpen = false;
-                UpdateWorkbenchLayout();
-            }
-
-            e.Handled = true;
-            return;
-        }
-
-        // Windows reports AltGr as Ctrl+Alt, so those keys are typed characters, not shortcuts.
-        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt);
-
-        if (ctrl && e.Key == Key.K)
-        {
-            await OpenGlobalSearchAsync();
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.N)
-        {
-            if (!TaskWorkspace.IsVisible)
-            {
-                ShowTaskWorkspace();
-                var inbox = ViewModel.NavigationItems.First(item => item.Kind == Openza.Tasks.Core.Data.TaskListKind.Inbox);
-                await ViewModel.SelectNavigationAsync(inbox);
-            }
-            OnAddTaskClicked(this, new RoutedEventArgs());
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.F)
-        {
-            if (TaskWorkspace.IsVisible)
-            {
-                SearchBox.Focus();
-                SearchBox.SelectAll();
-            }
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.S)
-        {
-            if (TaskWorkspace.IsVisible && ViewModel.HasSelectedTask)
-            {
-                await ViewModel.SaveSelectedAsync();
-            }
-            else
-            {
-                await ViewModel.RunTodoistSyncAsync();
-            }
-            e.Handled = true;
+                OnAddTaskClicked(this, new RoutedEventArgs());
+                return;
+            case ShortcutCatalog.FindInList:
+                e.Handled = true;
+                if (TaskWorkspace.IsVisible)
+                {
+                    OpenListSearch();
+                }
+                return;
+            case ShortcutCatalog.SaveTask:
+                // Ctrl+S only saves. Syncing has its own keys, F5 and Ctrl+R (#218).
+                e.Handled = true;
+                if (TaskWorkspace.IsVisible && ViewModel.HasSelectedTask)
+                {
+                    await ViewModel.SaveSelectedAsync();
+                }
+                return;
+            default:
+                await RunShortcutAsync(command, e);
+                return;
         }
     }
 
@@ -2151,7 +2339,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     {
         // The compact command matches WinUI; detailed filters remain keyboard-accessible
         // through the existing persisted list options while the flyout is implemented.
-        SearchBox.Focus();
+        OpenListSearch();
     }
 
     private void OnCloseConnectedTasksClicked(object? sender, RoutedEventArgs e)
