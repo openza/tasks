@@ -54,6 +54,7 @@ public sealed partial class MainWindow
         var scroll = TaskList.Scroll as ScrollViewer;
         var offsets = (scroll?.Offset ?? default, CalendarDayView.TimelineOffset, CalendarDayView.TodayOffset,
             scroll is { Offset.Y: > 0 } && TaskList.IsEffectivelyVisible ? CaptureTaskListViewportAnchor(scroll) : null);
+        var jumped = false;
         await NavigateTaskProjectAsync(async () =>
         {
             if (!await ViewModel.GoToTaskProjectAsync(task) || !ViewModel.CanReturnFromProject)
@@ -70,9 +71,14 @@ public sealed partial class MainWindow
                     TaskList.SelectedItem = entry;
                     TaskList.ScrollIntoView(entry);
                 }
-                ProjectBackButton.Focus();
             }, DispatcherPriority.Loaded);
+            jumped = true;
         });
+
+        // Focus Back only once the jump has fully finished. While it is still finishing,
+        // OnProjectBackClicked ignores clicks, so an earlier focus let Enter on Back do nothing.
+        if (jumped && ViewModel.CanReturnFromProject && !_changingNavigation)
+            ProjectBackButton.Focus();
     }
 
     private async void OnProjectBackClicked(object? sender, RoutedEventArgs e)

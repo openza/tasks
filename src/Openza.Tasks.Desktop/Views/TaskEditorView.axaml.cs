@@ -47,7 +47,7 @@ public sealed partial class TaskEditorView : UserControl
             new("Repeat", "ArrowRepeatAll", DetailRepeatLine, vm => vm.DetailRepeat.KindIndex != 0, () => DetailRepeatPicker.Focus()),
             new("Reminder", "Alert", DetailReminderLine, vm => vm.DetailReminder is not null, () => DetailReminderButton.Flyout?.ShowAt(DetailReminderButton)),
         ];
-        DataContextChanged += (_, _) => WatchViewModel();
+        DataContextChanged += (_, _) => { if (VisualRoot is not null) WatchViewModel(); };
     }
 
     // Details that are not set hide behind Add detail. A detail that has
@@ -58,7 +58,20 @@ public sealed partial class TaskEditorView : UserControl
     private MainWindowViewModel? _watched;
     private string? _linesTaskId;
 
-    private void WatchViewModel()
+    // Watch the window's view model only while shown, so a closed window leaves nothing behind.
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        WatchViewModel();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        WatchViewModel(stop: true);
+    }
+
+    private void WatchViewModel(bool stop = false)
     {
         if (_watched is not null)
         {
@@ -66,14 +79,14 @@ public sealed partial class TaskEditorView : UserControl
             _watched.DetailLabelItems.CollectionChanged -= OnLabelsChanged;
             _watched.DetailRepeat.PropertyChanged -= OnViewModelPropertyChanged;
         }
-        _watched = ViewModel;
+        _watched = stop ? null : ViewModel;
         if (_watched is not null)
         {
             _watched.PropertyChanged += OnViewModelPropertyChanged;
             _watched.DetailLabelItems.CollectionChanged += OnLabelsChanged;
             _watched.DetailRepeat.PropertyChanged += OnViewModelPropertyChanged;
         }
-        UpdateLines();
+        if (!stop) UpdateLines();
     }
 
     private void OnLabelsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => QueueUpdateLines();
@@ -91,7 +104,7 @@ public sealed partial class TaskEditorView : UserControl
 
     private void UpdateLines()
     {
-        if (ViewModel is not { } viewModel) return;
+        if (_watched is not { } viewModel) return;
         if (viewModel.IsUpdatingDetails) { QueueUpdateLines(); return; }
         var taskId = viewModel.SelectedTask?.Task.Id;
         if (taskId != _linesTaskId)
