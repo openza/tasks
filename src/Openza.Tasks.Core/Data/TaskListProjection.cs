@@ -127,6 +127,11 @@ public static class TaskListProjection
             .Where(task => string.IsNullOrWhiteSpace(spaceId) || task.SpaceId == spaceId)
             .Where(task => string.IsNullOrWhiteSpace(task.ParentId))
             .ToList();
+        // A date on an open checklist item (a dated Todoist subtask) also puts its task in the date lists.
+        var openItemsByParent = tasks
+            .Where(task => task.IntegrationId == IntegrationIds.Local && task.IsOpen && !string.IsNullOrWhiteSpace(task.ParentId))
+            .ToLookup(task => task.ParentId!, StringComparer.Ordinal);
+        bool OnDates(TaskItem task, Func<TaskItem, bool> matches) => matches(task) || openItemsByParent[task.Id].Any(matches);
 
         var byProject = topLevelTasks
             .Where(task => task.IsOpen && !string.IsNullOrWhiteSpace(task.ProjectId))
@@ -142,9 +147,9 @@ public static class TaskListProjection
             topLevelTasks.Count(task => task.IsOpen && task.WorkflowStatus == TaskWorkflowStatus.Next),
             topLevelTasks.Count(task => task.IsOpen && task.WorkflowStatus == TaskWorkflowStatus.Waiting),
             topLevelTasks.Count(task => task.IsOpen && task.WorkflowStatus == TaskWorkflowStatus.Someday),
-            topLevelTasks.Count(task => task.IsOpen && HasRelevantDateOn(task, today, TaskDateScope.All)),
-            topLevelTasks.Count(task => task.IsOpen && HasRelevantDate(task, TaskDateScope.All)),
-            topLevelTasks.Count(task => task.IsOpen && HasRelevantDateBefore(task, today, TaskDateScope.All)),
+            topLevelTasks.Count(task => task.IsOpen && OnDates(task, item => HasRelevantDateOn(item, today, TaskDateScope.All))),
+            topLevelTasks.Count(task => task.IsOpen && OnDates(task, item => HasRelevantDate(item, TaskDateScope.All))),
+            topLevelTasks.Count(task => task.IsOpen && OnDates(task, item => HasRelevantDateBefore(item, today, TaskDateScope.All))),
             topLevelTasks.Count(task => task.IsOpen),
             topLevelTasks.Count,
             topLevelTasks.Count(task => task.IsCompleted),
@@ -196,14 +201,16 @@ public static class TaskListProjection
         // Checklist items never bring their task into a list: lists match on the task itself.
         // Search shows the task as context for a matching item, and the date lists (Today,
         // Calendar, Overdue) still show a task whose item has its own date.
-        var showsParentsOfItems = !string.IsNullOrWhiteSpace(query.SearchText) ||
+        var searching = !string.IsNullOrWhiteSpace(query.SearchText);
+        var showsParentsOfItems = searching ||
             query.Kind is TaskListKind.Today or TaskListKind.Calendar or TaskListKind.Overdue;
 
         foreach (var task in matchedTasks)
         {
             if (!string.IsNullOrWhiteSpace(task.ParentId) && byId.TryGetValue(task.ParentId, out var parent))
             {
-                if (showsParentsOfItems)
+                // A dated item shows its task in the date lists only while the task is open, as the counts do.
+                if (showsParentsOfItems && (searching || parent.IsOpen))
                 {
                     AddTask(parent, includeAllChildren: false);
                 }

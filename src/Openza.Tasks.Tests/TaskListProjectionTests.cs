@@ -224,11 +224,19 @@ public sealed class TaskListProjectionTests
     }
 
     [Fact]
-    public void Subtask_due_today_still_shows_its_parent()
+    public void Subtask_due_today_shows_and_counts_its_open_parent_in_the_date_lists()
     {
-        TaskItem[] rows = [Row("parent"), Row("child") with { ParentId = "parent", PlannedOn = Today }];
-        var visible = TaskListProjection.Build(rows, new() { Kind = TaskListKind.Today }, Today);
-        Assert.Equal(new[] { "parent", "child" }, visible.Select(task => task.Id));
+        TaskItem[] rows =
+        [
+            Row("parent"), Row("child") with { ParentId = "parent", PlannedOn = Today },
+            Row("late") with { CreatedAt = Moment(Today).AddMinutes(-1) }, Row("late-item") with { ParentId = "late", DeadlineOn = Today.AddDays(-2) },
+            Row("done") with { CompletionState = TaskCompletionState.Completed }, Row("done-item") with { ParentId = "done", PlannedOn = Today },
+            Row("ticked-parent"), Row("ticked") with { ParentId = "ticked-parent", PlannedOn = Today, CompletionState = TaskCompletionState.Completed },
+        ];
+        Assert.Equal(new[] { "parent", "child" }, TaskListProjection.Build(rows, new() { Kind = TaskListKind.Today }, Today).Select(task => task.Id));
+        Assert.Equal(new[] { "late", "late-item" }, TaskListProjection.Build(rows, new() { Kind = TaskListKind.Overdue }, Today).Select(task => task.Id));
+        var counts = TaskListProjection.Counts(rows, null, Today);
+        Assert.Equal((1, 1, 2), (counts.Today, counts.Overdue, counts.Calendar));
     }
 
     [Fact]
@@ -256,6 +264,7 @@ public sealed class TaskListProjectionTests
             Assert.Equal(sql.ActiveByProject.OrderBy(pair => pair.Key), snapshot.Counts.ActiveByProject.OrderBy(pair => pair.Key));
             Assert.Equal(sql.NextByProject.OrderBy(pair => pair.Key), snapshot.Counts.NextByProject.OrderBy(pair => pair.Key));
             Assert.Equal(5, snapshot.AllSpaceTasks.Count);
+            Assert.Equal(3, sql.Today); // inbox, schedule, and project through its dated item
         }
         finally { TestDirectory.Delete(root); }
     }
