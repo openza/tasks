@@ -62,8 +62,8 @@ function Build-Package([string]$root, [string]$label) {
 
 function Read-Manifest([string]$package, [string]$label) {
     $inspect = Join-Path $work "inspect-$label"
-    & $makeappx unpack /p $package /d $inspect /o | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Could not unpack the $label package." }
+    $unpack = & $makeappx unpack /p $package /d $inspect /o 2>&1
+    if ($LASTEXITCODE -ne 0) { $unpack | Out-Host; throw "Could not unpack the $label package." }
     [xml]$manifest = Get-Content (Join-Path $inspect 'AppxManifest.xml') -Raw
     [pscustomobject]@{
         Manifest = $manifest

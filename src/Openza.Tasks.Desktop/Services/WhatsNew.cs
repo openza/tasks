@@ -2,6 +2,9 @@ namespace Openza.Tasks.Desktop.Services;
 
 public static class WhatsNew
 {
+    /// <summary>The newest release that did not record its version in settings; 1.8.0 added the banner.</summary>
+    public const string LastReleaseWithoutBanner = "1.7.2";
+
     public static bool TryParseRelease(string? value, out Version version)
     {
         if (Version.TryParse(value, out var parsed) && parsed.Build >= 0 && parsed.Revision < 0)
