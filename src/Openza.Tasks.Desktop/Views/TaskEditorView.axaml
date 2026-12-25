@@ -135,33 +135,38 @@
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
         </Style>
+        <!-- The status line's mark matches the other line icons. -->
+        <Style Selector="views|StatusMark.status-line-mark">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <!-- One choice in the status box: a plain menu row; the chosen one has a tick, no chip. -->
         <Style Selector="RadioButton.status-choice">
             <Setter Property="MinHeight" Value="32" />
-            <Setter Property="Padding" Value="4,0,7,0" />
-            <Setter Property="Margin" Value="0,0,0,2" />
-            <Setter Property="FontSize" Value="12.5" />
-            <Setter Property="CornerRadius" Value="16" />
+            <Setter Property="Padding" Value="8,0,10,0" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="CornerRadius" Value="4" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
             <Setter Property="Template">
                 <ControlTemplate>
                     <Border Name="StatusChoicePill" MinHeight="{TemplateBinding MinHeight}" Padding="{TemplateBinding Padding}"
                             Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
                             BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
-                        <ContentPresenter Name="StatusChoiceContent" VerticalAlignment="Center"
-                                          Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
-                                          Foreground="{TemplateBinding Foreground}" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <ContentPresenter Name="StatusChoiceContent" VerticalAlignment="Center"
+                                              Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              Foreground="{TemplateBinding Foreground}" />
+                            <ic:FluentIcon Name="StatusChoiceTick" Grid.Column="1" Icon="Checkmark" FontSize="14" VerticalAlignment="Center"
+                                           Foreground="{TemplateBinding Foreground}" IsVisible="False" />
+                        </Grid>
                     </Border>
                 </ControlTemplate>
             </Setter>
             <Style Selector="^:pointerover">
                 <Setter Property="Background" Value="{DynamicResource OpenzaPanelHoverBrush}" />
-                <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
             </Style>
-            <Style Selector="^:checked, ^:checked:pointerover">
-                <Setter Property="Background" Value="{DynamicResource OpenzaAccentBrush}" />
-                <Setter Property="Foreground" Value="{DynamicResource OpenzaOnAccentBrush}" />
-                <Setter Property="FontWeight" Value="SemiBold" />
+            <Style Selector="^:checked /template/ ic|FluentIcon#StatusChoiceTick">
+                <Setter Property="IsVisible" Value="True" />
             </Style>
             <Style Selector="^:focus-visible">
                 <Setter Property="BorderBrush" Value="{DynamicResource OpenzaPanelFocusBrush}" />
@@ -208,8 +213,9 @@
                             Text="{Binding DetailNotes, Mode=TwoWay}" TextWrapping="Wrap"
                             LostFocus="OnDetailEditorLostFocus"/>
                         <views:TaskChecklistView x:Name="DetailChecklist" />
-                        <views:StatusPicker x:Name="DetailStatusPicker" Margin="6,0,0,0" SelectedStatus="{Binding DetailWorkflowStatus, Mode=TwoWay}" StatusChosen="OnDetailStatusChosen" />
                         <StackPanel x:Name="DetailLines" Spacing="2">
+                            <!-- Status: one line like the others; pressing it opens the five choices. -->
+                            <views:StatusPicker x:Name="DetailStatusPicker" Margin="8,0,0,0" SelectedStatus="{Binding DetailWorkflowStatus, Mode=TwoWay}" StatusChosen="OnDetailStatusChosen" />
                             <!-- Project -->
                             <Grid x:Name="DetailProjectLine" Margin="8,0,0,0" ColumnDefinitions="20,*,Auto" ColumnSpacing="3">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Folder" ToolTip.Tip="Project" />

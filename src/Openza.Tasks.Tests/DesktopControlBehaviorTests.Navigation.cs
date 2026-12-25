@@ -2639,7 +2639,7 @@ public sealed partial class DesktopControlBehaviorTests
                 Assert.Equal(TaskWorkflowStatus.Someday, detailsPane.GetVisualDescendants().OfType<StatusPicker>().Single().SelectedStatus);
             }
             var before = (await context.Store.GetTaskAsync("task-0"))!;
-            detailsPane.GetVisualDescendants().OfType<StatusPicker>().Single().GetVisualDescendants().OfType<RadioButton>()
+            detailsPane.GetVisualDescendants().OfType<StatusPicker>().Single().ChoiceButtons
                 .Single(button => AutomationProperties.GetName(button) == choice).IsChecked = true;
             await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.WorkflowStatus == expected);
             await Until(() => !context.Vm.IsBusy && !context.Vm.IsUpdatingDetails);
@@ -2851,17 +2851,19 @@ public sealed partial class DesktopControlBehaviorTests
         await Task.Delay(60); context.Window.UpdateLayout();
         var before = (await context.Store.GetTaskAsync("task-0"))!;
         var picker = context.Window.FindEditorControl<StatusPicker>("DetailStatusPicker")!;
-        var buttons = picker.GetVisualDescendants().OfType<RadioButton>().ToArray();
+        Assert.Equal("Status: " + StatusPicker.Label(before.WorkflowStatus), AutomationProperties.GetName(picker.LineButton));
+        var buttons = picker.ChoiceButtons.ToArray();
         Assert.Equal(new[] { "Inbox", "Next", "Waiting For", "Someday", "None" }, buttons.Select(AutomationProperties.GetName));
         Assert.Single(buttons, button => button.IsTabStop);
         var start = Array.FindIndex(buttons, button => button.IsChecked == true);
-        picker.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right });
+        picker.ChoicesPanel.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right });
         var expected = StatusPicker.Choices[(start + 1) % buttons.Length];
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.WorkflowStatus == expected);
         var after = (await context.Store.GetTaskAsync("task-0"))!;
         Assert.Equal(before.ProjectId, after.ProjectId);
         Assert.Equal(before.IsCompleted, after.IsCompleted);
         Assert.True(buttons[(start + 1) % buttons.Length].IsTabStop);
+        Assert.Equal("Status: " + StatusPicker.Label(expected), AutomationProperties.GetName(picker.LineButton));
     });
 
     [Fact]

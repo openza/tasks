@@ -11,12 +11,12 @@ using Openza.Tasks.Core.Models;
 namespace Openza.Tasks.Desktop.Views;
 
 /// <summary>
-/// The open task's status row: five choices, each with its Ring mark. It is a radio group,
-/// so one choice is always chosen. Completion is not a choice here, because the task's ring
-/// completes and reopens it, and choosing a status never changes the task's project.
-/// By keyboard, Tab reaches the chosen status, and the arrow keys choose another.
+/// The open task's status line: the current status's Ring mark and name, like the other detail
+/// lines. Pressing it opens the five choices, a radio group, so one is always chosen. Completion
+/// is not a choice here, because the task's ring completes and reopens it, and choosing a status
+/// never changes the task's project. In the open list, the arrow keys choose another status.
 /// </summary>
-public class StatusPicker : WrapPanel
+public class StatusPicker : Grid
 {
     public static readonly StyledProperty<TaskWorkflowStatus> SelectedStatusProperty =
         AvaloniaProperty.Register<StatusPicker, TaskWorkflowStatus>(
@@ -36,12 +36,32 @@ public class StatusPicker : WrapPanel
     ];
 
     private readonly List<RadioButton> _buttons = [];
+    private readonly StatusMark _lineMark;
+    private readonly TextBlock _lineText;
+    private readonly Flyout _flyout;
     private bool _updating;
 
     public StatusPicker()
     {
-        Orientation = Orientation.Horizontal;
+        ColumnDefinitions = new ColumnDefinitions("20,*");
+        ColumnSpacing = 3;
         AutomationProperties.SetName(this, "Task status");
+
+        _lineMark = new StatusMark
+        {
+            Width = 16,
+            Height = 16,
+            Margin = new Thickness(0, 7, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+        };
+        _lineMark.Classes.Add("status-line-mark");
+        _lineText = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+
+        ChoicesPanel = new StackPanel { MinWidth = 180, Spacing = 1 };
+        AutomationProperties.SetName(ChoicesPanel, "Task status");
+        ChoicesPanel.KeyDown += OnChoicesKeyDown;
         var group = "status-" + Guid.NewGuid().ToString("N");
         foreach (var status in Choices)
         {
@@ -60,7 +80,7 @@ public class StatusPicker : WrapPanel
                 Content = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
-                    Spacing = 4,
+                    Spacing = 8,
                     Children =
                     {
                         mark,
@@ -72,13 +92,36 @@ public class StatusPicker : WrapPanel
             mark[!StatusMark.ForegroundProperty] = button[!TemplatedControl.ForegroundProperty];
             mark[!StatusMark.TickBrushProperty] = button[!TemplatedControl.BackgroundProperty];
             AutomationProperties.SetName(button, Label(status));
-            ToolTip.SetTip(button, Label(status));
             button.IsCheckedChanged += OnButtonCheckedChanged;
+            button.Click += (_, _) => _flyout?.Hide();
             _buttons.Add(button);
-            Children.Add(button);
+            ChoicesPanel.Children.Add(button);
         }
+
+        _flyout = new Flyout { Content = ChoicesPanel, Placement = PlacementMode.BottomEdgeAlignedLeft };
+        _flyout.Opened += (_, _) => _buttons.FirstOrDefault(button => button.IsChecked == true)?.Focus();
+        LineButton = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Content = _lineText,
+            Flyout = _flyout,
+        };
+        LineButton.Classes.Add("detail");
+        ToolTip.SetTip(LineButton, "Status");
+        SetColumn(LineButton, 1);
+        Children.Add(_lineMark);
+        Children.Add(LineButton);
         Update();
     }
+
+    /// <summary>The line that shows the current status and opens the choices.</summary>
+    public Button LineButton { get; }
+
+    /// <summary>The five choices, shown in a small box under the line.</summary>
+    public StackPanel ChoicesPanel { get; }
+
+    /// <summary>The choice buttons, in the order of <see cref="Choices"/>.</summary>
+    public IReadOnlyList<RadioButton> ChoiceButtons => _buttons;
 
     public TaskWorkflowStatus SelectedStatus
     {
@@ -108,10 +151,16 @@ public class StatusPicker : WrapPanel
         if (change.Property == SelectedStatusProperty) Update();
     }
 
-    protected override void OnKeyDown(KeyEventArgs e)
+    private void OnChoicesKeyDown(object? sender, KeyEventArgs e)
     {
-        base.OnKeyDown(e);
         if (e.Handled || e.KeyModifiers != KeyModifiers.None) return;
+        if (e.Key == Key.Enter)
+        {
+            _flyout.Hide();
+            LineButton.Focus(NavigationMethod.Directional);
+            e.Handled = true;
+            return;
+        }
         var step = e.Key switch
         {
             Key.Left or Key.Up => -1,
@@ -141,6 +190,9 @@ public class StatusPicker : WrapPanel
         try
         {
             foreach (var button in _buttons) button.IsChecked = Equals(button.Tag, SelectedStatus);
+            _lineMark.Status = SelectedStatus.ToLegacyStatus(TaskCompletionState.Open);
+            _lineText.Text = Label(SelectedStatus);
+            AutomationProperties.SetName(LineButton, "Status: " + Label(SelectedStatus));
         }
         finally
         {

@@ -394,5 +394,10 @@
         <Style Selector="Border.sidebar ComboBox.space-picker /template/ PathIcon#DropDownGlyph">
             <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
         </Style>
+        <!-- Menus and small boxes use Openza's own colours, so dark ones match the blue-grey panels. -->
+        <Style Selector="MenuFlyoutPresenter, ContextMenu, FlyoutPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaMenuBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaMenuBorderBrush}" />
+        </Style>
     </Application.Styles>
 </Application>
