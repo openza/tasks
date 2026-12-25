@@ -118,7 +118,7 @@ public sealed partial class SqliteTaskStore
         command.CommandText = """
             SELECT area,code,COUNT(*) FROM (
               SELECT 'outbox' AS area,rejection_code AS code FROM personal_cloud_task_conflicts
-                WHERE instance_id=@i AND device_id=@d AND rejection_code IS NOT NULL
+                WHERE instance_id=@i AND device_id=@d AND rejection_code IS NOT NULL AND rejection_code!=@held
               UNION ALL
               SELECT 'provider_command' AS area,error_code AS code FROM personal_cloud_provider_commands
                 WHERE instance_id=@i AND state='rejected' AND error_code IS NOT NULL
@@ -126,6 +126,7 @@ public sealed partial class SqliteTaskStore
             """;
         command.Parameters.AddWithValue("@i", instanceId);
         command.Parameters.AddWithValue("@d", deviceId);
+        command.Parameters.AddWithValue("@held", HeldForConnectedApps);
         var failures = new List<PersonalCloudPersistedFailure>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
