@@ -306,6 +306,49 @@ else {
 }
 EndStep
 
+# 7. Start menu entry and icons, as Windows shows them after the update.
+Step 'Check the Start menu entry'
+$startApps = Invoke-WindowsPowerShell "Get-StartApps | Where-Object { `$_.AppID -like '$expectedFamily!*' } | ForEach-Object { `$_.Name + '|' + `$_.AppID }"
+Write-Host "Start menu entries: $($startApps -join '; ')"
+$entries = @($startApps | Where-Object { $_ })
+if ($entries.Count -ne 1) { Fail "Expected one Start menu entry for Openza Tasks, found $($entries.Count)." }
+elseif (($entries[0] -split '\|')[0] -cne 'Openza Tasks') { Fail "The Start menu entry is named '$(($entries[0] -split '\|')[0])', expected 'Openza Tasks'." }
+[xml]$installedManifest = Get-Content (Join-Path $updated.InstallLocation 'AppxManifest.xml') -Raw
+$visual = $installedManifest.Package.Applications.Application.VisualElements
+$logos = @($installedManifest.Package.Properties.Logo, $visual.Square44x44Logo, $visual.Square150x150Logo, $visual.DefaultTile.Wide310x150Logo) | Where-Object { $_ }
+foreach ($logo in $logos) {
+    $folder = Join-Path $updated.InstallLocation (Split-Path $logo -Parent)
+    $stem = [IO.Path]::GetFileNameWithoutExtension($logo)
+    $found = @(Get-ChildItem -LiteralPath $folder -Filter "$stem*.png" -ErrorAction SilentlyContinue)
+    if ($found.Count -eq 0) { Fail "The installed package has no image for $logo." }
+    else { Write-Host "$logo -> $($found.Count) file(s), e.g. $($found[0].Name) ($($found[0].Length) bytes)" }
+}
+EndStep
+
+# 8. A second launch while the app is open must bring the open window forward, not open a second one.
+Step 'Check a second launch while open'
+Start-Process "shell:AppsFolder\$expectedFamily!App"
+$deadline = (Get-Date).AddSeconds(40)
+$first = $null
+while ((Get-Date) -lt $deadline -and -not $first) {
+    $first = Get-Process -Name 'Openza.Tasks.Desktop' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    if (-not $first) { Start-Sleep -Seconds 1 }
+}
+if (-not $first) { Fail 'The app did not open a window for the second-launch check.' }
+else {
+    Start-Sleep -Seconds 10
+    Start-Process "shell:AppsFolder\$expectedFamily!App"
+    Start-Sleep -Seconds 20
+    Save-Screenshot 'candidate-second-launch'
+    $windows = @(Get-Process -Name 'Openza.Tasks.Desktop' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
+    Write-Host "Processes with a window after the second launch: $($windows.Count)"
+    if ($windows.Count -ne 1) { Fail "A second launch left $($windows.Count) windows open, expected the one already open." }
+    if ($first.HasExited) { Fail 'The first window closed when the app was launched a second time.' }
+}
+Get-Process -Name 'Openza.Tasks.Desktop', 'openza' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 2
+EndStep
+
 Get-AppxPackage -Name 'Openza.OpenzaTasks' | Remove-AppxPackage
 if ($failures.Count -gt 0) {
     Write-Host "Store update check found $($failures.Count) problem(s):"
