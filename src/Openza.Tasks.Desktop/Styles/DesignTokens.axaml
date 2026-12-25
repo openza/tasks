@@ -37,7 +37,7 @@
             <SolidColorBrush x:Key="OpenzaPanelFocusBrush" Color="#64748B" />
             <SolidColorBrush x:Key="OpenzaMenuBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="OpenzaMenuBorderBrush" Color="#E2E8F0" />
-            <!-- Quiet ring on a project that has no next action. -->
+            <!-- Quiet ring on a project that has nothing in Next, Waiting For or planned. -->
             <SolidColorBrush x:Key="OpenzaNoNextActionBrush" Color="#D97706" />
 
             <!-- The charcoal sidebar keeps its own colours, so nothing meant for the light page lands on it. -->
