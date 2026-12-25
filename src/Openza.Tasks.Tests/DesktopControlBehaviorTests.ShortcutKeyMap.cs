@@ -145,6 +145,8 @@ public sealed partial class DesktopControlBehaviorTests
         context.Vm.PropertyChanged += (_, e) => synced |= e.PropertyName == nameof(context.Vm.IsSyncing);
         context.Window.KeyPressQwerty(key, modifiers);
         await Until(() => synced);
+        // Let the sync finish before the window closes, so it does not report into a closed window.
+        await Until(() => !context.Vm.IsSyncing && !context.Vm.IsBusy);
     });
 
     [Fact]
