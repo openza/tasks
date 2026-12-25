@@ -124,10 +124,15 @@ public sealed class DesktopLabelSuggestionTests(EditorTestSession fixture)
                 while (vm.SelectedNavigation is null || vm.IsBusy) await Task.Delay(10, deadline.Token);
                 await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
                 await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "a"));
-                window.UpdateLayout();
+                await window.ShowEditorDetailAsync("Label");
 
                 var box = window.GetLogicalDescendants().OfType<AutoCompleteBox>()
                     .Single(control => control.Name == "DetailLabelsBox");
+                // Showing the line focuses the box; start from elsewhere, as a click would.
+                await Task.Delay(50);
+                box.IsDropDownOpen = false;
+                window.FindEditorControl<TextBox>("DetailTitleBox")!.Focus();
+                window.UpdateLayout();
                 var boxPoint = box.TranslatePoint(new Avalonia.Point(40, box.Bounds.Height / 2), window)!.Value;
                 window.MouseDown(boxPoint, Avalonia.Input.MouseButton.Left);
                 window.MouseUp(boxPoint, Avalonia.Input.MouseButton.Left);
