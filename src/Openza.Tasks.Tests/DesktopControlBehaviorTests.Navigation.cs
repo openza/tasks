@@ -408,6 +408,10 @@ public sealed partial class DesktopControlBehaviorTests
         context.Window.UpdateLayout();
         var row = list.ContainerFromItem(vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "waiting-35"));
         Assert.NotNull(row);
+        // Its row is highlighted again, and nothing else is.
+        Assert.True(((ListBoxItem)row!).IsSelected);
+        Assert.Equal(1, list.SelectedTaskCount);
+        Assert.Equal("waiting-35", vm.SelectedTask?.Task.Id);
         var top = row!.TranslatePoint(default, scroll)!.Value.Y;
         Assert.InRange(top, 0, scroll.Viewport.Height - row.Bounds.Height);
     });
