@@ -13,6 +13,8 @@ public sealed record PersonalCloudInitialSyncProgress(
         PersonalCloudInitialSyncPhase.Uploading => $"Your existing tasks are syncing · {Counts}. Spaces, projects and labels may still be arriving.",
         PersonalCloudInitialSyncPhase.Downloading => $"{Counts}. Downloading cloud changes…",
         PersonalCloudInitialSyncPhase.Complete => $"Initial sync complete · {Counts}.",
+        PersonalCloudInitialSyncPhase.Blocked when ErrorCode == PersonalCloudSetupService.TaskConflictsOpenCode
+            => $"Your existing tasks are uploaded · {Counts}. Initial sync finishes once the open conflicts are settled.",
         PersonalCloudInitialSyncPhase.Blocked when ErrorCode == PersonalCloudSetupService.PairingChoiceRequiredCode
             => "This computer already has tasks. Nothing is uploaded until you choose what happens to them.",
         PersonalCloudInitialSyncPhase.Blocked when ErrorCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode
