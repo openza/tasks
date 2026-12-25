@@ -195,4 +195,28 @@ public sealed partial class DesktopControlBehaviorTests
         window.KeyReleaseQwerty(PhysicalKey.F6, RawInputModifiers.Shift);
         await Until(() => list.IsKeyboardFocusWithin);
     });
+
+    [Fact]
+    public Task Changing_status_by_key_highlights_the_next_row_without_opening_it() => Run(async context =>
+    {
+        var window = context.Window;
+        await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions));
+        window.UpdateLayout();
+        var list = window.FindControl<TaskListBox>("TaskList")!;
+        var rows = context.Vm.TaskEntries.Where(item => item.IsTask).ToArray();
+        Assert.True(rows.Length >= 2);
+        list.SelectedItem = rows[0];
+        list.ContainerFromItem(rows[0])!.Focus();
+        context.Vm.CloseTaskDetails();
+        await Until(() => context.Vm.SelectedTask is null);
+        list.SelectedItem = rows[0];
+        await Until(() => context.Vm.SelectedTask is null || context.Vm.SelectedTask.Task.Id == rows[0].Task!.Task.Id);
+        context.Vm.CloseTaskDetails();
+        list.ContainerFromItem(rows[0])!.Focus();
+
+        window.KeyPressQwerty(PhysicalKey.Digit4, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UntilAsync(async () => (await context.Store.GetTaskAsync(rows[0].Task!.Task.Id))!.Status == TaskItemStatus.Someday);
+        await Until(() => list.SelectedItem is TaskListEntryViewModel { Task: { } next } && next.Task.Id == rows[1].Task!.Task.Id);
+        Assert.Null(context.Vm.SelectedTask);
+    });
 }

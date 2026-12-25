@@ -141,6 +141,39 @@ public sealed partial class MainWindow
     private bool IsOpenTask(TaskListItemViewModel task) =>
         string.Equals(ViewModel.SelectedTask?.Task.Id, task.Task.Id, StringComparison.Ordinal);
 
+    /// <summary>
+    /// Runs a key's action on the highlighted row. When the row leaves the list (a new status, project or
+    /// a delete), the row now in its place is highlighted, so the Inbox can be cleared key by key.
+    /// </summary>
+    private async Task KeepHighlightAsync(Func<Task> action)
+    {
+        var index = !ViewModel.IsCalendarTimelineView && TaskList.SelectedItem is TaskListEntryViewModel { Task: not null } entry
+            ? TaskList.IndexFromContainer(TaskList.ContainerFromItem(entry) ?? TaskList) : -1;
+        var hadRowFocus = TaskList.IsKeyboardFocusWithin;
+        await action();
+        if (index < 0 || ViewModel.SelectedTask is not null || TaskList.SelectedItem is TaskListEntryViewModel { Task: not null })
+            return;
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var rows = TaskList.ItemCount;
+            for (var offset = 0; offset < rows; offset++)
+            {
+                foreach (var candidate in new[] { index + offset, index - offset - 1 })
+                {
+                    if (candidate < 0 || candidate >= rows ||
+                        TaskList.Items[candidate] is not TaskListEntryViewModel { Task: not null } next)
+                        continue;
+                    _taskListKeyMove = true;
+                    TaskList.SelectedItem = next;
+                    _taskListKeyMove = false;
+                    TaskList.ScrollIntoView(next);
+                    if (hadRowFocus) TaskList.ContainerFromItem(next)?.Focus(NavigationMethod.Directional);
+                    return;
+                }
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
     private async Task GoToSidebarListAsync(int number)
     {
         if (number > ViewModel.NavigationItems.Count || !await ViewModel.SaveSelectedAsync())
@@ -189,7 +222,7 @@ public sealed partial class MainWindow
         }
 
         if (KeyboardTask() is { } task && await ViewModel.SaveSelectedAsync())
-            await ViewModel.SetTaskStatusFromRowAsync(task, status);
+            await KeepHighlightAsync(() => ViewModel.SetTaskStatusFromRowAsync(task, status));
     }
 
     private async Task ScheduleTodayFromKeyboardAsync()
@@ -202,7 +235,7 @@ public sealed partial class MainWindow
         }
 
         if (KeyboardTask() is { } task && await ViewModel.SaveSelectedAsync())
-            await ViewModel.SetTaskDateFromRowAsync(task, today);
+            await KeepHighlightAsync(() => ViewModel.SetTaskDateFromRowAsync(task, today));
     }
 
     private async Task ApplyBulkEditFromKeyboardAsync(IReadOnlyList<string> ids, Func<UpdateTaskRequest, UpdateTaskRequest> change)
@@ -232,7 +265,7 @@ public sealed partial class MainWindow
         if (IsOpenTask(task))
             ((ITaskEditorHost)this).OnDetailProjectPickerClicked(this, new RoutedEventArgs());
         else
-            await PickProjectForRowAsync(task);
+            await KeepHighlightAsync(() => PickProjectForRowAsync(task));
     }
 
     private async Task RenameFromKeyboardAsync()
@@ -266,7 +299,7 @@ public sealed partial class MainWindow
         if (IsOpenTask(task))
             await ConfirmAndDeleteTaskAsync(task.Task, () => ViewModel.DeleteSelectedAsync(task.Task));
         else
-            await ConfirmAndDeleteTaskAsync(task.Task, () => ViewModel.DeleteTaskFromRowAsync(task));
+            await KeepHighlightAsync(() => ConfirmAndDeleteTaskAsync(task.Task, () => ViewModel.DeleteTaskFromRowAsync(task)));
     }
 
     private async Task UndoFromKeyboardAsync()
