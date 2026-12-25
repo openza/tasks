@@ -297,6 +297,8 @@ public sealed partial class SqliteTaskStore
                         await DisplayConflictFieldValueAsync(connection, instanceId, field.Key, dependent.Cloud?[field.Key], cancellationToken).ConfigureAwait(false)));
                 }
             }
+            // The computer that owns the item was asked to add it; once it does, the copies join. Nothing to choose yet.
+            if (await OwnerAddRequestOpenAsync(connection, instanceId, c, cancellationToken).ConfigureAwait(false)) continue;
             var name = await ConflictTitleAsync(connection, c, cancellationToken).ConfigureAwait(false);
             if (await PlanRefusedCopyJoinAsync(connection, instanceId, c, cancellationToken).ConfigureAwait(false) is { } join)
             {
@@ -321,10 +323,7 @@ public sealed partial class SqliteTaskStore
                 RevisionToken = c.RevisionToken,
                 CanKeepDesktop = reason is null,
                 IsProjectMove = c.IsProjectMove,
-                ResolutionNotice = (await OwnerAddRequestOpenAsync(connection, instanceId, c, cancellationToken).ConfigureAwait(false)
-                    ? "Your other computer has this item in its Connected list, so Openza asked it to add the item to Personal Cloud. " +
-                      "When its copy arrives, the two copies join by themselves, and nothing written in either is lost. You don't need to choose. "
-                    : string.Empty) + (c.IsProjectMove
+                ResolutionNotice = (c.IsProjectMove
                     ? "Uploads are paused until you choose Use cloud version. To retry, open Move to space… and review the new preview."
                     : c.RetainsRecoveryCopy
                     ? "Personal Cloud never accepted this new task, so your other computers and the web app don't have it. " +

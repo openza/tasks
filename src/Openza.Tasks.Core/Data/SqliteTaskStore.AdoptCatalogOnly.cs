@@ -13,6 +13,10 @@ namespace Openza.Tasks.Core.Data;
 /// </summary>
 public sealed partial class SqliteTaskStore
 {
+    /// <summary>Local-only record, one per catalog item this computer asked its owner to add.</summary>
+    internal const string AdoptAskRecordKind = "adoptAsk";
+    private static readonly TimeSpan OwnerAddWait = TimeSpan.FromDays(3);
+
     /// <summary>Queues one request to the owning computer. True when a request was queued.</summary>
     private static async Task<bool> AskOwnerToAddRefusedCopyAsync(SqliteConnection connection, string instanceId, ConflictState conflict,
         CancellationToken cancellationToken)
@@ -26,6 +30,12 @@ public sealed partial class SqliteTaskStore
         if (kind is null || hash is null) return false;
         var spaceId = await ScalarTextAsync(connection, "SELECT space_id FROM tasks WHERE id=@id", cancellationToken, ("@id", conflict.Id)).ConfigureAwait(false);
         if (spaceId is null || !await CloudSpaceOpenAsync(connection, instanceId, spaceId, cancellationToken).ConfigureAwait(false)) return false;
+        // Only a copy the join can take once the owner's copy arrives; otherwise asking would just make a second task.
+        if (await TaskHasChildrenAsync(connection, conflict.Id, cancellationToken).ConfigureAwait(false) ||
+            await HasProviderWritesAsync(connection, conflict.Id, cancellationToken).ConfigureAwait(false) ||
+            await ScalarTextAsync(connection, "SELECT id FROM tasks WHERE id=@id AND (parent_id IS NOT NULL OR completion_state<>'open')", cancellationToken,
+                ("@id", conflict.Id)).ConfigureAwait(false) is not null)
+            return false;
 
         // A cloud copy of the item already exists: the join, or the person, settles it.
         if (await ScalarTextAsync(connection, """
@@ -39,7 +49,7 @@ public sealed partial class SqliteTaskStore
         // Exactly one other computer has the item, available, not added and not skipped there.
         var catalog = connection.CreateCommand();
         catalog.CommandText = """
-            SELECT entity_id,json_extract(canonical_json,'$.bridgeDeviceId') FROM personal_cloud_workspace_records
+            SELECT entity_id,json_extract(canonical_json,'$.bridgeDeviceId'),json_extract(canonical_json,'$.labelNames') FROM personal_cloud_workspace_records
             WHERE instance_id=@i AND kind='catalog'
               AND json_extract(canonical_json,'$.source.integrationKind')=@kind AND json_extract(canonical_json,'$.source.externalIdHash')=@hash
               AND json_extract(canonical_json,'$.available')=1 AND json_extract(canonical_json,'$.adoptedTaskId') IS NULL
@@ -49,61 +59,67 @@ public sealed partial class SqliteTaskStore
         catalog.Parameters.AddWithValue("@kind", kind);
         catalog.Parameters.AddWithValue("@hash", hash);
         catalog.Parameters.AddWithValue("@d", conflict.DeviceId);
-        var owners = new List<(string CatalogId, string Owner)>();
+        var owners = new List<(string CatalogId, string Owner, string? LabelNames)>();
         await using (var reader = await catalog.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                owners.Add((reader.GetString(0), reader.GetString(1)));
-        if (owners is not [var (catalogId, owner)]) return false;
+                owners.Add((reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+        if (owners is not [var (catalogId, owner, labelNames)]) return false;
+        // The owner's copy carries the connected app's labels. A label only here would keep the copies apart.
+        var cloudLabels = new JsonObject { ["labels"] = new JsonArray((JsonNode.Parse(labelNames ?? "[]") as JsonArray ?? [])
+            .Select(name => (JsonNode?)new JsonObject { ["name"] = JoinText(name) }).ToArray()) };
+        if (!await LabelsAlreadyOnCloudCopyAsync(connection, conflict.Id, cloudLabels, cancellationToken).ConfigureAwait(false)) return false;
 
-        // Asked once. A request on its way, or one the owner has seen (even one it could not do), is not repeated:
-        // when the owner can't add it, the card stays for the person.
-        if (await ScalarTextAsync(connection, """
-            SELECT mutation_id FROM personal_cloud_outbox
-            WHERE instance_id=@i AND operation='provider.intent.request' AND json_extract(canonical_json,'$.payload.intent.catalogId')=@c
-              AND json_extract(canonical_json,'$.payload.intent.action')='adopt'
-            UNION ALL
-            SELECT entity_id FROM personal_cloud_workspace_records
-            WHERE instance_id=@i AND kind='intents' AND json_extract(canonical_json,'$.catalogId')=@c AND json_extract(canonical_json,'$.action')='adopt'
-            LIMIT 1
-            """, cancellationToken, ("@i", instanceId), ("@c", catalogId)).ConfigureAwait(false) is not null)
+        // Asked once, ever: a refused or unanswered request is not repeated, and the card comes back for the person.
+        if (await ScalarTextAsync(connection, "SELECT entity_id FROM personal_cloud_workspace_records WHERE instance_id=@i AND kind=@k AND entity_id=@c",
+                cancellationToken, ("@i", instanceId), ("@k", AdoptAskRecordKind), ("@c", catalogId)).ConfigureAwait(false) is not null)
             return false;
-
+        await WorkspaceExecuteAsync(connection, """
+            INSERT INTO personal_cloud_workspace_records(instance_id,kind,entity_id,entity_version,canonical_json) VALUES(@i,@k,@c,0,@j)
+            """, cancellationToken, ("@i", instanceId), ("@k", AdoptAskRecordKind), ("@c", catalogId),
+            ("@j", PersonalCloudK0Codec.Serialize(new { taskId = conflict.Id, askedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), refused = false }))).ConfigureAwait(false);
         var intent = new { bridgeDeviceId = owner, action = "adopt", catalogId, spaceId, route = (object?)null };
         await AppendWorkspaceMutationAsync(connection, instanceId, conflict.DeviceId, "provider.intent.request", $"intent_{Guid.NewGuid():N}", null,
             new { intent }, cancellationToken).ConfigureAwait(false);
         return true;
     }
 
-    /// <summary>Whether a request to add this refused copy's item is on its way to the owning computer or waiting there.</summary>
+    /// <summary>
+    /// Whether the owner is still expected to add the item for this refused copy: asked less than a few days ago, not
+    /// refused, and not answered with anything but an add. Until then the card is not shown, since there is nothing
+    /// to choose yet. After that, or when the owner can't add it, the card comes back.
+    /// </summary>
     private static async Task<bool> OwnerAddRequestOpenAsync(SqliteConnection connection, string instanceId, ConflictState conflict,
         CancellationToken cancellationToken)
     {
-        if (conflict.RejectionCode != "source_identity_conflict" || conflict.CreatedSource is not { } source ||
-            JoinText(source["integrationKind"]) is not { } kind || JoinText(source["externalIdHash"]) is not { } hash)
-            return false;
+        if (conflict.RejectionCode != "source_identity_conflict") return false;
+        var since = DateTimeOffset.UtcNow.Subtract(OwnerAddWait).ToUnixTimeMilliseconds();
         return await ScalarTextAsync(connection, """
-            WITH items AS (
-                SELECT entity_id FROM personal_cloud_workspace_records
-                WHERE instance_id=@i AND kind='catalog' AND json_extract(canonical_json,'$.adoptedTaskId') IS NULL
-                  AND json_extract(canonical_json,'$.source.integrationKind')=@kind AND json_extract(canonical_json,'$.source.externalIdHash')=@hash)
-            SELECT o.mutation_id FROM personal_cloud_outbox o
-            WHERE o.instance_id=@i AND o.operation='provider.intent.request' AND o.acknowledged_at IS NULL
-              AND json_extract(o.canonical_json,'$.payload.intent.action')='adopt'
-              AND json_extract(o.canonical_json,'$.payload.intent.catalogId') IN (SELECT entity_id FROM items)
-            UNION ALL
-            SELECT o.mutation_id FROM personal_cloud_outbox o
-            WHERE o.instance_id=@i AND o.operation='provider.intent.request' AND o.acknowledged_at IS NOT NULL
-              AND json_extract(o.canonical_json,'$.payload.intent.action')='adopt'
-              AND json_extract(o.canonical_json,'$.payload.intent.catalogId') IN (SELECT entity_id FROM items)
-              AND NOT EXISTS(SELECT 1 FROM personal_cloud_workspace_records r WHERE r.instance_id=@i AND r.kind='intents' AND r.entity_id=o.entity_id)
-            UNION ALL
-            SELECT entity_id FROM personal_cloud_workspace_records
-            WHERE instance_id=@i AND kind='intents' AND json_extract(canonical_json,'$.action')='adopt'
-              AND json_extract(canonical_json,'$.state') IN ('pending_desktop','started','uncertain')
-              AND json_extract(canonical_json,'$.catalogId') IN (SELECT entity_id FROM items)
+            SELECT a.entity_id FROM personal_cloud_workspace_records a
+            WHERE a.instance_id=@i AND a.kind=@k AND json_extract(a.canonical_json,'$.taskId')=@id
+              AND json_extract(a.canonical_json,'$.refused')=0 AND json_extract(a.canonical_json,'$.askedAt')>=@since
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_workspace_records r
+                WHERE r.instance_id=@i AND r.kind='intents' AND json_extract(r.canonical_json,'$.catalogId')=a.entity_id
+                  AND json_extract(r.canonical_json,'$.action')='adopt'
+                  AND json_extract(r.canonical_json,'$.state') NOT IN ('pending_desktop','started','uncertain','confirmed'))
             LIMIT 1
-            """, cancellationToken, ("@i", instanceId), ("@kind", kind), ("@hash", hash)).ConfigureAwait(false) is not null;
+            """, cancellationToken, ("@i", instanceId), ("@k", AdoptAskRecordKind), ("@id", conflict.Id), ("@since", since)).ConfigureAwait(false) is not null;
     }
+
+    /// <summary>The cloud refused the request: the owner won't add it, so the person decides.</summary>
+    private static Task MarkOwnerAddRequestRefusedAsync(SqliteConnection connection, string instanceId, string catalogId, CancellationToken cancellationToken) =>
+        WorkspaceExecuteAsync(connection, """
+            UPDATE personal_cloud_workspace_records SET canonical_json=json_set(canonical_json,'$.refused',json('true'))
+            WHERE instance_id=@i AND kind=@k AND entity_id=@c
+            """, cancellationToken, ("@i", instanceId), ("@k", AdoptAskRecordKind), ("@c", catalogId));
+
+    /// <summary>Whether this cloud task is the copy an owner made because this computer asked for it.</summary>
+    private static async Task<bool> AddedAtOurRequestAsync(SqliteConnection connection, string instanceId, string cloudTaskId, CancellationToken cancellationToken) =>
+        await ScalarTextAsync(connection, """
+            SELECT c.entity_id FROM personal_cloud_workspace_records c JOIN personal_cloud_workspace_records a
+              ON a.instance_id=c.instance_id AND a.kind=@k AND a.entity_id=c.entity_id
+            WHERE c.instance_id=@i AND c.kind='catalog' AND json_extract(c.canonical_json,'$.adoptedTaskId')=@t
+            LIMIT 1
+            """, cancellationToken, ("@i", instanceId), ("@k", AdoptAskRecordKind), ("@t", cloudTaskId)).ConfigureAwait(false) is not null;
 
     private static async Task<bool> CloudSpaceOpenAsync(SqliteConnection connection, string instanceId, string spaceId, CancellationToken cancellationToken) =>
         await ScalarTextAsync(connection, """

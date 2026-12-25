@@ -19,8 +19,8 @@ public sealed partial class PersonalCloudBatchSyncTests
 
         await (await CreateClientAsync(store, handler)).SyncAsync();
 
-        var card = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
-        Assert.StartsWith("Your other computer has this item in its Connected list", card.ResolutionNotice);
+        // Nothing to choose while the owner is expected to add it.
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
         Assert.NotNull(await store.GetTaskAsync("task_refused_copy"));
         var request = Assert.Single(AdoptRequests(store, handler));
         Assert.Equal(("device_other_computer", "catalog_elsewhere", "space_test"),
@@ -35,7 +35,7 @@ public sealed partial class PersonalCloudBatchSyncTests
     public async Task Once_the_other_computer_adds_the_item_the_refused_copy_joins_its_copy()
     {
         var (store, handler) = await ConflictStoreAsync();
-        var created = await RefusedCopyAndCatalogOnlyAsync(store, handler, editNotesHere: "Ask about the fee");
+        var created = await RefusedCopyAndCatalogOnlyAsync(store, handler, notesAtStart: "Written when added", projectId: "project_test");
         await (await CreateClientAsync(store, handler)).SyncAsync();
         Assert.Single(AdoptRequests(store, handler));
 
@@ -44,7 +44,7 @@ public sealed partial class PersonalCloudBatchSyncTests
         foreach (var name in new[] { "title", "spaceId", "projectId", "workflowStatus", "priority", "plannedOn", "plannedAt", "deadlineOn",
             "deadlineAt", "scheduledStart", "scheduledEnd", "durationMinutes", "recurrenceRule" })
             cloud[name] = created[name]?.DeepClone();
-        cloud["notes"] = null; cloud["labels"] = new JsonArray(); cloud["sourceOwnerDeviceId"] = "device_other_computer";
+        cloud["projectId"] = null; cloud["notes"] = null; cloud["labels"] = new JsonArray(); cloud["sourceOwnerDeviceId"] = "device_other_computer";
         cloud["source"] = JsonNode.Parse(PersonalCloudK0Codec.Serialize(JoinSource));
         var catalog = CatalogElsewhere(version: 2); catalog["adoptedTaskId"] = "task_added_elsewhere";
         handler.CurrentCheckpoint = 3;
@@ -54,7 +54,8 @@ public sealed partial class PersonalCloudBatchSyncTests
 
         Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
         Assert.Null(await store.GetTaskAsync("task_refused_copy"));
-        Assert.Equal("Ask about the fee", (await store.GetTaskAsync("task_added_elsewhere"))!.Notes);
+        var joined = (await store.GetTaskAsync("task_added_elsewhere"))!;
+        Assert.Equal(("Written when added", "project_test"), (joined.Notes, joined.ProjectId));
     }
 
     [Fact]
@@ -66,7 +67,28 @@ public sealed partial class PersonalCloudBatchSyncTests
         await (await CreateClientAsync(store, handler)).SyncAsync();
 
         Assert.Empty(AdoptRequests(store, handler));
-        Assert.DoesNotContain("Your other computer", Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance)).ResolutionNotice);
+        Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+    }
+
+    [Fact]
+    public async Task When_the_cloud_refuses_the_request_the_card_comes_back_and_uploads_go_on()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCatalogOnlyAsync(store, handler);
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+        Assert.Single(AdoptRequests(store, handler));
+
+        var queued = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), entry => entry.Operation == "provider.intent.request");
+        handler.ConflictEntity = queued.EntityId; handler.ConflictOperation = "provider.intent.request"; handler.ConflictCode = "invalid_transition";
+        await PatchAsync(store, "task_second", "notes", "Waiting behind it");
+        var result = await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        Assert.Null(result.BlockedCode);
+        Assert.Contains(handler.Envelopes, json => json.Contains("Waiting behind it"));
+        Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        // The refused request is gone, and it is not asked again.
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+        Assert.Empty(AdoptRequests(store, handler));
     }
 
     private static List<JsonElement> AdoptRequests(Core.Data.SqliteTaskStore store, Handler handler)
@@ -89,16 +111,15 @@ public sealed partial class PersonalCloudBatchSyncTests
         entityVersion = version, createdAt = "2026-10-13T00:00:00.000Z", updatedAt = "2026-10-13T00:00:00.000Z",
     })!.AsObject();
 
-    private static async Task<JsonObject> RefusedCopyAndCatalogOnlyAsync(Core.Data.SqliteTaskStore store, Handler handler, string? editNotesHere = null, bool skipped = false)
+    private static async Task<JsonObject> RefusedCopyAndCatalogOnlyAsync(Core.Data.SqliteTaskStore store, Handler handler, string? notesAtStart = null, string? projectId = null, bool skipped = false)
     {
         var task = new TaskItem
         {
-            Id = "task_refused_copy", Title = JoinSource.Title, SpaceId = "space_test",
+            Id = "task_refused_copy", Title = JoinSource.Title, SpaceId = "space_test", Notes = notesAtStart, ProjectId = projectId,
             SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "synthetic-join", SourceProviderTaskId = "synthetic-join",
         };
         await store.CreateRichTaskWithPersonalCloudIntentAsync(task, Instance, Device, JoinSource);
         var created = JsonNode.Parse(Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device)).CanonicalJson)!["payload"]!["task"]!.AsObject();
-        if (editNotesHere is not null) await PatchAsync(store, task.Id, "notes", editNotesHere);
         handler.ConflictEntity = task.Id;
         handler.ConflictCode = "source_identity_conflict";
         handler.CurrentCheckpoint = 2;

@@ -96,6 +96,9 @@ public sealed partial class SqliteTaskStore
             !await LabelsAlreadyOnCloudCopyAsync(connection, conflict.Id, cloud, cancellationToken).ConfigureAwait(false))
             return null;
         var mine = TaskRecordFields(local);
+        // A copy the owner made only because this computer asked holds nothing of the person's own beyond the connected
+        // app's details, so whatever the copy here has that it lacks was set here.
+        var askedFor = await AddedAtOurRequestAsync(connection, instanceId, cloudId, cancellationToken).ConfigureAwait(false);
 
         var fill = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
         var differing = new Dictionary<string, (JsonNode? Here, JsonNode? There)>(StringComparer.Ordinal);
@@ -106,7 +109,7 @@ public sealed partial class SqliteTaskStore
             // The cloud copy gains a detail only when it has nothing there and this computer set or changed it after
             // adding. A value the copy here still holds from the connected app may be one the other computer cleared.
             var takeHere = group.All(name => IsUnset(name, cloud[name])) &&
-                changed.All(name => conflict.Fields.ContainsKey(name) ||
+                changed.All(name => askedFor || conflict.Fields.ContainsKey(name) ||
                     JoinSourceFields.TryGetValue(name, out var sourceName) && !SameValue(name, mine[name], source[sourceName]));
             foreach (var name in changed)
                 if (takeHere) fill[name] = mine[name]?.DeepClone();
