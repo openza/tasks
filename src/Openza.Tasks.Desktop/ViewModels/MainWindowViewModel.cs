@@ -79,6 +79,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private bool _detailWorkflowDraftPreservesCompletion;
     private string _detailSaveText = string.Empty;
     private string? _keptOpenRowId;
+    private TaskQuery? _lastShownQuery;
     private int _detailPriorityIndex = 1;
     private DateTimeOffset? _detailDate;
     private DateTimeOffset? _detailDeadline;
@@ -3190,8 +3191,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         // keeps the selection, keyboard focus and scroll position.
         // The open task keeps its row in this list until the panel closes
         // or another task opens, even if an edit means it no longer belongs here.
+        // A new search, filter or sort is the person's own choice, so the list follows it at once.
+        var sameQuery = query == _lastShownQuery;
+        _lastShownQuery = query;
         _keptOpenRowId = null;
-        if (!contextChanged && SelectedTask?.Task.Id is { } openId && visibleRows.All(row => row.Task.Id != openId) &&
+        if (!contextChanged && sameQuery && SelectedTask?.Task.Id is { } openId && visibleRows.All(row => row.Task.Id != openId) &&
             Tasks.FirstOrDefault(row => row.Task.Id == openId) is { } oldRow &&
             snapshot.AllSpaceTasks.FirstOrDefault(task => task.Id == openId) is { IsCompleted: false } kept)
         {
