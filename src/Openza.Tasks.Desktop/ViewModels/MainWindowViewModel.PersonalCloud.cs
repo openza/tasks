@@ -651,6 +651,17 @@ public sealed partial class MainWindowViewModel
         PersonalCloudConnectionProfile? pairedConnection = null;
         try
         {
+            // Pairing can change this computer's tasks, so a copy of them comes first. Without it, nothing is changed.
+            if (_backupService.Value is { } backupService)
+            {
+                try { await Task.Run(() => backupService.CreatePrePairingBackupAsync(cancellationToken), cancellationToken); }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+                {
+                    PersonalCloudStatusText = "Needs attention";
+                    PersonalCloudSummaryText = "A copy of the tasks on this computer could not be saved. Nothing was changed. Check that the disk has free space, then pair again.";
+                    return null;
+                }
+            }
             var connection = await _personalCloudSetup.PairExistingAsync(
                 serviceOrigin,
                 pairingGrant.Trim(),
