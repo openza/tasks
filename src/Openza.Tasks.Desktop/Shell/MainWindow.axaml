@@ -323,9 +323,11 @@
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <Grid MinHeight="34" Margin="10,4" ColumnDefinitions="10,*,Auto" ColumnSpacing="10">
-                                            <Border Width="8" Height="8" VerticalAlignment="Center" CornerRadius="4" Background="{Binding Color}" />
+                                            <!-- The dot sits beside the name's first line, however many lines the name takes. -->
+                                            <Border Width="8" Height="8" Margin="0,6,0,0" VerticalAlignment="Top" CornerRadius="4" Background="{Binding Color}" />
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                                <TextBlock Classes="project-title" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                <!-- Long names wrap to a second line rather than being cut. -->
+                                                <TextBlock Classes="project-title" Text="{Binding Title}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock IsVisible="{Binding HasStatusCounts}" Classes="metadata" FontSize="12"
                                                            Text="{Binding StatusCountsText}" />
                                             </StackPanel>

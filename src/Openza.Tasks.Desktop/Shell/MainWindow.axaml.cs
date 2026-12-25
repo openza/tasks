@@ -492,8 +492,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             showDetails = false;
         var secondaryWidth = showDetails || _connectedPaneOpen ? Math.Clamp(width * 0.4, 440, 520) : 0;
         // Three panes must leave enough room for readable task titles and commands.
-        var projectWidth = showProjects && (secondaryWidth == 0 || width >= 1240) ? 280 : 0;
-        var narrowProjectWidth = narrow && showProjects && _narrowProjectsOpen ? Math.Min(300, width * 0.42) : 0;
+        var projectWidth = showProjects && (secondaryWidth == 0 || width >= 1240) ? 320 : 0;
+        var narrowProjectWidth = narrow && showProjects && _narrowProjectsOpen ? Math.Min(320, width * 0.42) : 0;
         var listWidth = narrow ? width - narrowProjectWidth : width - secondaryWidth - projectWidth;
         // Date and More stay on pointing unless the list is too narrow for them; More is also the right-click menu.
         TaskList.Classes.Set("hide-row-actions", listWidth < 480);
