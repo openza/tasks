@@ -26,6 +26,9 @@ public interface ITaskStore
     Task ReplaceTaskExternalLinkAsync(TaskExternalLinkInfo link, CancellationToken cancellationToken = default);
     Task DeleteTaskExternalLinkAsync(string id, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ProviderSourceItem>> GetProviderSourceItemsAsync(string? integrationId = null, string? spaceId = null, bool includeAdopted = false, bool includeIgnored = false, CancellationToken cancellationToken = default);
+    /// <summary>Connected items that Personal Cloud already brought here as tasks from another computer. Connected does not offer them.</summary>
+    Task<IReadOnlySet<string>> GetProviderSourceItemIdsAlreadyInPersonalCloudAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal));
     Task UpsertProviderSourceItemAsync(ProviderSourceItem item, CancellationToken cancellationToken = default);
     Task DetachProviderSourceItemAsync(string sourceItemId, CancellationToken cancellationToken = default);
     Task<bool> DeleteProviderSourceItemAsync(string sourceItemId, CancellationToken cancellationToken = default);

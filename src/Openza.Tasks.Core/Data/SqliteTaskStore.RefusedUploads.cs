@@ -15,8 +15,19 @@ public sealed partial class SqliteTaskStore
             "provider.catalog.put" when code is "version_conflict" or "entity_exists" or "entity_not_found" or "invalid_transition" or
                 "invalid_request" or "parent_not_found" or "source_not_found" or "source_identity_conflict" =>
                 await RemoveRefusedMutationAsync(refused, cancellationToken).ConfigureAwait(false),
+            // A skip or unskip asked of another computer that no longer owns the item, or the item was added meanwhile.
+            // The cloud's answer then stands; see SyncSkippedConnectedItemsWithOtherComputersAsync.
+            "provider.intent.request" when IsSkipRequest(refused.CanonicalJson) && code is "version_conflict" or "entity_not_found" or "invalid_transition" or
+                "source_not_found" or "source_identity_conflict" =>
+                await RemoveRefusedMutationAsync(refused, cancellationToken).ConfigureAwait(false),
             _ => false,
         };
+
+    private static bool IsSkipRequest(string canonicalJson)
+    {
+        using var document = JsonDocument.Parse(canonicalJson);
+        return document.RootElement.GetProperty("payload").GetProperty("intent").GetProperty("action").GetString() is "skip" or "restore";
+    }
 
     private Task<bool> RemoveRefusedMutationAsync(PersonalCloudK1OutboxEntry refused, CancellationToken cancellationToken) =>
         DeferRejectedProviderObservedReopenAsync(refused.InstanceId, refused.DeviceId, refused.MutationId, string.Empty, cancellationToken);

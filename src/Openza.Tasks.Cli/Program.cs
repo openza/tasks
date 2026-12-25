@@ -470,6 +470,7 @@ internal static partial class OpenzaCli
         task.Subcommands.Add(BuildTaskCompletionCommand("reopen", false, format));
         task.Subcommands.Add(BuildTaskSkipCommand(format));
         task.Subcommands.Add(BuildTaskDeleteCommand(format));
+        task.Subcommands.Add(BuildTaskToProjectCommand(format));
         task.Subcommands.Add(BuildTaskRestoreCommand(format));
         return task;
     }
