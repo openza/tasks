@@ -101,6 +101,13 @@
     <Style Selector="AutoCompleteBox">
         <Setter Property="PlaceholderForeground" Value="{DynamicResource OpenzaTextTertiaryBrush}" />
     </Style>
+    <!-- Pressing a suggestion must leave focus in the box's text field. When the row took focus,
+         the box closed and reopened its list in the middle of the press, refilling it, so the
+         row under the pointer was reused for another suggestion and the wrong one was picked.
+         Arrow keys still move through the list, because the box passes them on. -->
+    <Style Selector="AutoCompleteBox /template/ ListBox, AutoCompleteBox /template/ ListBox ListBoxItem">
+        <Setter Property="Focusable" Value="False" />
+    </Style>
     <Style Selector="CalendarDatePicker">
         <Setter Property="PlaceholderForeground" Value="{DynamicResource OpenzaTextTertiaryBrush}" />
         <Setter Property="Padding" Value="10,5" />
