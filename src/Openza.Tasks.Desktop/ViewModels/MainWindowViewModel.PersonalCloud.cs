@@ -55,6 +55,20 @@ public sealed partial class MainWindowViewModel
             PersonalCloudSummaryText = "This desktop is paired. Sync can continue.";
         // A pause keeps its own explanation, with the conflicts after it.
         if (onlyIfChanged && IsPersonalCloudPaused) ShowDispatchPause(_cloudDispatchStatus!);
+        await RefreshHeldForConnectedAppsAsync();
+    }
+
+    private string? _tasksHeldForConnectedAppsText;
+    public bool HasTasksHeldForConnectedApps => _tasksHeldForConnectedAppsText is not null;
+    public string TasksHeldForConnectedAppsText => _tasksHeldForConnectedAppsText ?? string.Empty;
+
+    public async Task RefreshHeldForConnectedAppsAsync()
+    {
+        var text = await Task.Run(() => _taskService.DescribeTasksHeldForConnectedAppsAsync());
+        if (text == _tasksHeldForConnectedAppsText) return;
+        _tasksHeldForConnectedAppsText = text;
+        OnPropertyChanged(nameof(HasTasksHeldForConnectedApps));
+        OnPropertyChanged(nameof(TasksHeldForConnectedAppsText));
     }
 
     /// <summary>Unchanged entries stay in place, so a refresh does not take focus or a click away from a choice.</summary>
@@ -76,6 +90,7 @@ public sealed partial class MainWindowViewModel
         await RefreshMissingProviderTasksAsync();
         await RefreshSyncChangeNoticesAsync();
         await RefreshShownProviderRequestsAsync();
+        await RefreshHeldForConnectedAppsAsync();
     }
 
     private static bool IsSameConflict(PersonalCloudTaskConflict left, PersonalCloudTaskConflict right) =>
@@ -232,6 +247,8 @@ public sealed partial class MainWindowViewModel
             var result = limit is null ? await _personalCloudSetup!.SyncAsync(cancellationToken)
                 : await _personalCloudSetup!.SyncAsync(limit, cancellationToken);
             await RefreshExternalTaskChangesAsync();
+            // A pull can bring tasks that Connected listed before; its counts and notices must not keep offering them.
+            if (_hasReadConnectedTasks) await LoadConnectedTasksCoreAsync();
             await RefreshPersonalCloudSyncResultAsync(result);
             return result;
         }

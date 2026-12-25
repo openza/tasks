@@ -75,6 +75,7 @@ public sealed partial class PersonalCloudSyncClient(
         _batchCapabilityKnown = false;
         _catchupReportRejected = false;
         await DiscoverCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+        await PrepareConnectedAppsAccessAsync(cancellationToken).ConfigureAwait(false);
         var (pending, labelsDeferred) = await store.PreparePersonalCloudLabelQueueAsync(connection.InstanceId, connection.DeviceId,
             _supportsLabelSpaces, _supportsProjectMove, cancellationToken, _supportsTaskTrash, _supportsBulkTaskEdits, _supportsSourceUnlink).ConfigureAwait(false);
         var prefix = await SelectBudgetPrefixAsync(pending, cancellationToken).ConfigureAwait(false);
@@ -215,6 +216,8 @@ public sealed partial class PersonalCloudSyncClient(
                     ? PersonalCloudSyncResult.ProjectMoveUpgradeCode : PersonalCloudSyncResult.LabelSpacesUpgradeCode;
             canContinueOtherWork = true;
         }
+        if (pulled > 0)
+            await store.ResolveHeldCopiesAlreadyInPersonalCloudAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
         if (blockedCode == "fanout_bound_exceeded" && PersonalCloudDispatchHttp.PolicyFor(http) is { } retryPolicy)
             await retryPolicy.RecordFailureAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false);
         await ReportCatchupStatusAsync(cancellationToken).ConfigureAwait(false);

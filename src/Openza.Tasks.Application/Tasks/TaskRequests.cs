@@ -76,8 +76,8 @@ public sealed record UpdateProjectRequest
     public OptionalValue<bool> IsFavorite { get; init; }
 }
 
-public sealed class TaskConflictException(string taskId)
-    : InvalidOperationException("This task changed after it was loaded. Refresh and try again.")
+public sealed class TaskConflictException(string taskId, string? message = null)
+    : InvalidOperationException(message ?? "This task changed after it was loaded. Refresh and try again.")
 {
     public string TaskId { get; } = taskId;
 }

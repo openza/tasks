@@ -1,0 +1,77 @@
+name: Windows Store update check
+
+# Installs the Microsoft Store release on a throwaway Windows runner, updates it in place to
+# this commit's Production package and checks that tasks, settings and the Personal Cloud
+# pairing carry over. Nothing is submitted or Store-signed; the packages are signed with a
+# temporary test certificate that exists only on the runner.
+
+on:
+  workflow_dispatch:
+    inputs:
+      store_baseline:
+        description: Commit of the release that is live in the Microsoft Store
+        required: true
+        default: 48a3006018ea122f86d377b694afea4865e57e08
+  pull_request:
+    paths:
+      - packaging/windows/**
+      - scripts/windows/**
+      - src/Openza.Tasks.Core/Data/Migrations/**
+      - src/Openza.Tasks.Desktop/Services/Continuity/**
+      - src/Openza.Tasks.Desktop/Services/DesktopPreferencesStore.cs
+      - src/Openza.Tasks.Application/Continuity/**
+      - tools/Openza.Tasks.UpgradeCheck/**
+      - .github/workflows/windows-store-upgrade.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-store-upgrade-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Openza Tasks 1.4.0.0, the release in the Microsoft Store (built from #137).
+  STORE_BASELINE: ${{ inputs.store_baseline || '48a3006018ea122f86d377b694afea4865e57e08' }}
+
+jobs:
+  store-update:
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+
+      - name: Checkout Store release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.STORE_BASELINE }}
+          path: baseline
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install, update and compare
+        shell: pwsh
+        run: ./candidate/scripts/windows/test-store-upgrade.ps1 -BaselineRoot baseline -CandidateRoot candidate -OutputDirectory '${{ runner.temp }}/store-update-results'
+
+      - name: Upload screenshots and synthetic data
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-update-results
+          path: ${{ runner.temp }}/store-update-results
+          retention-days: 14
+
+      - name: Upload unsigned Store upload candidate
+        if: ${{ success() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-store-candidate-msix
+          path: candidate/artifacts/msix/*/*.msix
+          retention-days: 14

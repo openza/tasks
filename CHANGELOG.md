@@ -9,6 +9,7 @@ All notable changes to Openza Tasks will be documented in this file.
 - Dismiss a waiting request to a connected app on the Sync page.
 - Pairing with an existing Personal Cloud lists what comes over to this computer and what doesn't. Afterwards, Settings shows a short list of what is left to set up, with a button for each setting.
 - A guide for moving to a new computer, with or without Personal Cloud.
+- `task to-project` in the command line turns a task with checklist items into a project, after making a restore point. The task goes to Recently deleted; a task linked to Todoist or Microsoft To Do stays linked. No app screen yet.
 
 ### Changed
 - One Sync now uploads every waiting Personal Cloud change, unless a daily limit is reached or the cloud blocks a change. Previously each Sync sent at most 100 ordinary changes. A single Sync with many changes can therefore use the whole daily upload allowance. Changes for Todoist and Microsoft To Do are sent before the rest of a long queue, and a very long upload continues with the next Sync instead of timing out.

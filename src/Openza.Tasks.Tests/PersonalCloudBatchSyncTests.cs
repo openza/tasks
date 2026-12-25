@@ -900,6 +900,11 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
         public string? ChangePageJson { get; set; }
         public string? WorkspaceBootstrapJson { get; set; }
         public bool StrictSequencing { get; set; }
+        /// <summary>Paired without access to connected apps: refuses what the Worker keeps for such computers.</summary>
+        public bool WithoutProviderBridge { get; set; }
+        /// <summary>The sign-in still says the computer has access to connected apps, though the cloud refuses such changes.</summary>
+        public bool TokenClaimsProviderBridge { get; set; }
+        public int RefusedForPermission { get; private set; }
         public long LastAcceptedSequence { get; private set; }
         public string? ResponseDefect { get; set; }
         public bool LoseResponse { get; set; }
@@ -937,7 +942,8 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
                 return Json(HealthStatus, HealthBody ?? $$"""{"status":"ok","protocolVersion":1,"product":"tasks","artifactVersion":"test","schemaVersion":{{SchemaVersion}},"capabilities":{{capabilities}}}""");
             }
             if (path == "/auth/pair") return Json(HttpStatusCode.Created, $$"""{"protocolVersion":1,"instanceId":"{{Instance}}","deviceId":"{{Device}}","refreshCredential":"synthetic-refresh-123456789012345","capabilities":["desktop_sync"],"refreshExpiresAt":"2099-01-01T00:00:00Z"}""");
-            if (path == "/auth/device/token") return Json(HttpStatusCode.OK, """{"protocolVersion":1,"accessToken":"synthetic-access-123456789012345","expiresAt":"2099-01-01T00:00:00Z","capabilities":["desktop_sync"]}""");
+            if (path == "/auth/device/token") return Json(HttpStatusCode.OK, """{"protocolVersion":1,"accessToken":"synthetic-access-123456789012345","expiresAt":"2099-01-01T00:00:00Z","capabilities":""" +
+                (WithoutProviderBridge && !TokenClaimsProviderBridge ? """["desktop_sync"]}""" : """["desktop_sync","provider_bridge"]}"""));
             if (path == "/sync/catchup-status")
             {
                 Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
@@ -962,6 +968,12 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
             var body = await request.Content!.ReadAsStringAsync(cancellationToken);
             using var document = JsonDocument.Parse(body);
+            if (WithoutProviderBridge && (path == "/v1/tasks/mutations" ? [document.RootElement]
+                    : document.RootElement.GetProperty("mutations").EnumerateArray().ToArray()).Any(NeedsProviderBridge))
+            {
+                RefusedForPermission++;
+                return Json(HttpStatusCode.Unauthorized, """{"error":{"code":"unauthorized","message":"Synthetic"}}""");
+            }
             if (path == "/v1/tasks/mutations")
             {
                 SinglePosts++;
@@ -1016,6 +1028,16 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
                     resetAt = PersonalCloudDispatchPolicy.NextMidnight(ResponseDate ?? DateTimeOffset.UtcNow).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'") };
             if (ResponseDefect == "unknown") result["extra"] = 1;
             return Json(HttpStatusCode.OK, JsonSerializer.Serialize(result));
+        }
+
+        // Mirrors mutationCapability in the Personal Cloud Worker (src/mutation-apply.ts).
+        private static bool NeedsProviderBridge(JsonElement mutation)
+        {
+            var operation = mutation.GetProperty("operation").GetString()!;
+            var hasSource = mutation.GetProperty("payload").TryGetProperty("source", out var source) && source.ValueKind != JsonValueKind.Null;
+            return operation.StartsWith("provider.", StringComparison.Ordinal) && operation != "provider.intent.request" ||
+                operation is "task.createRich" or "task.create" or "task.createHistoricalCompletion" && hasSource ||
+                operation == "source.refreshSnapshot" || operation.StartsWith("externalCommand.", StringComparison.Ordinal);
         }
 
         private bool Rejects(JsonElement mutation) => (ConflictUnless is null || !mutation.GetRawText().Contains(ConflictUnless)) && mutation.GetProperty("entityId").GetString() == ConflictEntity &&
