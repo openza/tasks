@@ -236,11 +236,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [
         new("Inbox", TaskListKind.Inbox, Icon.MailInbox),
         new("Next Actions", TaskListKind.NextActions, Icon.StarArrowRight),
+        new("Waiting For", TaskListKind.Waiting, Icon.ClockPause),
+        new("Someday", TaskListKind.Someday, Icon.ClockAlarm),
         new("Today", TaskListKind.Today, Icon.CalendarToday),
         new("Calendar", TaskListKind.Calendar, Icon.Calendar),
         new("Overdue", TaskListKind.Overdue, Icon.ClockWarning),
-        new("Waiting For", TaskListKind.Waiting, Icon.ClockPause),
-        new("Someday", TaskListKind.Someday, Icon.ClockAlarm),
         new("Projects", TaskListKind.Open, Icon.Folder),
         new("Completed", TaskListKind.Completed, Icon.CheckmarkCircle),
         new("Recently deleted", TaskListKind.Deleted, Icon.Delete),
@@ -270,6 +270,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public ObservableCollection<ProjectOptionViewModel> ProjectOptions { get; } = [];
     public ObservableCollection<SpaceNavigationItemViewModel> SpaceItems { get; } = [];
     public ObservableCollection<SpaceNavigationItemViewModel> EditableSpaceItems { get; } = [];
+
+    /// <summary>With one space there is nothing to switch, so the sidebar hides the space picker.</summary>
+    public bool HasSeveralSpaces => SpaceItems.Count(item => item.Space is not null) > 1;
+
+    /// <summary>The name of the space whose list is shown, for beside the list title.</summary>
+    public string ShownSpaceName => SpaceItems.FirstOrDefault(item => item.SpaceId == _currentSpaceId)?.Title ?? string.Empty;
+
+    public bool ShowsSpaceName => HasSeveralSpaces && ShownSpaceName.Length > 0;
     private readonly RowCollection<TaskListItemViewModel> _taskRows = [];
     private readonly RowCollection<TaskListEntryViewModel> _entryRows = [];
     public ObservableCollection<TaskListItemViewModel> Tasks => _taskRows;
@@ -1242,6 +1250,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 : null;
             SelectedSpace = initialSpace;
             _currentSpaceId = initialSpace.SpaceId;
+            OnPropertyChanged(nameof(ShownSpaceName));
+            OnPropertyChanged(nameof(ShowsSpaceName));
             _showFirstRunInbox = counts?.All == 0;
             SelectedNavigation = preferences.LastView == nameof(TaskListKind.NoProject)
                 ? _noProjectNavigation
@@ -3698,6 +3708,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var shown = SpaceItems.FirstOrDefault(item => item.SpaceId == selectedSpaceId) ?? SpaceItems[0];
         if (commit) _currentSpaceId = shown.SpaceId;
         else LeaveMissingSpace(shown.SpaceId);
+        OnPropertyChanged(nameof(ShownSpaceName));
+        OnPropertyChanged(nameof(ShowsSpaceName));
         // A space the user has asked for and not yet seen stays in the picker, unless it has gone.
         var wanted = _asked is { } asked ? SpaceItems.FirstOrDefault(item => item.SpaceId == asked.SpaceId) : null;
         if (_asked is not null && wanted is null) CancelAskedList();
@@ -3733,6 +3745,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             EditableSpaceItems.Add(item);
         }
         while (SpaceItems.Count > spaces.Count + 1) SpaceItems.RemoveAt(SpaceItems.Count - 1);
+        OnPropertyChanged(nameof(HasSeveralSpaces));
+        OnPropertyChanged(nameof(ShownSpaceName));
+        OnPropertyChanged(nameof(ShowsSpaceName));
     }
 
     private void RebuildProjectItems()

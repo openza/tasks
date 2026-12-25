@@ -86,7 +86,6 @@
                     SelectionChanged="OnNavigationSelectionChanged">
                     <ListBox.ItemContainerTheme>
                         <ControlTheme TargetType="ListBoxItem">
-                            <Setter Property="Height" Value="40" />
                             <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
                             <Setter Property="Margin" Value="4,1" />
                             <Setter Property="Padding" Value="0" />
@@ -103,7 +102,10 @@
                     </ListBox.ItemContainerTheme>
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Border Classes="navigation-row" Padding="12,0" CornerRadius="6" Tapped="OnNavigationItemTapped">
+                            <StackPanel>
+                            <!-- A group starts with a line. It belongs to the row, so arrow keys never stop on it. -->
+                            <Border Classes="nav-group-line" Height="1" Margin="10,8,10,8" IsVisible="{Binding StartsGroup}" />
+                            <Border Classes="navigation-row" Height="40" Padding="12,0" CornerRadius="6" BorderThickness="2" Tapped="OnNavigationItemTapped">
                                 <Grid ColumnDefinitions="26,*,Auto" ColumnSpacing="12">
                                     <ic:FluentIcon VerticalAlignment="Center" Icon="{Binding Icon}" FontSize="19" IsVisible="{Binding HasIcon}" />
                                     <views:StatusMark VerticalAlignment="Center" HorizontalAlignment="Center" Width="20" Height="20"
@@ -115,6 +117,7 @@
                                     </Border>
                                 </Grid>
                             </Border>
+                            </StackPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
@@ -126,63 +129,64 @@
                     </StackPanel>
                 </Button>
 
-                <ComboBox
-                    x:Name="SpacePicker"
-                    AutomationProperties.Name="Space"
-                    Classes="space-picker"
-                    Grid.Row="5"
-                    Height="36"
-                    HorizontalContentAlignment="Stretch"
-                    Margin="8,4"
-                    ItemsSource="{Binding SpaceItems}"
-                    SelectedItem="{Binding SelectedSpace, Mode=OneWay}"
-                    SelectionChanged="OnSpaceSelectionChanged">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate>
-                            <Grid MaxWidth="280" ColumnDefinitions="Auto,*" ColumnSpacing="10" HorizontalAlignment="Stretch">
-                                <ic:FluentIcon Icon="FolderOpen" FontSize="18" />
-                                <TextBlock Grid.Column="1" Classes="nav-label" VerticalAlignment="Center" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                            </Grid>
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
+                <!-- With one space there is nothing to switch, so the picker stays out of the way. -->
+                <Panel x:Name="SpacePickerArea" Grid.Row="5" IsVisible="{Binding HasSeveralSpaces}">
+                    <ComboBox
+                        x:Name="SpacePicker"
+                        AutomationProperties.Name="Space"
+                        Classes="space-picker"
+                        Height="36"
+                        HorizontalContentAlignment="Stretch"
+                        Margin="8,4"
+                        ItemsSource="{Binding SpaceItems}"
+                        SelectedItem="{Binding SelectedSpace, Mode=OneWay}"
+                        SelectionChanged="OnSpaceSelectionChanged">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid MaxWidth="280" ColumnDefinitions="Auto,*" ColumnSpacing="10" HorizontalAlignment="Stretch">
+                                    <ic:FluentIcon Icon="FolderOpen" FontSize="18" />
+                                    <TextBlock Grid.Column="1" Classes="nav-label" VerticalAlignment="Center" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
 
-                <Button
-                    x:Name="CompactSpacePickerButton"
-                    Grid.Row="5"
-                    Width="48"
-                    Height="44"
-                    Margin="8,4"
-                    Padding="0"
-                    HorizontalAlignment="Left"
-                    AutomationProperties.Name="Switch space"
-                    Classes="nav-command compact-only"
-                    ToolTip.Tip="Switch space">
-                    <ic:FluentIcon Icon="FolderOpen" FontSize="18" />
-                    <Button.Flyout>
-                        <Flyout Placement="RightEdgeAlignedBottom">
-                            <ItemsControl MinWidth="180" MaxWidth="320" ItemsSource="{Binding SpaceItems}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button
-                                            MinWidth="180"
-                                            MaxWidth="320"
-                                            Classes="menu-row"
-                                            ContentTemplate="{x:Null}"
-                                            Padding="12,8"
-                                            HorizontalContentAlignment="Stretch"
-                                            Click="OnCompactSpaceSelected">
-                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                                <ic:FluentIcon Icon="FolderOpen" FontSize="17" />
-                                                <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                                            </Grid>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </Flyout>
-                    </Button.Flyout>
-                </Button>
+                    <Button
+                        x:Name="CompactSpacePickerButton"
+                        Width="48"
+                        Height="44"
+                        Margin="8,4"
+                        Padding="0"
+                        HorizontalAlignment="Left"
+                        AutomationProperties.Name="Switch space"
+                        Classes="nav-command compact-only"
+                        ToolTip.Tip="Switch space">
+                        <ic:FluentIcon Icon="FolderOpen" FontSize="18" />
+                        <Button.Flyout>
+                            <Flyout Placement="RightEdgeAlignedBottom">
+                                <ItemsControl MinWidth="180" MaxWidth="320" ItemsSource="{Binding SpaceItems}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button
+                                                MinWidth="180"
+                                                MaxWidth="320"
+                                                Classes="menu-row"
+                                                ContentTemplate="{x:Null}"
+                                                Padding="12,8"
+                                                HorizontalContentAlignment="Stretch"
+                                                Click="OnCompactSpaceSelected">
+                                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                                    <ic:FluentIcon Icon="FolderOpen" FontSize="17" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                </Panel>
 
                 <Button x:Name="SettingsNavigationButton" Grid.Row="6" Height="40" Margin="8,2" Padding="14,0" HorizontalContentAlignment="Left" AutomationProperties.Name="Settings" Classes="nav-command" Click="OnSettingsClicked">
                     <StackPanel Orientation="Horizontal" Spacing="14">
@@ -312,6 +316,10 @@
                                 <TextBlock x:Name="TaskPageTitle" Classes="page-title" Text="{Binding PageTitle}" />
                                 <TextBlock x:Name="TaskPageDate" Classes="page-date" VerticalAlignment="Bottom" Margin="2,0,0,5"
                                            Text="{Binding PageDateText}" IsVisible="{Binding PageDateText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                <!-- With two or more spaces, the list says which space it shows. -->
+                                <TextBlock x:Name="TaskPageSpaceName" VerticalAlignment="Bottom" Margin="0,0,0,5"
+                                           FontSize="{StaticResource OpenzaBodySize}" Foreground="{DynamicResource OpenzaTextSecondaryBrush}"
+                                           Text="{Binding ShownSpaceName}" IsVisible="{Binding ShowsSpaceName}" />
                             </StackPanel>
                             <WrapPanel x:Name="TaskHeaderCommands" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" ItemSpacing="4" LineSpacing="4">
                                 <Button Classes="list-command" Content="Empty" IsVisible="{Binding IsRecentlyDeletedView}" Click="OnEmptyRecentlyDeletedClicked" />

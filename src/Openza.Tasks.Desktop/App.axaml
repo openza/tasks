@@ -313,9 +313,6 @@
         <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem:selected TextBlock.nav-count">
             <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarSelectedTextBrush}" />
         </Style>
-        <Style Selector="Border.sidebar Border.navigation-row, Border.sidebar Border.navigation-row:pointerover">
-            <Setter Property="Background" Value="Transparent" />
-        </Style>
         <!-- The space list opens over the page, so its rows keep the page colours. -->
         <Style Selector="Border.sidebar ComboBox.space-picker ComboBoxItem">
             <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
@@ -329,6 +326,34 @@
         <Style Selector="Border.sidebar ComboBox.space-picker ComboBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource OpenzaRowSelectedBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar Border.nav-group-line">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarSeparatorBrush}" />
+        </Style>
+        <!-- Rows draw their own hover, chosen and focus states, so a group's line stays plain. -->
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter, Border.sidebar ListBox#NavigationList ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, Border.sidebar ListBox#NavigationList ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem">
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList Border.navigation-row">
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem:pointerover Border.navigation-row">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarHoverBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem:selected Border.navigation-row">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarSelectedBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem:selected:pointerover Border.navigation-row">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarSelectedHoverBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList.navigation-inactive ListBoxItem:selected Border.navigation-row">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem:focus-visible Border.navigation-row">
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarFocusBrush}" />
         </Style>
         <Style Selector="Border.sidebar ComboBox.space-picker">
             <Setter Property="Background" Value="Transparent" />
