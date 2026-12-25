@@ -18,6 +18,16 @@ public sealed partial class TaskEditorView : UserControl
         InitializeComponent();
         DetailLabelsBox.TextFilter = FilterLabelSuggestion;
         DetailLabelsBox.TextSelector = SelectLabelSuggestion;
+        // Pressing a date opens its calendar, as pressing any other detail opens its choice.
+        // Typing a date still works by keyboard.
+        foreach (var picker in new[] { DetailDatePicker, DetailDeadlinePicker, DetailScheduleDatePicker, DetailReminderPicker })
+        {
+            picker.AddHandler(PointerReleasedEvent, (_, e) =>
+            {
+                if (picker.IsEnabled && !picker.IsDropDownOpen && e.InitialPressMouseButton == MouseButton.Left)
+                    picker.IsDropDownOpen = true;
+            }, RoutingStrategies.Bubble, handledEventsToo: true);
+        }
     }
 
     public ITaskEditorHost? Host { get; set; }

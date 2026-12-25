@@ -2547,7 +2547,7 @@ public sealed partial class DesktopControlBehaviorTests
             Assert.Equal(before.IsCompleted, after.IsCompleted);
             Assert.Equal(before.ProjectId, after.ProjectId);
         }
-        await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+        await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Completed));
         await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
         context.Window.UpdateLayout();
         var pane = context.Window.FindControl<Border>("DetailsPane")!;
@@ -2646,7 +2646,7 @@ public sealed partial class DesktopControlBehaviorTests
         });
         await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
         context.Window.UpdateLayout();
-        Click(context.Window.FindControl<Border>("DetailsPane")!, context.Vm.GitHubActionText);
+        context.Window.ClickEditorMoreMenuItem(context.Vm.GitHubActionText);
         await Until(() => context.Window.OwnedWindows.Any(window => window.Title == "GitHub issue"));
         var dialog = context.Window.OwnedWindows.Single(window => window.Title == "GitHub issue");
         Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), text => text.Text!.Contains("cannot access this issue"));
