@@ -720,7 +720,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         SqliteConnection connection, ProviderSourceAdoptionRequest request, bool includeAlreadyAdopted, CancellationToken cancellationToken)
     {
         var source = await ReadProviderSourceItemByIdAsync(connection, request.SourceItemId, cancellationToken).ConfigureAwait(false);
-        if (source is null || source.AdoptionState == ProviderSourceAdoptionStates.Ignored)
+        if (source is null || source.AdoptionState == ProviderSourceAdoptionStates.Ignored ||
+            await IsProviderSourceAlreadyInPersonalCloudAsync(connection, source, cancellationToken).ConfigureAwait(false))
         {
             return null;
         }

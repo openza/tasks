@@ -22,7 +22,7 @@ Keep the old computer until you have checked the new one. Moving never deletes t
 7. Wait for the first sync to finish. Then compare a few projects and task counts with the old computer.
 8. Work through **Finish setting up this computer** in Settings. It lists only what this computer still lacks:
    - turn on automatic sync, if you want it;
-   - connect Todoist and Microsoft To Do again. **Connected** may then list tasks that you already have from your Personal Cloud. Don't add those again, or you get them twice;
+   - connect Todoist and Microsoft To Do again. **Connected** doesn't list tasks that your Personal Cloud has already brought to this computer;
    - add your Todoist rules again;
    - connect GitHub again, if you create issues from tasks;
    - connect OneDrive and turn on backup again.

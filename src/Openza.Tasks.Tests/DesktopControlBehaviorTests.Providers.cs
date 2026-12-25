@@ -300,4 +300,37 @@ public sealed partial class DesktopControlBehaviorTests
         }
         public Task<PersonalCloudConnectionProfile> PairExistingAsync(Uri serviceOrigin, string grant, string deviceName, bool providerBridge, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
+
+    [Fact]
+    public Task Connected_does_not_offer_a_task_that_Personal_Cloud_already_brought_here() => Run(async context =>
+    {
+        foreach (var i in new[] { 1, 2 })
+            await context.Store.UpsertProviderSourceItemAsync(new ProviderSourceItem
+            {
+                Id = $"source-{i}", IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = "todoist_default",
+                ExternalId = $"external-{i}", ProviderTaskId = $"external-{i}", Title = $"Provider task {i}",
+                SuggestedSpaceId = SpaceIds.Default, SnapshotJson = "{}",
+            });
+        // What a pull leaves for a task that another computer added from Todoist.
+        var cloudTask = new TaskItem
+        {
+            Id = "cloud_task_1", Title = "Provider task 1", SpaceId = SpaceIds.Default,
+            SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "external-1",
+        };
+        await context.Store.UpsertTaskAsync(cloudTask);
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={context.Store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO personal_cloud_provider_sources(instance_id,task_id,source_json) VALUES('instance',@t,@s)";
+            command.Parameters.AddWithValue("@t", cloudTask.Id);
+            command.Parameters.AddWithValue("@s", PersonalCloudK0Codec.Serialize(PersonalCloudK0Mapper.CreateSafeSourceDescriptor(cloudTask)!));
+            await command.ExecuteNonQueryAsync();
+        }
+
+        context.Window.FindControl<Button>("ConnectedTasksCommand")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => context.Window.FindControl<Border>("ConnectedPane")!.IsVisible && !context.Vm.IsBusy && context.Vm.ConnectedTaskCount > 0);
+        Assert.Equal("source-2", Assert.Single(context.Vm.FilteredConnectedTasks).Source.Id);
+        Assert.Equal("Add all 1 to Inbox", context.Vm.AddAllConnectedTasksText);
+    });
 }

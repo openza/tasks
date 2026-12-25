@@ -3505,8 +3505,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string? _connectedSpaceId;
     private bool _hasReadConnectedTasks;
 
-    private Task<IReadOnlyList<ProviderSourceItem>> ReadConnectedTasksAsync(string? spaceId) =>
-        _store.GetProviderSourceItemsAsync(spaceId: spaceId, includeAdopted: false, includeIgnored: true);
+    private async Task<IReadOnlyList<ProviderSourceItem>> ReadConnectedTasksAsync(string? spaceId)
+    {
+        var items = await _store.GetProviderSourceItemsAsync(spaceId: spaceId, includeAdopted: false, includeIgnored: true);
+        if (items.Count == 0) return items;
+        // Personal Cloud already brought these here from another computer. Adding one again would make it twice.
+        var alreadyHere = await _store.GetProviderSourceItemIdsAlreadyInPersonalCloudAsync();
+        return alreadyHere.Count == 0 ? items : items.Where(item => !alreadyHere.Contains(item.Id)).ToArray();
+    }
 
     private async Task LoadConnectedTasksCoreAsync()
     {
