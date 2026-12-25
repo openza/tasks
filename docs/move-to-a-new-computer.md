@@ -76,13 +76,15 @@ After that, use only one of the two computers for your tasks. Without Personal C
 | Time entries | No | Yes |
 | GitHub issue links | No | Yes |
 | Todoist rules for labels and Spaces | No | Yes |
-| Tasks you skipped in Connected | No | Yes |
+| Tasks you skipped in Connected | Yes, see below | Yes |
 | Sign-ins for Todoist, Microsoft To Do and GitHub | No | No |
 | OneDrive backup setup | No | No |
 | Theme, views and window size | No | No |
 | Automatic sync choice | No | No |
 
 Openza Tasks does not send notifications for reminders.
+
+Skipped tasks in Connected stay skipped on every computer. When Todoist or Microsoft To Do is connected on two computers, one of them shares the app's tasks with Personal Cloud. A task you skip or unskip on the other computer is skipped or unskipped there too, after both have synced, and the other way round. A task you skipped on a computer before pairing stays skipped and is skipped everywhere.
 
 ## See also
 

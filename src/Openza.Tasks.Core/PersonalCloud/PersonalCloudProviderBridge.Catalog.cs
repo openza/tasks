@@ -114,6 +114,8 @@ public sealed partial class PersonalCloudProviderBridge
             await store.EnqueuePersonalCloudCatalogItemAsync(connection.InstanceId, connection.DeviceId, local, safe, matches.Length == 1,
                 CatalogLabels(fresh.SnapshotJson).Take(32).ToArray(), choices, cancellationToken, scopeIds[local.IntegrationId]).ConfigureAwait(false);
         }
+        if (snapshots.Count > 0) // Skips made on other computers come here, and skips made here go to the owner.
+            await store.SyncSkippedConnectedItemsWithOtherComputersAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);
         foreach (var (integration, snapshot) in snapshots)
             if (integration == IntegrationIds.Todoist && snapshot.Configuration.Provider.ProviderConnectionId == "todoist_default" && scopeIds[integration] is { } scopeId)
                 await store.EnqueuePersonalCloudTodoistRoutesAsync(connection.InstanceId, connection.DeviceId, scopeId, cancellationToken).ConfigureAwait(false);
