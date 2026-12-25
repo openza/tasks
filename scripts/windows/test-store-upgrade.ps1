@@ -36,9 +36,9 @@ $work = Join-Path $env:RUNNER_TEMP 'openza-store-upgrade'
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 $failures = [System.Collections.Generic.List[string]]::new()
 
-function Step([string]$text) { Write-Output "::group::$text" }
-function EndStep { Write-Output '::endgroup::' }
-function Fail([string]$text) { $failures.Add($text); Write-Output "::error::$text" }
+function Step([string]$text) { Write-Host "::group::$text" }
+function EndStep { Write-Host "::endgroup::" }
+function Fail([string]$text) { $failures.Add($text); Write-Host "::error::$text" }
 
 function Find-SdkTool([string]$name) {
     $bin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
@@ -107,7 +107,7 @@ function Start-OpenzaTasks([string]$label, [int]$seconds = 40) {
         EndStep
         return
     }
-    Write-Output "$label window: '$($process.MainWindowTitle)' (process $($process.Id))"
+    Write-Host "$label window: '$($process.MainWindowTitle)' (process $($process.Id))"
     Start-Sleep -Seconds 20
     Save-Screenshot $label
     if ($process.HasExited) { Fail "$label exited on its own after opening (exit code $($process.ExitCode))." }
@@ -148,7 +148,7 @@ $baselineInfo = Read-Manifest $baselinePackage 'baseline'
 $candidateInfo = Read-Manifest $candidatePackage 'candidate'
 foreach ($info in @($baselineInfo, $candidateInfo)) {
     $identity = $info.Manifest.Package.Identity
-    Write-Output "Package $($identity.Name) $($identity.Version) $($identity.ProcessorArchitecture) publisher $($identity.Publisher), channel marker $($info.Channel)"
+    Write-Host "Package $($identity.Name) $($identity.Version) $($identity.ProcessorArchitecture) publisher $($identity.Publisher), channel marker $($info.Channel)"
 }
 $b = $baselineInfo.Manifest.Package; $c = $candidateInfo.Manifest.Package
 if ($c.Identity.Name -cne $b.Identity.Name -or $c.Identity.Publisher -cne $b.Identity.Publisher -or $c.Identity.ProcessorArchitecture -cne $b.Identity.ProcessorArchitecture) {
@@ -187,7 +187,7 @@ EndStep
 Step 'Install the Store release'
 Add-AppxPackage -Path $signed.baseline
 $installed = Get-AppxPackage -Name 'Openza.OpenzaTasks'
-Write-Output "Installed $($installed.PackageFullName)"
+Write-Host "Installed $($installed.PackageFullName)"
 if ($installed.PackageFamilyName -cne $expectedFamily) { Fail "Installed family $($installed.PackageFamilyName), expected $expectedFamily." }
 $localState = Join-Path $env:LOCALAPPDATA "Packages/$expectedFamily/LocalState"
 EndStep
@@ -239,7 +239,7 @@ $archiveBefore = Get-FileHashes $archive
 Step 'Update to the candidate'
 Add-AppxPackage -Path $signed.candidate -ForceApplicationShutdown
 $updated = Get-AppxPackage -Name 'Openza.OpenzaTasks'
-Write-Output "Updated to $($updated.PackageFullName)"
+Write-Host "Updated to $($updated.PackageFullName)"
 if ($updated.Version -ne $c.Identity.Version) { Fail "Installed version is $($updated.Version) after the update, expected $($c.Identity.Version)." }
 if (-not (Test-Path (Join-Path $localState 'openza_tasks.db'))) { Fail 'The package update removed the task database.' }
 EndStep
@@ -257,7 +257,7 @@ foreach ($property in $settingsBefore.PSObject.Properties) {
     if ($beforeJson -cne $afterJson) { Fail "Setting $($property.Name) changed after the update: $beforeJson -> $afterJson" }
 }
 $added = $settingsAfter.PSObject.Properties.Name | Where-Object { -not $settingsBefore.PSObject.Properties[$_] }
-Write-Output "Settings added by the candidate: $($added -join ', ')"
+Write-Host "Settings added by the candidate: $($added -join ', ')"
 EndStep
 
 Step 'Check the transition archive'
@@ -286,20 +286,20 @@ $cli = Join-Path $env:LOCALAPPDATA 'Microsoft/WindowsApps/openza.exe'
 if (-not (Test-Path $cli)) { Fail 'The openza command alias was not registered by the update.' }
 else {
     $status = & $cli personal-cloud status --format json | Out-String
-    Write-Output $status
+    Write-Host $status
     $parsed = $status | ConvertFrom-Json
     if (-not $parsed.data.connected) { Fail 'The packaged command line does not see the Personal Cloud pairing.' }
     if ($parsed.data.pendingChanges -lt 1) { Fail 'The packaged command line lost the pending Personal Cloud changes.' }
     $tasks = & $cli task list --format json | Out-String | ConvertFrom-Json
-    Write-Output "Packaged command line lists $(@($tasks.data).Count) open tasks."
+    Write-Host "Packaged command line lists $(@($tasks.data).Count) open tasks."
     if (@($tasks.data).Count -lt 1) { Fail 'The packaged command line lists no tasks after the update.' }
 }
 EndStep
 
 Get-AppxPackage -Name 'Openza.OpenzaTasks' | Remove-AppxPackage
 if ($failures.Count -gt 0) {
-    Write-Output "Store update check found $($failures.Count) problem(s):"
-    $failures | ForEach-Object { Write-Output " - $_" }
+    Write-Host "Store update check found $($failures.Count) problem(s):"
+    $failures | ForEach-Object { Write-Host " - $_" }
     exit 1
 }
-Write-Output 'Store update check passed.'
+Write-Host 'Store update check passed.'
