@@ -220,7 +220,7 @@
                             <Grid x:Name="DetailProjectLine" Margin="8,0,0,0" ColumnDefinitions="20,*,Auto" ColumnSpacing="3">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Folder" ToolTip.Tip="Project" />
                                 <Button x:Name="DetailProjectButton" Grid.Column="1" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Find or create project" Click="OnDetailProjectPickerClicked" ToolTip.Tip="{Binding DetailProject.Title, StringFormat='Project: {0}'}">
-                                    <TextBlock Text="{Binding DetailProject.Title}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding DetailProject.Title}" TextWrapping="Wrap" />
                                 </Button>
                                 <Button x:Name="DetailGoToProjectButton" Grid.Column="2" VerticalAlignment="Center" Classes="task-project-link" Content="Go to project →" IsVisible="{Binding CanGoToSelectedTaskProject}"
                                         AutomationProperties.Name="{Binding SelectedTask.GoToProjectAccessibleName}" Click="OnDetailGoToProjectClicked" />

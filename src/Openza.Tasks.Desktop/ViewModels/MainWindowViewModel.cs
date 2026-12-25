@@ -4188,6 +4188,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
         }
 
+        // A project's own list grouped by project would only repeat the page title above its tasks.
+        if (groupMode == TaskGroupMode.Project && SelectedProject is not null && groups.Count == 1)
+        {
+            foreach (var task in groups.Values.First().Tasks)
+            {
+                yield return TaskListEntryViewModel.Item(task);
+            }
+            yield break;
+        }
+
         foreach (var group in groups.Values.OrderBy(group => group.Assignment.SortKey, StringComparer.Ordinal).ThenBy(group => group.Assignment.Title, StringComparer.CurrentCultureIgnoreCase))
         {
             var isExpanded = !_collapsedTaskGroups.Contains(group.Assignment.Key);
