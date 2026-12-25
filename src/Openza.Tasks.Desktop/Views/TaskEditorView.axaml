@@ -209,7 +209,7 @@
                                 Padding="10,6"
                                 AutomationProperties.Name="Task notes"
                                 MinHeight="32" MaxHeight="320" VerticalAlignment="Top"
-                                PlaceholderText="Notes" AcceptsReturn="True"
+                                PlaceholderText="Add notes…" AcceptsReturn="True"
                                 VerticalContentAlignment="Top"
                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
                                 Text="{Binding DetailNotes, Mode=TwoWay}" TextWrapping="Wrap"
