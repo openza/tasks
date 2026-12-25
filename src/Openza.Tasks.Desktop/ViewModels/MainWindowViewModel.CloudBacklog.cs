@@ -22,7 +22,7 @@ public sealed partial class MainWindowViewModel
             var forUpdate = _cloudWaiting.Held - _cloudWaiting.HeldForTaskLink;
             if (forUpdate > 0) lines.Add($"{ChangeCount(forUpdate)} waiting for a Personal Cloud update. Choose Manage Personal Cloud to update it.");
             if (_cloudWaiting.HeldForTaskLink > 0)
-                lines.Add($"{ChangeCount(_cloudWaiting.HeldForTaskLink)} waiting until a deleted task's link to its connected app can be removed. The reason is under Personal Cloud provider requests on the Sync page.");
+                lines.Add($"{ChangeCount(_cloudWaiting.HeldForTaskLink)} waiting until a deleted task's link to its connected app can be removed. The reason is under Waiting in Personal Cloud on the Sync page.");
             var held = string.Join(" ", lines);
             if (_cloudWaiting.Ready == 0) return held;
             var waiting = $"{ChangeCount(_cloudWaiting.Ready)} waiting to upload.";
