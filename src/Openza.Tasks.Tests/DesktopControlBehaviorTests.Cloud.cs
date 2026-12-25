@@ -76,6 +76,7 @@ public sealed partial class DesktopControlBehaviorTests
             window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var settings = window.FindControl<ScrollViewer>("SettingsWorkspace")!;
             await Until(() => settings.IsVisible); window.UpdateLayout();
+            await window.ShowSettingsSectionAsync("BackupAndRestore");
             Click(settings, "Refresh");
             await Until(() => vm.SelectedRestoreBackup?.Cloud is not null);
             Click(settings, "Restore selected");
@@ -115,6 +116,7 @@ public sealed partial class DesktopControlBehaviorTests
             Assert.Equal("Not checked yet", vm.OneDriveLastCheckedText);
             Assert.True(FindButton(settings, "Sign in to OneDrive").IsVisible);
 
+            await window.ShowSettingsSectionAsync("BackupAndRestore");
             Click(settings, "Refresh");
             await Until(() => vm.CloudStatus.StartsWith("Couldn't load OneDrive backups"));
         }
@@ -143,6 +145,7 @@ public sealed partial class DesktopControlBehaviorTests
             Assert.DoesNotContain("Couldn't load", vm.StatusMessage);
 
             // Pressing Refresh is a request, so its failure is reported as well.
+            await window.ShowSettingsSectionAsync("BackupAndRestore");
             Click(window.FindControl<ScrollViewer>("SettingsWorkspace")!, "Refresh");
             await Until(() => vm.StatusMessage.StartsWith("Couldn't load OneDrive backups"));
         }
@@ -210,6 +213,7 @@ public sealed partial class DesktopControlBehaviorTests
             window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             var settings = window.FindControl<ScrollViewer>("SettingsWorkspace")!;
             await Until(() => settings.IsVisible); window.UpdateLayout();
+            await window.ShowSettingsSectionAsync("BackupAndRestore");
             Click(settings, "Refresh");
             await Until(() => vm.CloudBackups.Count == 1 && vm.OneDriveLastCheckedText == "Checked just now");
             Assert.False(vm.OneDriveEnabled);
@@ -243,6 +247,7 @@ public sealed partial class DesktopControlBehaviorTests
             Assert.True(FindButton(settings, "Restore selected").IsEnabled);
             Assert.False(FindButton(settings, "Delete selected").IsEnabled);
             Assert.False(FindButton(settings, "Export selected").IsEnabled);
+            await window.ShowSettingsSectionAsync("BackupAndRestore");
             Click(settings, "Refresh");
             await Until(() => vm.CloudStatus.EndsWith("OneDrive backups"));
             Assert.True(vm.SelectedRestoreBackup?.IsEncrypted);
