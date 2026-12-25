@@ -85,6 +85,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     {
         _preferencesStore = viewModel.PreferencesStore;
         InitializeComponent();
+        InitializeQuickAdd();
         InitializeShortcuts();
         TaskList.AddHandler(KeyDownEvent, OnTaskListKeyDownTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         ViewModel = viewModel;
@@ -159,6 +160,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         if (!await ViewModel.InitializeAsync()) return;
         AutomaticSyncToggle.IsChecked = ViewModel.AutomaticSyncEnabled;
         _initialized = true;
+        StartQuickAdd();
         // A click made during startup moved a highlight and nothing else.
         ShowWantedInControls();
         if (File.Exists(ViewModel.DatabasePath))
@@ -320,6 +322,13 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         ViewModel.ConnectedAdoptionProgress.Stop();
         if (!await SaveProjectNotesEditorAsync() || !await ViewModel.SaveSelectedAsync())
         {
+            return;
+        }
+
+        // With quick add on, closing the window keeps Openza by the clock; Quit on its icon closes it.
+        if (e.CloseReason == WindowCloseReason.WindowClosing && KeepsRunningByTheClock)
+        {
+            Hide();
             return;
         }
 
@@ -1979,15 +1988,22 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     }
 
     // Another list opens at its top, or at the task that is open in it once the refresh has chosen it.
-    // A refresh of the list on screen does not come here, so it keeps its place.
+    // That task's row is highlighted again, as it was before the list was left. A refresh of the list
+    // on screen does not come here, so it keeps its place.
     private void ShowNewListFromTop()
     {
         if (TaskList.Scroll is ScrollViewer scroll && scroll.Offset.Y != 0)
             scroll.Offset = new Vector(scroll.Offset.X, 0);
         Dispatcher.UIThread.Post(() =>
         {
-            if (ViewModel.SelectedTask is { } selected && TaskEntriesItem(selected.Task.Id) is { } entry)
-                TaskList.ScrollIntoView(entry);
+            if (ViewModel.SelectedTask is not { } selected || TaskEntriesItem(selected.Task.Id) is not { } entry) return;
+            if (TaskList.SelectedTaskCount == 0)
+            {
+                _changingTaskSelection = true;
+                try { TaskList.SelectedItem = entry; }
+                finally { _changingTaskSelection = false; }
+            }
+            TaskList.ScrollIntoView(entry);
         }, DispatcherPriority.Loaded);
     }
 

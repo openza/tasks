@@ -55,7 +55,7 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
             await vm.RunAutomaticTodoistSyncAsync().WaitAsync(TimeSpan.FromSeconds(2));
             Assert.Equal(1, provider.FetchCalls);
             Assert.True(vm.IsSyncPhaseRunning);
-            Assert.StartsWith("Provider sync", vm.SyncNotice);
+            Assert.StartsWith("Connected apps", vm.SyncNotice);
             Assert.NotEqual(vm.SyncNotice, vm.StatusMessage);
             await vm.SetProjectSortAsync(new());
             Assert.True(vm.IsBusy);

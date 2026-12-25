@@ -92,6 +92,12 @@ public sealed class WindowsMsixManifestTests
         XNamespace desktopAlias = "http://schemas.microsoft.com/appx/manifest/desktop/windows10";
         Assert.Equal(channel == "Dev" ? "openza-dev.exe" : "openza.exe",
             (string?)aliasExtension.Descendants(desktopAlias + "ExecutionAlias").Single().Attribute("Alias"));
+        // Quick add's start-at-sign-in switch: present but off until the person turns it on.
+        var startup = app.Descendants(desktopAlias + "Extension").Single(e => (string?)e.Attribute("Category") == "windows.startupTask");
+        Assert.Equal("Openza.Tasks.Desktop.exe", (string?)startup.Attribute("Executable"));
+        var startupTask = startup.Element(desktopAlias + "StartupTask")!;
+        Assert.Equal(Openza.Tasks.Desktop.Services.QuickAdd.StartAtSignIn.TaskId, (string?)startupTask.Attribute("TaskId"));
+        Assert.Equal("false", (string?)startupTask.Attribute("Enabled"));
         XNamespace restricted = "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities";
         Assert.Contains(desktop.Descendants(restricted + "Capability"), c => (string?)c.Attribute("Name") == "runFullTrust");
         foreach (var attribute in desktop.Descendants().Attributes().Where(a => a.Value.StartsWith("Assets\\", StringComparison.Ordinal)))

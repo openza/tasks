@@ -156,21 +156,24 @@ public sealed partial class MainWindowViewModel
     /// <summary>Loads the backup list when Settings opens, but only contacts OneDrive if backup is on.</summary>
     public Task RefreshCloudBackupsOnOpenAsync()
     {
-        if (OneDriveEnabled) return RefreshCloudBackupsAsync();
+        // Settings shows the result in the OneDrive card; a failure here must not also cover the task list.
+        if (OneDriveEnabled) return RefreshCloudBackupsAsync(quiet: true);
         // Keep a list or result the user already asked for, and any backup activity still running.
         if (HasOneDriveAccount && _oneDriveLastChecked is null && _cloudGate.CurrentCount > 0)
             CloudStatus = "OneDrive backup is off. Sign in to turn it on or to restore a backup.";
         return Task.CompletedTask;
     }
 
-    public async Task RefreshCloudBackupsAsync()
+    public async Task RefreshCloudBackupsAsync() => await RefreshCloudBackupsAsync(quiet: false);
+
+    private async Task RefreshCloudBackupsAsync(bool quiet)
     {
         if (!HasOneDriveAccount || !AllowSessionCloudAccess()) return;
         await _cloudGate.WaitAsync();
         try
         {
             CloudStatus = "Loading backups…";
-            if (await RefreshCloudBackupsCoreAsync())
+            if (await RefreshCloudBackupsCoreAsync(quiet))
                 CloudStatus = CloudBackups.Count switch
                 {
                     0 => "No OneDrive backups.",
@@ -181,7 +184,7 @@ public sealed partial class MainWindowViewModel
         finally { _cloudGate.Release(); }
     }
 
-    private async Task<bool> RefreshCloudBackupsCoreAsync()
+    private async Task<bool> RefreshCloudBackupsCoreAsync(bool quiet = false)
     {
         try
         {
@@ -196,7 +199,7 @@ public sealed partial class MainWindowViewModel
         catch (Exception exception)
         {
             CloudStatus = $"Couldn't load OneDrive backups: {exception.Message}";
-            ReportError(CloudStatus);
+            if (!quiet) ReportError(CloudStatus);
             return false;
         }
     }
