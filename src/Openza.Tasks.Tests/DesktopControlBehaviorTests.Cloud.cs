@@ -122,6 +122,34 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Opening_Settings_shows_a_OneDrive_sign_in_error_in_its_card_without_covering_the_list() => Run(async context =>
+    {
+        await context.Preferences.UpdateAsync(value => value with
+        {
+            AutomaticSyncEnabled = false,
+            OneDriveEnabled = true,
+            OneDriveAccount = new("synthetic-account", "synthetic-user"),
+        });
+        var provider = new ControlBackupProvider(Task.FromException(new InvalidOperationException("Sign in to your Microsoft account again.")));
+        var vm = new MainWindowViewModel(context.Store, new InMemoryCredentialStore(), preferencesStore: context.Preferences,
+            cloudService: new CloudBackupService(provider));
+        var window = new MainWindow(vm) { Width = 1150, Height = 800 };
+        window.Show(context.Window);
+        try
+        {
+            await Until(() => vm.StatusMessage.StartsWith("Local data") && !vm.IsBusy && vm.CloudStatus.StartsWith("Backup uploaded"));
+            window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await UntilAsync(() => Task.FromResult(vm.CloudStatus.StartsWith("Couldn't load OneDrive backups")), () => $"{vm.CloudStatus} | {vm.StatusMessage}");
+            Assert.DoesNotContain("Couldn't load", vm.StatusMessage);
+
+            // Pressing Refresh is a request, so its failure is reported as well.
+            Click(window.FindControl<ScrollViewer>("SettingsWorkspace")!, "Refresh");
+            await Until(() => vm.StatusMessage.StartsWith("Couldn't load OneDrive backups"));
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public Task Settings_startup_uploads_pending_backups_after_listing() => Run(async context =>
     {
         await context.Preferences.UpdateAsync(value => value with

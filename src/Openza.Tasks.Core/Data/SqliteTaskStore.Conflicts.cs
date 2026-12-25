@@ -22,6 +22,9 @@ public sealed record PersonalCloudTaskConflict(string TaskId, string Title, IRea
     public bool CanKeepDesktop { get; init; } = true;
     public bool IsProjectMove { get; init; }
     public string ResolutionNotice { get; init; } = string.Empty;
+    /// <summary>What this computer did to the task besides field edits, such as completing it.</summary>
+    public string Changes { get; init; } = string.Empty;
+    public bool HasChanges => Changes.Length > 0;
 }
 
 public sealed partial class SqliteTaskStore
@@ -278,7 +281,7 @@ public sealed partial class SqliteTaskStore
             var dependentOperations = new List<string>();
             foreach (var dependent in c.Dependents)
             {
-                var title = dependent.Fields["title"]?.GetValue<string>() ?? dependent.Cloud?["title"]?.GetValue<string>() ?? dependent.Base?["title"]?.GetValue<string>() ?? dependent.Id;
+                var title = await ConflictTitleAsync(connection, dependent, cancellationToken).ConfigureAwait(false);
                 dependentOperations.AddRange(dependent.Operations.Select(operation => $"{OperationLabel(operation)}: {title}"));
                 foreach (var field in dependent.Fields)
                 {
@@ -289,10 +292,10 @@ public sealed partial class SqliteTaskStore
                 }
             }
             var reason = await ConflictReplayRestrictionAsync(connection, instanceId, c, cancellationToken).ConfigureAwait(false);
-            result.Add(new(c.Id, c.IsProjectMove ? $"Move project: {c.Cloud?["name"]?.GetValue<string>() ?? c.Id}" :
-                c.Fields["name"]?.GetValue<string>() ?? c.Cloud?["name"]?.GetValue<string>() ??
-                c.Fields["title"]?.GetValue<string>() ?? c.Cloud?["title"]?.GetValue<string>() ?? c.Id, fields)
+            var name = await ConflictTitleAsync(connection, c, cancellationToken).ConfigureAwait(false);
+            result.Add(new(c.Id, c.IsProjectMove ? $"Move project: {name}" : name, fields)
             {
+                Changes = ConflictChangeSummary(c),
                 RevisionToken = c.RevisionToken,
                 CanKeepDesktop = reason is null,
                 IsProjectMove = c.IsProjectMove,
@@ -324,6 +327,32 @@ public sealed partial class SqliteTaskStore
         command.Parameters.AddWithValue("@i", instanceId);
         command.Parameters.AddWithValue("@e", taskId);
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;
+    }
+
+    /// <summary>A name people recognise. The internal ID is never shown, even when no copy carries a title.</summary>
+    private static async Task<string> ConflictTitleAsync(SqliteConnection connection, ConflictState conflict, CancellationToken cancellationToken)
+    {
+        var key = conflict.IsProjectEdit || conflict.IsProjectMove ? "name" : "title";
+        foreach (var record in new[] { conflict.Fields, conflict.CreatedTask, conflict.Cloud, conflict.Base })
+            if (record?[key] is JsonValue value && value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text)) return text;
+        var command = connection.CreateCommand();
+        command.CommandText = key == "name" ? "SELECT name FROM projects WHERE id=@id" : "SELECT title FROM tasks WHERE id=@id";
+        command.Parameters.AddWithValue("@id", conflict.Id);
+        try
+        {
+            if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is string local && !string.IsNullOrWhiteSpace(local)) return local;
+        }
+        catch (SqliteException) { /* An old or partial database still gets a readable name below. */ }
+        return key == "name" ? "A project without a name" : "A task without a title";
+    }
+
+    /// <summary>Changes that are not field values, such as completing or deleting, in plain words.</summary>
+    private static string ConflictChangeSummary(ConflictState conflict)
+    {
+        var labels = conflict.Operations.Where(operation => operation != "task.setParent" || conflict.CreatedTask is null)
+            .Select(operation => operation is "task.create" or "task.createRich" ? "Added on this desktop" : OperationLabel(operation))
+            .Distinct().ToArray();
+        return labels.Length == 0 ? string.Empty : "Changed on this desktop: " + string.Join(", ", labels);
     }
 
     private static string DisplayConflictValue(JsonNode? value) => value is null ? "(empty)" : value is JsonValue v && v.TryGetValue<string>(out var s) ? s : value.ToJsonString();
@@ -412,7 +441,9 @@ public sealed partial class SqliteTaskStore
         "task.complete" => "Complete task", "task.reopen" => "Reopen task", "task.delete" => "Delete task",
         "task.restore" => "Restore task", "task.purge" => "Delete permanently",
         "task.move" or "task.moveTree" => "Move task", "task.setProject" => "Change project",
-        "task.addLabel" => "Add label", "task.removeLabel" => "Remove label", "task.setParent" => "Change parent", _ => operation,
+        "task.addLabel" => "Add label", "task.removeLabel" => "Remove label", "task.setParent" => "Change parent",
+        "task.create" or "task.createRich" => "Add task", "task.patch" => "Edit several tasks at once",
+        _ => "Other change",
     };
 
     public async Task<int> AutoResolvePersonalCloudTaskConflictsAsync(string instanceId, CancellationToken cancellationToken = default)

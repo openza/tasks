@@ -34,7 +34,7 @@ public sealed partial class MainWindowViewModel
         {
             ConnectedSyncPhaseOutcome.Running => "Running",
             ConnectedSyncPhaseOutcome.Succeeded => "Complete",
-            ConnectedSyncPhaseOutcome.TimedOut => "Timed out",
+            ConnectedSyncPhaseOutcome.TimedOut => "Took too long",
             ConnectedSyncPhaseOutcome.Failed => "Failed",
             _ => "Not run",
         }, status.Detail);
@@ -52,7 +52,7 @@ public sealed partial class MainWindowViewModel
     {
         if (StatusMessage == TaskRefreshedMessage) return;
         var errors = result.Phases.Where(phase => phase.Outcome is ConnectedSyncPhaseOutcome.Failed or ConnectedSyncPhaseOutcome.TimedOut)
-            .Select(phase => $"{SyncPhaseName(phase.Phase)}: {phase.Error ?? "The phase timed out. Retry to continue."}").ToList();
+            .Select(phase => $"{SyncPhaseName(phase.Phase)}: {phase.Error ?? TimedOutText}").ToList();
         if (cloudError is not null && !result.Phases.Any(phase => phase.Phase != ConnectedSyncPhase.Providers &&
             phase.Outcome is ConnectedSyncPhaseOutcome.Failed or ConnectedSyncPhaseOutcome.TimedOut))
             errors.Add($"Personal Cloud: {cloudError}");
@@ -62,9 +62,11 @@ public sealed partial class MainWindowViewModel
 
     private static string SyncPhaseName(ConnectedSyncPhase phase) => phase switch
     {
-        ConnectedSyncPhase.Providers => "Provider sync",
+        ConnectedSyncPhase.Providers => "Connected apps",
         ConnectedSyncPhase.PersonalCloud => "Personal Cloud",
-        ConnectedSyncPhase.ProviderBridge => "Provider bridge",
-        _ => "Personal Cloud follow-up",
+        ConnectedSyncPhase.ProviderBridge => "Connected apps through Personal Cloud",
+        _ => "Personal Cloud, remaining changes",
     };
+
+    internal const string TimedOutText = "it took too long, so sync stopped. Your changes are kept and go with the next sync.";
 }

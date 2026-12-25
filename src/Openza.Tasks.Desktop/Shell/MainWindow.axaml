@@ -768,6 +768,7 @@
                                     <DataTemplate>
                                         <StackPanel Margin="0,8" Spacing="10">
                                             <TextBlock FontWeight="SemiBold" Text="{Binding Title}" TextWrapping="Wrap"/>
+                                            <TextBlock Text="{Binding Changes}" IsVisible="{Binding HasChanges}" TextWrapping="Wrap"/>
                                             <TextBlock Text="{Binding ResolutionNotice}" TextWrapping="Wrap"/>
                                             <ItemsControl ItemsSource="{Binding Fields}">
                                                 <ItemsControl.ItemTemplate>

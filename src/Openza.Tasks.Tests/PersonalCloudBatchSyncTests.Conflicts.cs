@@ -421,6 +421,45 @@ public sealed partial class PersonalCloudBatchSyncTests
     }
 
     [Fact]
+    public async Task A_rejected_new_task_is_named_by_its_title_and_says_it_was_added_here()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        var task = new TaskItem { Id = "local_rejected_create", Title = "Call the plumber", SpaceId = "space_test" };
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(task, Instance, Device);
+        handler.ConflictEntity = task.Id;
+        handler.ConflictCode = "entity_exists";
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        var card = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.Equal(task.Id, card.TaskId);
+        Assert.Equal("Call the plumber", card.Title);
+        Assert.Equal("Changed on this desktop: Added on this desktop", card.Changes);
+        Assert.DoesNotContain(task.Id, card.Title + card.Changes + card.ResolutionNotice);
+    }
+
+    [Fact]
+    public async Task A_conflict_without_any_saved_title_never_shows_the_internal_id()
+    {
+        var (store, _) = await ConflictStoreAsync();
+        var task = (await store.GetTaskAsync("task_test"))!;
+        var delete = Assert.Single(await store.DeleteTaskSubtreeWithPersonalCloudIntentAsync(task.Id, [task],
+            new Dictionary<string, long> { [task.Id] = 1 }, DateTimeOffset.UtcNow, Instance, Device));
+        Assert.True(await store.ParkPersonalCloudTaskConflictAsync(delete));
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM personal_cloud_workspace_records WHERE entity_id=@id; UPDATE personal_cloud_task_conflicts SET base_record_json=NULL; UPDATE tasks SET title='' WHERE id=@id";
+            command.Parameters.AddWithValue("@id", task.Id);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var card = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.Equal("A task without a title", card.Title);
+        Assert.Equal("Changed on this desktop: Delete task", card.Changes);
+    }
+
+    [Fact]
     public async Task Dependent_completion_is_named_on_the_card_before_cloud_choice_discards_it()
     {
         var (store, _) = await ConflictStoreAsync();
