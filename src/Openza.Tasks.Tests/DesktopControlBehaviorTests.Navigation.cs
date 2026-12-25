@@ -179,6 +179,8 @@ public sealed partial class DesktopControlBehaviorTests
         var back = context.Window.FindControl<Button>("ProjectBackButton")!;
         context.Window.FindEditorControl<Button>("DetailGoToProjectButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => back.IsFocused && !vm.IsBusy);
+        // Back is focused just before the jump finishes; until it has, a click on Back is ignored.
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => !back.IsVisible && !vm.IsBusy);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
