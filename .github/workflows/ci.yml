@@ -13,9 +13,11 @@ on:
 permissions:
   contents: read
 
+# Pushes to main are not cancelled, so every merge finishes its full Windows
+# run; GitHub keeps at most one newer push run waiting behind it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   # Docs-only pull requests (Markdown files and docs/) skip the .NET, Snap and
@@ -321,11 +323,15 @@ jobs:
           openza-tasks.openza --help
           openza-tasks.openza --version
 
+  # Required check. Code pull requests and merge groups run the Windows smoke
+  # tests so a Windows failure blocks the merge. Every push to main (each merge),
+  # the weekly schedule and manual dispatch run the full Windows suite, which
+  # takes about an hour and is too slow for the merge queue.
   build-test:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
-    continue-on-error: true
+    timeout-minutes: 150
 
     steps:
       - name: Checkout
@@ -345,12 +351,12 @@ jobs:
         run: dotnet build Openza.Tasks.Desktop.csproj -c Release --no-restore
 
       - name: Run Windows smoke tests
-        if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         working-directory: src/Openza.Tasks.Desktop
         run: dotnet test ../Openza.Tasks.Tests/Openza.Tasks.Tests.csproj -c Release --no-restore --filter 'Category=WindowsSmoke' --logger 'trx;LogFileName=windows-smoke.trx' --results-directory '${{ runner.temp }}/openza-test-results'
 
       - name: Run full Windows test suite
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         working-directory: src/Openza.Tasks.Desktop
         run: dotnet test ../Openza.Tasks.Tests/Openza.Tasks.Tests.csproj -c Release --no-restore --logger 'trx;LogFileName=windows-full.trx' --results-directory '${{ runner.temp }}/openza-test-results'
 

@@ -655,6 +655,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public string LabelFilterChipText => $"Label: {SelectedLabelFilter?.Title ?? "Label"}  ×";
 
+    public string FilterNotice
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (HasLabelFilter) parts.Add($"tasks labelled {SelectedLabelFilter?.Title}");
+            if (HasPriorityFilter) parts.Add(PriorityFilterIndex switch { 1 => "Urgent priority", 2 => "High priority", 3 => "Normal priority", _ => "Low priority" });
+            if (HasRepeatFilter) parts.Add(RepeatFilterIndex == 1 ? "tasks that don't repeat" : "repeating tasks");
+            return "Showing only " + string.Join(", ", parts);
+        }
+    }
+
     private int ActiveOptionFilterCount =>
         (HasPriorityFilter ? 1 : 0) +
         (HasRepeatFilter ? 1 : 0) +
@@ -673,6 +685,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(PriorityFilterChipText));
         OnPropertyChanged(nameof(RepeatFilterChipText));
         OnPropertyChanged(nameof(LabelFilterChipText));
+        OnPropertyChanged(nameof(FilterNotice));
         OnPropertyChanged(nameof(EmptyStateTitle));
         OnPropertyChanged(nameof(EmptyStateMessage));
         OnPropertyChanged(nameof(EmptyStateActionText));
@@ -2542,9 +2555,48 @@ public sealed partial class MainWindowViewModel : ObservableObject
             applied = true;
             if (after.IsCompleted) OfferCompletionUndo(after);
             StatusMessage = task.IsCompleted ? "Task reopened" : "Task completed";
-            await RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: SelectedTask is not null);
+            // A finished row keeps its tick for about a second before the list closes up (Ring decision E).
+            // The completion is already saved; only the row's leaving waits.
+            if (after.IsCompleted && CompletionLingerDelay > TimeSpan.Zero)
+            {
+                // The row shows the saved task while it lingers, so pressing its ring again reopens it.
+                if (TaskEntries.FirstOrDefault(entry => entry.Task?.Task.Id == after.Id) is { Task: { } row } lingering)
+                    lingering.UpdateFrom(TaskListEntryViewModel.Item(
+                        new TaskListItemViewModel(after, row.ProjectName, row.ViewKind, row.IsProjectView, row.SubtaskProgressText, row.MatchingSubtaskText), lingering.GroupKey));
+                ScheduleLingeringRefresh();
+            }
+            else
+                await RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: SelectedTask is not null);
         });
         return succeeded && applied;
+    }
+
+    internal static TimeSpan CompletionLingerDelay { get; set; } = TimeSpan.FromSeconds(1);
+    private CancellationTokenSource? _lingeringRefresh;
+
+    // Completing several tasks quickly restarts the wait, so the list closes up once, after the last one.
+    private void ScheduleLingeringRefresh()
+    {
+        _lingeringRefresh?.Cancel();
+        var cancel = _lingeringRefresh = new CancellationTokenSource();
+        _lingeringRefreshPending = true;
+        _ = RefreshAfterLingerAsync(cancel.Token);
+    }
+
+    private bool _lingeringRefreshPending;
+
+    private async Task RefreshAfterLingerAsync(CancellationToken cancel)
+    {
+        try { await Task.Delay(CompletionLingerDelay, cancel); }
+        catch (OperationCanceledException) { return; }
+        try
+        {
+            await RunBusyAsync(() => RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: SelectedTask is not null), showBusy: false);
+        }
+        finally
+        {
+            if (!cancel.IsCancellationRequested) _lingeringRefreshPending = false;
+        }
     }
 
     public Task SetTaskDateFromRowAsync(TaskListItemViewModel item, DateOnly? plannedOn) =>
@@ -2977,7 +3029,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         });
     }
 
-    public Task RefreshExternalTaskChangesAsync() => RunBusyAsync(
+    // While a finished row lingers, the refresh due after it reads every change anyway, including the
+    // write that finished the row, so the list doesn't close up early.
+    public Task RefreshExternalTaskChangesAsync() => _lingeringRefreshPending ? Task.CompletedTask : RunBusyAsync(
         () => RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: true), showBusy: false);
 
     private async Task RefreshAsync()
@@ -3062,7 +3116,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var projectNames = projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
             var subtaskProgress = BuildSubtaskProgress(snapshot.AllSpaceTasks);
             var matchingSubtasks = BuildMatchingSubtaskText(snapshot.VisibleTasks, query.SearchText);
-            var visibleRows = snapshot.VisibleTasks.Where(task => query.Kind is TaskListKind.NoProject or TaskListKind.Deleted ||
+            var visibleRows = snapshot.VisibleTasks.Where(task => query.Kind is TaskListKind.Deleted ||
                     string.IsNullOrWhiteSpace(task.ParentId) || task.Id == projectJumpTaskId)
                 .Select(task => new TaskListItemViewModel(
                     task,

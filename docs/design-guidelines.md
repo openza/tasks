@@ -102,9 +102,10 @@ Current palette anchors:
 Default row anatomy:
 
 ```text
-checkbox  Task title                         quiet row actions
-          Project/list • Date/Deadline • Source • @label
+ring  Task title that wraps when it is long        ! High   Tomorrow   @label   Project
 ```
+
+On pointer or focus, the details on the right give way to the Date and More (…) buttons.
 
 Rules:
 
