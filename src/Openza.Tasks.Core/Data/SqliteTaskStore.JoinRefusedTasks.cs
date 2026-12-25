@@ -121,6 +121,10 @@ public sealed partial class SqliteTaskStore
                 return null;
             if (JoinText(cloud["updatedAt"]) is { } updated && DateTimeOffset.TryParse(updated, out var cloudChanged) && cloudChanged > finishedAt)
                 return null;
+            // A refresh from the connected app may have reopened and finished it again since: then it is not this
+            // computer's finish that stands, and the person decides.
+            if (local.CompletedAt is not { } rowFinished || Math.Abs((rowFinished - finishedAt).TotalSeconds) >= 1)
+                return null;
             completedAt = finishedAt;
         }
         if (!local.IsCompleted && !cloudOpen && conflict.Operations.Contains("task.reopen")) return null;
@@ -318,10 +322,19 @@ public sealed partial class SqliteTaskStore
         bool OnCloudCopy(LabelItem label) => cloudIds.Contains(label.Id) ||
             cloudLabels.Any(known => known.Name is not null && string.Equals(known.Name, label.Name.Trim(), StringComparison.OrdinalIgnoreCase));
 
-        if (parked.Any(operation => operation.Operation == "task.removeLabel") &&
-            cloudLabels.Any(known => local.Labels.All(label => label.Id != known.Id &&
-                !string.Equals(label.Name.Trim(), known.Name, StringComparison.OrdinalIgnoreCase))))
-            return null;
+        // A label taken off here, still on the cloud copy (by ID or name) and not back on the copy here.
+        foreach (var removed in parked.Where(operation => operation.Operation == "task.removeLabel")
+            .Select(operation => JoinText(operation.Payload?["labelId"])).OfType<string>().Distinct(StringComparer.Ordinal))
+        {
+            if (local.Labels.Any(label => label.Id == removed)) continue;
+            var nameCommand = connection.CreateCommand();
+            nameCommand.CommandText = "SELECT name FROM labels WHERE id=@id";
+            nameCommand.Parameters.AddWithValue("@id", removed);
+            var removedName = (await nameCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string)?.Trim();
+            if (cloudIds.Contains(removed) || removedName is null ||
+                cloudLabels.Any(known => string.Equals(known.Name, removedName, StringComparison.OrdinalIgnoreCase)))
+                return null;
+        }
         var addedHere = parked.Where(operation => operation.Operation == "task.addLabel")
             .Select(operation => JoinText(operation.Payload?["label"]?["id"])).Where(id => id is not null).ToHashSet(StringComparer.Ordinal);
         var add = new List<(string Id, string Name)>();

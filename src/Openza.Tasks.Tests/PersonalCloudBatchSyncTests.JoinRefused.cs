@@ -185,6 +185,34 @@ public sealed partial class PersonalCloudBatchSyncTests
     }
 
     [Fact]
+    public async Task A_label_taken_off_here_is_not_a_reason_to_wait_when_the_cloud_copy_has_only_another_label()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: null, notesInCloud: null, labelHere: true, removeLabelHere: true,
+            changeCloud: cloud => cloud["labels"] = new JsonArray(new JsonObject { ["id"] = "label_cloud_other", ["name"] = "Something else" }));
+
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.Null(await store.GetTaskAsync("task_refused_copy"));
+    }
+
+    [Fact]
+    public async Task A_copy_a_refresh_finished_again_after_it_was_finished_here_is_left_for_the_person()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: "Same", notesInCloud: "Same", completeHere: true);
+        // The connected app reopened it and finished it again later; the finish parked here is not the one that stands.
+        var here = (await store.GetTaskAsync("task_refused_copy"))!;
+        await store.UpsertTaskAsync(here with { CompletedAt = DateTimeOffset.Parse("2026-10-16T08:00:00Z") });
+
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.False((await store.GetTaskAsync("task_cloud_copy"))!.IsCompleted);
+    }
+
+    [Fact]
     public async Task A_copy_finished_here_after_adding_finishes_the_cloud_copy_when_they_join()
     {
         var (store, handler) = await ConflictStoreAsync();
