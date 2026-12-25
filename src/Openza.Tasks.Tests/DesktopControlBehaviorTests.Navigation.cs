@@ -3085,8 +3085,8 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.False(new ProjectNavigationItemViewModel(project, 2, new OpenWorkflowCounts(0, 1, 1, 0, 0)).LacksNextAction);
         // Waiting on someone else isn't stalled.
         Assert.False(new ProjectNavigationItemViewModel(project, 1, new OpenWorkflowCounts(0, 0, 0, 1, 0)).LacksNextAction);
-        // A project with no open tasks has nothing to act on.
-        Assert.False(new ProjectNavigationItemViewModel(project, 0, default).LacksNextAction);
+        // An active project with no open tasks at all is the most stuck kind.
+        Assert.True(new ProjectNavigationItemViewModel(project, 0, default).LacksNextAction);
         Assert.False(new ProjectNavigationItemViewModel(project with { Status = ProjectLifecycleStates.Completed }, 2, default).LacksNextAction);
         Assert.False(new NoProjectPaneRow().LacksNextAction);
     }
