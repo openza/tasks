@@ -13,7 +13,8 @@ public sealed partial class DesktopControlBehaviorTests
         await Task.Delay(50); context.Window.UpdateLayout();
         var checklist = context.Window.FindEditorControl<TaskChecklistView>("DetailChecklist")!;
         Assert.False(context.Vm.HasSubtasks);
-        Assert.False(checklist.IsEffectivelyVisible);
+        // The panel settles its detail lines just after the task opens.
+        await Until(() => { context.Window.UpdateLayout(); return !checklist.IsEffectivelyVisible; });
 
         await context.Window.ShowEditorDetailAsync("Checklist");
         var addBox = checklist.FindControl<TextBox>("ChecklistAddBox")!;
