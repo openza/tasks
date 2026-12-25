@@ -303,6 +303,10 @@
             <Setter Property="Background" Value="{DynamicResource OpenzaSidebarHoverBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarSeparatorBrush}" />
         </Style>
+        <Style Selector="Border.sidebar ComboBox.space-picker:focus-visible /template/ Border#Background, Border.sidebar ComboBox.space-picker:pressed /template/ Border#Background, Border.sidebar ComboBox.space-picker:dropdownopen /template/ Border#Background">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarSeparatorBrush}" />
+        </Style>
         <Style Selector="Border.sidebar ComboBox.space-picker /template/ ContentControl#ContentPresenter">
             <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
         </Style>
