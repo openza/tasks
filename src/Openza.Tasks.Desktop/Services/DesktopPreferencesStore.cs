@@ -84,9 +84,14 @@ public sealed class DesktopPreferencesStore
     internal static DesktopPreferences? DeserializeExisting(JsonElement settings)
     {
         var preferences = settings.Deserialize<DesktopPreferences>();
-        return preferences is not null && !settings.TryGetProperty(nameof(DesktopPreferences.AutomaticSyncEnabled), out _)
-            ? preferences with { AutomaticSyncEnabled = true }
-            : preferences;
+        if (preferences is null) return null;
+        if (!settings.TryGetProperty(nameof(DesktopPreferences.AutomaticSyncEnabled), out _))
+            preferences = preferences with { AutomaticSyncEnabled = true };
+        // Releases before the What's new banner never wrote this setting, so a file without it
+        // comes from an update, not a fresh install (which writes it as null).
+        if (!settings.TryGetProperty(nameof(DesktopPreferences.LastAppVersion), out _))
+            preferences = preferences with { LastAppVersion = WhatsNew.LastReleaseWithoutBanner };
+        return preferences;
     }
 
     private void SaveCore(DesktopPreferences preferences)

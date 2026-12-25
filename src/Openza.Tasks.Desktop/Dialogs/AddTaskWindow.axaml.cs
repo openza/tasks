@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Openza.Tasks.Desktop.Views;
 using Openza.Tasks.Desktop.ViewModels;
 
 namespace Openza.Tasks.Desktop.Dialogs;
@@ -31,6 +32,7 @@ public sealed partial class AddTaskWindow : Window
         LabelsBox.ItemsSource = viewModel.GetAddTaskLabelSuggestions();
         LabelsBox.TextFilter = FilterLabelSuggestion;
         LabelsBox.TextSelector = SelectLabelSuggestion;
+        LabelSuggestionBox.OpenSuggestionsOnClick(LabelsBox);
         ProjectPicker.SelectedItem = viewModel.ProjectOptions.FirstOrDefault(option => option.ProjectId == viewModel.SelectedProject?.Project.Id)
             ?? viewModel.ProjectOptions.FirstOrDefault();
         StatusPicker.SelectedIndex = viewModel.SelectedNavigation?.Kind switch

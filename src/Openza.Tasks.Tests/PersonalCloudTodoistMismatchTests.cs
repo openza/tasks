@@ -176,6 +176,36 @@ public sealed partial class PersonalCloudTodoistMismatchTests(PersonalCloudTodoi
 
     [LocalWorkerFact]
     [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Keeping_a_task_that_repeats_in_Todoist_keeps_it_repeating_in_the_cloud()
+    {
+        var id = $"repeat-{Guid.NewGuid():N}";
+        var item = _todoist.Add(id, "Synthetic " + id);
+        item.DueDate = DateOnly.FromDateTime(DateTime.Today).AddDays(3).ToString("yyyy-MM-dd");
+        item.Repeats = "every week";
+        var task = await AdoptAsync(id, add: false);
+        await _other.SyncAsync();
+        _todoist.Add(id, "Synthetic " + id).Deleted = true;
+        await _linked.SyncAllAsync(_todoist);
+
+        var kept = await _linked.Service.KeepMissingProviderTaskWithRepeatAsync(task.Id);
+        Assert.NotNull(kept?.Repeat);
+        await _linked.SyncAllAsync(_todoist);
+        await _other.SyncAsync();
+
+        var cloud = await WebTaskAsync(task.Id);
+        Assert.Equal(JsonValueKind.Null, cloud.GetProperty("source").ValueKind);
+        Assert.Equal(kept!.Repeat!.ToString(), cloud.GetProperty("recurrenceRule").GetString());
+        var other = (await _other.Store.GetTaskAsync(task.Id))!;
+        Assert.Null(other.SourceIntegrationId);
+        Assert.Equal(kept.Repeat.ToString(), other.RecurrenceRule);
+        foreach (var desktop in new[] { _linked, _other })
+            Assert.DoesNotContain(await desktop.Store.GetPersonalCloudTaskConflictsAsync(desktop.Profile.InstanceId),
+                conflict => conflict.TaskId == task.Id);
+        Assert.Empty(_todoist.Writes);
+    }
+
+    [LocalWorkerFact]
+    [Trait("Category", "LocalWorkerAcceptance")]
     public async Task Two_computers_creating_the_same_label_end_with_one()
     {
         var name = $"Errand {Guid.NewGuid():N}";

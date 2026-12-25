@@ -23,6 +23,8 @@ public static class PersonalCloudK0Protocol
     public const string ProviderObservedReopenOperation = "task.providerObservedReopen";
     public const string ProviderObservedCompletionOperation = "task.providerObservedCompletion";
     public const string SourceUnlinkOperation = "source.unlink";
+    public const string SourceTakeoverOperation = "source.takeover";
+    public const string SourceTakeoverCandidatesPath = "/v1/provider/takeover-candidates";
     public const string TaskHistoricalCompletionImportOperation = "task.createHistoricalCompletion";
     public const string ExternalCommandCancelOperation = "externalCommand.cancel";
     public const string DeleteTaskOperation = "task.delete";

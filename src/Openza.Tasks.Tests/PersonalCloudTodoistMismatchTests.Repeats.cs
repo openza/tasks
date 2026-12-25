@@ -48,7 +48,8 @@ public sealed partial class PersonalCloudTodoistMismatchTests
         try
         {
             var kept = (await _linked.Service.KeepMissingProviderTaskAsync(task.Id))!;
-            Assert.True(string.IsNullOrEmpty(kept.EffectiveRecurrenceRule));
+            // Todoist's "every day" carries over as the same Openza repeat.
+            Assert.Equal(Daily, kept.RecurrenceRule);
             if (syncWhileWaiting) await _linked.Client.SyncAsync();
             await RepeatDailyAsync(task.Id);
             if (syncWhileWaiting) await _linked.Client.SyncAsync();

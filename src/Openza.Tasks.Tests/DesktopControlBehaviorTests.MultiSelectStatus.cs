@@ -82,4 +82,21 @@ public sealed partial class DesktopControlBehaviorTests
             .GetMethod("ApplyTaskBulkActionAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(vm, [ids, new UpdateTaskRequest { TaskId = ids[0] }, change])!;
     });
+
+    // Undo brings back the finished task without closing the task that is open.
+    [Fact]
+    public Task Undo_keeps_the_open_task_open() => Run(async context =>
+    {
+        var vm = context.Vm;
+        await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "task-0"));
+        Assert.True(await vm.ToggleSelectedCompletionAsync());
+        await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "task-1"));
+        Assert.True(vm.CanUndoTaskBulkAction);
+
+        await vm.UndoTaskBulkActionAsync();
+
+        Assert.Contains(vm.Tasks, item => item.Task.Id == "task-0" && !item.Task.IsCompleted);
+        Assert.Equal("task-1", vm.SelectedTask?.Task.Id);
+        Assert.True(vm.HasSelectedTask);
+    });
 }

@@ -22,7 +22,7 @@ Keep the old computer until you have checked the new one. Moving never deletes t
 7. Wait for the first sync to finish. Then compare a few projects and task counts with the old computer.
 8. Work through **Finish setting up this computer** in Settings. It lists only what this computer still lacks:
    - turn on automatic sync, if you want it;
-   - connect Todoist and Microsoft To Do again. **Connected** may then list tasks that you already have from your Personal Cloud. Don't add those again, or you get them twice;
+   - connect Todoist and Microsoft To Do again. **Connected** doesn't list tasks that your Personal Cloud has already brought to this computer;
    - add your Todoist rules again;
    - connect GitHub again, if you create issues from tasks;
    - connect OneDrive and turn on backup again.
@@ -32,7 +32,7 @@ Keep the old computer until you have checked the new one. Moving never deletes t
 9. On the old computer, sync once more and check that Settings still says **Connected**, with no changes waiting and no conflicts. Conflicting edits that you haven't decided on exist only there.
 10. If you no longer use the old computer, open **Settings → Manage Personal Cloud** on it and choose **Disconnect**. If you don't have it any more, revoke it in your Personal Cloud's Web settings.
 
-Tasks that the old computer added from Todoist or Microsoft To Do stay tied to that computer in Personal Cloud, even after you revoke it. They come over, but the new computer may not be able to update all their details from the app.
+Tasks that the old computer added from Todoist or Microsoft To Do stay tied to that computer while it is connected. Once you disconnect or revoke it, the next sync on a computer connected to the same Todoist or Microsoft To Do account takes them over, and that computer keeps them up to date from then on. This needs an up-to-date Personal Cloud; with an older one, the new computer may not be able to update all their details from the app.
 
 ### If the new computer already has tasks
 
@@ -76,13 +76,15 @@ After that, use only one of the two computers for your tasks. Without Personal C
 | Time entries | No | Yes |
 | GitHub issue links | No | Yes |
 | Todoist rules for labels and Spaces | No | Yes |
-| Tasks you skipped in Connected | No | Yes |
+| Tasks you skipped in Connected | Yes, see below | Yes |
 | Sign-ins for Todoist, Microsoft To Do and GitHub | No | No |
 | OneDrive backup setup | No | No |
 | Theme, views and window size | No | No |
 | Automatic sync choice | No | No |
 
 Openza Tasks does not send notifications for reminders.
+
+Skipped tasks in Connected stay skipped on every computer. When Todoist or Microsoft To Do is connected on two computers, one of them shares the app's tasks with Personal Cloud. A task you skip or unskip on the other computer is skipped or unskipped there too, after both have synced, and the other way round. A task you skipped on a computer before pairing stays skipped and is skipped everywhere.
 
 ## See also
 

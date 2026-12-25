@@ -79,7 +79,7 @@ public static class TaskListProjection
         filtered = SortTasks(filtered, query);
 
         var sorted = filtered.ToList();
-        return query.Kind == TaskListKind.NoProject || query.IncludeSubtasks || !string.IsNullOrWhiteSpace(query.ParentId)
+        return query.IncludeSubtasks || !string.IsNullOrWhiteSpace(query.ParentId)
             ? sorted
             : ArrangeWithSubtasks(tasks, sorted, query);
     }
@@ -96,7 +96,8 @@ public static class TaskListProjection
         var projects = new Dictionary<string, OpenWorkflowCounts>(StringComparer.Ordinal);
         foreach (var task in tasks)
         {
-            if (task.IntegrationId != IntegrationIds.Local || !task.IsOpen)
+            // Checklist items count as part of their task, not on their own.
+            if (task.IntegrationId != IntegrationIds.Local || !task.IsOpen || !string.IsNullOrWhiteSpace(task.ParentId))
                 continue;
             if (IsOpenWithoutProject(task))
             {
@@ -126,6 +127,11 @@ public static class TaskListProjection
             .Where(task => string.IsNullOrWhiteSpace(spaceId) || task.SpaceId == spaceId)
             .Where(task => string.IsNullOrWhiteSpace(task.ParentId))
             .ToList();
+        // A date on an open checklist item (a dated Todoist subtask) also puts its task in the date lists.
+        var openItemsByParent = tasks
+            .Where(task => task.IntegrationId == IntegrationIds.Local && task.IsOpen && !string.IsNullOrWhiteSpace(task.ParentId))
+            .ToLookup(task => task.ParentId!, StringComparer.Ordinal);
+        bool OnDates(TaskItem task, Func<TaskItem, bool> matches) => matches(task) || openItemsByParent[task.Id].Any(matches);
 
         var byProject = topLevelTasks
             .Where(task => task.IsOpen && !string.IsNullOrWhiteSpace(task.ProjectId))
@@ -141,9 +147,9 @@ public static class TaskListProjection
             topLevelTasks.Count(task => task.IsOpen && task.WorkflowStatus == TaskWorkflowStatus.Next),
             topLevelTasks.Count(task => task.IsOpen && task.WorkflowStatus == TaskWorkflowStatus.Waiting),
             topLevelTasks.Count(task => task.IsOpen && task.WorkflowStatus == TaskWorkflowStatus.Someday),
-            topLevelTasks.Count(task => task.IsOpen && HasRelevantDateOn(task, today, TaskDateScope.All)),
-            topLevelTasks.Count(task => task.IsOpen && HasRelevantDate(task, TaskDateScope.All)),
-            topLevelTasks.Count(task => task.IsOpen && HasRelevantDateBefore(task, today, TaskDateScope.All)),
+            topLevelTasks.Count(task => task.IsOpen && OnDates(task, item => HasRelevantDateOn(item, today, TaskDateScope.All))),
+            topLevelTasks.Count(task => task.IsOpen && OnDates(task, item => HasRelevantDate(item, TaskDateScope.All))),
+            topLevelTasks.Count(task => task.IsOpen && OnDates(task, item => HasRelevantDateBefore(item, today, TaskDateScope.All))),
             topLevelTasks.Count(task => task.IsOpen),
             topLevelTasks.Count,
             topLevelTasks.Count(task => task.IsCompleted),
@@ -192,21 +198,23 @@ public static class TaskListProjection
         var added = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<TaskItem>();
 
-        // A subtask must not bring a parent into Inbox or Completed that does not belong there:
-        // those parents are not counted. Search still shows the parent as context.
+        // Checklist items never bring their task into a list: lists match on the task itself.
+        // Search shows the task as context for a matching item, and the date lists (Today,
+        // Calendar, Overdue) still show a task whose item has its own date.
         var searching = !string.IsNullOrWhiteSpace(query.SearchText);
-        bool CanShowAsParent(TaskItem parent) => searching || query.Kind switch
-        {
-            TaskListKind.Inbox => IsInInbox(parent),
-            TaskListKind.Completed => parent.IsCompleted,
-            _ => true,
-        };
+        var showsParentsOfItems = searching ||
+            query.Kind is TaskListKind.Today or TaskListKind.Calendar or TaskListKind.Overdue;
 
         foreach (var task in matchedTasks)
         {
-            if (!string.IsNullOrWhiteSpace(task.ParentId) && byId.TryGetValue(task.ParentId, out var parent) && CanShowAsParent(parent))
+            if (!string.IsNullOrWhiteSpace(task.ParentId) && byId.TryGetValue(task.ParentId, out var parent))
             {
-                AddTask(parent, includeAllChildren: false);
+                // A dated item shows its task in the date lists only while the task is open, as the counts do.
+                if (showsParentsOfItems && (searching || parent.IsOpen))
+                {
+                    AddTask(parent, includeAllChildren: false);
+                }
+
                 continue;
             }
 

@@ -2219,7 +2219,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 : (await _store.AdoptProviderSourceItemsAsync([new ProviderSourceAdoptionRequest(item.Source.Id, targetSpaceId, destination)]))[0];
             if (task is null)
             {
-                StatusMessage = destination is null ? "That connected task is no longer available."
+                StatusMessage = (await _store.GetProviderSourceItemIdsAlreadyInPersonalCloudAsync()).Contains(item.Source.Id)
+                    ? "That task is already here from Personal Cloud, so it was not added again."
+                    : destination is null ? "That connected task is no longer available."
                     : "Could not add to the linked project. Check the task and destination in Microsoft To Do settings.";
             }
             else
@@ -3181,7 +3183,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var projectNames = projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
             var subtaskProgress = BuildSubtaskProgress(snapshot.AllSpaceTasks);
             var matchingSubtasks = BuildMatchingSubtaskText(snapshot.VisibleTasks, query.SearchText);
-            var visibleRows = snapshot.VisibleTasks.Where(task => query.Kind is TaskListKind.NoProject or TaskListKind.Deleted ||
+            var visibleRows = snapshot.VisibleTasks.Where(task => query.Kind is TaskListKind.Deleted ||
                     string.IsNullOrWhiteSpace(task.ParentId) || task.Id == projectJumpTaskId)
                 .Select(task => new TaskListItemViewModel(
                     task,
@@ -3672,8 +3674,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string? _connectedSpaceId;
     private bool _hasReadConnectedTasks;
 
-    private Task<IReadOnlyList<ProviderSourceItem>> ReadConnectedTasksAsync(string? spaceId) =>
-        _store.GetProviderSourceItemsAsync(spaceId: spaceId, includeAdopted: false, includeIgnored: true);
+    private async Task<IReadOnlyList<ProviderSourceItem>> ReadConnectedTasksAsync(string? spaceId)
+    {
+        var items = await _store.GetProviderSourceItemsAsync(spaceId: spaceId, includeAdopted: false, includeIgnored: true);
+        if (items.Count == 0) return items;
+        // Personal Cloud already brought these here from another computer. Adding one again would make it twice.
+        var alreadyHere = await _store.GetProviderSourceItemIdsAlreadyInPersonalCloudAsync();
+        return alreadyHere.Count == 0 ? items : items.Where(item => !alreadyHere.Contains(item.Id)).ToArray();
+    }
 
     private async Task LoadConnectedTasksCoreAsync()
     {
