@@ -32,7 +32,7 @@ public sealed partial class DesktopCloudBacklogTests
         Assert.True(context.Vm.HasSetupChecklist);
         Assert.Equal([SetupChecklistTarget.AutomaticSync, SetupChecklistTarget.Todoist, SetupChecklistTarget.TodoistRules,
             SetupChecklistTarget.GitHub, SetupChecklistTarget.OneDriveBackup], context.Vm.SetupChecklist.Select(item => item.Target));
-        Assert.Equal("Connect Todoist to refresh Todoist-linked tasks. Afterwards, Connected may list tasks you already have. Don't add those again.", context.Vm.SetupChecklist[1].Text);
+        Assert.Equal("Connect Todoist to refresh Todoist-linked tasks.", context.Vm.SetupChecklist[1].Text);
 
         // Without tasks linked to Microsoft To Do, the list does not ask for that account.
         await context.AddProviderRequestAsync("microsoft-1", IntegrationIds.MicrosoftToDo, "confirmed");
