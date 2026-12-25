@@ -5,6 +5,8 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Desktop.Commands;
+using Openza.Tasks.Desktop.Dialogs;
 using Openza.Tasks.Desktop.ViewModels;
 using Openza.Tasks.Desktop.Views;
 
@@ -220,5 +222,26 @@ public sealed partial class DesktopControlBehaviorTests
         await UntilAsync(async () => (await context.Store.GetTaskAsync(rows[0].Task!.Task.Id))!.Status == TaskItemStatus.Someday);
         await Until(() => list.SelectedItem is TaskListEntryViewModel { Task: { } next } && next.Task.Id == rows[1].Task!.Task.Id);
         Assert.Null(context.Vm.SelectedTask);
+    });
+
+    [Fact]
+    public Task F1_lists_every_shortcut_with_spoken_names_and_escape_closes_it() => Run(async context =>
+    {
+        var window = context.Window;
+        window.KeyPressQwerty(PhysicalKey.F1, RawInputModifiers.None);
+        await Until(() => window.OwnedWindows.OfType<ShortcutsWindow>().Any());
+        var dialog = window.OwnedWindows.OfType<ShortcutsWindow>().Single();
+        dialog.UpdateLayout();
+        var rows = dialog.GetVisualDescendants().OfType<ListBox>().SelectMany(list => list.Items.Cast<ShortcutRow>()).ToArray();
+        var expectedLists = Math.Min(9, context.Vm.NavigationItems.Count);
+        Assert.Equal(ShortcutCatalog.Commands.Count - 9 + expectedLists, rows.Length);
+        Assert.Contains(rows, row => row.Name == $"Go to {context.Vm.NavigationItems[0].Title}" && row.Keys == "Ctrl+1");
+        Assert.Contains(rows, row => row.Name == "Complete or reopen" && row.Keys == "Ctrl+Enter" && row.Spoken == "Control Enter");
+        Assert.Contains(rows, row => row.Name == "Sync now" && row.Keys == "F5 or Ctrl+R");
+        var item = dialog.GetVisualDescendants().OfType<ListBoxItem>().First();
+        Assert.Equal("Add a task, Control N", AutomationProperties.GetName(item));
+
+        dialog.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        await Until(() => !window.OwnedWindows.OfType<ShortcutsWindow>().Any());
     });
 }

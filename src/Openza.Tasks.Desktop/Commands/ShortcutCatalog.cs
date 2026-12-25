@@ -57,6 +57,7 @@ public static class ShortcutCatalog
     public const string RenameTask = "rename-task";
     public const string DeleteTask = "delete-task";
     public const string Undo = "undo";
+    public const string ShowShortcuts = "show-shortcuts";
 
     /// <summary>The statuses Ctrl+Shift+1 to 4 set, in the order of the sidebar.</summary>
     public static IReadOnlyList<string> StatusNames { get; } = ["Inbox", "Next", "Waiting For", "Someday"];
@@ -74,6 +75,7 @@ public static class ShortcutCatalog
             Command(SaveTask, "Save the open task", General, true, Ctrl(Key.S)),
             Command(SyncNow, "Sync now", General, true, new KeyGesture(Key.F5), Ctrl(Key.R)),
             Command(OpenSettings, "Settings", General, true, Ctrl(Key.OemComma)),
+            Command(ShowShortcuts, "Keyboard shortcuts", General, true, new KeyGesture(Key.F1)),
             Command(StepBack, "Close one thing", General, true, new KeyGesture(Key.Escape)),
             Command(NextPane, "Next area (sidebar, list, task)", General, true, new KeyGesture(Key.F6)),
             Command(PreviousPane, "Previous area", General, true, new KeyGesture(Key.F6, KeyModifiers.Shift)),
@@ -142,4 +144,54 @@ public static class ShortcutCatalog
     /// <summary>The status index (0 Inbox, 1 Next, 2 Waiting For, 3 Someday) a set-status command sets, or null.</summary>
     public static int? StatusIndex(string id) =>
         id.StartsWith(StatusPrefix, StringComparison.Ordinal) ? int.Parse(id[StatusPrefix.Length..], System.Globalization.CultureInfo.InvariantCulture) - 1 : null;
+
+    /// <summary>The keys as shown on screen, such as "Ctrl+Shift+1" or "Ctrl+,".</summary>
+    public static string Describe(KeyGesture gesture) => string.Join("+", Parts(gesture, spoken: false));
+
+    /// <summary>The keys as a screen reader says them, such as "Control Shift 1".</summary>
+    public static string Speak(KeyGesture gesture) => string.Join(" ", Parts(gesture, spoken: true));
+
+    /// <summary>All of a command's keys as shown on screen, such as "F5 or Ctrl+R".</summary>
+    public static string Describe(ShortcutCommand command) => string.Join(" or ", command.Gestures.Select(Describe));
+
+    /// <summary>Text for a tooltip: "Sync now (F5)".</summary>
+    public static string Tooltip(string label, string id) => $"{label} ({Describe(Get(id).Gesture)})";
+
+    private static IEnumerable<string> Parts(KeyGesture gesture, bool spoken)
+    {
+        if (gesture.KeyModifiers.HasFlag(KeyModifiers.Control)) yield return spoken ? "Control" : "Ctrl";
+        if (gesture.KeyModifiers.HasFlag(KeyModifiers.Shift)) yield return "Shift";
+        if (gesture.KeyModifiers.HasFlag(KeyModifiers.Alt)) yield return "Alt";
+        yield return gesture.Key switch
+        {
+            >= Key.D0 and <= Key.D9 => ((int)(gesture.Key - Key.D0)).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Key.OemComma => spoken ? "Comma" : ",",
+            Key.Escape => spoken ? "Escape" : "Esc",
+            Key.Left => spoken ? "Left arrow" : "Left",
+            Key.Delete => "Delete",
+            Key.Enter => "Enter",
+            _ => gesture.Key.ToString(),
+        };
+    }
+
+    /// <summary>The written list in docs/keyboard-shortcuts.md. A test fails when the file differs.</summary>
+    public static string ToMarkdown()
+    {
+        var text = new System.Text.StringBuilder();
+        text.Append("# Keyboard shortcuts (Desktop)\n\n");
+        text.Append("Made from `src/Openza.Tasks.Desktop/Commands/ShortcutCatalog.cs`; do not edit by hand. ");
+        text.Append("Press F1 in the app for the same list. Ctrl+1 to Ctrl+9 open the sidebar lists in their order.\n");
+        foreach (var group in Commands.Where(command => ListNumber(command.Id) is null or 1).GroupBy(command => command.Group))
+        {
+            text.Append($"\n## {group.Key}\n\n| Action | Keys | While typing |\n|---|---|---|\n");
+            foreach (var command in group)
+            {
+                var (name, keys) = ListNumber(command.Id) is null
+                    ? (command.Name, Describe(command))
+                    : ("Go to a sidebar list, in order", "Ctrl+1 to Ctrl+9");
+                text.Append($"| {name} | {keys} | {(command.WorksWhileTyping ? "Yes" : "No")} |\n");
+            }
+        }
+        return text.ToString();
+    }
 }
