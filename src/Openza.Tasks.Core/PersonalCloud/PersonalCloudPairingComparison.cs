@@ -169,6 +169,67 @@ public static class PersonalCloudPairingComparer
     private static string TitleKey(string? title, string? projectId, string? plannedOn) =>
         (title ?? "").Trim().ToUpperInvariant() + "\n" + projectId + "\n" + plannedOn;
 
+    /// <summary>
+    /// Matches Spaces and projects here that the cloud does not have under the same ID, by exact name.
+    /// A project must also be in the same (matched) Space, under the same (matched) parent. A name that
+    /// fits more than one Space or project, here or in the cloud, is not matched. Deleted cloud records
+    /// are never matched by name. The default Space keeps its ID.
+    /// </summary>
+    public static PersonalCloudPairingFolderMatch MatchFolders(IReadOnlyCollection<PersonalCloudPairingFolder> localSpaces,
+        IReadOnlyCollection<PersonalCloudPairingFolder> localProjects, IEnumerable<JsonElement> cloudSnapshots)
+    {
+        var cloudIds = new HashSet<string>(StringComparer.Ordinal);
+        var cloudSpaces = new List<PersonalCloudPairingFolder>();
+        var cloudProjects = new List<PersonalCloudPairingFolder>();
+        foreach (var snapshot in cloudSnapshots)
+        {
+            foreach (var (kind, into) in new[] { ("spaces", cloudSpaces), ("projects", cloudProjects) })
+            {
+                if (!snapshot.TryGetProperty(kind, out var items) || items.ValueKind != JsonValueKind.Array) continue;
+                foreach (var item in items.EnumerateArray())
+                {
+                    if (Text(item, "id") is not { } id) continue;
+                    cloudIds.Add(id);
+                    if (Text(item, "deletedAt") is null && Text(item, "name") is { } name)
+                        into.Add(new(id, name, Text(item, "spaceId"), Text(item, "parentId")));
+                }
+            }
+        }
+        var localIds = new HashSet<string>(localSpaces.Concat(localProjects).Select(folder => folder.Id), StringComparer.Ordinal);
+
+        var spaces = new Dictionary<string, string>(StringComparer.Ordinal);
+        MatchOnce(localSpaces.Where(space => space.Id != SpaceIds.Default && !cloudIds.Contains(space.Id)).ToList(),
+            cloudSpaces.Where(space => !localIds.Contains(space.Id)).ToList(), space => space.Name, space => space.Name, spaces);
+
+        // Parents first: a child can match only once its parent has.
+        var projects = new Dictionary<string, string>(StringComparer.Ordinal);
+        var waiting = localProjects.Where(project => !cloudIds.Contains(project.Id)).ToList();
+        var open = cloudProjects.Where(project => !localIds.Contains(project.Id)).ToList();
+        while (true)
+        {
+            var before = projects.Count;
+            MatchOnce(waiting, open,
+                project => $"{project.Name}\n{Mapped(spaces, project.SpaceId)}\n{Mapped(projects, project.ParentId)}",
+                project => $"{project.Name}\n{project.SpaceId}\n{project.ParentId}", projects);
+            if (projects.Count == before) break;
+            waiting.RemoveAll(project => projects.ContainsKey(project.Id));
+            open.RemoveAll(project => projects.ContainsValue(project.Id));
+        }
+        return new(spaces, projects);
+    }
+
+    private static string? Mapped(IReadOnlyDictionary<string, string> map, string? id) =>
+        id is not null && map.TryGetValue(id, out var cloud) ? cloud : id;
+
+    private static void MatchOnce(IReadOnlyList<PersonalCloudPairingFolder> local, IReadOnlyList<PersonalCloudPairingFolder> cloud,
+        Func<PersonalCloudPairingFolder, string> localKey, Func<PersonalCloudPairingFolder, string> cloudKey, Dictionary<string, string> into)
+    {
+        var cloudByKey = cloud.GroupBy(cloudKey, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
+        foreach (var group in local.Where(folder => !into.ContainsKey(folder.Id)).GroupBy(localKey, StringComparer.Ordinal))
+            if (group.Count() == 1 && cloudByKey.TryGetValue(group.Key, out var matches) && matches.Count == 1)
+                into[group.Single().Id] = matches[0].Id;
+    }
+
     private static DateTimeOffset? Latest(DateTimeOffset? first, DateTimeOffset? second) =>
         first is null ? second : second is null ? first : first > second ? first : second;
 
@@ -188,3 +249,12 @@ public sealed record PersonalCloudPairingMatch(
     IReadOnlySet<string> SameId,
     IReadOnlyDictionary<string, string> SameSource,
     IReadOnlySet<string> OnlyHere);
+
+/// <summary>A Space or project, as far as matching by name needs it.</summary>
+public sealed record PersonalCloudPairingFolder(string Id, string Name, string? SpaceId = null, string? ParentId = null);
+
+/// <param name="Spaces">Spaces here that take a cloud Space's ID, by their ID here.</param>
+/// <param name="Projects">Projects here that take a cloud project's ID, by their ID here.</param>
+public sealed record PersonalCloudPairingFolderMatch(
+    IReadOnlyDictionary<string, string> Spaces,
+    IReadOnlyDictionary<string, string> Projects);
