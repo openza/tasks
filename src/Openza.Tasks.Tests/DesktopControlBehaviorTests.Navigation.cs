@@ -2763,4 +2763,46 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Equal(before.IsCompleted, after.IsCompleted);
         Assert.True(buttons[(start + 1) % buttons.Length].IsTabStop);
     });
+
+    [Fact]
+    public Task Unset_details_hide_behind_add_detail_and_stay_once_shown() => Run(async context =>
+    {
+        var task = context.Vm.Tasks.First(item => item.Task.DeadlineOn is null && item.Task.DeadlineAt is null);
+        await context.Vm.SelectTaskAsync(task);
+        await Task.Delay(120); context.Window.UpdateLayout();
+        var deadlineLine = context.Window.FindEditorControl<Control>("DetailDeadlineLine")!;
+        var addDetail = context.Window.FindEditorControl<Button>("DetailAddDetailButton")!;
+        Assert.False(deadlineLine.IsVisible);
+        Assert.True(addDetail.IsVisible);
+        Assert.Equal(context.Vm.DetailDate is not null, context.Window.FindEditorControl<Control>("DetailDateLine")!.IsVisible);
+
+        var menu = (MenuFlyout)addDetail.Flyout!;
+        var item = menu.Items.OfType<MenuItem>().Single(entry => Equals(entry.Header, "Deadline"));
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Until(() => deadlineLine.IsVisible);
+        Assert.DoesNotContain(menu.Items.OfType<MenuItem>(), entry => Equals(entry.Header, "Deadline"));
+
+        // A shown detail stays while the task is open, even when still empty.
+        context.Vm.DetailPriorityIndex = context.Vm.DetailPriorityIndex;
+        await Task.Delay(120);
+        Assert.True(deadlineLine.IsVisible);
+
+        // Another task starts again from its own set details.
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.First(other => other.Task.Id != task.Task.Id && other.Task.DeadlineOn is null && other.Task.DeadlineAt is null));
+        await Until(() => !deadlineLine.IsVisible);
+    });
+
+    [Fact]
+    public Task Set_details_always_show_their_line() => Run(async context =>
+    {
+        var task = context.Vm.Tasks.First();
+        await context.Vm.SelectTaskAsync(task);
+        await Task.Delay(120);
+        var deadlineLine = context.Window.FindEditorControl<Control>("DetailDeadlineLine")!;
+        context.Vm.DetailDeadline = DateTimeOffset.Now.Date.AddDays(3);
+        await Until(() => deadlineLine.IsVisible);
+        context.Vm.DetailDeadline = null;
+        await Task.Delay(120);
+        Assert.True(deadlineLine.IsVisible);
+    });
 }
