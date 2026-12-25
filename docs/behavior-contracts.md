@@ -73,6 +73,19 @@ These contracts state the intended product meanings. Current behavior, exception
 - A status message that offers Undo stays for 10 seconds, and does not time out while the pointer or keyboard focus is on it. Other messages stay for 4 seconds. An expired message does not return.
 - Bulk Undo is offered, here and in Global Search, only while the status line shows that batch's result. Once that message is dismissed or replaced the Undo is discarded. A batch that changes nothing offers no Undo. A result with failures stays until dismissed or replaced.
 
+## Keyboard (Desktop)
+
+The agreed key map lives in `src/Openza.Tasks.Desktop/Commands/ShortcutCatalog.cs`; this section states the rules it follows.
+
+- A shortcut matches only its exact keys: extra Shift, Alt or Windows keys never count, and Ctrl+Alt (AltGr) always types a character.
+- No single letters, no Ctrl+Alt, Ctrl+Space, Ctrl+D, Insert or F10. Everything a key does is also on screen with the mouse.
+- Keys marked "not while typing" (F2, Delete, Ctrl+Z, Alt+Left) leave a text box alone. Ctrl+Enter completes the task even from its notes and never adds a line.
+- With two or more tasks selected, Ctrl+Enter, Ctrl+Shift+1 to 4, Ctrl+T, Ctrl+M and Delete act on all of them with one Undo, and deleting several asks first. With the cursor in the open task they act on that task; otherwise on the highlighted row, else the open task.
+- Completing uses the same operation as the ring (repeats create their next round). Ctrl+Shift+1 to 4 change only the status and Ctrl+M only the project.
+- Ctrl+S only saves; F5 and Ctrl+R sync. Ctrl+1 to Ctrl+9 open the sidebar lists in their order, reading the number key by its place, and save the open task first. Ctrl+Z presses the Undo that is showing and does nothing once it has gone.
+- Escape does one step a press: a multi-selection, then the open task (saved first), then the list search.
+- A key held down acts once.
+
 ## Implementation and preservation rules
 
 The [scheduling contract](scheduling-and-recurrence.md) details current day/instant, scheduled-start, recurrence and completion behavior.

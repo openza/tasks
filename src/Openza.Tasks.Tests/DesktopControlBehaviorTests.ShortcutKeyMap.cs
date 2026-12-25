@@ -1,0 +1,198 @@
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using Openza.Tasks.Core.Data;
+using Openza.Tasks.Core.Models;
+using Openza.Tasks.Desktop.ViewModels;
+using Openza.Tasks.Desktop.Views;
+
+namespace Openza.Tasks.Tests;
+
+// The agreed key map (#218), pressed as real keys in the main window.
+public sealed partial class DesktopControlBehaviorTests
+{
+    private static async Task<TaskListEntryViewModel> OpenFirstTaskAsync(Context context)
+    {
+        var list = context.Window.FindControl<TaskListBox>("TaskList")!;
+        var entry = context.Vm.TaskEntries.First(item => item.IsTask);
+        await ClickSelectionTarget(context.Window, () => (ListBoxItem)list.ContainerFromItem(entry)!);
+        await Until(() => context.Vm.SelectedTask?.Task.Id == entry.Task!.Task.Id);
+        return entry;
+    }
+
+    private static TextBox EditorBox(Window window, string name) =>
+        window.FindControl<TaskEditorView>("TaskEditor")!.GetVisualDescendants().OfType<TextBox>()
+            .First(box => AutomationProperties.GetName(box) == name);
+
+    [Fact]
+    public Task Ctrl_enter_completes_the_open_task_even_from_notes_and_undo_reopens_it() => Run(async context =>
+    {
+        var window = context.Window;
+        var entry = await OpenFirstTaskAsync(context);
+        var id = entry.Task!.Task.Id;
+        var notes = EditorBox(window, "Task notes");
+        Assert.True(notes.Focus());
+        var before = notes.Text;
+
+        window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.Control);
+        await UntilAsync(async () => (await context.Store.GetTaskAsync(id))!.IsCompleted);
+        Assert.Equal(before, (await context.Store.GetTaskAsync(id))!.Notes);
+        window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.Control);
+
+        // Ctrl+Z undoes only while Undo is showing; it is, so the task is reopened.
+        await Until(() => context.Vm.ShowUndoTaskBulkAction);
+        window.FindControl<TaskListBox>("TaskList")!.Focus();
+        window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
+        await UntilAsync(async () => !(await context.Store.GetTaskAsync(id))!.IsCompleted);
+    });
+
+    [Fact]
+    public Task Holding_ctrl_enter_completes_only_once() => Run(async context =>
+    {
+        var window = context.Window;
+        var entry = await OpenFirstTaskAsync(context);
+        var id = entry.Task!.Task.Id;
+        for (var repeat = 0; repeat < 4; repeat++)
+        {
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.Control);
+            await Task.Delay(50);
+        }
+        await UntilAsync(async () => (await context.Store.GetTaskAsync(id))!.IsCompleted);
+        await Task.Delay(200);
+        Assert.True((await context.Store.GetTaskAsync(id))!.IsCompleted);
+    });
+
+    [Fact]
+    public Task Ctrl_shift_number_sets_status_and_ctrl_t_schedules_today() => Run(async context =>
+    {
+        var window = context.Window;
+        var entry = await OpenFirstTaskAsync(context);
+        var id = entry.Task!.Task.Id;
+
+        window.KeyPressQwerty(PhysicalKey.Digit3, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await UntilAsync(async () => (await context.Store.GetTaskAsync(id))!.Status == TaskItemStatus.Waiting);
+        window.KeyReleaseQwerty(PhysicalKey.Digit3, RawInputModifiers.Control | RawInputModifiers.Shift);
+
+        // Ctrl+T on a task planned for another day.
+        var later = context.Vm.TaskEntries.First(item => item.Task?.Task.PlannedOn > DateOnly.FromDateTime(DateTime.Today));
+        var list = window.FindControl<TaskListBox>("TaskList")!;
+        await ClickSelectionTarget(window, () => (ListBoxItem)list.ContainerFromItem(later)!);
+        await Until(() => context.Vm.SelectedTask?.Task.Id == later.Task!.Task.Id);
+        window.KeyPressQwerty(PhysicalKey.T, RawInputModifiers.Control);
+        await UntilAsync(async () => (await context.Store.GetTaskAsync(later.Task!.Task.Id))!.PlannedOn == DateOnly.FromDateTime(DateTime.Today));
+        // Project and status stay as they were.
+        var task = (await context.Store.GetTaskAsync(later.Task!.Task.Id))!;
+        Assert.Equal("project", task.ProjectId);
+        Assert.Equal(TaskItemStatus.Next, task.Status);
+        Assert.Equal(TaskItemStatus.Waiting, (await context.Store.GetTaskAsync(id))!.Status);
+    });
+
+    [Fact]
+    public Task Ctrl_number_goes_to_the_list_in_sidebar_order() => Run(async context =>
+    {
+        var window = context.Window;
+        for (var number = 1; number <= Math.Min(9, context.Vm.NavigationItems.Count); number++)
+        {
+            var wanted = context.Vm.NavigationItems[number - 1];
+            window.KeyPressQwerty(PhysicalKey.Digit0 + number, RawInputModifiers.Control);
+            window.KeyReleaseQwerty(PhysicalKey.Digit0 + number, RawInputModifiers.Control);
+            await Until(() => ReferenceEquals(context.Vm.SelectedSidebarNavigation, wanted) && !context.Vm.IsListPending);
+        }
+    });
+
+    [Fact]
+    public Task Delete_removes_the_highlighted_task_with_undo_but_not_while_typing() => Run(async context =>
+    {
+        var window = context.Window;
+        var entry = await OpenFirstTaskAsync(context);
+        var id = entry.Task!.Task.Id;
+
+        var title = EditorBox(window, "Task title");
+        Assert.True(title.Focus());
+        title.CaretIndex = 0;
+        window.KeyPressQwerty(PhysicalKey.Delete, RawInputModifiers.None);
+        await Task.Delay(100);
+        Assert.Contains(context.Vm.TaskEntries, item => item.Task?.Task.Id == id);
+
+        await context.Vm.SaveSelectedAsync();
+        window.FindControl<TaskListBox>("TaskList")!.ContainerFromItem(entry)!.Focus();
+        window.KeyPressQwerty(PhysicalKey.Delete, RawInputModifiers.None);
+        await Until(() => context.Vm.TaskEntries.All(item => item.Task?.Task.Id != id));
+        window.KeyReleaseQwerty(PhysicalKey.Delete, RawInputModifiers.None);
+        await Until(() => context.Vm.CanUndoTaskDeletion);
+        window.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
+        await Until(() => context.Vm.TaskEntries.Any(item => item.Task?.Task.Id == id));
+    });
+
+    [Fact]
+    public Task Ctrl_s_with_nothing_open_does_not_sync() => Run(async context =>
+    {
+        var synced = false;
+        context.Vm.PropertyChanged += (_, e) => synced |= e.PropertyName == nameof(context.Vm.IsSyncing);
+        context.Window.KeyPressQwerty(PhysicalKey.S, RawInputModifiers.Control);
+        await Task.Delay(100);
+        Assert.False(synced);
+    });
+
+    [Theory]
+    [InlineData(PhysicalKey.F5, RawInputModifiers.None)]
+    [InlineData(PhysicalKey.R, RawInputModifiers.Control)]
+    public Task F5_and_ctrl_r_sync(PhysicalKey key, RawInputModifiers modifiers) => Run(async context =>
+    {
+        var synced = false;
+        context.Vm.PropertyChanged += (_, e) => synced |= e.PropertyName == nameof(context.Vm.IsSyncing);
+        context.Window.KeyPressQwerty(key, modifiers);
+        await Until(() => synced);
+    });
+
+    [Fact]
+    public Task Escape_closes_the_open_task_first_and_the_search_next() => Run(async context =>
+    {
+        var window = context.Window;
+        context.Vm.SearchText = "Control";
+        await context.Vm.ApplySearchAsync();
+        await OpenFirstTaskAsync(context);
+
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        await Until(() => context.Vm.SelectedTask is null);
+        Assert.Equal("Control", context.Vm.SearchText);
+
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        await Until(() => context.Vm.SearchText.Length == 0);
+    });
+
+    [Fact]
+    public Task F2_opens_the_highlighted_task_with_its_title_ready_to_edit() => Run(async context =>
+    {
+        var window = context.Window;
+        var entry = await OpenFirstTaskAsync(context);
+        window.FindControl<TaskListBox>("TaskList")!.ContainerFromItem(entry)!.Focus();
+        window.KeyPressQwerty(PhysicalKey.F2, RawInputModifiers.None);
+        var title = EditorBox(window, "Task title");
+        await Until(() => title.IsFocused);
+        Assert.Equal(title.Text?.Length ?? 0, title.SelectionEnd - title.SelectionStart);
+    });
+
+    [Fact]
+    public Task F6_moves_between_sidebar_list_and_task() => Run(async context =>
+    {
+        var window = context.Window;
+        await OpenFirstTaskAsync(context);
+        var navigation = window.FindControl<ListBox>("NavigationList")!;
+        var list = window.FindControl<TaskListBox>("TaskList")!;
+        var editor = window.FindControl<TaskEditorView>("TaskEditor")!;
+        navigation.ContainerFromIndex(0)!.Focus();
+
+        window.KeyPressQwerty(PhysicalKey.F6, RawInputModifiers.None);
+        window.KeyReleaseQwerty(PhysicalKey.F6, RawInputModifiers.None);
+        await Until(() => list.IsKeyboardFocusWithin);
+        window.KeyPressQwerty(PhysicalKey.F6, RawInputModifiers.None);
+        window.KeyReleaseQwerty(PhysicalKey.F6, RawInputModifiers.None);
+        await Until(() => editor.IsKeyboardFocusWithin);
+        window.KeyPressQwerty(PhysicalKey.F6, RawInputModifiers.Shift);
+        window.KeyReleaseQwerty(PhysicalKey.F6, RawInputModifiers.Shift);
+        await Until(() => list.IsKeyboardFocusWithin);
+    });
+}

@@ -81,6 +81,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     {
         _preferencesStore = viewModel.PreferencesStore;
         InitializeComponent();
+        InitializeShortcuts();
         TaskList.AddHandler(KeyDownEvent, OnTaskListKeyDownTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         ViewModel = viewModel;
         DataContext = viewModel;
@@ -1655,6 +1656,11 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         }
 
         e.Handled = true;
+        await PickProjectForRowAsync(item);
+    }
+
+    private async Task PickProjectForRowAsync(TaskListItemViewModel item)
+    {
         var options = ViewModel.GetProjectOptionsForSpace(item.Task.SpaceId)
             .Select(option => new PickerOption(option.ProjectId ?? string.Empty, option.Title))
             .ToList();
@@ -2027,82 +2033,52 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             QueueCalendarTodayCompletionPointerCleanup(pointerId);
         }
 
-        // Only the exact keys count: Ctrl+Shift+N is not Ctrl+N, and Ctrl+Alt (AltGr on many
+        // Only the exact keys count: Ctrl+Shift+K is not Ctrl+K, and Ctrl+Alt (AltGr on many
         // Windows keyboards) types a character. See Commands/ShortcutCatalog.cs.
-        var command = ShortcutCatalog.Match(ShortcutScope.MainWindow, e.Key, e.KeyModifiers)?.Id;
-
-        if (command == ShortcutCatalog.StepBack)
+        if (MatchShortcut(e) is not { } command)
         {
-            if (TaskWorkspace.IsVisible && ActiveTaskListSelectionCount >= 2)
-            {
+            return;
+        }
+
+        switch (command.Id)
+        {
+            case ShortcutCatalog.StepBack:
                 e.Handled = true;
-                if (ViewModel.IsCalendarTimelineView) CalendarDayView.ClearTaskSelection();
-                else TaskList.ClearTaskSelection();
+                await StepBackAsync();
                 return;
-            }
-            if (TaskWorkspace.IsVisible)
-            {
-                if (!await ViewModel.SaveSelectedAsync())
+            case ShortcutCatalog.SearchEverything:
+                e.Handled = true;
+                await OpenGlobalSearchAsync();
+                return;
+            case ShortcutCatalog.AddTask:
+                e.Handled = true;
+                if (!TaskWorkspace.IsVisible)
                 {
-                    e.Handled = true;
-                    return;
+                    ShowTaskWorkspace();
+                    var inbox = ViewModel.NavigationItems.First(item => item.Kind == Openza.Tasks.Core.Data.TaskListKind.Inbox);
+                    await ViewModel.SelectNavigationAsync(inbox);
                 }
-
-                ViewModel.SearchText = string.Empty;
-                _taskSearchTimer.Stop();
-                await ViewModel.ApplySearchAsync();
-                TaskList.SelectedItem = null;
-                ViewModel.CloseTaskDetails();
-                _connectedPaneOpen = false;
-                UpdateWorkbenchLayout();
-            }
-
-            e.Handled = true;
-            return;
-        }
-
-        if (command == ShortcutCatalog.SearchEverything)
-        {
-            await OpenGlobalSearchAsync();
-            e.Handled = true;
-            return;
-        }
-
-        if (command == ShortcutCatalog.AddTask)
-        {
-            if (!TaskWorkspace.IsVisible)
-            {
-                ShowTaskWorkspace();
-                var inbox = ViewModel.NavigationItems.First(item => item.Kind == Openza.Tasks.Core.Data.TaskListKind.Inbox);
-                await ViewModel.SelectNavigationAsync(inbox);
-            }
-            OnAddTaskClicked(this, new RoutedEventArgs());
-            e.Handled = true;
-            return;
-        }
-
-        if (command == ShortcutCatalog.FindInList)
-        {
-            if (TaskWorkspace.IsVisible)
-            {
-                SearchBox.Focus();
-                SearchBox.SelectAll();
-            }
-            e.Handled = true;
-            return;
-        }
-
-        if (command == ShortcutCatalog.SaveTask)
-        {
-            if (TaskWorkspace.IsVisible && ViewModel.HasSelectedTask)
-            {
-                await ViewModel.SaveSelectedAsync();
-            }
-            else
-            {
-                await ViewModel.RunTodoistSyncAsync();
-            }
-            e.Handled = true;
+                OnAddTaskClicked(this, new RoutedEventArgs());
+                return;
+            case ShortcutCatalog.FindInList:
+                e.Handled = true;
+                if (TaskWorkspace.IsVisible)
+                {
+                    SearchBox.Focus();
+                    SearchBox.SelectAll();
+                }
+                return;
+            case ShortcutCatalog.SaveTask:
+                // Ctrl+S only saves. Syncing has its own keys, F5 and Ctrl+R (#218).
+                e.Handled = true;
+                if (TaskWorkspace.IsVisible && ViewModel.HasSelectedTask)
+                {
+                    await ViewModel.SaveSelectedAsync();
+                }
+                return;
+            default:
+                await RunShortcutAsync(command, e);
+                return;
         }
     }
 
