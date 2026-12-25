@@ -88,6 +88,48 @@
         <Style Selector="Button.about-link:focus, Button.about-link:focus-visible">
             <Setter Property="BorderBrush" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
         </Style>
+        <Style Selector="ToggleSwitch.settings-row /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="ToggleSwitch.settings-row">
+            <Setter Property="MinWidth" Value="0" />
+        </Style>
+        <Style Selector="Button.settings-link">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+            <Setter Property="Padding" Value="8,4" />
+        </Style>
+        <Style Selector="Button.settings-link:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaRowHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="TextBlock.settings-subtitle">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="ToggleButton.settings-nav">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="ToggleButton.settings-nav:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaRowHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="ToggleButton.settings-nav:checked /template/ ContentPresenter, ToggleButton.settings-nav:checked:pointerover /template/ ContentPresenter, ToggleButton.settings-nav:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaRowSelectedBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="ToggleButton.settings-nav:checked TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
         <Style Selector="Button.command">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
@@ -157,6 +199,21 @@
         </Style>
         <Style Selector="Button.header-icon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource OpenzaNavHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="ToggleButton.header-icon-toggle">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="ToggleButton.header-icon-toggle:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaNavHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <!-- An open side panel shows as a quiet pressed icon, not a filled button. -->
+        <Style Selector="ToggleButton.header-icon-toggle:checked /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaRowSelectedBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
         </Style>
         <Style Selector="TextBox.header-search">

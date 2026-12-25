@@ -153,15 +153,17 @@ public sealed partial class DesktopControlBehaviorTests
 
         window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => settings.IsVisible && !context.Vm.IsBusy);
+        await window.ShowSettingsSectionAsync("ConnectedApps");
         settings.UpdateLayout();
         var todoist = settings.GetVisualDescendants().OfType<Expander>()
             .Single(control => AutomationProperties.GetName(control) == "Todoist integration");
         var heading = window.FindControl<StackPanel>("AppConnectionsHeading")!;
         todoist.IsExpanded = todoistWasExpanded;
-        settings.UpdateLayout();
+        // Leave Settings on another part, scrolled down.
+        await window.ShowSettingsSectionAsync("BackupAndRestore");
         settings.Offset = new Vector(0, settings.Extent.Height - settings.Viewport.Height);
         settings.UpdateLayout();
-        Assert.True(todoist.TranslatePoint(default, settings)!.Value.Y < 0);
+        Assert.True(settings.Offset.Y > 0);
 
         navigation.SelectedItem = context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open);
         await Until(() => !settings.IsVisible && !context.Vm.IsBusy);
@@ -173,7 +175,7 @@ public sealed partial class DesktopControlBehaviorTests
         settings.UpdateLayout();
 
         var microsoftHeading = settings.GetVisualDescendants().OfType<TextBlock>().Single(block => block.Text == "Microsoft To Do");
-        var microsoftConnect = FindButton((Control)microsoftHeading.Parent!, "Connect / change account");
+        var microsoftConnect = FindButton(window.FindControl<Border>("MicrosoftToDoCard")!, "Connect / change account");
         foreach (var choice in new Control[] { heading, todoist, microsoftConnect })
         {
             Assert.InRange(choice.TranslatePoint(default, settings)!.Value.Y, 0, settings.Viewport.Height - choice.Bounds.Height);
@@ -197,12 +199,14 @@ public sealed partial class DesktopControlBehaviorTests
         }
         window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => window.FindControl<ScrollViewer>("SettingsWorkspace")!.IsVisible);
+        await window.ShowSettingsSectionAsync("ConnectedApps");
         window.UpdateLayout();
         foreach (var expander in window.FindControl<ScrollViewer>("SettingsWorkspace")!.GetVisualDescendants().OfType<Expander>()) expander.IsExpanded = true;
         await Task.Delay(200);
         window.UpdateLayout();
-        foreach (var name in new[] { "Theme", "Todoist API token", "Default GitHub repository", "New space name", "Restore backups" })
+        foreach (var (name, section) in new[] { ("Theme", "General"), ("Todoist API token", "ConnectedApps"), ("Default GitHub repository", "ConnectedApps"), ("New space name", "SpacesAndLabels"), ("Restore backups", "BackupAndRestore") })
         {
+            await window.ShowSettingsSectionAsync(section);
             var control = window.GetVisualDescendants().OfType<Control>().Single(c => AutomationProperties.GetName(c) == name);
             control.BringIntoView(); window.UpdateLayout();
             SaveFrame(window, $"minimum-settings-{name.Replace(' ', '-')}-{dark}");

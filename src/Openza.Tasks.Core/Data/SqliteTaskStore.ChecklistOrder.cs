@@ -31,4 +31,11 @@ public sealed partial class SqliteTaskStore
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return true;
     }
+
+    /// <summary>Whether Personal Cloud has a version of this task, so that an edit can be sent as a patch.</summary>
+    public async Task<bool> HasPersonalCloudEntityVersionAsync(string instanceId, string taskId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadPersonalCloudEntityVersionAsync(connection, instanceId, taskId, cancellationToken).ConfigureAwait(false) is not null;
+    }
 }

@@ -262,7 +262,8 @@ exactly one of `--first`, `--last`, `--up`, `--down`, `--before OTHER` or
 `--after OTHER`, and prints the checklist in its new order. Use `--revision N`
 to refuse the move if the item changed. Exit codes: 2 for a task that is not an
 item, a missing choice or an item of another task, 3 not found, 4 changed
-meanwhile. The order stays on this computer until Personal Cloud supports it.
+meanwhile. With Personal Cloud connected, the new order syncs to your other
+computers; a cloud too old for it keeps the change waiting on this computer.
 
 `task delete ID --dry-run` reports the task title and count of all subtasks
 (descendants, including nested levels) without changing data and does not

@@ -25,7 +25,7 @@ public sealed partial class DesktopControlBehaviorTests
         if (compact) await PointerClick(window, window.FindControl<Button>("NavigationCollapseButton")!);
         foreach (var (name, workspace) in new[] { ("Sync", "SyncWorkspace"), ("Settings", "SettingsWorkspace") })
         {
-            var button = window.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == name);
+            var button = window.GetVisualDescendants().OfType<Button>().Single(b => b is not Avalonia.Controls.Primitives.ToggleButton && AutomationProperties.GetName(b) == name);
             await PointerClick(window, button, rowWidth: compact ? 47 : 191);
             await Until(() => window.FindControl<ScrollViewer>(workspace)!.IsVisible);
             await Until(() => !context.Vm.IsBusy && !context.Vm.IsUpdatingDetails);

@@ -540,7 +540,7 @@ public sealed partial class DesktopControlBehaviorTests
 
         context.Window.UpdateLayout();
         var todayButton = Assert.Single(dayView.GetVisualDescendants().OfType<Button>(),
-            button => Equals(button.Content, "Go to today"));
+            button => AutomationProperties.GetName(button) == "Go to today");
         Assert.Equal("Go to today", AutomationProperties.GetName(todayButton));
         Assert.Equal("Go to today", ToolTip.GetTip(todayButton));
 
@@ -2790,7 +2790,7 @@ public sealed partial class DesktopControlBehaviorTests
     {
         context.Window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var settings = context.Window.FindControl<ScrollViewer>("SettingsWorkspace")!;
-        await Until(() => settings.IsVisible); context.Window.UpdateLayout();
+        await Until(() => settings.IsVisible); await context.Window.ShowSettingsSectionAsync("ConnectedApps");
         foreach (var expander in settings.GetVisualDescendants().OfType<Expander>()) expander.IsExpanded = true;
         context.Window.UpdateLayout();
         Click(settings, "Add rule");

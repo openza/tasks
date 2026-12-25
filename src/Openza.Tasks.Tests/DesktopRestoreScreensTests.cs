@@ -103,7 +103,7 @@ public sealed class DesktopRestoreScreensTests(EditorTestSession fixture)
             var texts = Texts(workspace);
             Assert.Contains("Not sent (from a restored backup): Change the title to \"Water the plants\". Send it to Todoist, or discard it.", texts);
             Assert.Contains("Not sent (from a restored backup): Mark as completed. The task is not linked to Todoist, so this change can't be sent. Update Todoist yourself if needed, then discard it.", texts);
-            workspace.GetVisualDescendants().OfType<TextBlock>().First(text => text.Text == "Failed provider changes").BringIntoView();
+            workspace.GetVisualDescendants().OfType<TextBlock>().First(text => text.Text == "Changes not sent to connected apps").BringIntoView();
             window.UpdateLayout();
             Save(window, "send-or-discard.png");
             // The change that can't be sent offers only Discard.

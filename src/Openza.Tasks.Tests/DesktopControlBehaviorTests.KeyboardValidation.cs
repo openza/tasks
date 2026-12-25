@@ -150,8 +150,8 @@ public sealed partial class DesktopControlBehaviorTests
     {
         context.Window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var settings = context.Window.FindControl<ScrollViewer>("SettingsWorkspace")!;
-        foreach (var expander in settings.GetVisualDescendants().OfType<Expander>()) expander.IsExpanded = true;
-        context.Window.UpdateLayout();
+        await Until(() => settings.IsVisible);
+        await context.Window.ShowSettingsSectionAsync("BackupAndRestore");
         var toggle = settings.GetVisualDescendants().OfType<ToggleSwitch>().Single(control => Equals(control.Content, "Automatic OneDrive backup"));
         toggle.BringIntoView();
         await Task.Delay(100);

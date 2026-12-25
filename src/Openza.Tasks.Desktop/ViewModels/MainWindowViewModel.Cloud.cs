@@ -61,6 +61,7 @@ public sealed partial class MainWindowViewModel
             {
                 CloudBackups.Clear();
                 _oneDriveLastChecked = null;
+                ClearOneDriveSignInProblem();
                 CloudStatus = "Not checked yet.";
                 OnPropertyChanged(nameof(HasOneDriveAccount));
                 RefreshOneDriveCheckTime();
@@ -88,6 +89,7 @@ public sealed partial class MainWindowViewModel
             OnPropertyChanged(nameof(HasConnectedTaskApp));
             OnPropertyChanged(nameof(IsMicrosoftToDoConnected));
             StatusMessage = "Microsoft To Do disconnected; existing tasks remain";
+            ClearProviderProblem(IntegrationIds.MicrosoftToDo);
         });
     }
 
@@ -151,7 +153,12 @@ public sealed partial class MainWindowViewModel
             if (uploaded.Count == 0 || await RefreshCloudBackupsCoreAsync())
                 CloudStatus = uploadedStatus;
         }
-        catch (Exception exception) { CloudStatus = $"Cloud backup failed: {exception.Message}"; SetOneDriveProblem(exception); }
+        catch (Exception exception)
+        {
+            CloudStatus = $"Cloud backup failed: {exception.Message}";
+            // Backup may have been turned off while this upload ran: then there is nothing to fix.
+            if (_preferencesStore.Load().OneDriveEnabled) SetOneDriveProblem(exception, fromUpload: true);
+        }
         finally { _cloudGate.Release(); }
     }
 
@@ -194,7 +201,7 @@ public sealed partial class MainWindowViewModel
             CloudBackups.Clear();
             foreach (var backup in backups) CloudBackups.Add(backup);
             _oneDriveLastChecked = DateTimeOffset.Now;
-            SetOneDriveProblem(null);
+            SetOneDriveProblem(null, clearsUpload: false);
             RefreshOneDriveCheckTime();
             RebuildRestoreBackups();
             return true;
@@ -202,7 +209,7 @@ public sealed partial class MainWindowViewModel
         catch (Exception exception)
         {
             CloudStatus = $"Couldn't load OneDrive backups: {exception.Message}";
-            if (IsSignInRequired(exception)) SetOneDriveProblem(exception);
+            if (IsSignInRequired(exception) && _preferencesStore.Load().OneDriveEnabled) SetOneDriveProblem(exception);
             if (!quiet) ReportError(CloudStatus);
             return false;
         }

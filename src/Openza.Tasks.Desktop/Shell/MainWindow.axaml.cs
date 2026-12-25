@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.LogicalTree;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -88,6 +89,11 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     {
         _preferencesStore = viewModel.PreferencesStore;
         InitializeComponent();
+        // The list of Settings parts sits beside the page and shows with it, at once.
+        SettingsWorkspace.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == IsVisibleProperty) SettingsHost.IsVisible = SettingsWorkspace.IsVisible;
+        };
         InitializeQuickAdd();
         InitializeShortcuts();
         TaskList.AddHandler(KeyDownEvent, OnTaskListKeyDownTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -1015,6 +1021,49 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     private async void OnGetStartedRestoreClicked(object? sender, RoutedEventArgs e) =>
         await OpenSettingsAsync(showRestore: true);
 
+    private string _settingsSection = "General";
+
+    private void OnSettingsSectionClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { Tag: string section }) ShowSettingsSection(section);
+    }
+
+    /// <summary>Shows one part of Settings; the list on the left marks it.</summary>
+    internal void ShowSettingsSection(string section)
+    {
+        var changed = section != _settingsSection;
+        _settingsSection = section;
+        foreach (var (key, title) in SettingsSections)
+        {
+            var shown = key == section;
+            this.FindControl<Control>($"SettingsSection{key}")!.IsVisible = shown;
+            this.FindControl<Avalonia.Controls.Primitives.ToggleButton>($"SettingsNav{key}")!.IsChecked = shown;
+            if (shown) SettingsSectionTitle.Text = title;
+        }
+        if (changed) SettingsWorkspace.Offset = default;
+    }
+
+    /// <summary>Shows the part of Settings that holds this control.</summary>
+    internal void ShowSettingsSectionOf(Control control)
+    {
+        foreach (var (key, _) in SettingsSections)
+            if (this.FindControl<Control>($"SettingsSection{key}") is { } section && (control == section || control.GetVisualAncestors().Contains(section) || control.GetLogicalAncestors().Contains(section)))
+            {
+                ShowSettingsSection(key);
+                return;
+            }
+    }
+
+    private static readonly (string Key, string Title)[] SettingsSections =
+    [
+        ("General", "General"),
+        ("Sync", "Sync"),
+        ("ConnectedApps", "Connected apps"),
+        ("SpacesAndLabels", "Spaces and labels"),
+        ("BackupAndRestore", "Backup and restore"),
+        ("About", "About"),
+    ];
+
     private async Task OpenSettingsAsync(bool showAppConnections = false, bool showRestore = false)
     {
         if (!await ViewModel.SaveSelectedAsync()) return;
@@ -1022,6 +1071,10 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         TaskWorkspace.IsVisible = false;
         SyncWorkspace.IsVisible = false;
         SettingsWorkspace.IsVisible = true;
+        if (showAppConnections) ShowSettingsSection("ConnectedApps");
+        else if (showRestore) ShowSettingsSection("BackupAndRestore");
+        else if (ViewModel.HasSetupChecklist || ViewModel.HasPersonalCloudTaskConflicts) ShowSettingsSection("Sync");
+        else ShowSettingsSection(_settingsSection);
         ViewModel.RefreshOneDriveCheckTime();
         _oneDriveCheckTimer.Start();
         if (showAppConnections)
@@ -1049,7 +1102,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (SettingsWorkspace.IsVisible)
-                    SettingsWorkspace.Offset = new Vector(0, AppConnectionsHeading.Bounds.Y);
+                    SettingsWorkspace.Offset = default;
             }, DispatcherPriority.Background);
         }
         else if (showRestore)
@@ -1084,6 +1137,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             SetupChecklistTarget.GitHub => GitHubSignInButton,
             _ => ConnectOneDriveBackupButton,
         };
+        ShowSettingsSectionOf(control);
         // Focus scrolls to the setting once an expander that was closed has laid out its content.
         await Dispatcher.UIThread.InvokeAsync(() =>
         {

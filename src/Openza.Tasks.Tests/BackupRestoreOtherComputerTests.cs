@@ -306,7 +306,7 @@ public sealed class BackupRestoreOtherComputerTests : IDisposable
 
             Assert.Equal((1, 0), (result.WaitingAppChangeCount, result.UnsendableAppChangeCount));
             Assert.Contains("1 change was still waiting for Todoist and was not sent", result.Notice, StringComparison.Ordinal);
-            Assert.Contains("Failed provider changes", result.Notice, StringComparison.Ordinal);
+            Assert.Contains("Changes not sent to connected apps", result.Notice, StringComparison.Ordinal);
             Assert.DoesNotContain("openza sync", result.Notice, StringComparison.Ordinal);
             Assert.Equal(backupHash, Hash(old.DatabasePath));
             var changes = new ProviderWriteFailureApplicationService(live);

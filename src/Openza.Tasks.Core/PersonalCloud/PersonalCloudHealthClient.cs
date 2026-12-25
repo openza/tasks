@@ -72,6 +72,10 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
             var bulkTaskEdits = body.Capabilities is { ValueKind: JsonValueKind.Object } bulkFeatures && bulkFeatures.TryGetProperty("bulkTaskEdits", out bulk);
             if (bulkTaskEdits && (!workspace || !ExactCapability(bulk, "protocolVersion") || !Integer(bulk, "protocolVersion", 1)))
                 throw new PersonalCloudK0ContractException("health_mismatch", "Invalid bulk task edits capability.");
+            JsonElement order = default;
+            var checklistOrder = body.Capabilities is { ValueKind: JsonValueKind.Object } orderFeatures && orderFeatures.TryGetProperty("checklistOrder", out order);
+            if (checklistOrder && (!workspace || body.SchemaVersion < 32 || !ExactCapability(order, "protocolVersion") || !Integer(order, "protocolVersion", 1)))
+                throw new PersonalCloudK0ContractException("health_mismatch", "Invalid checklist order capability.");
             var catalogProtocol = ParseProviderCatalog(body.Capabilities);
             var catalog = catalogProtocol > 0;
             var paging = ParseWorkspacePaging(body.Capabilities);
@@ -93,6 +97,7 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
                 SupportsProjectMove = projectMove,
                 SupportsTaskTrash = taskTrash,
                 SupportsBulkTaskEdits = bulkTaskEdits,
+                SupportsChecklistOrder = checklistOrder,
                 SupportsFanoutBudget = ParseFanoutBudget(body.Capabilities),
                 SupportsCatchupStatus = ParseCatchupStatus(body.Capabilities),
                 SupportsProviderObservedReopen = providerObservedReopen,
@@ -255,6 +260,7 @@ public sealed record PersonalCloudHealth(string ArtifactVersion, int SchemaVersi
     public bool SupportsLabelSpaces { get; init; }
     public bool SupportsProjectMove { get; init; }
     public bool SupportsTaskTrash { get; init; }
+    public bool SupportsChecklistOrder { get; init; }
     public bool SupportsBulkTaskEdits { get; init; }
     public bool SupportsProviderCatalog { get; init; }
     public int ProviderCatalogProtocolVersion { get; init; }

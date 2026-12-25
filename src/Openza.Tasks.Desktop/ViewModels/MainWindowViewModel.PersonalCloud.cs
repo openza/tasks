@@ -51,6 +51,7 @@ public sealed partial class MainWindowViewModel
         var hadConflicts = HasPersonalCloudTaskConflicts;
         UpdateInPlace(PersonalCloudTaskConflicts, conflicts, IsSameConflict);
         OnPropertyChanged(nameof(HasPersonalCloudTaskConflicts));
+        RebuildSyncProblems();
         OnPropertyChanged(nameof(PersonalCloudStatusText));
         if (conflicts.Count > 0) PersonalCloudSummaryText = CurrentTaskConflictSummary(conflicts.Count);
         else if (hadConflicts && IsPersonalCloudConnected)
@@ -188,6 +189,7 @@ public sealed partial class MainWindowViewModel
         PersonalCloudStatusText = progress.Phase switch
         {
             PersonalCloudInitialSyncPhase.Complete => "Connected",
+            PersonalCloudInitialSyncPhase.Blocked when progress.ErrorCode == PersonalCloudSetupService.TaskConflictsOpenCode => "Conflicts to settle",
             PersonalCloudInitialSyncPhase.Blocked => "Sync blocked",
             PersonalCloudInitialSyncPhase.Interrupted => "Sync interrupted",
             _ => "Initial sync",
@@ -310,7 +312,7 @@ public sealed partial class MainWindowViewModel
         {
             if (!await new ProviderWriteFailureApplicationService(_store).DiscardAsync(id)) return;
             await RefreshFailedProviderWritesAsync();
-            StatusMessage = "Failed provider change discarded.";
+            StatusMessage = "Change discarded.";
         }
         catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
         finally { IsSyncing = false; _syncGate.Release(); }

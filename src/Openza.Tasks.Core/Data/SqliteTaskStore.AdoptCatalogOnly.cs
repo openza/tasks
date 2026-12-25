@@ -65,9 +65,14 @@ public sealed partial class SqliteTaskStore
                 owners.Add((reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
         if (owners is not [var (catalogId, owner, labelNames)]) return false;
         // The owner's copy carries the connected app's labels. A label only here would keep the copies apart.
-        var cloudLabels = new JsonObject { ["labels"] = new JsonArray((JsonNode.Parse(labelNames ?? "[]") as JsonArray ?? [])
-            .Select(name => (JsonNode?)new JsonObject { ["name"] = JoinText(name) }).ToArray()) };
-        if (!await LabelsAlreadyOnCloudCopyAsync(connection, conflict.Id, cloudLabels, cancellationToken).ConfigureAwait(false)) return false;
+        var itemLabels = (JsonNode.Parse(labelNames ?? "[]") as JsonArray ?? []).Select(name => JoinText(name)?.Trim())
+            .OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var hereLabels = connection.CreateCommand();
+        hereLabels.CommandText = "SELECT l.name FROM task_labels tl JOIN labels l ON l.id=tl.label_id WHERE tl.task_id=@id";
+        hereLabels.Parameters.AddWithValue("@id", conflict.Id);
+        await using (var reader = await hereLabels.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                if (!itemLabels.Contains(reader.GetString(0).Trim())) return false;
 
         // Asked once, ever: a refused or unanswered request is not repeated, and the card comes back for the person.
         if (await ScalarTextAsync(connection, "SELECT entity_id FROM personal_cloud_workspace_records WHERE instance_id=@i AND kind=@k AND entity_id=@c",

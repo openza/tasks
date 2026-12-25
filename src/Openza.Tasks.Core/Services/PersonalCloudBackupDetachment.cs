@@ -60,7 +60,7 @@ public sealed record RestoreResult(
                 paragraphs.Add(string.Join(" ", unsent.Where(text => text.Length > 0)));
             if (WaitingAppChangeCount > 0)
                 paragraphs.Add($"{Changes(WaitingAppChangeCount)} still waiting for {ConnectedApps ?? "a connected app"} and {(WaitingAppChangeCount == 1 ? "was" : "were")} not sent. "
-                    + "To send or discard each one, open Sync and look under Failed provider changes."
+                    + "To send or discard each one, open Sync and look under Changes not sent to connected apps."
                     + (UnsendableAppChangeCount == 0 ? "" : $" {UnsendableAppChangeCount} of them can't be sent as things are; the list says why."));
             return paragraphs;
         }
