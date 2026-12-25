@@ -1,7 +1,9 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Openza.Tasks.Desktop.ViewModels;
 
 namespace Openza.Tasks.Desktop.Views;
@@ -24,7 +26,10 @@ public sealed partial class TaskEditorView : UserControl
         {
             picker.AddHandler(PointerReleasedEvent, (_, e) =>
             {
-                if (picker.IsEnabled && !picker.IsDropDownOpen && e.InitialPressMouseButton == MouseButton.Left)
+                // Only a press on the date itself: a day picked in the open calendar also
+                // reaches here, and must not open it again.
+                if (picker.IsEnabled && !picker.IsDropDownOpen && e.InitialPressMouseButton == MouseButton.Left &&
+                    e.Source is Visual source && source.FindAncestorOfType<TextBox>(includeSelf: true)?.TemplatedParent == picker)
                     picker.IsDropDownOpen = true;
             }, RoutingStrategies.Bubble, handledEventsToo: true);
         }
