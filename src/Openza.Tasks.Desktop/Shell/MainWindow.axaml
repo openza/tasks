@@ -538,7 +538,7 @@
                     </Grid>
 
                     <!-- Task editor -->
-                    <Border x:Name="DetailsPane" Grid.Column="2" Background="{DynamicResource OpenzaDetailPaneBackgroundBrush}" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="1,0,0,0" IsVisible="False">
+                    <Border x:Name="DetailsPane" Grid.Column="2" Background="{DynamicResource OpenzaPanelSurfaceBrush}" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="1,0,0,0" IsVisible="False">
                         <views:TaskEditorView x:Name="TaskEditor" />
                     </Border>
 

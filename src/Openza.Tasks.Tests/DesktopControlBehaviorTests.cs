@@ -19,6 +19,7 @@ using Openza.Tasks.Desktop.Dialogs;
 using Openza.Tasks.Desktop.Services;
 using Openza.Tasks.Desktop.Shell;
 using Openza.Tasks.Desktop.ViewModels;
+using Openza.Tasks.Desktop.Views;
 
 namespace Openza.Tasks.Tests;
 
@@ -705,10 +706,9 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         await Task.CompletedTask;
     });
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task Inspector_completion_button_and_checkbox_complete_and_reopen(bool checkbox) => Run(async context =>
+    // The open task's ring is its only completion control: the footer has Saved and More.
+    [Fact]
+    public Task Inspector_ring_completes_and_reopens() => Run(async context =>
     {
         foreach (var completed in new[] { true, false })
         {
@@ -717,8 +717,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
             await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
             context.Window.UpdateLayout();
             var pane = context.Window.FindControl<Border>("DetailsPane")!;
-            Button control = checkbox ? pane.GetVisualDescendants().OfType<CheckBox>().Single() :
-                FindButton(pane, completed ? "Complete" : "Reopen");
+            Button control = pane.GetVisualDescendants().OfType<StatusRing>().Single();
             control.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.IsCompleted == completed);
             await Until(() => !context.Vm.IsBusy && control.IsEnabled);
@@ -778,7 +777,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await UntilAsync(async () => !(await context.Store.GetTaskAsync("task-0"))!.Labels.Any(label => label.Name == "new"),
             () => $"labels={context.Vm.DetailLabels}; selected={context.Vm.SelectedTask?.Task.Id}; status={context.Vm.StatusMessage}; button enabled={remove.IsEnabled}");
-        var copy = (MenuFlyout)FindButton(pane, "Copy task").Flyout!;
+        var copy = context.Window.EditorMoreMenuItem("Copy");
         Assert.NotNull(context.Window.Clipboard);
         foreach (var item in copy.Items.OfType<MenuItem>().Where(item => item.IsVisible))
         {

@@ -503,6 +503,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         Grid.SetColumnSpan(TaskHeaderCommands, narrowProjectWidth > 0 ? 2 : 1);
 
         ProjectsCommand.IsVisible = narrow && showProjects && !showDetails && !_connectedPaneOpen;
+        TaskEditor.CoversList = narrow && showDetails;
 
         if (narrow && (showDetails || _connectedPaneOpen))
         {
@@ -1245,7 +1246,13 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     async void ITaskEditorHost.OnMoveTaskToSpaceClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { DataContext: SpaceNavigationItemViewModel targetSpace })
+        var targetSpace = sender switch
+        {
+            MenuItem { Tag: SpaceNavigationItemViewModel space } => space,
+            Button { DataContext: SpaceNavigationItemViewModel space } => space,
+            _ => null,
+        };
+        if (targetSpace is not null)
         {
             await ViewModel.MoveSelectedTaskToSpaceAsync(targetSpace);
         }

@@ -114,6 +114,8 @@ public sealed class DesktopThemeController : IDisposable
             "OpenzaBorderBrush", "OpenzaSeparatorBrush", "OpenzaChipForegroundBrush", "OpenzaDangerBrush",
             "OpenzaSelectionBorderBrush");
         Brushes(colors.Background, "OpenzaOnDangerBrush");
+        Brushes(colors.Background, "OpenzaPanelSurfaceBrush", "OpenzaPanelHoverBrush", "OpenzaPanelFieldBrush");
+        Brushes(colors.Foreground, "OpenzaPanelRailBrush", "OpenzaPanelFocusBrush");
         Brushes(colors.Highlight, "OpenzaAccentBrush", "OpenzaAccentHoverBrush", "OpenzaAccentPressedBrush");
         Brushes(colors.HighlightText, "OpenzaOnAccentBrush");
         Brushes(colors.Highlight, "AccentButtonBackground", "AccentButtonBackgroundPointerOver", "AccentButtonBackgroundPressed");

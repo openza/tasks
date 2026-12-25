@@ -154,12 +154,10 @@ public sealed partial class DesktopControlBehaviorTests
         await context.Vm.CreateSpaceAsync("A much longer destination name for menu width");
         await context.Vm.SelectTaskAsync(context.Vm.Tasks.First());
         context.Window.UpdateLayout();
-        var move = FindButton(context.Window.FindControl<Border>("DetailsPane")!, "Move to space");
-        move.Flyout!.ShowAt(move); await Task.Delay(60);
-        var choices = Assert.IsType<ItemsControl>(((Flyout)move.Flyout).Content);
-        foreach (var button in choices.GetVisualDescendants().OfType<Button>())
-            Assert.True(button.Bounds.Width >= choices.Bounds.Width - 1, $"{button.Content} leaves an unclickable strip in the space menu.");
-        move.Flyout.Hide();
+        // Move to space is now a submenu of the open task's More menu, made of menu items.
+        var move = context.Window.EditorMoreMenuItem("Move to space");
+        Assert.Contains(move.Items.OfType<MenuItem>(), item => Equals(item.Header, "A much longer destination name for menu width"));
+        ((MenuFlyout)context.Window.FindEditorControl<Button>("DetailMoreButton")!.Flyout!).Hide();
     });
 
     [Theory]
