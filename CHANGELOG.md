@@ -4,6 +4,36 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-25
+
+### What's new
+
+**A fresh look**
+- A calmer design. Every task has one circle: it shows the task's status, and clicking it finishes the task.
+- A task opens in a panel beside the list that reads like a page. Your notes show as formatted text.
+- Long titles wrap instead of being cut off, and switching between lists is faster.
+
+**Plan your way**
+- Repeating tasks: daily, weekly, monthly or yearly, on the days you choose, or a set time after you finish.
+- Add a checklist inside a task. When it grows, turn the task into a project.
+- Plan your week in Calendar by dragging tasks onto a day.
+- The Projects page shows all your tasks, the ones with no project, and how many each project has. Projects can have notes too.
+
+**Quicker**
+- Press F1 to see every keyboard shortcut.
+- Add a task from any app with one key. Turn it on in Settings.
+- Select several tasks at once to change them together.
+
+**Safer**
+- Deleted tasks stay in Recently deleted for 30 days, and Undo brings back what you just deleted.
+- Restore any backup from one list, even a backup from another computer.
+
+**Sync**
+- The Sync page says in plain words what is waiting and what needs you. Sync problems no longer cover your list.
+- Connecting a computer that already has tasks to Personal Cloud no longer makes duplicates.
+- Bring in Microsoft To Do lists, with their reminders and steps.
+- Many fixes that keep Todoist and Openza in step.
+
 ### Added
 - Tasks that Todoist no longer has are listed on the Sync page. Keep them in Openza or delete them; they are no longer unlinked without telling you.
 - Dismiss a waiting request to a connected app on the Sync page.
