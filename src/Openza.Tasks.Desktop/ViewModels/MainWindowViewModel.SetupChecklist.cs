@@ -13,7 +13,6 @@ public sealed record SetupChecklistItem(SetupChecklistTarget Target, string Text
 /// <summary>What a newly paired computer still lacks, because pairing does not bring it over.</summary>
 public sealed partial class MainWindowViewModel
 {
-    private const string AlreadyListedWarning = " Afterwards, Connected may list tasks you already have. Don't add those again.";
     private bool _isGitHubConnected;
     private bool _todoistConnectionLoaded;
     private bool _todoistRulesLoaded;
@@ -45,12 +44,12 @@ public sealed partial class MainWindowViewModel
             if (linked.Contains(IntegrationIds.Todoist))
             {
                 if (!IsTodoistConnected)
-                    items.Add(new(SetupChecklistTarget.Todoist, "Connect Todoist to refresh Todoist-linked tasks." + AlreadyListedWarning, "Go to Todoist"));
+                    items.Add(new(SetupChecklistTarget.Todoist, "Connect Todoist to refresh Todoist-linked tasks.", "Go to Todoist"));
                 if (HasNoTodoistRoutingRules)
                     items.Add(new(SetupChecklistTarget.TodoistRules, "Todoist rules are set on each computer. This one has none.", "Go to Todoist rules"));
             }
             if (linked.Contains(IntegrationIds.MicrosoftToDo) && preferences.MicrosoftToDoAccount is null)
-                items.Add(new(SetupChecklistTarget.MicrosoftToDo, "Connect Microsoft To Do to refresh its linked tasks." + AlreadyListedWarning, "Go to Microsoft To Do"));
+                items.Add(new(SetupChecklistTarget.MicrosoftToDo, "Connect Microsoft To Do to refresh its linked tasks.", "Go to Microsoft To Do"));
             if (!_isGitHubConnected)
                 items.Add(new(SetupChecklistTarget.GitHub, "GitHub is not connected on this computer. It is only needed to create issues from tasks.", "Go to GitHub"));
             if (!preferences.OneDriveEnabled)

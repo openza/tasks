@@ -1,6 +1,6 @@
 # Design: pairing a computer that already has tasks
 
-Status: proposal for [issue 251](https://github.com/openza/tasks/issues/251). Nothing here is built. The owner's answers to the [open questions](#questions-for-the-owner) come first.
+Status: agreed for [issue 251](https://github.com/openza/tasks/issues/251). The owner answered all five [questions](#questions-for-the-owner) on 25 December 2026, each as recommended. Step 2 is the first one built.
 
 ## The problem
 
@@ -111,7 +111,7 @@ A change that is being sent at that moment, or has an unknown outcome, blocks th
 
 **Old deletions.** With "Combine both", a local task whose ID the cloud has never seen could be new here or deleted elsewhere before the cloud was filled. The data cannot tell these apart. The window therefore gives the count, and "Use my Personal Cloud tasks" is the answer for an old copy.
 
-**Skipped items** are a local decision today. Syncing them needs a cloud field, so that is a later step.
+**Skipped items** follow the user to every computer (answer 5, its own pull request). No cloud field is needed: the catalog record of the owning computer already carries `isSkipped`, and the web app already asks the owner to skip or restore an item. Another computer that sees the same item takes over a skip made elsewhere, and asks the owner for a skip or unskip made there. On first contact, skipped wins.
 
 ## Taking over Todoist from a removed computer
 
@@ -213,7 +213,7 @@ All tests use made-up data, two temporary databases and a fake Worker. The Worke
 Each one is small, useful alone and safe to release.
 
 1. **Tasks: make the saved copy restorable.** The `pre-pairing` reason, exemption from pruning, and restore after disconnecting. Shares its check with issue 253.
-2. **Tasks: match by provider source.** Link intake items to cloud tasks by hash after a pull and a refresh. This already stops Connected from offering tasks that are in the cloud.
+2. **Tasks: match by provider source.** Connected stops offering, and refuses to add, an item whose app and hashed item ID match a task that Personal Cloud brought here. The item is not marked as added, so this computer does not start refreshing a task that another computer keeps up to date; linking the raw provider ID to the cloud task comes with "Combine both" in step 8.
 3. **Personal Cloud: takeover from a revoked device.** The Worker operation for sources with a live task, its capability flag and D1 tests. It builds on the existing release of a revoked computer. Tasks without a recorded owner stay refused in this step.
 4. **Tasks: use the takeover** when Todoist or Microsoft To Do is connected.
 5. **Personal Cloud: tasks without a recorded owner.** The owner's decision in the Web settings, and the report of which apps a computer handles.
@@ -227,6 +227,16 @@ Each one is small, useful alone and safe to release.
 Steps 3 and 5 change the Worker, and step 6 changes the local database schema. All three need the owner's approval before release, and the Worker must be updated before step 4 has any effect. `docs/move-to-a-new-computer.md` and the text in the pairing window change with step 8.
 
 ## Questions for the owner
+
+Answered on 25 December 2026:
+
+1. Preselect "Use my Personal Cloud tasks" only after a clear 30-day gap, or when nothing recent exists only on this computer.
+2. Tasks with only the same title are kept apart, and the window shows how many look alike.
+3. A new computer takes over the sources of a live task as soon as the owning computer is revoked, without another confirmation.
+4. The `pre-pairing` copy stays until the user deletes it.
+5. Skipped Connected items follow the user to every computer, in a separate pull request right after this work.
+
+The questions as they were asked:
 
 1. **When should the app preselect "Use my Personal Cloud tasks"?**
 

@@ -176,7 +176,7 @@
                                 <DataTemplate>
                                     <Border Classes="calendar-today-row" MinHeight="78" Padding="8,12" ContextRequested="OnTodayTaskContextRequested">
                                         <Grid ColumnDefinitions="28,*,24" ColumnSpacing="8">
-                                            <CheckBox VerticalAlignment="Center" AutomationProperties.Name="{Binding CalendarPanelCompletionName}" IsChecked="{Binding IsCompleted, Mode=OneWay}" Click="OnTodayTaskCompletionClicked" />
+                                            <views:StatusRing Width="24" Height="32" VerticalAlignment="Center" AutomationProperties.Name="{Binding CalendarPanelCompletionName}" Status="{Binding Task.WorkflowStatus}" IsChecked="{Binding IsCompleted, Mode=OneWay}" Click="OnTodayTaskCompletionClicked" />
                                             <StackPanel Grid.Column="1" Spacing="3">
                                                 <Button Classes="task-selection-activator" MinHeight="42" Padding="4,2" Background="Transparent" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" AutomationProperties.Name="{Binding CalendarPanelAccessibleName}" ToolTip.Tip="Click to open details, or drag onto the timeline to schedule" Click="OnTodayTaskClicked">
                                                     <StackPanel Spacing="5">
