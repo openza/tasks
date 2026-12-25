@@ -250,6 +250,8 @@ public sealed partial class SqliteTaskStore
             DELETE FROM spaces WHERE id<>@default AND id NOT IN (SELECT entity_id FROM personal_cloud_workspace_records WHERE instance_id=@i AND kind='spaces')
               AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.space_id=spaces.id)
               AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.space_id=spaces.id)
+              AND NOT EXISTS(SELECT 1 FROM labels l WHERE l.space_id=spaces.id)
+              AND NOT EXISTS(SELECT 1 FROM provider_source_items i WHERE i.suggested_space_id=spaces.id)
             """;
         spaces.Parameters.AddWithValue("@i", instanceId);
         spaces.Parameters.AddWithValue("@default", SpaceIds.Default);

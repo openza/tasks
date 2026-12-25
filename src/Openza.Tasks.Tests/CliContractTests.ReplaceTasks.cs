@@ -27,12 +27,19 @@ public sealed partial class CliContractTests
 
         var unconfirmed = await RunInProcessAsync(dependencies, "personal-cloud", "replace-tasks");
         Assert.Equal(5, unconfirmed.ExitCode);
-        Assert.Contains("7 tasks only on this computer will be removed, and 83 tasks from Personal Cloud will be added.", unconfirmed.Stderr);
+        Assert.Contains("7 tasks on this computer will be removed, and 83 tasks from Personal Cloud will be added.", unconfirmed.Stderr);
         Assert.Equal(0, cloud.Replacements);
 
-        var confirmed = await RunInProcessAsync(dependencies, "personal-cloud", "replace-tasks", "--yes", "--format", "json");
-        AssertSuccess(confirmed);
+        // The number read in the dry run must still hold.
+        var unexpected = await RunInProcessAsync(dependencies, "personal-cloud", "replace-tasks", "--yes", "--expect-removed", "2");
+        Assert.Equal(4, unexpected.ExitCode);
+        Assert.Equal(0, cloud.Replacements);
+
+        var confirmed = await RunInProcessAsync(dependencies, "personal-cloud", "replace-tasks", "--yes", "--expect-removed", "7", "--format", "json");
+        Assert.True(confirmed.ExitCode == 0, confirmed.Stderr);
         Assert.Equal(1, cloud.Replacements);
+        Assert.True(cloud.CopySaved);
+        Assert.Contains("Before replacing tasks", confirmed.Stderr);
         using (var document = JsonDocument.Parse(confirmed.Stdout))
             Assert.True(document.RootElement.GetProperty("data").GetProperty("replaced").GetBoolean());
     }
@@ -66,10 +73,14 @@ public sealed partial class CliContractTests
         public Task<PersonalCloudReplaceBlocker?> GetReplaceTasksBlockerAsync(CancellationToken cancellationToken = default) => Task.FromResult(Blocker);
         public Task<PersonalCloudReplacePreview> PreviewReplaceTasksAsync(CancellationToken cancellationToken = default) =>
             Blocker is { } blocker ? Task.FromException<PersonalCloudReplacePreview>(blocker.ToException()) : Task.FromResult(preview);
-        public Task<PersonalCloudReplaceResult> ReplaceTasksAsync(PersonalCloudReplacePreview shown, CancellationToken cancellationToken = default)
+        public bool CopySaved { get; private set; }
+        public async Task<PersonalCloudReplaceResult> ReplaceTasksAsync(PersonalCloudReplacePreview shown, Func<CancellationToken, Task> saveCopy,
+            CancellationToken cancellationToken = default)
         {
+            await saveCopy(cancellationToken);
+            CopySaved = true;
             Replacements++;
-            return Task.FromResult(new PersonalCloudReplaceResult(false, shown));
+            return new PersonalCloudReplaceResult(false, shown);
         }
     }
 }

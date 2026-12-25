@@ -22,60 +22,71 @@ public sealed partial class MainWindowViewModel
     }
 
     /// <summary>
-    /// Saves a copy of this computer's tasks, replaces them with the Personal Cloud's if the counts are still the
-    /// ones shown, then syncs.
+    /// Downloads again, saves a copy of this computer's tasks, replaces them with the Personal Cloud's if the counts
+    /// are still the ones shown, then syncs.
     /// </summary>
     public async Task<ReplaceTasksResult> ReplaceTasksAsync(PersonalCloudReplacePreview shown, CancellationToken cancellationToken = default)
     {
         if (_personalCloudSetup is not IPersonalCloudReplaceTasksService service)
             return new(ReplaceTasksOutcome.NeedsAttention, Message: "Replacing tasks is not available in this build.");
+        // Replacing removes tasks: without a saved copy it does not go ahead.
+        if (_backupService.Value is not { } backupService)
+            return new(ReplaceTasksOutcome.NeedsAttention, Message: "A copy of the tasks on this computer could not be saved here, so nothing was changed.");
         IsConnectingPersonalCloud = true;
         try
         {
-            // Replacing removes tasks: without a saved copy it does not go ahead.
-            if (_backupService.Value is not { } backupService)
-                return new(ReplaceTasksOutcome.NeedsAttention, Message:
-                    "A copy of the tasks on this computer could not be saved here, so nothing was changed.");
-            {
-                try { await Task.Run(() => backupService.CreatePreReplaceBackupAsync(cancellationToken), cancellationToken); }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
-                {
-                    return new(ReplaceTasksOutcome.NeedsAttention, Message:
-                        "A copy of the tasks on this computer could not be saved. Nothing was changed. Check that the disk has free space, then try again.");
-                }
-            }
             PersonalCloudReplaceResult result;
-            try { result = await Task.Run(() => service.ReplaceTasksAsync(shown, cancellationToken), cancellationToken); }
+            try
+            {
+                result = await Task.Run(() => service.ReplaceTasksAsync(shown, async token =>
+                {
+                    try { await backupService.CreatePreReplaceBackupAsync(token); }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+                    {
+                        throw new CopyNotSavedException(exception);
+                    }
+                }, cancellationToken), cancellationToken);
+            }
+            catch (CopyNotSavedException)
+            {
+                return new(ReplaceTasksOutcome.NeedsAttention, Message:
+                    "A copy of the tasks on this computer could not be saved. Nothing was changed. Check that the disk has free space, then try again.");
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return new(ReplaceTasksOutcome.NeedsAttention, Message: "Stopped. Nothing was changed.");
+            }
             catch (Exception exception) when (ReplaceTasksMessage(exception) is { } message) { return new(ReplaceTasksOutcome.NeedsAttention, Message: message); }
             if (result.CountsChanged) return new(ReplaceTasksOutcome.CountsChanged, result.Preview);
 
-            await RefreshExternalTaskChangesAsync();
+            // From here the tasks are replaced; nothing below may report otherwise.
             PersonalCloudStatusText = "Connected";
-            PersonalCloudSummaryText = "The tasks on this computer now match your Personal Cloud. A copy of the earlier tasks is in Restore backups.";
+            PersonalCloudSummaryText = ReplacedSummary;
             try
             {
+                await RefreshExternalTaskChangesAsync();
                 var sync = await SyncPersonalCloudWithProgressAsync(cancellationToken);
                 if (!IsPausedBy(sync) && sync.BlockedCode is not null)
                 {
                     PersonalCloudStatusText = "Sync blocked";
-                    PersonalCloudSummaryText = CloudSyncSummary(sync, PersonalCloudSummaryText);
+                    PersonalCloudSummaryText = CloudSyncSummary(sync, ReplacedSummary);
                 }
             }
-            catch (Exception exception) when (exception is PersonalCloudK0ContractException or HttpRequestException or IOException)
+            catch (Exception)
             {
-                // The tasks are replaced. Only the follow-up sync failed, and the next sync catches up.
+                // Only the follow-up sync failed, and the next sync catches up.
+                PersonalCloudSummaryText = ReplacedSummary;
             }
             return new(ReplaceTasksOutcome.Replaced, result.Preview);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            return new(ReplaceTasksOutcome.NeedsAttention, Message: "Stopped. Nothing was changed.");
         }
         finally
         {
             IsConnectingPersonalCloud = false;
         }
     }
+
+    internal const string ReplacedSummary = "The tasks on this computer now match your Personal Cloud. " +
+        "To get the earlier tasks back, disconnect Personal Cloud, restore \"Before replacing tasks\" in Restore backups, then pair again and choose \"Combine both\".";
 
     private static string? ReplaceTasksMessage(Exception exception) => exception switch
     {
@@ -89,9 +100,15 @@ public sealed partial class MainWindowViewModel
         PersonalCloudK0ContractException { Code: "upgrade_required" } =>
             "Your Personal Cloud needs an update first. Choose Update in Manage Personal Cloud, then try again.",
         PersonalCloudK0ContractException { Code: "sync_busy" } => "A sync is running. Wait for it to finish, then try again.",
-        PersonalCloudK0ContractException or HttpRequestException or IOException or TaskCanceledException =>
+        PersonalCloudK0ContractException { Code: "bootstrap_changed" } =>
+            "Your Personal Cloud kept changing while Openza downloaded it. Nothing was changed. Try again in a moment.",
+        PersonalCloudK0ContractException { Code: "unauthorized" or "invalid_response" or "sync_incomplete" } error =>
+            $"{error.Message} Nothing was changed.",
+        HttpRequestException or TaskCanceledException or PersonalCloudK0ContractException =>
             "Openza could not reach your Personal Cloud. Nothing was changed. Check the connection, then try again.",
         Microsoft.Data.Sqlite.SqliteException => "Openza could not replace the tasks on this computer. Nothing was changed. Try again.",
         _ => null,
     };
+
+    private sealed class CopyNotSavedException(Exception inner) : Exception("The restore point could not be saved.", inner);
 }

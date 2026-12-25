@@ -14,10 +14,12 @@ public interface IPersonalCloudReplaceTasksService
     /// <summary>Downloads the cloud's tasks and counts what would change. Changes nothing.</summary>
     Task<PersonalCloudReplacePreview> PreviewReplaceTasksAsync(CancellationToken cancellationToken = default);
     /// <summary>
-    /// Downloads again and replaces, if the counts still match <paramref name="shown"/>. The caller saves a
-    /// restore point first, and syncs afterwards.
+    /// Downloads again and, if the counts still match <paramref name="shown"/>, calls <paramref name="saveCopy"/>
+    /// and replaces. The copy is made after the download, with no sync running, just before the replacement; if it
+    /// throws, nothing is replaced. The caller syncs afterwards.
     /// </summary>
-    Task<PersonalCloudReplaceResult> ReplaceTasksAsync(PersonalCloudReplacePreview shown, CancellationToken cancellationToken = default);
+    Task<PersonalCloudReplaceResult> ReplaceTasksAsync(PersonalCloudReplacePreview shown, Func<CancellationToken, Task> saveCopy,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed partial class PersonalCloudSetupService : IPersonalCloudReplaceTasksService
@@ -32,9 +34,15 @@ public sealed partial class PersonalCloudSetupService : IPersonalCloudReplaceTas
         WithStagedCloudTasksAsync((current, store, transfer) =>
             store.PreviewPersonalCloudReplaceAsync(current.InstanceId, current.DeviceId, transfer, cancellationToken), cancellationToken);
 
-    public Task<PersonalCloudReplaceResult> ReplaceTasksAsync(PersonalCloudReplacePreview shown, CancellationToken cancellationToken = default) =>
-        WithStagedCloudTasksAsync((current, store, transfer) =>
-            store.ReplacePersonalCloudTasksAsync(current.InstanceId, current.DeviceId, transfer, shown, cancellationToken), cancellationToken);
+    public Task<PersonalCloudReplaceResult> ReplaceTasksAsync(PersonalCloudReplacePreview shown, Func<CancellationToken, Task> saveCopy,
+        CancellationToken cancellationToken = default) =>
+        WithStagedCloudTasksAsync(async (current, store, transfer) =>
+        {
+            var now = await store.PreviewPersonalCloudReplaceAsync(current.InstanceId, current.DeviceId, transfer, cancellationToken).ConfigureAwait(false);
+            if (now != shown) return new PersonalCloudReplaceResult(true, now);
+            await saveCopy(cancellationToken).ConfigureAwait(false);
+            return await store.ReplacePersonalCloudTasksAsync(current.InstanceId, current.DeviceId, transfer, shown, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken);
 
     private async Task<T> WithStagedCloudTasksAsync<T>(Func<PersonalCloudConnectionProfile, SqliteTaskStore, string, Task<T>> use,
         CancellationToken cancellationToken)

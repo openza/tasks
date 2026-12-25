@@ -55,12 +55,15 @@ public sealed partial class PersonalCloudReplaceTasksWindow : Window
 
     internal static string ChangeText(PersonalCloudReplacePreview preview)
     {
-        var removed = preview.Removed == 0 ? "No task is only on this computer, so none will be removed."
-            : preview.Removed == 1 ? "1 task that is only on this computer will be removed."
-            : $"{preview.Removed} tasks that are only on this computer will be removed.";
+        var removed = preview.Removed == 0 ? "No task will be removed."
+            : preview.Removed == 1 ? "1 task on this computer will be removed."
+            : $"{preview.Removed} tasks on this computer will be removed.";
+        var trash = preview.RemovedFromRecentlyDeleted == 0 ? ""
+            : preview.RemovedFromRecentlyDeleted == 1 ? " 1 task in Recently deleted will be removed too."
+            : $" {preview.RemovedFromRecentlyDeleted} tasks in Recently deleted will be removed too.";
         var added = preview.Added == 0 ? "" : preview.Added == 1 ? " 1 task will be added from Personal Cloud."
             : $" {preview.Added} tasks will be added from Personal Cloud.";
-        return removed + added;
+        return removed + trash + added;
     }
 
     private void ShowMessage(string message)

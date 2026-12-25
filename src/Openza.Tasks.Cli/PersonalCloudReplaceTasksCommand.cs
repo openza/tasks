@@ -11,10 +11,15 @@ internal static partial class OpenzaCli
     {
         var yes = new Option<bool>("--yes") { Description = "Confirm replacing the tasks on this computer." };
         var dryRun = new Option<bool>("--dry-run") { Description = "Show what would change, and change nothing." };
+        var expectRemoved = new Option<int?>("--expect-removed")
+        {
+            Description = "Refuse unless exactly this many tasks would be removed, as the dry run showed.",
+        };
         var command = new Command("replace-tasks",
             "Replace the tasks on this computer with your Personal Cloud's. Saves a restore point first; refused while changes wait to be sent.");
         command.Options.Add(yes);
         command.Options.Add(dryRun);
+        command.Options.Add(expectRemoved);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
         {
             if (context.ConnectionStore.Load() is null)
@@ -41,14 +46,31 @@ internal static partial class OpenzaCli
                         $"{DescribeReplace(preview)} Nothing was changed. Re-run with --yes to replace them.", ReplaceData(preview, false));
                     return ConfirmationRequired;
                 }
-                try { await CreateBackupService(context).CreatePreReplaceBackupAsync(cancellationToken); }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+                if (parseResult.GetValue(expectRemoved) is { } expected && expected != preview.Removed + preview.RemovedFromRecentlyDeleted)
                 {
-                    context.Output.WriteError(UnexpectedError, "backup_failed",
-                        "A restore point of the tasks on this computer could not be saved. Nothing was changed.");
+                    context.Output.WriteError(Conflict, "counts_changed",
+                        $"{DescribeReplace(preview)} That is not the {expected} you expected. Nothing was changed.", ReplaceData(preview, false));
+                    return Conflict;
+                }
+                var backups = CreateBackupService(context);
+                PersonalCloudReplaceResult result;
+                try
+                {
+                    result = await service.ReplaceTasksAsync(preview, async token =>
+                    {
+                        try { await backups.CreatePreReplaceBackupAsync(token); }
+                        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+                        {
+                            throw new PersonalCloudK0ContractException("backup_failed",
+                                "A restore point of the tasks on this computer could not be saved. Nothing was changed.", exception);
+                        }
+                    }, cancellationToken);
+                }
+                catch (PersonalCloudK0ContractException exception) when (exception.Code == "backup_failed")
+                {
+                    context.Output.WriteError(UnexpectedError, exception.Code, exception.Message);
                     return UnexpectedError;
                 }
-                var result = await service.ReplaceTasksAsync(preview, cancellationToken);
                 if (result.CountsChanged)
                 {
                     context.Output.WriteError(Conflict, "counts_changed",
@@ -57,6 +79,9 @@ internal static partial class OpenzaCli
                     return Conflict;
                 }
                 WriteReplacePreview(context.Output, result.Preview, replaced: true);
+                // Standard error, so the versioned JSON and TSV output keeps its shape.
+                Console.Error.WriteLine("A restore point of the earlier tasks was saved. To get them back, disconnect Personal Cloud in the app, " +
+                    "restore \"Before replacing tasks\", then pair again and choose \"Combine both\".");
                 return Success;
             }
             catch (PersonalCloudK0ContractException exception)
@@ -70,7 +95,8 @@ internal static partial class OpenzaCli
     }
 
     private static string DescribeReplace(PersonalCloudReplacePreview preview) =>
-        $"{Tasks(preview.Removed)} only on this computer will be removed, and {Tasks(preview.Added)} from Personal Cloud will be added. " +
+        $"{Tasks(preview.Removed)} on this computer will be removed, and {Tasks(preview.Added)} from Personal Cloud will be added. " +
+        (preview.RemovedFromRecentlyDeleted > 0 ? $"{Tasks(preview.RemovedFromRecentlyDeleted)} in Recently deleted will be removed too. " : "") +
         $"{Tasks(preview.Kept)} in both places will take the Personal Cloud version.";
 
     private static string Tasks(int count) => count == 1 ? "1 task" : $"{count.ToString(CultureInfo.InvariantCulture)} tasks";
@@ -83,6 +109,7 @@ internal static partial class OpenzaCli
         kept = preview.Kept,
         removed = preview.Removed,
         added = preview.Added,
+        removedFromRecentlyDeleted = preview.RemovedFromRecentlyDeleted,
     };
 
     private static void WriteReplacePreview(CliOutput output, PersonalCloudReplacePreview preview, bool replaced)
@@ -90,8 +117,10 @@ internal static partial class OpenzaCli
         string N(int value) => value.ToString(CultureInfo.InvariantCulture);
         output.Write(ReplaceData(preview, replaced),
             [["Replaced", replaced.ToString()], ["Tasks here", N(preview.TasksHere)], ["Tasks in Personal Cloud", N(preview.TasksInCloud)],
-             ["Removed from this computer", N(preview.Removed)], ["Added from Personal Cloud", N(preview.Added)], ["In both places", N(preview.Kept)]],
-            ["replaced", "tasks_here", "tasks_in_cloud", "removed", "added", "kept"],
-            [[replaced.ToString().ToLowerInvariant(), N(preview.TasksHere), N(preview.TasksInCloud), N(preview.Removed), N(preview.Added), N(preview.Kept)]]);
+             ["Removed from this computer", N(preview.Removed)], ["Removed from Recently deleted", N(preview.RemovedFromRecentlyDeleted)],
+             ["Added from Personal Cloud", N(preview.Added)], ["In both places", N(preview.Kept)]],
+            ["replaced", "tasks_here", "tasks_in_cloud", "removed", "removed_from_recently_deleted", "added", "kept"],
+            [[replaced.ToString().ToLowerInvariant(), N(preview.TasksHere), N(preview.TasksInCloud), N(preview.Removed),
+              N(preview.RemovedFromRecentlyDeleted), N(preview.Added), N(preview.Kept)]]);
     }
 }

@@ -5,15 +5,13 @@ using Openza.Tasks.Core.PersonalCloud;
 namespace Openza.Tasks.Core.Data;
 
 /// <summary>
-/// What "Replace this computer's tasks" would do: <see cref="Removed"/> tasks that are only here go,
-/// <see cref="Added"/> tasks that are only in Personal Cloud come, and <see cref="Kept"/> tasks in both
-/// places take the cloud's version. Counts cover open and completed tasks, not deleted ones.
+/// What "Replace this computer's tasks" would do. Open and completed tasks: <see cref="Kept"/> are in both places
+/// and take the cloud's version, <see cref="Removed"/> go (only here, or deleted in the cloud), <see cref="Added"/>
+/// come from the cloud. <see cref="RemovedFromRecentlyDeleted"/> tasks in Recently deleted here that the cloud
+/// never had are removed too.
 /// </summary>
-public sealed record PersonalCloudReplacePreview(int TasksHere, int TasksInCloud, int Kept, int Removed, int Added)
-{
-    internal static PersonalCloudReplacePreview From(PersonalCloudPairingCounts counts) =>
-        new(counts.LocalTasks, counts.CloudTasks, counts.SameId, counts.LocalTasks - counts.SameId, counts.CloudTasks - counts.SameId);
-}
+public sealed record PersonalCloudReplacePreview(int TasksHere, int TasksInCloud, int Kept, int Removed, int Added,
+    int RemovedFromRecentlyDeleted = 0);
 
 /// <param name="CountsChanged">The tasks changed since <c>shown</c>. Nothing was replaced; <see cref="Preview"/>
 /// holds the new counts, to show before asking again.</param>
@@ -61,13 +59,8 @@ public sealed partial class SqliteTaskStore
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        return EnsureCloudHasTasks(PersonalCloudReplacePreview.From(
-            await CompareWithStagedAsync(connection, instanceId, deviceId, transferId, cancellationToken).ConfigureAwait(false)));
+        return (await CompareWithStagedAsync(connection, instanceId, deviceId, transferId, cancellationToken).ConfigureAwait(false)).Preview;
     }
-
-    // A first sync has finished, so every task here was uploaded: an empty download is a fault, not a wish.
-    private static PersonalCloudReplacePreview EnsureCloudHasTasks(PersonalCloudReplacePreview preview) =>
-        preview.TasksInCloud == 0 && preview.TasksHere > 0 ? throw new PersonalCloudReplaceBlocker(PersonalCloudReplaceBlocker.CloudEmpty).ToException() : preview;
 
     /// <summary>
     /// Replaces this computer's tasks with a complete staged download, in one transaction, after checking again
@@ -81,27 +74,64 @@ public sealed partial class SqliteTaskStore
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken, immediate: true).ConfigureAwait(false);
         if (await ReadReplaceBlockerAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false) is { } blocker)
             throw blocker.ToException();
-        var match = await MatchWithStagedAsync(connection, instanceId, deviceId, transferId, cancellationToken).ConfigureAwait(false);
-        var preview = EnsureCloudHasTasks(PersonalCloudReplacePreview.From(match.Counts));
+        var (preview, cloudKnown) = await CompareWithStagedAsync(connection, instanceId, deviceId, transferId, cancellationToken).ConfigureAwait(false);
         if (preview != shown) return new(true, preview);
-        await RemoveTasksNotInCloudAsync(connection, match.SameId, cancellationToken).ConfigureAwait(false);
+        // A task the cloud knows, live or deleted, is left to the download, which keeps its rows that exist only
+        // here (time entries, reminders, links). Only tasks the cloud never had are removed first.
+        await RemoveTasksNotInCloudAsync(connection, cloudKnown, cancellationToken).ConfigureAwait(false);
         await ApplyStagedWorkspaceBootstrapAsync(connection, transferId, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
         await RemoveEmptyFoldersNotInCloudAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new(false, preview);
     }
 
-    private async Task<PersonalCloudPairingCounts> CompareWithStagedAsync(SqliteConnection connection, string instanceId, string deviceId,
-        string transferId, CancellationToken cancellationToken) =>
-        (await MatchWithStagedAsync(connection, instanceId, deviceId, transferId, cancellationToken).ConfigureAwait(false)).Counts;
-
-    private async Task<PersonalCloudPairingMatch> MatchWithStagedAsync(SqliteConnection connection, string instanceId, string deviceId,
-        string transferId, CancellationToken cancellationToken)
+    private static async Task<(PersonalCloudReplacePreview Preview, IReadOnlySet<string> CloudKnown)> CompareWithStagedAsync(SqliteConnection connection,
+        string instanceId, string deviceId, string transferId, CancellationToken cancellationToken)
     {
         var pages = await ReadStagedWorkspacePageCountAsync(connection, transferId, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
-        var local = (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false))
-            .Where(task => task.IntegrationId == IntegrationIds.Local).ToList();
-        return PersonalCloudPairingComparer.Match(local, ReadStagedWorkspaceSnapshots(connection, transferId, pages, cancellationToken), DateTimeOffset.UtcNow);
+        var cloudLive = new HashSet<string>(StringComparer.Ordinal);
+        var cloudKnown = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var snapshot in ReadStagedWorkspaceSnapshots(connection, transferId, pages, cancellationToken))
+        {
+            foreach (var task in snapshot.GetProperty("tasks").EnumerateArray())
+            {
+                if (task.TryGetProperty("id", out var id) && id.GetString() is { } taskId)
+                {
+                    cloudKnown.Add(taskId);
+                    if (!task.TryGetProperty("deletedAt", out var deleted) || deleted.ValueKind == System.Text.Json.JsonValueKind.Null) cloudLive.Add(taskId);
+                }
+            }
+            foreach (var tombstone in snapshot.GetProperty("tombstones").EnumerateArray())
+                if (tombstone.TryGetProperty("entityKind", out var kind) && kind.GetString() == "task" &&
+                    tombstone.TryGetProperty("entityId", out var entity) && entity.GetString() is { } entityId)
+                    cloudKnown.Add(entityId);
+        }
+        cloudLive.ExceptWith(TombstonedIds(connection, transferId, pages, cancellationToken));
+        var live = new HashSet<string>(StringComparer.Ordinal);
+        var trashed = new HashSet<string>(StringComparer.Ordinal);
+        var read = connection.CreateCommand();
+        read.CommandText = "SELECT t.id, EXISTS(SELECT 1 FROM recently_deleted_tasks d WHERE d.task_id=t.id) FROM tasks t WHERE t.integration_id=@local";
+        read.Parameters.AddWithValue("@local", IntegrationIds.Local);
+        await using (var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                (reader.GetBoolean(1) ? trashed : live).Add(reader.GetString(0));
+        var kept = live.Count(cloudLive.Contains);
+        var preview = new PersonalCloudReplacePreview(live.Count, cloudLive.Count, kept, live.Count - kept, cloudLive.Count(id => !live.Contains(id)),
+            trashed.Count(id => !cloudKnown.Contains(id)));
+        // A first sync has finished, so every task here was uploaded: an empty download is a fault, not a wish.
+        if (preview.TasksInCloud == 0 && preview.TasksHere > 0) throw new PersonalCloudReplaceBlocker(PersonalCloudReplaceBlocker.CloudEmpty).ToException();
+        return (preview, cloudKnown);
+    }
+
+    private static HashSet<string> TombstonedIds(SqliteConnection connection, string transferId, int pages, CancellationToken cancellationToken)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var snapshot in ReadStagedWorkspaceSnapshots(connection, transferId, pages, cancellationToken))
+            foreach (var tombstone in snapshot.GetProperty("tombstones").EnumerateArray())
+                if (tombstone.TryGetProperty("entityKind", out var kind) && kind.GetString() == "task" &&
+                    tombstone.TryGetProperty("entityId", out var entity) && entity.GetString() is { } entityId)
+                    ids.Add(entityId);
+        return ids;
     }
 
     private async Task<PersonalCloudReplaceBlocker?> ReadReplaceBlockerAsync(SqliteConnection connection, string instanceId, string deviceId,
@@ -124,6 +154,16 @@ public sealed partial class SqliteTaskStore
         }
         try { await EnsureNoPendingPersonalCloudIntentsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false); }
         catch (PersonalCloudK0ContractException error) when (error.Code == "pending_intents") { return new(PersonalCloudReplaceBlocker.ChangesWaiting); }
+        // Completions held until the cloud is updated, and reopens or unlinks seen in Todoist or Microsoft To Do, wait to be sent too.
+        foreach (var (table, filter) in new[] { ("personal_cloud_deferred_historical_completions", ""), ("personal_cloud_provider_observed_reopens", "") })
+        {
+            if (!await SqliteReadValues.TableExistsAsync(connection, table, cancellationToken).ConfigureAwait(false)) continue;
+            var waiting = connection.CreateCommand();
+            waiting.CommandText = $"SELECT EXISTS(SELECT 1 FROM {table} WHERE instance_id=@i{filter})";
+            waiting.Parameters.AddWithValue("@i", instanceId);
+            if (Convert.ToInt64(await waiting.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0)
+                return new(PersonalCloudReplaceBlocker.ChangesWaiting);
+        }
         foreach (var table in new[] { "pending_completions", "pending_task_date_updates", "pending_task_title_updates", "failed_provider_writes" })
         {
             if (!await SqliteReadValues.TableExistsAsync(connection, table, cancellationToken).ConfigureAwait(false)) continue;

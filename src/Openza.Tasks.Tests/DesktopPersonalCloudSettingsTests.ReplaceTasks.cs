@@ -34,7 +34,7 @@ public sealed partial class DesktopPersonalCloudSettingsTests
             Assert.Equal("42 tasks", dialog.FindControl<TextBlock>("LocalCount")!.Text);
             Assert.Equal("118 tasks", dialog.FindControl<TextBlock>("CloudCount")!.Text);
             Assert.Equal("35 tasks are in both places and take the Personal Cloud version.", dialog.FindControl<TextBlock>("KeptLine")!.Text);
-            Assert.Equal("7 tasks that are only on this computer will be removed. 83 tasks will be added from Personal Cloud.",
+            Assert.Equal("7 tasks on this computer will be removed. 83 tasks will be added from Personal Cloud.",
                 dialog.FindControl<TextBlock>("ChangeLine")!.Text);
             var replace = dialog.FindControl<Button>("ReplaceButton")!;
             Assert.Equal("Replace tasks", replace.Content);
@@ -48,7 +48,9 @@ public sealed partial class DesktopPersonalCloudSettingsTests
 
             Assert.False(dialog.IsVisible);
             Assert.Same(preview, service.Replaced);
+            Assert.True(service.CopySaved);
             Assert.Contains("now match your Personal Cloud", vm.PersonalCloudSummaryText);
+            Assert.Contains("disconnect Personal Cloud, restore \"Before replacing tasks\"", vm.PersonalCloudSummaryText);
         }
         finally { dialog.Close(); manage.Close(); owner.Close(); }
         return true;
@@ -104,10 +106,14 @@ public sealed partial class DesktopPersonalCloudSettingsTests
         public Task<PersonalCloudReplacePreview> PreviewReplaceTasksAsync(CancellationToken cancellationToken = default) =>
             Blocker is { } blocker ? Task.FromException<PersonalCloudReplacePreview>(blocker.ToException()) : Task.FromResult(preview);
 
-        public Task<PersonalCloudReplaceResult> ReplaceTasksAsync(PersonalCloudReplacePreview shown, CancellationToken cancellationToken = default)
+        public bool CopySaved { get; private set; }
+        public async Task<PersonalCloudReplaceResult> ReplaceTasksAsync(PersonalCloudReplacePreview shown, Func<CancellationToken, Task> saveCopy,
+            CancellationToken cancellationToken = default)
         {
+            await saveCopy(cancellationToken);
+            CopySaved = true;
             Replaced = shown;
-            return Task.FromResult(new PersonalCloudReplaceResult(false, shown));
+            return new PersonalCloudReplaceResult(false, shown);
         }
     }
 }

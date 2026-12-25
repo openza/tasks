@@ -70,6 +70,6 @@ internal sealed class WindowsSessionCloudService(WindowsContinuitySession sessio
     public Task<Openza.Tasks.Core.Data.PersonalCloudReplacePreview> PreviewReplaceTasksAsync(CancellationToken cancellationToken = default) =>
         Run(() => ReplaceTasks.PreviewReplaceTasksAsync(cancellationToken));
     public Task<Openza.Tasks.Core.Data.PersonalCloudReplaceResult> ReplaceTasksAsync(Openza.Tasks.Core.Data.PersonalCloudReplacePreview shown,
-        CancellationToken cancellationToken = default) =>
-        Run(() => ReplaceTasks.ReplaceTasksAsync(shown, cancellationToken));
+        Func<CancellationToken, Task> saveCopy, CancellationToken cancellationToken = default) =>
+        Run(() => ReplaceTasks.ReplaceTasksAsync(shown, saveCopy, cancellationToken));
 }
