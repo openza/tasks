@@ -134,14 +134,15 @@ Open None tasks appear in Projects > All tasks, in their project or No project, 
 Task-list views accept `open`,
 `no-project`, `inbox`, `next` (`next-actions` is an alias), `waiting`, `someday`, `today`,
 `calendar`, `overdue`, `completed`, or `all`. The default `open` view matches
-**Projects > All tasks** on desktop. `no-project` lists open tasks and subtasks
-without a project, regardless of workflow status. Use `--space` to scope the
+**Projects > All tasks** on desktop. `no-project` lists open top-level tasks
+without a project, regardless of workflow status; checklist items (subtasks)
+count as part of their task. Add `--include-subtasks` to list items too. Use `--space` to scope the
 list to one space. Dates use `YYYY-MM-DD`.
 
 `project list --format json` includes an `openStatusCounts` object for every
 project, with integer counts for `none`, `inbox`, `next`, `waiting`, and
-`someday` (zero when there are no matches). These counts include open subtasks
-assigned to the project. Text and TSV project list columns are unchanged.
+`someday` (zero when there are no matches). These counts cover open top-level tasks;
+checklist items (subtasks) count as part of their task. Text and TSV project list columns are unchanged.
 
 Workflow status is independent of completion and project assignment. `none`
 means no workflow status; `inbox` is the default and is not the same as `none`.

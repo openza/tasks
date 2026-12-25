@@ -2318,19 +2318,10 @@ public sealed partial class DesktopControlBehaviorTests
                 item.Kind == (completed ? TaskListKind.Completed : TaskListKind.Open)));
         }
         await Until(() => ListOptionsIdle(context.Window) && !context.Vm.IsBusy);
-        var trigger = context.Window.FindControl<WrapPanel>("TaskFilterCommands")!.Children.OfType<Button>().Last();
-        var flyout = (Flyout)trigger.Flyout!;
-        flyout.ShowAt(trigger);
-        context.Window.UpdateLayout();
-        var filters = ((StackPanel)flyout.Content!).Children.OfType<ComboBox>().ToArray();
-        var selectionEvents = 0;
-        foreach (var filter in filters) filter.SelectionChanged += (_, _) => selectionEvents++;
+        var flyout = OpenListOptions(context.Window);
 
         await context.Vm.CreateTaskAsync(new("Reveal outside current list", "", null, completed ? 4 : 0, 2, null, "", true));
         await Until(() => ListOptionsIdle(context.Window) && !context.Vm.IsBusy);
-        // Arriving from another list, the controls go straight to the cleared filters, so only a
-        // reveal within the same list moves them.
-        if (!changeView) Assert.True(selectionEvents >= 3, "Bound controls must exercise the coalesced shell event path.");
         Assert.Equal("Reveal outside current list", context.Vm.SelectedTask!.Task.Title);
         Assert.Equal(0, context.Vm.PriorityFilterIndex);
         Assert.Equal(0, context.Vm.RepeatFilterIndex);
@@ -2354,15 +2345,13 @@ public sealed partial class DesktopControlBehaviorTests
             Assert.Equal(1, restarted.PriorityFilterIndex);
             Assert.Equal(2, restarted.RepeatFilterIndex);
             Assert.Equal(label.LabelId, restarted.SelectedLabelFilter?.LabelId);
-            var button = window.FindControl<WrapPanel>("TaskFilterCommands")!.Children.OfType<Button>().Last();
-            var picker = (Flyout)button.Flyout!;
-            picker.ShowAt(button);
-            window.UpdateLayout();
-            var choices = ((StackPanel)picker.Content!).Children.OfType<ComboBox>().ToArray();
+            var picker = OpenListOptions(window);
+            MenuItem Choice(string menu, int index) =>
+                picker.Items.OfType<MenuItem>().Single(item => (string?)item.Header == menu).Items.OfType<MenuItem>().ElementAt(index);
             // Ordinary rapid user selections still coalesce and persist after the reveal.
-            choices[0].SelectedIndex = 2;
-            choices[1].SelectedIndex = 1;
-            choices[2].SelectedItem = restarted.LabelFilterOptions.First(item => item.LabelId is null);
+            Choice("Show only priority", 2).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Choice("Repeating tasks", 1).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Choice("Show only label", 0).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Until(() => ListOptionsIdle(window) && !restarted.IsBusy);
             var updated = context.Preferences.Load().TaskViewSettings[key];
             Assert.Equal(2, updated.PriorityFilterIndex);

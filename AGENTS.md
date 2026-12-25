@@ -3,7 +3,7 @@
 Also follow the shared Openza guidance in `../AGENTS.md`. Keep this file limited to Tasks-specific constraints and commands.
 
 ## Platforms
-- Active targets: Linux (Snap, .deb, .rpm) and Windows Avalonia MSIX; the Microsoft Store currently serves the Avalonia host. Windows is validated in CI only; the optional Windows job is a nonblocking early warning, not package acceptance.
+- Active targets: Linux (Snap, .deb, .rpm) and Windows Avalonia MSIX; the Microsoft Store currently serves the Avalonia host. Windows is validated in CI only; the required Windows job blocks merges on smoke-test failures but is not package acceptance.
 - WinUI stays frozen: `src/Openza.Tasks/` (WinUI 3) gets no changes, releases or removal. Use it only as historical reference; build all UI in Avalonia.
 - Keep Core, Application and Desktop cross-platform and Windows-compatible; put OS-specific behaviour behind platform services.
 - Package continuity supports Dev and Production only; Preview is rejected. No automatic import of legacy Flutter-era stores. Details: `docs/windows-transition.md`.
@@ -21,7 +21,7 @@ Also follow the shared Openza guidance in `../AGENTS.md`. Keep this file limited
 ## Build, Test, and Development Commands
 - `dotnet test src/Openza.Tasks.Tests/Openza.Tasks.Tests.csproj -c Release` runs the shared test suite.
 - From `src/Openza.Tasks.Desktop`, `dotnet restore` and `dotnet build -c Release --no-restore` validate Avalonia on Linux with its desktop SDK selection. Restore and run the shared tests from that directory as well.
-- CI requires `build-test-linux` and `build-snap`. The optional Windows `build-test` job builds Avalonia and runs `Category=WindowsSmoke` on code PRs and pushes to main; the full Windows suite runs weekly and on manual dispatch.
+- CI requires `build-test-linux`, `build-snap` and the Windows `build-test` job. `build-test` builds Avalonia and runs `Category=WindowsSmoke` on code PRs and merge groups; the full Windows suite runs after every push to main, weekly and on manual dispatch.
 - On Linux, `./dev.sh` launches the Avalonia app.
 - `./dev-cli.sh` runs the CLI against the isolated Dev channel; never override it to use Production during development.
 - `snapcraft pack` builds the strict Production Snap containing the Avalonia app and CLI. Snap artifacts belong under ignored `artifacts/snap/`; do not publish or install them without explicit approval.

@@ -2,6 +2,7 @@ using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Application.Sync;
+using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Desktop.Services.Continuity;
 
 namespace Openza.Tasks.Desktop.ViewModels;
@@ -328,6 +329,18 @@ public sealed partial class MainWindowViewModel
         catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
     }
 
+    internal static string KeptMissingTaskMessage(KeptMissingTask kept)
+    {
+        if (kept.Repeat is { } repeat)
+        {
+            var text = repeat.Describe();
+            return $"Task kept in Openza. It still repeats: {char.ToLowerInvariant(text[0])}{text[1..]}.";
+        }
+        return kept.RepeatNotKept is { } lost
+            ? $"Task kept in Openza, but its repeat \u201c{lost}\u201d couldn't be brought over. Set the repeat again in the task."
+            : "Task kept in Openza.";
+    }
+
     public async Task ReviewMissingProviderTaskAsync(string taskId, bool delete)
     {
         if (!await _syncGate.WaitAsync(0)) return;
@@ -338,7 +351,12 @@ public sealed partial class MainWindowViewModel
             {
                 if (await _taskService.DeleteMissingProviderTaskAsync(taskId)) ShowTaskDeletionUndo(taskId);
             }
-            else if (await _taskService.KeepMissingProviderTaskAsync(taskId) is not null) StatusMessage = "Task kept in Openza.";
+            else if (await _taskService.KeepMissingProviderTaskWithRepeatAsync(taskId) is { } kept)
+            {
+                // A lost repeat stays on screen until read: the user has something to do.
+                if (kept.RepeatNotKept is null) StatusMessage = KeptMissingTaskMessage(kept);
+                else SetPersistentStatusMessage(KeptMissingTaskMessage(kept));
+            }
             // Keeping the task also drops its unsent changes for the app.
             await RefreshSyncPageAsync();
             await RefreshCloudBacklogAsync();

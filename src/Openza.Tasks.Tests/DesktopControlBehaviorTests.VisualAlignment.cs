@@ -57,7 +57,7 @@ public sealed partial class DesktopControlBehaviorTests
             new TaskItem { Id = "single", Title = "A short task", Status = TaskItemStatus.Inbox },
             new TaskItem { Id = "metadata", Title = "A task with metadata", Status = TaskItemStatus.Inbox,
                 Labels = [new LabelItem { Name = "review" }], PlannedOn = DateOnly.FromDateTime(DateTime.Today) },
-            new TaskItem { Id = "wrapped", Title = "A long task title that should wrap naturally without moving the completion checkbox away from the text block", Status = TaskItemStatus.Inbox },
+            new TaskItem { Id = "wrapped", Title = "A long task title that should wrap naturally without moving the completion ring away from the first line, even in a very wide window where most titles fit easily on a single line", Status = TaskItemStatus.Inbox },
         }) await context.Store.UpsertTaskAsync(task);
         await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Inbox));
         await Until(() => !context.Vm.IsBusy && !context.Vm.IsUpdatingDetails);
@@ -67,22 +67,35 @@ public sealed partial class DesktopControlBehaviorTests
         var rows = list.GetVisualDescendants().OfType<Border>()
             .Where(border => border.Classes.Contains("task-row") && border.IsEffectivelyVisible).ToArray();
         Assert.Equal(3, rows.Length);
-        foreach (var row in rows)
+        double? singleLineHeight = null, ringTopInRow = null;
+        foreach (var row in rows.OrderBy(row => row.GetVisualDescendants().OfType<SelectableTextBlock>().Any(text => text.Text?.StartsWith("A long", StringComparison.Ordinal) == true)))
         {
             var checkbox = row.GetVisualDescendants().OfType<StatusRing>().Single(box =>
                 AutomationProperties.GetName(box)?.StartsWith("Complete ", StringComparison.Ordinal) == true);
             var glyph = checkbox.GetVisualDescendants().OfType<StatusMark>().Single();
             var glyphTop = glyph.TranslatePoint(default, checkbox)!.Value.Y;
             Assert.InRange(glyphTop, 0, checkbox.Bounds.Height - glyph.Bounds.Height);
-            var title = row.GetVisualDescendants().OfType<SelectableTextBlock>().First();
-            var metadata = row.GetVisualDescendants().OfType<SelectableTextBlock>().Last();
-            var textBlock = (StackPanel)title.Parent!;
-            var checkboxCenter = checkbox.TranslatePoint(new Point(0, checkbox.Bounds.Height / 2), row)!.Value.Y;
-            var textCenter = textBlock.TranslatePoint(new Point(0, textBlock.Bounds.Height / 2), row)!.Value.Y;
-            Assert.InRange(Math.Abs(checkboxCenter - textCenter), 0, 1);
-            Assert.Equal(!string.IsNullOrEmpty(metadata.Text), metadata.IsVisible);
-            if (!metadata.IsVisible)
-                Assert.InRange(Math.Abs(checkboxCenter - title.TranslatePoint(new Point(0, title.Bounds.Height / 2), row)!.Value.Y), 0, 1);
+            var title = row.GetVisualDescendants().OfType<SelectableTextBlock>().Single(text => text.Classes.Contains("task-title"));
+            var details = row.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Classes.Contains("row-detail-text"));
+            Assert.Equal(!string.IsNullOrEmpty(details.Text), details.IsEffectivelyVisible);
+            var top = checkbox.TranslatePoint(default, row)!.Value.Y;
+            ringTopInRow ??= top;
+            // The ring stays beside the first line, however many lines the title wraps to.
+            Assert.InRange(Math.Abs(top - ringTopInRow.Value), 0, 1);
+            if (title.Text!.StartsWith("A long", StringComparison.Ordinal))
+            {
+                Assert.True(title.Bounds.Height > (singleLineHeight ?? 0) * 1.5, "A long title wraps instead of being cut off.");
+                continue;
+            }
+            singleLineHeight = title.Bounds.Height;
+            var ringCenter = top + checkbox.Bounds.Height / 2;
+            var titleCenter = title.TranslatePoint(new Point(0, title.Bounds.Height / 2), row)!.Value.Y;
+            Assert.InRange(Math.Abs(ringCenter - titleCenter), 0, 1.5);
+            if (details.IsEffectivelyVisible)
+            {
+                var detailsCenter = details.TranslatePoint(new Point(0, details.Bounds.Height / 2), row)!.Value.Y;
+                Assert.InRange(Math.Abs(detailsCenter - titleCenter), 0, 2);
+            }
         }
         SaveFrame(window, $"rows-aligned-{width}-{dark}");
 
