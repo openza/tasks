@@ -32,7 +32,7 @@ Keep the old computer until you have checked the new one. Moving never deletes t
 9. On the old computer, sync once more and check that Settings still says **Connected**, with no changes waiting and no conflicts. Conflicting edits that you haven't decided on exist only there.
 10. If you no longer use the old computer, open **Settings → Manage Personal Cloud** on it and choose **Disconnect**. If you don't have it any more, revoke it in your Personal Cloud's Web settings.
 
-Tasks that the old computer added from Todoist or Microsoft To Do stay tied to that computer in Personal Cloud, even after you revoke it. They come over, but the new computer may not be able to update all their details from the app.
+Tasks that the old computer added from Todoist or Microsoft To Do stay tied to that computer while it is connected. Once you disconnect or revoke it, the next sync on a computer connected to the same Todoist or Microsoft To Do account takes them over, and that computer keeps them up to date from then on. This needs an up-to-date Personal Cloud; with an older one, the new computer may not be able to update all their details from the app.
 
 ### If the new computer already has tasks
 

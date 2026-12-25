@@ -68,6 +68,8 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
             catch (OperationCanceledException) { throw; }
             catch (Exception) { /* No fresh account/source evidence: leave every request unclaimed. */ }
         }
+        if (providers.Count > 0)
+            await TakeOverSourcesAsync(snapshots, cancellationToken).ConfigureAwait(false);
         if (await store.SupportsPersonalCloudWorkspaceAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) &&
             await delivery.IsCatalogEnabledAsync(cancellationToken).ConfigureAwait(false))
         {

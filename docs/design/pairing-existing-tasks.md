@@ -124,7 +124,7 @@ What is left is **sources with a live task**. The Worker keeps them with the old
 Proposed rule: **a computer can take over the source of a live task when the owning computer has been revoked.**
 
 1. The new computer connects to Todoist with its own sign-in and refreshes.
-2. For sources it can see there, it sends their hashes in small pages to a new `provider.source.takeover` operation.
+2. For sources it can see there, and that the cloud lists as candidates, it sends one `source.takeover` per task (built as `source.takeover` in openza/personal-cloud#22).
 3. For each hash, one atomic batch in the Worker checks that:
    - the caller is an active `provider_bridge` device;
    - the recorded owner is revoked (a task without a recorded owner needs [more](#tasks-without-a-recorded-owner));
@@ -215,7 +215,7 @@ Each one is small, useful alone and safe to release.
 1. **Tasks: make the saved copy restorable.** The `pre-pairing` reason, exemption from pruning, and restore after disconnecting. Shares its check with issue 253.
 2. **Tasks: match by provider source.** Connected stops offering, and refuses to add, an item whose app and hashed item ID match a task that Personal Cloud brought here. The item is not marked as added, so this computer does not start refreshing a task that another computer keeps up to date; linking the raw provider ID to the cloud task comes with "Combine both" in step 8.
 3. **Personal Cloud: takeover from a revoked device.** The Worker operation for sources with a live task, its capability flag and D1 tests. It builds on the existing release of a revoked computer. Tasks without a recorded owner stay refused in this step.
-4. **Tasks: use the takeover** when Todoist or Microsoft To Do is connected.
+4. **Tasks: use the takeover** when Todoist or Microsoft To Do is connected. Each sync with a connected app reads the cloud's takeover candidates (`GET /v1/provider/takeover-candidates`, same rule as the operation), sends `source.takeover` only for those whose item this computer sees in its own app, and links a task to its Connected item once the cloud names this computer as the owner. The link stores only the app's item ID on the task and uploads nothing.
 5. **Personal Cloud: tasks without a recorded owner.** The owner's decision in the Web settings, and the report of which apps a computer handles.
 6. **Tasks: compare before uploading.** Staged download, state, counts and resume, without the choice window: until step 8, a computer with unmatched tasks behaves as today.
 7. **Tasks: change a task's ID safely.** The full list of references with its tests, not used by the app yet.
