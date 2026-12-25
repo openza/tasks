@@ -37,10 +37,14 @@ public sealed class DesktopDatePickerTypingTests(EditorTestSession fixture)
                 while (vm.SelectedNavigation is null || vm.IsBusy) await Task.Delay(10, deadline.Token);
                 await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
                 await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "a"));
-                window.UpdateLayout();
+                await window.ShowEditorDetailAsync("Deadline");
 
                 var picker = window.GetLogicalDescendants().OfType<CalendarDatePicker>()
                     .Single(control => control.Name == "DetailDeadlinePicker");
+                // Showing the line opens its calendar; start from it closed.
+                await Task.Delay(50);
+                picker.IsDropDownOpen = false;
+                window.UpdateLayout();
                 var icon = picker.TranslatePoint(new Point(picker.Bounds.Width - 14, picker.Bounds.Height / 2), window)!.Value;
                 window.MouseDown(icon, MouseButton.Left);
                 window.MouseUp(icon, MouseButton.Left);
