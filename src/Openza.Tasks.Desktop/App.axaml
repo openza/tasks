@@ -107,6 +107,10 @@
             <Setter Property="MinHeight" Value="0" />
             <Setter Property="CornerRadius" Value="4" />
         </Style>
+        <Style Selector="Button.task-project-link /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
         <Style Selector="Button.task-project-link:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource OpenzaRowHoverBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />

@@ -48,8 +48,8 @@ public class StatusPicker : WrapPanel
             var mark = new StatusMark
             {
                 Status = status.ToLegacyStatus(TaskCompletionState.Open),
-                Width = 18,
-                Height = 18,
+                Width = 16,
+                Height = 16,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false,
             };
