@@ -25,7 +25,7 @@
     <Window.Resources>
         <!-- A row's buttons and their menus, built when the row is first pointed at or focused. -->
         <DataTemplate x:Key="TaskRowActions">
-            <StackPanel Orientation="Horizontal" Spacing="4">
+            <StackPanel Orientation="Horizontal" Spacing="2">
                 <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change date for {0}'}" ToolTip.Tip="Change date" IsEnabled="{Binding Task.CanEditDate}">
                     <Button.Flyout>
                         <Flyout Placement="Bottom" Opened="OnRowDateFlyoutOpened">
@@ -37,40 +37,8 @@
                     </Button.Flyout>
                     <ic:FluentIcon Icon="Calendar" FontSize="16" />
                 </Button>
-                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change project for {0}'}" Click="OnRowProjectButtonClicked" ToolTip.Tip="Change project">
-                    <ic:FluentIcon Icon="FolderOpen" FontSize="16" />
-                </Button>
-                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change labels for {0}'}" Click="OnRowLabelsButtonClicked" ToolTip.Tip="Change labels">
-                    <ic:FluentIcon Icon="TagEdit" FontSize="16" />
-                </Button>
-                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change status for {0}'}" ToolTip.Tip="Change status">
-                    <Button.Flyout>
-                        <MenuFlyout Placement="Bottom">
-                            <MenuItem Header="Inbox" Tag="0" Click="OnRowStatusClicked"/>
-                            <MenuItem Header="Next" Tag="1" Click="OnRowStatusClicked"/>
-                            <MenuItem Header="Waiting For" Tag="2" Click="OnRowStatusClicked"/>
-                            <MenuItem Header="Someday" Tag="3" Click="OnRowStatusClicked"/>
-                            <MenuItem Header="None" Tag="5" Click="OnRowStatusClicked"/>
-                        </MenuFlyout>
-                    </Button.Flyout>
-                    <ic:FluentIcon Icon="TaskListSquare" FontSize="16" />
-                </Button>
-                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Change priority for {0}'}" ToolTip.Tip="Change priority">
-                    <Button.Flyout>
-                        <MenuFlyout Placement="Bottom">
-                            <MenuItem Header="Urgent" Tag="1" Click="OnRowPriorityClicked"/>
-                            <MenuItem Header="High" Tag="2" Click="OnRowPriorityClicked"/>
-                            <MenuItem Header="Normal" Tag="3" Click="OnRowPriorityClicked"/>
-                            <MenuItem Header="Low" Tag="4" Click="OnRowPriorityClicked"/>
-                        </MenuFlyout>
-                    </Button.Flyout>
-                    <ic:FluentIcon Icon="Flag" FontSize="16" />
-                </Button>
-                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Move {0} to another Space'}" Click="OnRowMoveSpaceButtonClicked" ToolTip.Tip="Move to Space">
-                    <ic:FluentIcon Icon="FolderArrowRight" FontSize="16" />
-                </Button>
-                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='Delete {0}'}" Click="OnRowDeleteClicked" ToolTip.Tip="Delete task">
-                    <ic:FluentIcon Icon="DeleteDismiss" FontSize="16" />
+                <Button Classes="row-action" AutomationProperties.Name="{Binding Task.Title, StringFormat='More actions for {0}'}" ToolTip.Tip="More" Click="OnRowMoreClicked">
+                    <ic:FluentIcon Icon="MoreHorizontal" FontSize="16" />
                 </Button>
             </StackPanel>
         </DataTemplate>
@@ -444,65 +412,56 @@
                                 TextChanged="OnTaskSearchTextChanged"
                                 KeyDown="OnSearchKeyDown" />
                             <WrapPanel x:Name="TaskFilterCommands" Grid.Column="1" Orientation="Horizontal">
-                                <Button MinWidth="120" Height="36" Padding="14,0" Margin="0,0,8,6" Classes="list-command" AutomationProperties.Name="{Binding SortSummary}">
-                                    <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="8" VerticalAlignment="Center">
-                                        <ic:FluentIcon VerticalAlignment="Center" Icon="ArrowSort" FontSize="17" />
-                                        <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding SortSummary}" />
-                                    </Grid>
+                                <Button Width="36" Height="36" Padding="0" Margin="0,0,8,6" Classes="list-command" ToolTip.Tip="Sort, group and filter" AutomationProperties.Name="Sort, group and filter">
+                                    <ic:FluentIcon HorizontalAlignment="Center" VerticalAlignment="Center" Icon="Filter" FontSize="18" />
                                     <Button.Flyout>
-                                        <MenuFlyout Placement="BottomEdgeAlignedLeft">
-                                            <MenuItem Header="Priority" Tag="0" Click="OnSortMenuItemClicked" />
-                                            <MenuItem Header="Date" Tag="1" Click="OnSortMenuItemClicked" />
-                                            <MenuItem Header="Newest" Tag="2" Click="OnSortMenuItemClicked" />
-                                            <MenuItem Header="Title" Tag="3" Click="OnSortMenuItemClicked" />
-                                            <MenuItem Header="Project" Tag="4" Click="OnSortMenuItemClicked" />
+                                        <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="OnListOptionsMenuOpening">
+                                            <MenuItem x:Name="SortByMenu" Header="Sort by">
+                                                <MenuItem Header="Priority" Tag="0" ToggleType="Radio" Click="OnSortMenuItemClicked" />
+                                                <MenuItem Header="Date" Tag="1" ToggleType="Radio" Click="OnSortMenuItemClicked" />
+                                                <MenuItem Header="Newest" Tag="2" ToggleType="Radio" Click="OnSortMenuItemClicked" />
+                                                <MenuItem Header="Title" Tag="3" ToggleType="Radio" Click="OnSortMenuItemClicked" />
+                                                <MenuItem Header="Project" Tag="4" ToggleType="Radio" Click="OnSortMenuItemClicked" />
+                                                <Separator />
+                                                <MenuItem Header="Ascending" Tag="d0" ToggleType="Radio" Click="OnSortDirectionOptionClicked" />
+                                                <MenuItem Header="Descending" Tag="d1" ToggleType="Radio" Click="OnSortDirectionOptionClicked" />
+                                            </MenuItem>
+                                            <MenuItem x:Name="GroupByMenu" Header="Group by" IsVisible="{Binding !IsNoProjectView}">
+                                                <MenuItem Header="None" Tag="0" ToggleType="Radio" Click="OnGroupMenuItemClicked" />
+                                                <MenuItem Header="Date" Tag="1" ToggleType="Radio" Click="OnGroupMenuItemClicked" />
+                                                <MenuItem Header="Project" Tag="2" ToggleType="Radio" Click="OnGroupMenuItemClicked" />
+                                                <MenuItem Header="Status" Tag="3" ToggleType="Radio" Click="OnGroupMenuItemClicked" />
+                                                <MenuItem Header="Priority" Tag="4" ToggleType="Radio" Click="OnGroupMenuItemClicked" />
+                                                <MenuItem Header="Label" Tag="5" ToggleType="Radio" Click="OnGroupMenuItemClicked" />
+                                                <MenuItem Header="Source" Tag="6" ToggleType="Radio" Click="OnGroupMenuItemClicked" />
+                                                <MenuItem Header="Repeating" Tag="7" ToggleType="Radio" Click="OnGroupMenuItemClicked" />
+                                                <MenuItem Header="Created date" Tag="8" ToggleType="Radio" Click="OnGroupMenuItemClicked" />
+                                                <MenuItem Header="Completed date" Tag="9" ToggleType="Radio" Click="OnGroupMenuItemClicked" />
+                                            </MenuItem>
                                             <Separator />
-                                            <MenuItem Header="Ascending" Tag="0" Click="OnSortDirectionMenuItemClicked" />
-                                            <MenuItem Header="Descending" Tag="1" Click="OnSortDirectionMenuItemClicked" />
+                                            <MenuItem x:Name="FilterLabelMenu" Header="Show only label" />
+                                            <MenuItem x:Name="FilterPriorityMenu" Header="Show only priority">
+                                                <MenuItem Header="All priorities" Tag="0" ToggleType="Radio" Click="OnPriorityOptionClicked" />
+                                                <MenuItem Header="Urgent" Tag="1" ToggleType="Radio" Click="OnPriorityOptionClicked" />
+                                                <MenuItem Header="High" Tag="2" ToggleType="Radio" Click="OnPriorityOptionClicked" />
+                                                <MenuItem Header="Normal" Tag="3" ToggleType="Radio" Click="OnPriorityOptionClicked" />
+                                                <MenuItem Header="Low" Tag="4" ToggleType="Radio" Click="OnPriorityOptionClicked" />
+                                            </MenuItem>
+                                            <MenuItem x:Name="FilterRepeatMenu" Header="Repeating tasks">
+                                                <MenuItem Header="Include" Tag="0" ToggleType="Radio" Click="OnRepeatOptionClicked" />
+                                                <MenuItem Header="Hide" Tag="1" ToggleType="Radio" Click="OnRepeatOptionClicked" />
+                                                <MenuItem Header="Show only these" Tag="2" ToggleType="Radio" Click="OnRepeatOptionClicked" />
+                                            </MenuItem>
+                                            <Separator />
+                                            <MenuItem Header="Clear filters" IsEnabled="{Binding HasActiveOptionFilters}" Click="OnClearAllFiltersClicked" />
                                         </MenuFlyout>
                                     </Button.Flyout>
                                 </Button>
-                                <Button MinWidth="120" Height="36" Padding="14,0" Margin="0,0,8,6" Classes="list-command" AutomationProperties.Name="{Binding GroupSummary}" IsVisible="{Binding !IsNoProjectView}">
-                                    <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="8" VerticalAlignment="Center">
-                                        <ic:FluentIcon VerticalAlignment="Center" Icon="GroupList" FontSize="17" />
-                                        <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding GroupSummary}" />
-                                    </Grid>
-                                    <Button.Flyout>
-                                        <MenuFlyout Placement="BottomEdgeAlignedLeft">
-                                            <MenuItem Header="None" Tag="0" Click="OnGroupMenuItemClicked" />
-                                            <MenuItem Header="Date" Tag="1" Click="OnGroupMenuItemClicked" />
-                                            <MenuItem Header="Project" Tag="2" Click="OnGroupMenuItemClicked" />
-                                            <MenuItem Header="Status" Tag="3" Click="OnGroupMenuItemClicked" />
-                                            <MenuItem Header="Priority" Tag="4" Click="OnGroupMenuItemClicked" />
-                                            <MenuItem Header="Label" Tag="5" Click="OnGroupMenuItemClicked" />
-                                            <MenuItem Header="Source" Tag="6" Click="OnGroupMenuItemClicked" />
-                                            <MenuItem Header="Repeating" Tag="7" Click="OnGroupMenuItemClicked" />
-                                            <MenuItem Header="Created date" Tag="8" Click="OnGroupMenuItemClicked" />
-                                            <MenuItem Header="Completed date" Tag="9" Click="OnGroupMenuItemClicked" />
-                                        </MenuFlyout>
-                                    </Button.Flyout>
-                                </Button>
-                                <Button MinWidth="92" Height="36" Padding="14,0" Margin="0,0,8,6" Classes="list-command" AutomationProperties.Name="{Binding FilterAutomationName}">
-                                    <Grid ColumnDefinitions="Auto,Auto" ColumnSpacing="8" VerticalAlignment="Center"><ic:FluentIcon VerticalAlignment="Center" Icon="Filter" FontSize="18" /><TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding FilterSummary}" /></Grid>
-                                    <Button.Flyout>
-                                        <Flyout Placement="BottomEdgeAlignedLeft">
-                                            <StackPanel Width="260" Margin="4" Spacing="12">
-                                                <TextBlock FontSize="16" FontWeight="SemiBold" Text="Filters" />
-                                                <ComboBox AutomationProperties.Name="Priority filter" SelectedIndex="{Binding PriorityFilterIndex, Mode=TwoWay}" SelectionChanged="OnListOptionsChanged"><ComboBoxItem Content="All priorities"/><ComboBoxItem Content="Urgent"/><ComboBoxItem Content="High"/><ComboBoxItem Content="Normal"/><ComboBoxItem Content="Low"/></ComboBox>
-                                                <ComboBox AutomationProperties.Name="Repeating filter" SelectedIndex="{Binding RepeatFilterIndex, Mode=TwoWay}" SelectionChanged="OnListOptionsChanged"><ComboBoxItem Content="Include repeating"/><ComboBoxItem Content="Exclude repeating"/><ComboBoxItem Content="Only repeating"/></ComboBox>
-                                                <ComboBox AutomationProperties.Name="Label filter" ItemsSource="{Binding LabelFilterOptions}" SelectedItem="{Binding SelectedLabelFilter, Mode=TwoWay}" SelectionChanged="OnListOptionsChanged"><ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}"/></DataTemplate></ComboBox.ItemTemplate></ComboBox>
-                                                <Button HorizontalAlignment="Stretch" IsVisible="{Binding HasActiveOptionFilters}" Click="OnClearAllFiltersClicked" Content="Reset filters" />
-                                            </StackPanel>
-                                        </Flyout>
-                                    </Button.Flyout>
-                                </Button>
                             </WrapPanel>
-                            <WrapPanel x:Name="ActiveFiltersPanel" Grid.Row="2" Grid.ColumnSpan="3" Orientation="Horizontal" IsVisible="{Binding HasActiveOptionFilters}">
-                                <Button Margin="0,0,8,6" MinHeight="30" Padding="10,2" Classes="list-command" IsVisible="{Binding HasPriorityFilter}" Content="{Binding PriorityFilterChipText}" Click="OnClearPriorityFilterClicked" />
-                                <Button Margin="0,0,8,6" MinHeight="30" Padding="10,2" Classes="list-command" IsVisible="{Binding HasRepeatFilter}" Content="{Binding RepeatFilterChipText}" Click="OnClearRepeatFilterClicked" />
-                                <Button Margin="0,0,8,6" MinHeight="30" Padding="10,2" Classes="list-command" IsVisible="{Binding HasLabelFilter}" Content="{Binding LabelFilterChipText}" Click="OnClearLabelFilterClicked" />
-                                <Button Margin="0,0,8,6" MinHeight="30" Padding="10,2" Classes="command" Content="Clear all" Click="OnClearAllFiltersClicked" />
-                            </WrapPanel>
+                            <Grid x:Name="ActiveFiltersPanel" Grid.Row="2" Grid.ColumnSpan="3" ColumnDefinitions="Auto,Auto" ColumnSpacing="12" IsVisible="{Binding HasActiveOptionFilters}">
+                                <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding FilterNotice}" />
+                                <Button Grid.Column="1" MinHeight="30" Padding="10,2" Classes="command" Content="Clear" Click="OnClearAllFiltersClicked" />
+                            </Grid>
                         </Grid>
 
                         <Grid x:Name="TaskListContent" Grid.Row="2" IsVisible="{Binding !IsCalendarTimelineView}">
@@ -527,38 +486,34 @@
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <Grid>
-                                            <Button Margin="0,14,0,7" Padding="10,6" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="{DynamicResource OpenzaChipBackgroundBrush}" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="1" CornerRadius="{DynamicResource OpenzaControlCornerRadius}" IsVisible="{Binding IsHeader}" AutomationProperties.Name="{Binding GroupTitle}" Click="OnTaskGroupHeaderClicked">
+                                            <Button Classes="group-heading" IsVisible="{Binding IsHeader}" AutomationProperties.Name="{Binding GroupTitle}" Click="OnTaskGroupHeaderClicked">
                                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                                    <TextBlock VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding GroupExpandGlyph}" />
+                                                    <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding GroupExpandGlyph}" />
                                                     <TextBlock Grid.Column="1" FontSize="14" FontWeight="SemiBold" Text="{Binding GroupTitle}" />
                                                     <TextBlock Grid.Column="2" Classes="metadata" Text="{Binding GroupCount}" />
                                                 </Grid>
                                             </Button>
-                                            <Border Classes="task-row" MinHeight="60" Padding="10,10" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,0,0,1" CornerRadius="{DynamicResource OpenzaRowCornerRadius}" IsVisible="{Binding IsTask}" Tapped="OnTaskRowTapped" PointerEntered="OnTaskRowPointerEntered">
-                                                <Grid ColumnDefinitions="24,*,Auto,24" ColumnSpacing="12">
-                                                    <CheckBox Width="24" Height="32" VerticalAlignment="Center" IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}" AutomationProperties.Name="{Binding Task.Title, StringFormat='Complete {0}'}" IsChecked="{Binding Task.IsCompleted, Mode=OneWay}" Click="OnTaskCompletionClicked" />
-                                                    <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
-                                                        <SelectableTextBlock Classes="task-title" FontSize="14" FontWeight="Medium" MaxLines="3" Text="{Binding Task.Title}" TextTrimming="CharacterEllipsis" />
-                                                        <DockPanel IsVisible="{Binding Task.ShowRowMetadataPanel}">
-                                                            <Button Classes="task-project-link" DockPanel.Dock="Left" Margin="0,0,8,0"
-                                                                    IsVisible="{Binding Task.ShowProjectLink}" AutomationProperties.Name="{Binding Task.GoToProjectAccessibleName}"
-                                                                    ToolTip.Tip="{Binding Task.GoToProjectAccessibleName}" Click="OnRowGoToProjectClicked">
-                                                                <TextBlock MaxWidth="160" Text="{Binding Task.ProjectName}" TextTrimming="CharacterEllipsis" />
-                                                            </Button>
-                                                            <SelectableTextBlock Classes="metadata" VerticalAlignment="Center" MaxLines="1" IsVisible="{Binding Task.RowMetadataText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding Task.RowMetadataText}" TextTrimming="CharacterEllipsis" />
-                                                        </DockPanel>
+                                            <Border Classes="task-row" IsVisible="{Binding IsTask}" Tapped="OnTaskRowTapped" PointerEntered="OnTaskRowPointerEntered">
+                                                <Grid ColumnDefinitions="24,*,Auto,Auto,24" ColumnSpacing="12">
+                                                    <views:StatusRing Width="24" Height="32" VerticalAlignment="Top" IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}" AutomationProperties.Name="{Binding Task.Title, StringFormat='Complete {0}'}" Status="{Binding Task.Task.WorkflowStatus}" IsChecked="{Binding Task.IsCompleted, Mode=OneWay}" Click="OnTaskCompletionClicked" />
+                                                    <SelectableTextBlock Grid.Column="1" Classes="task-title" VerticalAlignment="Center" Text="{Binding Task.Title}" />
+                                                    <StackPanel Grid.Column="2" Classes="row-details" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                                        <TextBlock Classes="row-priority" VerticalAlignment="Center" IsVisible="{Binding Task.HasPriority}" Text="{Binding Task.PriorityText, StringFormat='! {0}'}" />
+                                                        <TextBlock Classes="metadata row-detail-text" VerticalAlignment="Center" IsVisible="{Binding Task.HasRowDetails}" Text="{Binding Task.RowDetailsText}" />
+                                                        <Button Classes="task-project-link" VerticalAlignment="Center"
+                                                                IsVisible="{Binding Task.ShowProjectLink}" AutomationProperties.Name="{Binding Task.GoToProjectAccessibleName}"
+                                                                ToolTip.Tip="{Binding Task.GoToProjectAccessibleName}" Click="OnRowGoToProjectClicked">
+                                                            <TextBlock MaxWidth="180" Text="{Binding Task.ProjectName}" TextTrimming="CharacterEllipsis" />
+                                                        </Button>
                                                     </StackPanel>
-                                                    <Grid Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                                        <Border Classes="priority-chip" HorizontalAlignment="Right" Padding="9,4" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="4" IsVisible="{Binding Task.HasPriority}">
-                                                            <TextBlock Classes="metadata" Foreground="{DynamicResource OpenzaChipForegroundBrush}" Text="{Binding Task.PriorityText}" />
-                                                        </Border>
+                                                    <Grid Grid.Column="3" VerticalAlignment="Center">
                                                         <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding $parent[Window].DataContext.IsRecentlyDeletedView}">
                                                             <Button Content="Restore" Click="OnRestoreDeletedTaskClicked" />
                                                             <Button Content="Delete permanently" Click="OnPurgeDeletedTaskClicked" />
                                                         </StackPanel>
-                                                        <StackPanel Width="260" MinHeight="32" Classes="quick-actions" Orientation="Horizontal" Spacing="4" IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}" />
+                                                        <Panel IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}"><StackPanel Classes="quick-actions" Orientation="Horizontal" Spacing="2" /></Panel>
                                                     </Grid>
-                                                    <views:TaskSelectionCheckBox Grid.Column="3" Classes="task-selection" Width="24" VerticalAlignment="Center" AutomationProperties.Name="{Binding Task.Title, StringFormat='Select {0}'}" IsChecked="{Binding $parent[ListBoxItem].IsSelected, Mode=OneWay}" />
+                                                    <views:TaskSelectionCheckBox Grid.Column="4" Classes="task-selection" Width="24" VerticalAlignment="Center" AutomationProperties.Name="{Binding Task.Title, StringFormat='Select {0}'}" IsChecked="{Binding $parent[ListBoxItem].IsSelected, Mode=OneWay}" />
                                                 </Grid>
                                             </Border>
                                         </Grid>
@@ -655,6 +610,8 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </StackPanel>
+                    <TextBlock x:Name="SyncHeldForConnectedAppsLine" IsVisible="{Binding HasTasksHeldForConnectedApps}" Text="{Binding TasksHeldForConnectedAppsText}" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite"/>
                     <StackPanel Spacing="10" IsVisible="{Binding HasMissingProviderTasks}">
                         <TextBlock FontWeight="SemiBold" Text="{Binding MissingProviderTasks.Count, StringFormat='No longer in the connected app ({0})'}"/>
                         <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="These tasks could not be found in the connected app. They stay in Openza until you choose what to do." TextWrapping="Wrap"/>

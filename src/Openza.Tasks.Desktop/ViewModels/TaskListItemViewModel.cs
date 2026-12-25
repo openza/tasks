@@ -56,14 +56,46 @@ public sealed class TaskListItemViewModel
         ? $"{start.LocalDateTime:HH:mm} – {(Task.ScheduledEnd ?? start.AddHours(1)).LocalDateTime:HH:mm}"
         : string.Empty;
     public string MetadataText => FormatMetadata(IsProjectView ? string.Empty : ProjectName);
+    // Subtasks in the open task have no ring, so their details still name the status.
+    public string SubtaskMetadataText => FormatMetadata(IsProjectView ? string.Empty : ProjectName, includeStatus: true);
     public string RowMetadataText => ShowProjectLink ? FormatMetadata(string.Empty) : MetadataText;
     public bool ShowRowMetadataPanel => ShowProjectLink || RowMetadataText.Length > 0;
 
-    private string FormatMetadata(string projectName) => string.Join(" · ", new[]
+    // Ring rows show their details on one line at the right, and only what the list does not already say:
+    // no "Today" in Today, and no project inside its own project.
+    public string RowDetailsText => string.Join("   ", new[]
+    {
+        ScheduledTimeText,
+        Task.EffectiveRecurrenceRule is null ? RowDateText : $"Repeats {RowDateText}".Trim(),
+        (Task.SourceIntegrationId ?? Task.IntegrationId) == IntegrationIds.Local ? string.Empty : SourceText,
+        LabelSummaryText,
+        SubtaskProgressText,
+        MatchingSubtaskText,
+        ShowProjectLink || IsProjectView ? string.Empty : ProjectName,
+    }.Where(value => !string.IsNullOrWhiteSpace(value)));
+    public bool HasRowDetails => RowDetailsText.Length > 0;
+
+    private string RowDateText
+    {
+        get
+        {
+            var planned = Task.PlannedOn ?? (Task.PlannedAt is { } plannedAt ? DateOnly.FromDateTime(plannedAt.LocalDateTime) : (DateOnly?)null);
+            var deadline = Task.DeadlineOn ?? (Task.DeadlineAt is { } deadlineAt ? DateOnly.FromDateTime(deadlineAt.LocalDateTime) : (DateOnly?)null);
+            var today = DateOnly.FromDateTime(DateTime.Now);
+            var plannedText = ViewKind == TaskListKind.Today && planned == today ? string.Empty : FormatDateValue(planned);
+            return string.Join("   ", new[]
+            {
+                plannedText,
+                deadline is null ? string.Empty : $"Due {FormatDateValue(deadline).ToLowerInvariant() switch { "today" => "today", "tomorrow" => "tomorrow", _ => FormatDateValue(deadline) }}",
+            }.Where(value => value.Length > 0));
+        }
+    }
+
+    private string FormatMetadata(string projectName, bool includeStatus = false) => string.Join(" · ", new[]
     {
         projectName,
         Task.EffectiveRecurrenceRule is null ? DateText : $"Repeating {DateText}".Trim(),
-        StatusText,
+        includeStatus ? StatusText : string.Empty,
         (Task.SourceIntegrationId ?? Task.IntegrationId) == IntegrationIds.Local ? string.Empty : SourceText,
         LabelSummaryText,
         SubtaskProgressText,
@@ -84,6 +116,8 @@ public sealed class TaskListItemViewModel
         TaskWorkflowStatus.Inbox when ViewKind != TaskListKind.Inbox => "Status: Inbox",
         _ => string.Empty,
     };
+    // The ring shows the status, so screen readers hear it with the row's name.
+    public string RingStatusName => Task.IsCompleted ? "Completed" : Views.StatusRing.StatusName(Task.WorkflowStatus);
     public string LabelSummaryText
     {
         get

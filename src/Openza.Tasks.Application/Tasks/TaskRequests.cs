@@ -76,8 +76,8 @@ public sealed record UpdateProjectRequest
     public OptionalValue<bool> IsFavorite { get; init; }
 }
 
-public sealed class TaskConflictException(string taskId)
-    : InvalidOperationException("This task changed after it was loaded. Refresh and try again.")
+public sealed class TaskConflictException(string taskId, string? message = null)
+    : InvalidOperationException(message ?? "This task changed after it was loaded. Refresh and try again.")
 {
     public string TaskId { get; } = taskId;
 }
@@ -85,3 +85,10 @@ public sealed class TaskConflictException(string taskId)
 public sealed class OperationRestrictedException(string message) : InvalidOperationException(message);
 
 public sealed class ReferenceResolutionException(string message) : InvalidOperationException(message);
+
+/// <summary>
+/// A task kept after the connected app stopped having it. <paramref name="Repeat"/> is the Openza
+/// repeat it carries over; <paramref name="RepeatNotKept"/> is the app's repeat text when it could
+/// not be carried over.
+/// </summary>
+public sealed record KeptMissingTask(TaskItem Task, RepeatRule? Repeat, string? RepeatNotKept);

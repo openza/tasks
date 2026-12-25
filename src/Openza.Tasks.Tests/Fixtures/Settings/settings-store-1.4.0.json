@@ -1,0 +1,29 @@
+{
+  "ProjectSortSettings": {},
+  "Theme": "Dark",
+  "SelectedSpaceId": "space_default",
+  "HasSelectedSpace": true,
+  "AutomaticSyncEnabled": true,
+  "AutomaticRestorePointsEnabled": false,
+  "ShowGetStarted": false,
+  "LastView": "NextActions",
+  "WindowWidth": 1300,
+  "WindowHeight": 820,
+  "WindowMaximized": false,
+  "MicrosoftToDoAccount": null,
+  "OneDriveAccount": null,
+  "OneDriveEnabled": false,
+  "OneDriveEncrypted": false,
+  "TaskViewSettings": {
+    "space_default|next|all": {
+      "SortIndex": 3,
+      "SortDirectionIndex": 0,
+      "GroupIndex": 2,
+      "PriorityFilterIndex": 0,
+      "RepeatFilterIndex": 0,
+      "LabelFilterId": null
+    }
+  },
+  "WindowsContinuityNotices": [],
+  "WindowsCloudRecoveryRequired": false
+}

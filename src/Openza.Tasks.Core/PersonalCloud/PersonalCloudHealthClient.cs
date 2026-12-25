@@ -82,6 +82,7 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
             var providerObservedReopen = ParseProviderObservedReopen(body.Capabilities);
             var providerObservedCompletion = ParseSimpleCapability(body.Capabilities, "providerObservedCompletion", "completion seen in a connected app");
             var sourceUnlink = ParseSimpleCapability(body.Capabilities, "sourceUnlink", "source unlink");
+            var sourceTakeover = ParseSourceTakeover(body.Capabilities);
             var providerCommandCancellation = ParseProviderCommandCancellation(body.Capabilities);
             var historicalCompletionImport = ParseHistoricalCompletionImport(body.Capabilities);
             if ((providerCommandCancellation || historicalCompletionImport) && body.SchemaVersion < 27)
@@ -102,6 +103,7 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
                 SupportsProviderObservedReopen = providerObservedReopen,
                 SupportsProviderObservedCompletion = providerObservedCompletion,
                 SupportsSourceUnlink = sourceUnlink,
+                SupportsSourceTakeover = sourceTakeover,
                 SupportsProviderCommandCancellation = providerCommandCancellation,
                 SupportsHistoricalCompletionImport = historicalCompletionImport,
             };
@@ -172,6 +174,17 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
             !capabilities.Value.TryGetProperty(name, out var value)) return false;
         if (!ExactCapability(value, "protocolVersion") || !Integer(value, "protocolVersion", 1))
             throw new PersonalCloudK0ContractException("health_mismatch", $"Invalid {description} capability.");
+        return true;
+    }
+
+    // A newer cloud lets this computer take over the connected-app link of tasks whose computer was removed.
+    private static bool ParseSourceTakeover(JsonElement? capabilities)
+    {
+        if (capabilities is null || capabilities.Value.ValueKind != JsonValueKind.Object ||
+            !capabilities.Value.TryGetProperty("sourceTakeover", out var value)) return false;
+        if (!ExactCapability(value, "protocolVersion", "candidatesPath") || !Integer(value, "protocolVersion", 1) ||
+            !Text(value, "candidatesPath", PersonalCloudK0Protocol.SourceTakeoverCandidatesPath))
+            throw new PersonalCloudK0ContractException("health_mismatch", "Invalid source takeover capability.");
         return true;
     }
 
@@ -257,6 +270,7 @@ public sealed record PersonalCloudHealth(string ArtifactVersion, int SchemaVersi
     public bool SupportsProviderObservedReopen { get; init; }
     public bool SupportsProviderObservedCompletion { get; init; }
     public bool SupportsSourceUnlink { get; init; }
+    public bool SupportsSourceTakeover { get; init; }
     public bool SupportsProviderCommandCancellation { get; init; }
     public bool SupportsHistoricalCompletionImport { get; init; }
 }

@@ -1,5 +1,42 @@
 <Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:Openza.Tasks.Desktop.Views">
+    <Styles.Resources>
+        <!-- The Ring button: the mark shows the status, and pressing it completes the task.
+             Pointing at an open ring, or reaching it by keyboard, shows a faint tick. -->
+        <ControlTheme x:Key="{x:Type views:StatusRing}" TargetType="views:StatusRing">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="MinWidth" Value="24" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_Root" Background="{TemplateBinding Background}" CornerRadius="12"
+                            BorderThickness="2" BorderBrush="Transparent">
+                        <views:StatusMark Name="PART_Mark" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Status="{TemplateBinding Mark}" Foreground="{TemplateBinding Foreground}"
+                                          TickBrush="{DynamicResource OpenzaDetailPaneBackgroundBrush}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+            </Style>
+            <Style Selector="^:pointerover:unchecked /template/ views|StatusMark#PART_Mark">
+                <Setter Property="ShowsTickHint" Value="True" />
+            </Style>
+            <Style Selector="^:focus-visible:unchecked /template/ views|StatusMark#PART_Mark">
+                <Setter Property="ShowsTickHint" Value="True" />
+            </Style>
+            <Style Selector="^:focus-visible /template/ Border#PART_Root">
+                <Setter Property="BorderBrush" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="0.6" />
+            </Style>
+        </ControlTheme>
+    </Styles.Resources>
     <!-- Keep Fluent templates, focus adorners and automation peers. These are
          shared visual roles, not replacement control implementations. -->
     <Style Selector="Window">
@@ -63,6 +100,13 @@
     </Style>
     <Style Selector="AutoCompleteBox">
         <Setter Property="PlaceholderForeground" Value="{DynamicResource OpenzaTextTertiaryBrush}" />
+    </Style>
+    <!-- Pressing a suggestion must leave focus in the box's text field. When the row took focus,
+         the box closed and reopened its list in the middle of the press, refilling it, so the
+         row under the pointer was reused for another suggestion and the wrong one was picked.
+         Arrow keys still move through the list, because the box passes them on. -->
+    <Style Selector="AutoCompleteBox /template/ ListBox, AutoCompleteBox /template/ ListBox ListBoxItem">
+        <Setter Property="Focusable" Value="False" />
     </Style>
     <Style Selector="CalendarDatePicker">
         <Setter Property="PlaceholderForeground" Value="{DynamicResource OpenzaTextTertiaryBrush}" />

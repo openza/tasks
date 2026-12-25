@@ -40,24 +40,37 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     [Fact]
     public Task Every_task_sort_direction_and_group_menu_choice_updates_the_workspace() => Run(async context =>
     {
-        var menus = context.Window.FindControl<WrapPanel>("TaskFilterCommands")!.Children.OfType<Button>().ToArray();
-        foreach (var item in ((MenuFlyout)menus[0].Flyout!).Items.OfType<MenuItem>())
+        var flyout = OpenListOptions(context.Window);
+        var menus = flyout.Items.OfType<MenuItem>().ToArray();
+        var sortBy = menus.Single(item => (string?)item.Header == "Sort by");
+        foreach (var item in sortBy.Items.OfType<MenuItem>())
         {
             item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            var index = int.Parse((string)item.Tag!);
-            await Until(() => item.Header?.ToString() is "Ascending" or "Descending"
-                ? context.Vm.SortDirectionIndex == index : context.Vm.SortIndex == index);
+            var tag = (string)item.Tag!;
+            await Until(() => tag.StartsWith('d')
+                ? context.Vm.SortDirectionIndex == int.Parse(tag[1..]) : context.Vm.SortIndex == int.Parse(tag));
             await context.Vm.ApplyListOptionsAsync();
             Assert.NotEmpty(context.Vm.Tasks);
         }
-        foreach (var item in ((MenuFlyout)menus[1].Flyout!).Items.OfType<MenuItem>())
+        foreach (var item in menus.Single(item => (string?)item.Header == "Group by").Items.OfType<MenuItem>())
         {
             item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Until(() => context.Vm.GroupIndex == int.Parse((string)item.Tag!));
             await context.Vm.ApplyListOptionsAsync();
             Assert.NotEmpty(context.Vm.TaskEntries);
         }
+        flyout.Hide();
     });
+
+    private static MenuFlyout OpenListOptions(Window window)
+    {
+        var trigger = window.FindControl<WrapPanel>("TaskFilterCommands")!.Children.OfType<Button>().Single();
+        Assert.Equal("Sort, group and filter", AutomationProperties.GetName(trigger));
+        var flyout = (MenuFlyout)trigger.Flyout!;
+        flyout.ShowAt(trigger);
+        window.UpdateLayout();
+        return flyout;
+    }
 
     [Fact]
     public Task Every_project_sort_menu_and_filter_choice_remains_usable() => Run(async context =>
@@ -94,39 +107,41 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     [Fact]
     public Task Every_filter_dropdown_and_reset_chip_changes_the_bound_filter() => Run(async context =>
     {
-        var trigger = context.Window.FindControl<WrapPanel>("TaskFilterCommands")!.Children.OfType<Button>().Last();
-        var flyout = (Flyout)trigger.Flyout!;
-        flyout.ShowAt(trigger);
-        context.Window.UpdateLayout();
-        var panel = (StackPanel)flyout.Content!;
-        var filters = panel.Children.OfType<ComboBox>().ToArray();
-        for (var i = 0; i < filters[0].ItemCount; i++)
+        var flyout = OpenListOptions(context.Window);
+        MenuItem Menu(string header) => flyout.Items.OfType<MenuItem>().Single(item => (string?)item.Header == header);
+        foreach (var item in Menu("Show only priority").Items.OfType<MenuItem>())
         {
-            filters[0].SelectedIndex = i;
-            await Until(() => context.Vm.PriorityFilterIndex == i);
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Until(() => context.Vm.PriorityFilterIndex == int.Parse((string)item.Tag!));
         }
-        for (var i = 0; i < filters[1].ItemCount; i++)
+        foreach (var item in Menu("Repeating tasks").Items.OfType<MenuItem>())
         {
-            filters[1].SelectedIndex = i;
-            await Until(() => context.Vm.RepeatFilterIndex == i);
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await Until(() => context.Vm.RepeatFilterIndex == int.Parse((string)item.Tag!));
         }
-        foreach (var option in context.Vm.LabelFilterOptions.ToArray())
+        flyout.Hide();
+        flyout = OpenListOptions(context.Window);
+        var labels = Menu("Show only label").Items.OfType<MenuItem>().ToArray();
+        Assert.Equal(context.Vm.LabelFilterOptions.Count, labels.Length);
+        for (var i = 0; i < labels.Length; i++)
         {
-            filters[2].SelectedItem = option;
+            labels[i].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var option = context.Vm.LabelFilterOptions[i];
             await Until(() => context.Vm.SelectedLabelFilter == option);
         }
-        Click(panel, "Reset filters");
+        Assert.True(context.Vm.HasActiveOptionFilters);
+        Menu("Clear filters").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         await Until(() => !context.Vm.HasActiveOptionFilters);
         flyout.Hide();
-        context.Vm.PriorityFilterIndex = 1;
-        context.Vm.RepeatFilterIndex = 1;
-        context.Vm.SelectedLabelFilter = context.Vm.LabelFilterOptions.Last();
-        await context.Vm.ApplyListOptionsAsync();
-        var chips = context.Window.FindControl<WrapPanel>("ActiveFiltersPanel")!.Children.OfType<Button>().ToArray();
-        foreach (var chip in chips.Take(3)) chip.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Assert.False(context.Vm.HasActiveOptionFilters);
+
         context.Vm.PriorityFilterIndex = 2;
-        chips[3].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        context.Vm.RepeatFilterIndex = 1;
+        await context.Vm.ApplyListOptionsAsync();
+        var notice = context.Window.FindControl<Grid>("ActiveFiltersPanel")!;
+        context.Window.UpdateLayout();
+        Assert.True(notice.IsVisible);
+        Assert.Contains("High priority", notice.Children.OfType<TextBlock>().Single().Text);
+        notice.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => !context.Vm.HasActiveOptionFilters);
     });
 
@@ -191,7 +206,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public Task Projects_at_narrow_width_keep_the_full_header_and_truncate_task_titles(bool dark) => Run(async context =>
+    public Task Projects_at_narrow_width_keep_the_full_header_and_wrap_task_titles(bool dark) => Run(async context =>
     {
         const string longTitle = "Prepare release notes and verify the Linux desktop packages";
         var task = (await context.Store.GetTaskAsync("task-0"))!;
@@ -218,10 +233,10 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         Assert.Equal("All tasks", header.Text);
         Assert.True(header.Bounds.Right <= Assert.IsAssignableFrom<Control>(header.Parent).Bounds.Width);
         Assert.Equal(2, Grid.GetRow(commands));
-        Assert.Contains("hide-row-actions", list.Classes);
+        // Ring rows wrap a long title instead of cutting it off, however narrow the list gets.
         var title = Assert.Single(list.GetVisualDescendants().OfType<SelectableTextBlock>(), text => text.Text == longTitle);
-        Assert.Equal(Avalonia.Media.TextWrapping.NoWrap, title.TextWrapping);
-        Assert.Equal(Avalonia.Media.TextTrimming.CharacterEllipsis, title.TextTrimming);
+        Assert.Equal(Avalonia.Media.TextWrapping.Wrap, title.TextWrapping);
+        Assert.Equal(Avalonia.Media.TextTrimming.None, title.TextTrimming);
     });
 
     [Theory]
@@ -512,19 +527,15 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         foreach (var (text, expected) in new[] { ("Inbox", TaskItemStatus.Inbox), ("Next", TaskItemStatus.Next),
             ("Waiting For", TaskItemStatus.Waiting), ("Someday", TaskItemStatus.Someday), ("None", TaskItemStatus.None) })
         {
-            var trigger = RowButton("status"); var flyout = (MenuFlyout)trigger.Flyout!;
-            flyout.ShowAt(trigger);
-            flyout.Items.OfType<MenuItem>().Single(item => Equals(item.Header, text)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            ClickRowMenu(context.Window, "Control test 0", "Status", text);
             await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.Status == expected);
-            flyout.Hide(); await context.Vm.ApplySearchAsync();
+            await context.Vm.ApplySearchAsync();
         }
         foreach (var (text, expected) in new[] { ("Urgent", 1), ("High", 2), ("Normal", 3), ("Low", 4) })
         {
-            var trigger = RowButton("priority"); var flyout = (MenuFlyout)trigger.Flyout!;
-            flyout.ShowAt(trigger);
-            flyout.Items.OfType<MenuItem>().Single(item => Equals(item.Header, text)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            ClickRowMenu(context.Window, "Control test 0", "Priority", text);
             await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.Priority == expected);
-            flyout.Hide(); await context.Vm.ApplySearchAsync();
+            await context.Vm.ApplySearchAsync();
         }
         var dateTrigger = RowButton("date"); var dateFlyout = (Flyout)dateTrigger.Flyout!;
         dateFlyout.ShowAt(dateTrigger);
@@ -539,6 +550,25 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.PlannedOn is null);
         dateFlyout.Hide();
     });
+
+    // Opens the row's More menu, as a click on its "..." button does, and clicks the item at the end of the path.
+    private static void ClickRowMenu(Window window, string title, params string[] path)
+    {
+        FocusRow(window, title);
+        var more = window.FindControl<ListBox>("TaskList")!.GetVisualDescendants().OfType<Button>()
+            .Single(button => AutomationProperties.GetName(button) == $"More actions for {title}");
+        more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var menu = Assert.IsType<ContextMenu>(more.ContextMenu);
+        IEnumerable<MenuItem> items = menu.Items.OfType<MenuItem>();
+        MenuItem? item = null;
+        foreach (var header in path)
+        {
+            item = items.Single(candidate => Equals(candidate.Header, header));
+            items = item.Items.OfType<MenuItem>();
+        }
+        item!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+    }
 
     // A row builds its buttons when it is first pointed at or focused.
     private static void FocusRow(Window window, string title)
@@ -763,13 +793,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
     [Fact]
     public Task Row_project_labels_move_and_delete_dialogs_apply_to_the_clicked_task() => Run(async context =>
     {
-        Button Row(string name)
-        {
-            FocusRow(context.Window, "Control test 0");
-            return context.Window.FindControl<ListBox>("TaskList")!.GetVisualDescendants().OfType<Button>()
-                .Single(button => AutomationProperties.GetName(button) == name);
-        }
-        Row("Change project for Control test 0").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ClickRowMenu(context.Window, "Control test 0", "Project…");
         await Until(() => context.Window.OwnedWindows.OfType<ProjectPickerWindow>().Any());
         var project = context.Window.OwnedWindows.OfType<ProjectPickerWindow>().Single();
         project.FindControl<TextBox>("SearchBox")!.Text = "New row project";
@@ -777,7 +801,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         project.FindControl<Button>("CreateProjectButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.ProjectId != "project");
         await context.Vm.ApplySearchAsync();
-        Row("Change labels for Control test 0").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ClickRowMenu(context.Window, "Control test 0", "Labels…");
         await Until(() => context.Window.OwnedWindows.OfType<LabelPickerWindow>().Any());
         var labels = context.Window.OwnedWindows.OfType<LabelPickerWindow>().Single();
         labels.FindControl<TextBox>("NewLabelsBox")!.Text = "row-label";
@@ -785,7 +809,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.Labels.Any(label => label.Name == "row-label"));
         await context.Vm.CreateSpaceAsync("Second space");
         await context.Vm.ApplySearchAsync();
-        Row("Move Control test 0 to another Space").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ClickRowMenu(context.Window, "Control test 0", "Move to Space…");
         await Until(() => context.Window.OwnedWindows.OfType<OptionPickerWindow>().Any());
         var spaces = context.Window.OwnedWindows.OfType<OptionPickerWindow>().Single();
         var options = spaces.FindControl<ListBox>("OptionsList")!;
@@ -794,7 +818,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         var target = context.Vm.EditableSpaceItems.Single(space => space.Title == "Second space").SpaceId;
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.SpaceId == target);
         await context.Vm.SelectSpaceAsync(context.Vm.SpaceItems.Single(space => space.SpaceId == target));
-        Row("Delete Control test 0").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ClickRowMenu(context.Window, "Control test 0", "Delete");
         await UntilAsync(async () => await context.Store.GetTaskAsync("task-0") is null);
         Assert.Empty(context.Window.OwnedWindows.OfType<ConfirmWindow>());
         await Until(() => context.Vm.TaskDeletionUndoId == "task-0");

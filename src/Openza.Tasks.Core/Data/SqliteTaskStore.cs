@@ -576,7 +576,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
 
         await UpsertProviderSourceItemCoreAsync(connection, source, cancellationToken).ConfigureAwait(false);
         var parentContext = await ResolveAdoptedParentTaskContextAsync(connection, source, cancellationToken).ConfigureAwait(false);
-        if (source.AdoptionState == ProviderSourceAdoptionStates.NotAdopted && parentContext is not null)
+        // A child that Personal Cloud already brought here belongs to the computer that shares it.
+        if (source.AdoptionState == ProviderSourceAdoptionStates.NotAdopted && parentContext is not null &&
+            !await IsProviderSourceAlreadyInPersonalCloudAsync(connection, source, cancellationToken).ConfigureAwait(false))
         {
             var now = DateTimeOffset.UtcNow;
             var task = CreateTaskFromSource(source, parentContext.SpaceId, now, parentContext);
@@ -720,7 +722,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         SqliteConnection connection, ProviderSourceAdoptionRequest request, bool includeAlreadyAdopted, CancellationToken cancellationToken)
     {
         var source = await ReadProviderSourceItemByIdAsync(connection, request.SourceItemId, cancellationToken).ConfigureAwait(false);
-        if (source is null || source.AdoptionState == ProviderSourceAdoptionStates.Ignored)
+        if (source is null || source.AdoptionState == ProviderSourceAdoptionStates.Ignored ||
+            await IsProviderSourceAlreadyInPersonalCloudAsync(connection, source, cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
@@ -1304,8 +1307,10 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         await EnsureNoPendingPersonalCloudIntentsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <param name="allowHeldForConnectedApps">For a cloud baseline: tasks held until this computer has access to connected
+    /// apps were never in the cloud, so the baseline leaves them alone.</param>
     private static async Task EnsureNoPendingPersonalCloudIntentsAsync(
-        SqliteConnection connection, string? instanceId, CancellationToken cancellationToken)
+        SqliteConnection connection, string? instanceId, CancellationToken cancellationToken, bool allowHeldForConnectedApps = false)
     {
         if (!await TableExistsAsync(connection, "personal_cloud_outbox", cancellationToken).ConfigureAwait(false)) return;
         var hasDeferredTable = await TableExistsAsync(connection, "personal_cloud_deferred_changes", cancellationToken).ConfigureAwait(false);
@@ -1315,7 +1320,8 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         var command = connection.CreateCommand();
         const string active = "(@i IS NULL OR instance_id=@i)";
         command.CommandText = $"SELECT (SELECT COUNT(*) FROM personal_cloud_outbox WHERE product='tasks' AND acknowledged_at IS NULL AND {active})" +
-            (await TableExistsAsync(connection, "personal_cloud_task_conflicts", cancellationToken).ConfigureAwait(false) ? $" + (SELECT COUNT(*) FROM personal_cloud_task_conflicts WHERE {active})" : "") +
+            (await TableExistsAsync(connection, "personal_cloud_task_conflicts", cancellationToken).ConfigureAwait(false) ? $" + (SELECT COUNT(*) FROM personal_cloud_task_conflicts WHERE {active}" +
+                (allowHeldForConnectedApps ? $" AND NOT EXISTS(SELECT 1 FROM personal_cloud_task_conflicts h WHERE h.instance_id=personal_cloud_task_conflicts.instance_id AND h.entity_id=personal_cloud_task_conflicts.entity_id AND h.rejection_code='{HeldForConnectedApps}'))" : ")") : "") +
             (hasCatalogActions ? $" + (SELECT COUNT(*) FROM personal_cloud_provider_intent_actions WHERE phase!='settled' AND {active})" : "") +
             (hasDeferredTable ? $" + (SELECT COUNT(*) FROM personal_cloud_deferred_changes WHERE {active})" : "") +
             (hasBridgeTable ? $" + (SELECT COUNT(*) FROM personal_cloud_provider_attempts WHERE state NOT IN ('settled','cancelled') AND {active})" : "") +
