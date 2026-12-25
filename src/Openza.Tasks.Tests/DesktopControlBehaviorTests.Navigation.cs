@@ -2726,4 +2726,41 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.NotNull(await context.Store.GetTaskAsync("task-0"));
         Click(settings, "Close");
     });
+
+    [Fact]
+    public Task Open_task_shows_back_only_when_it_covers_the_list() => Run(async context =>
+    {
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
+        foreach (var (width, covers) in new[] { (920d, true), (1440d, false) })
+        {
+            context.Window.Width = width;
+            await Task.Delay(60); context.Window.UpdateLayout();
+            Assert.Equal(covers, context.Window.FindEditorControl<Button>("DetailBackButton")!.IsVisible);
+            Assert.Equal(!covers, context.Window.FindEditorControl<Button>("DetailCloseButton")!.IsVisible);
+        }
+        context.Window.Width = 920;
+        await Task.Delay(60); context.Window.UpdateLayout();
+        context.Window.FindEditorControl<Button>("DetailBackButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !context.Vm.HasSelectedTask);
+    });
+
+    [Fact]
+    public Task Status_row_arrow_keys_choose_and_save_without_changing_project_or_completion() => Run(async context =>
+    {
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
+        await Task.Delay(60); context.Window.UpdateLayout();
+        var before = (await context.Store.GetTaskAsync("task-0"))!;
+        var picker = context.Window.FindEditorControl<StatusPicker>("DetailStatusPicker")!;
+        var buttons = picker.GetVisualDescendants().OfType<RadioButton>().ToArray();
+        Assert.Equal(new[] { "Inbox", "Next", "Waiting For", "Someday", "None" }, buttons.Select(AutomationProperties.GetName));
+        Assert.Single(buttons, button => button.IsTabStop);
+        var start = Array.FindIndex(buttons, button => button.IsChecked == true);
+        picker.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right });
+        var expected = StatusPicker.Choices[(start + 1) % buttons.Length];
+        await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.WorkflowStatus == expected);
+        var after = (await context.Store.GetTaskAsync("task-0"))!;
+        Assert.Equal(before.ProjectId, after.ProjectId);
+        Assert.Equal(before.IsCompleted, after.IsCompleted);
+        Assert.True(buttons[(start + 1) % buttons.Length].IsTabStop);
+    });
 }

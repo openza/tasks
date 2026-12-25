@@ -146,13 +146,15 @@
     </UserControl.Styles>
     <Grid RowDefinitions="Auto,Auto,*,Auto">
         <!-- Ring and title. The line that hangs from the ring holds everything about the task. -->
-        <Grid Margin="20,22,14,0" ColumnDefinitions="24,*,Auto" ColumnSpacing="12">
-            <views:StatusRing Width="24" Height="32" VerticalAlignment="Top" AutomationProperties.Name="Complete task" Status="{Binding SelectedTask.Task.WorkflowStatus}" IsChecked="{Binding SelectedTask.IsCompleted, Mode=OneWay}" Click="OnToggleCompletionClicked" />
-            <StackPanel Grid.Column="1" Spacing="2">
+        <Grid Margin="20,22,14,0" ColumnDefinitions="Auto,24,*,Auto" ColumnSpacing="12">
+            <!-- When the panel covers the list (narrow window), Back returns to it. -->
+            <Button x:Name="DetailBackButton" VerticalAlignment="Top" Margin="-8,0,-4,0" Classes="icon-command" IsVisible="False" AutomationProperties.Name="Back to list" ToolTip.Tip="Back to list" Click="OnCloseDetailsClicked"><ic:FluentIcon Icon="ArrowLeft" FontSize="18" /></Button>
+            <views:StatusRing Grid.Column="1" Width="24" Height="32" VerticalAlignment="Top" AutomationProperties.Name="Complete task" Status="{Binding SelectedTask.Task.WorkflowStatus}" IsChecked="{Binding SelectedTask.IsCompleted, Mode=OneWay}" Click="OnToggleCompletionClicked" />
+            <StackPanel Grid.Column="2" Spacing="2">
                 <TextBox x:Name="DetailTitleBox" Padding="4,3" FontSize="20" FontWeight="SemiBold" AutomationProperties.Name="Task title" IsReadOnly="{Binding IsDetailTitleReadOnly}" Text="{Binding DetailTitle, Mode=TwoWay}" TextWrapping="Wrap" LostFocus="OnDetailEditorLostFocus" />
                 <TextBlock Margin="4,0,0,0" FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" IsVisible="{Binding HasSourceTask}" Text="{Binding SelectedTask.SourceText, StringFormat='From {0}'}" />
             </StackPanel>
-            <Button Grid.Column="2" VerticalAlignment="Top" AutomationProperties.Name="Close task details" Classes="icon-command" Click="OnCloseDetailsClicked" ToolTip.Tip="Close details"><ic:FluentIcon Icon="Dismiss" FontSize="18" /></Button>
+            <Button x:Name="DetailCloseButton" Grid.Column="3" VerticalAlignment="Top" AutomationProperties.Name="Close task details" Classes="icon-command" Click="OnCloseDetailsClicked" ToolTip.Tip="Close details"><ic:FluentIcon Icon="Dismiss" FontSize="18" /></Button>
         </Grid>
         <!-- The source date message is never hidden. -->
         <Border Grid.Row="1" x:Name="SourceDateMessage" Margin="56,10,20,0" IsVisible="{Binding HasSourceDateMismatch}" Padding="12,10" Background="{DynamicResource OpenzaPanelFieldBrush}" CornerRadius="7">

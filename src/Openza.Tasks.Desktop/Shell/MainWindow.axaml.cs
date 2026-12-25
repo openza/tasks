@@ -501,6 +501,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         Grid.SetColumnSpan(TaskHeaderCommands, narrowProjectWidth > 0 ? 2 : 1);
 
         ProjectsCommand.IsVisible = narrow && showProjects && !showDetails && !_connectedPaneOpen;
+        TaskEditor.CoversList = narrow && showDetails;
 
         if (narrow && (showDetails || _connectedPaneOpen))
         {

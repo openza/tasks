@@ -37,6 +37,25 @@ public sealed partial class TaskEditorView : UserControl
 
     public ITaskEditorHost? Host { get; set; }
 
+    /// <summary>
+    /// True when the panel covers the task list, in a narrow window. It then shows Back,
+    /// which returns to the list, in place of Close.
+    /// </summary>
+    public bool CoversList
+    {
+        get => DetailBackButton.IsVisible;
+        set
+        {
+            DetailBackButton.IsVisible = value;
+            DetailCloseButton.IsVisible = !value;
+            // Keep the line hanging from the ring, which Back moves to the right.
+            var shift = value ? 36 : 0;
+            DetailRail.Margin = new Thickness(31 + shift, 0, 14, 0);
+            SourceDateMessage.Margin = new Thickness(56 + shift, 10, 20, 0);
+            DetailActionBar.Margin = new Thickness(51 + shift, 6, 14, 12);
+        }
+    }
+
     private MainWindowViewModel? ViewModel => DataContext as MainWindowViewModel;
 
     // Edits save only once the window has finished starting, while a task is open,
