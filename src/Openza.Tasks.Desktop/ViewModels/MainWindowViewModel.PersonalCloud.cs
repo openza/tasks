@@ -28,7 +28,9 @@ public sealed partial class MainWindowViewModel
         _initialSyncProgress is { IsComplete: false } progress ? progress.Summary + " " + TaskConflictSummary(count, false) : TaskConflictSummary(count);
     private static string CloudSyncSummary(PersonalCloudSyncResult result, string success)
     {
-        var summary = result.BlockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage :
+        var summary = result.BlockedCode == PersonalCloudSetupService.PairingChoiceRequiredCode ?
+                "This computer already has tasks. Nothing is uploaded until you choose what happens to them." :
+            result.BlockedCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode ? PersonalCloudSyncResult.LabelSpacesUpgradeMessage :
             result.BlockedCode == PersonalCloudSyncResult.ProjectMoveUpgradeCode ? PersonalCloudSyncResult.ProjectMoveUpgradeMessage :
             result.BlockedCode == PersonalCloudSyncResult.BulkTaskEditsUpgradeCode ? PersonalCloudSyncResult.BulkTaskEditsUpgradeMessage :
             result.BlockedCode == PersonalCloudSyncResult.TaskLinkWaitingCode ? PersonalCloudSyncResult.TaskLinkWaitingMessage :
@@ -147,7 +149,7 @@ public sealed partial class MainWindowViewModel
     public bool HasActiveInitialSyncProgress => HasInitialSyncProgress && _initialSyncProgress is { IsComplete: false };
     private PersonalCloudDispatchStatus? _cloudDispatchStatus;
     public bool IsPersonalCloudPaused => IsPersonalCloudConnected && _cloudDispatchStatus is { IsPaused: true };
-    public bool CanRetryInitialSync => HasInitialSyncProgress && _initialSyncProgress is { IsComplete: false } && !IsSyncing && !IsConnectingPersonalCloud && _cloudDispatchStatus is not { BlocksReads: true };
+    public bool CanRetryInitialSync => HasInitialSyncProgress && !HasWaitingPairingChoice && _initialSyncProgress is { IsComplete: false } && !IsSyncing && !IsConnectingPersonalCloud && _cloudDispatchStatus is not { BlocksReads: true };
 
     private void ShowDispatchPause(PersonalCloudDispatchStatus pause)
     {
@@ -178,6 +180,7 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(HasInitialSyncProgress));
         OnPropertyChanged(nameof(HasActiveInitialSyncProgress));
         OnPropertyChanged(nameof(CanRetryInitialSync));
+        OnPropertyChanged(nameof(HasWaitingPairingChoice));
         // Background sync still updates its banner, but must not replace a backup
         // prompt/result or repeat a completed initial upload over a management result.
         if (_isManagingPersonalCloud || completedAgain || IsPersonalCloudPaused) return;

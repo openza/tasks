@@ -66,11 +66,20 @@ public sealed class BackupService(
     /// Returns null when there is nothing to keep. Throws when the copy cannot be made or checked; pairing must
     /// then not go ahead.
     /// </summary>
-    public async Task<string?> CreatePrePairingBackupAsync(CancellationToken cancellationToken = default)
+    public Task<string?> CreatePrePairingBackupAsync(CancellationToken cancellationToken = default) =>
+        CreatePrePairingBackupAsync("Tasks on this computer before it paired with Personal Cloud", cancellationToken);
+
+    /// <summary>
+    /// Saves this computer's tasks just before the user's choice about them is applied. Kept like the copy made
+    /// before pairing, because tasks edited after pairing are only in this one.
+    /// </summary>
+    public Task<string?> CreatePrePairingChoiceBackupAsync(CancellationToken cancellationToken = default) =>
+        CreatePrePairingBackupAsync("Tasks on this computer before choosing what to do with them after pairing", cancellationToken);
+
+    private async Task<string?> CreatePrePairingBackupAsync(string note, CancellationToken cancellationToken)
     {
         if (await IsCurrentDatabaseFreshAsync(cancellationToken).ConfigureAwait(false)) return null;
-        var path = await CreateBackupAsync(BackupReasons.PrePairing, cancellationToken,
-            "Tasks on this computer before it paired with Personal Cloud").ConfigureAwait(false);
+        var path = await CreateBackupAsync(BackupReasons.PrePairing, cancellationToken, note).ConfigureAwait(false);
         if (ReadMetadata(path)?.IntegrityStatus != BackupIntegrityStatuses.Valid)
         {
             await DeleteBackupAsync(path, CancellationToken.None).ConfigureAwait(false);

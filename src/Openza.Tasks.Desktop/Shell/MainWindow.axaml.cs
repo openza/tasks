@@ -39,6 +39,9 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     private readonly SemaphoreSlim _taskSelectionGate = new(1, 1);
     private bool _connectedPaneOpen;
     private bool _navigationCollapsed;
+    // A task open beside the projects list shrinks the sidebar to icons, so projects and tasks keep their room.
+    private bool _reviewCompactsNavigation;
+    private bool _navigationKeptOpen;
     private bool _narrowProjectsOpen;
     private bool _automaticSyncRunning;
     private bool _taskCompletionInProgress;
@@ -348,16 +351,24 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private void OnNavigationCollapseClicked(object? sender, RoutedEventArgs e)
     {
-        _navigationCollapsed = !_navigationCollapsed;
-        ShellGrid.Classes.Set("navigation-compact", _navigationCollapsed);
-        ShellGrid.ColumnDefinitions[0].Width = new GridLength(
-            _navigationCollapsed ? CompactNavigationWidth : ExpandedNavigationWidth);
-        ToolTip.SetTip(
-            NavigationCollapseButton,
-            _navigationCollapsed ? "Expand navigation" : "Collapse navigation");
-        Avalonia.Automation.AutomationProperties.SetName(
-            NavigationCollapseButton, _navigationCollapsed ? "Expand navigation" : "Collapse navigation");
+        // While a review shrinks the sidebar on its own, the button opens it again and keeps it open.
+        if (_reviewCompactsNavigation && !_navigationCollapsed)
+            _navigationKeptOpen = !_navigationKeptOpen;
+        else
+        {
+            _navigationCollapsed = !_navigationCollapsed;
+            _navigationKeptOpen = false;
+        }
         UpdateWorkbenchLayout();
+    }
+
+    private void ApplyNavigationWidth(bool compact)
+    {
+        ShellGrid.Classes.Set("navigation-compact", compact);
+        ShellGrid.ColumnDefinitions[0].Width = new GridLength(compact ? CompactNavigationWidth : ExpandedNavigationWidth);
+        var label = compact ? "Expand navigation" : "Collapse navigation";
+        ToolTip.SetTip(NavigationCollapseButton, label);
+        Avalonia.Automation.AutomationProperties.SetName(NavigationCollapseButton, label);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -492,9 +503,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private void UpdateWorkbenchLayout()
     {
-        var navigationWidth = _navigationCollapsed ? CompactNavigationWidth : ExpandedNavigationWidth;
-        var width = Math.Max(0, ClientSize.Width - navigationWidth);
-        if (width <= 0)
+        if (ClientSize.Width <= 0)
         {
             return;
         }
@@ -504,18 +513,30 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
                 ViewModel.SelectedNavigation?.Kind is TaskListKind.Open or TaskListKind.NoProject);
         var showDetails = TaskWorkspace.IsVisible && ViewModel.HasSelectedTask && !_connectedPaneOpen &&
             !ViewModel.IsRecentlyDeletedView && ActiveTaskListSelectionCount < 2;
+        // Weekly review: projects, their tasks and the open task sit side by side; only the sidebar gives way.
+        _reviewCompactsNavigation = showProjects && showDetails && ClientSize.Width - CompactNavigationWidth >= 900;
+        if (!_reviewCompactsNavigation) _navigationKeptOpen = false;
+        var compactNavigation = _navigationCollapsed || (_reviewCompactsNavigation && !_navigationKeptOpen);
+        ApplyNavigationWidth(compactNavigation);
+        var navigationWidth = compactNavigation ? CompactNavigationWidth : ExpandedNavigationWidth;
+        var width = Math.Max(0, ClientSize.Width - navigationWidth);
         var narrow = width < 900;
         if (narrow && _showProjectJumpList)
             showDetails = false;
-        var secondaryWidth = showDetails || _connectedPaneOpen ? Math.Clamp(width * 0.4, 440, 520) : 0;
-        // Three panes must leave enough room for readable task titles and commands.
-        var projectWidth = showProjects && (secondaryWidth == 0 || width >= 1240) ? 280 : 0;
-        var narrowProjectWidth = narrow && showProjects && _narrowProjectsOpen ? Math.Min(300, width * 0.42) : 0;
+        var secondaryWidth = _connectedPaneOpen || (showDetails && !showProjects) ? Math.Clamp(width * 0.4, 440, 520) : showDetails ? 440 : 0;
+        // Project names get room to show whole; beside an open task the projects list narrows before the
+        // task list gets too narrow for readable titles, and steps aside only when even that won't fit.
+        var projectWidth = !showProjects ? 0
+            : secondaryWidth == 0 ? Math.Min(400, width * 0.4)
+            : width - secondaryWidth - 420 >= 260 ? Math.Min(400, width - secondaryWidth - 420) : 0;
+        var narrowProjectWidth = narrow && showProjects && _narrowProjectsOpen ? Math.Min(400, width * 0.42) : 0;
         var listWidth = narrow ? width - narrowProjectWidth : width - secondaryWidth - projectWidth;
         // Date and More stay on pointing unless the list is too narrow for them; More is also the right-click menu.
         TaskList.Classes.Set("hide-row-actions", listWidth < 480);
         // A narrow list (an open task beside it) leaves the project out of rows; the open task names it.
         TaskList.Classes.Set("narrow-rows", listWidth < 640);
+        // A wide list has room for most project names in full.
+        TaskList.Classes.Set("wide-rows", listWidth >= 1000);
         UpdateTaskFilterLayout(listWidth < 1000);
         Grid.SetRow(TaskHeaderCommands, narrowProjectWidth > 0 ? 2 : 0);
         Grid.SetRowSpan(TaskHeaderCommands, 1);
@@ -1070,12 +1091,23 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             await ViewModel.ResolvePersonalCloudTaskConflictAsync(conflict.TaskId, false, conflict.RevisionToken);
     }
 
+    private async void OnChoosePairingClicked(object? sender, RoutedEventArgs e)
+    {
+        if (await ViewModel.GetWaitingPairingChoiceAsync() is { } waiting)
+            await new PersonalCloudSetupWindow(ViewModel, waitingChoice: waiting).ShowDialog(this);
+    }
+
     private async void OnConnectPersonalCloudClicked(object? sender, RoutedEventArgs e)
     {
         if (!ViewModel.CanConnectPersonalCloud) return;
         if (_preferencesStore.Load().WindowsCloudRecoveryRequired)
         {
             await new PersonalCloudSetupWindow(ViewModel, pairExisting: true).ShowDialog(this);
+            return;
+        }
+        if (ViewModel.IsPersonalCloudConnected && await ViewModel.GetWaitingPairingChoiceAsync() is { } waiting)
+        {
+            await new PersonalCloudSetupWindow(ViewModel, waitingChoice: waiting).ShowDialog(this);
             return;
         }
         if (ViewModel.IsPersonalCloudConnected)
@@ -1127,6 +1159,16 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         if (sender is Control { DataContext: Openza.Tasks.Core.Models.FailedProviderWrite write })
             await ViewModel.SendFailedProviderWriteAsync(write.Id);
     }
+
+    private async void OnNeedsYouFixClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.FirstNeedsYouProblem is { OpensSettings: true }) await OpenSettingsAsync();
+        else OnSyncNavigationClicked(sender, e);
+    }
+
+    private void OnHideNeedsYouClicked(object? sender, RoutedEventArgs e) => ViewModel.HideNeedsYouLine();
+
+    private async void OnSyncProblemSettingsClicked(object? sender, RoutedEventArgs e) => await OpenSettingsAsync();
 
     private async void OnSyncNavigationClicked(object? sender, RoutedEventArgs e)
     {

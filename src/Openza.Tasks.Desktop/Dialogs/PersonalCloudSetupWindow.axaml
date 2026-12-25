@@ -9,6 +9,27 @@
     Closing="OnClosing"
     ShowInTaskbar="False"
     WindowStartupLocation="CenterOwner">
+    <Window.Styles>
+        <Style Selector="Border.pairing-option">
+            <Setter Property="Padding" Value="14,12" />
+            <Setter Property="Background" Value="{DynamicResource OpenzaElevatedSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{DynamicResource OpenzaCardCornerRadius}" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Border.pairing-option.selected">
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaAccentBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+        <Style Selector="Border.pairing-option RadioButton">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
+        </Style>
+        <Style Selector="Button.quiet#ExportBackupButton">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaAccentBrush}" />
+        </Style>
+    </Window.Styles>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Margin="28">
         <StackPanel x:Name="ReviewPanel" Spacing="18">
@@ -60,7 +81,7 @@
                     <TextBlock Text="• OneDrive backup setup, theme, views and the automatic sync choice" TextWrapping="Wrap"/>
                     <TextBlock Text="• Reminders, time entries, GitHub issue links, label colors and label descriptions" TextWrapping="Wrap"/>
                     <TextBlock FontWeight="SemiBold" Text="If this computer already has tasks"/>
-                    <TextBlock Text="They are added to your Personal Cloud and your other computers. The same task can then appear twice." TextWrapping="Wrap"/>
+                    <TextBlock Text="Openza compares them with your Personal Cloud first. If they differ, you choose what happens to them before anything is uploaded." TextWrapping="Wrap"/>
                 </StackPanel>
             </Border>
             <TextBlock x:Name="PairingError" Foreground="{DynamicResource OpenzaDangerBrush}" IsVisible="False" TextWrapping="Wrap" />
@@ -69,6 +90,57 @@
                 <Button Click="OnPairBackClicked" Content="Back" />
                 <Button x:Name="PairExistingButton" Classes="accent" Click="OnConfirmPairExistingClicked" Content="{Binding PersonalCloudPairActionText}" />
             </StackPanel>
+        </StackPanel>
+
+        <StackPanel x:Name="ChoicePanel" IsVisible="False" Spacing="14">
+            <StackPanel Spacing="6">
+                <TextBlock Classes="dialog-title" Text="This computer already has tasks" />
+                <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Choose what happens to them before anything is uploaded." TextWrapping="Wrap" />
+            </StackPanel>
+            <Border x:Name="ChoiceCounts" Padding="14" Background="{DynamicResource OpenzaSurfaceAltBrush}" CornerRadius="{DynamicResource OpenzaCardCornerRadius}">
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto" RowSpacing="6">
+                        <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="This computer" />
+                        <TextBlock x:Name="ChoiceLocalFacts" Grid.Column="1" TextWrapping="Wrap" />
+                        <TextBlock Grid.Row="1" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Personal Cloud" />
+                        <TextBlock x:Name="ChoiceCloudFacts" Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" />
+                    </Grid>
+                    <StackPanel Spacing="4">
+                        <TextBlock x:Name="ChoiceMatched" TextWrapping="Wrap" />
+                        <TextBlock x:Name="ChoiceDetails" FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+            <Border x:Name="UseCloudOption" Classes="pairing-option" PointerPressed="OnUseCloudOptionPressed">
+                <RadioButton x:Name="UseCloudChoice" GroupName="PairingChoice" IsCheckedChanged="OnPairingChoiceChanged" AutomationProperties.Name="Use my Personal Cloud tasks">
+                    <StackPanel Spacing="3">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock FontWeight="SemiBold" Text="Use my Personal Cloud tasks" />
+                            <Border x:Name="SuggestedTag" IsVisible="False" Padding="6,1" VerticalAlignment="Center" Background="{DynamicResource OpenzaSurfaceAltBrush}" CornerRadius="4">
+                                <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Suggested" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock FontSize="13" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="The tasks on this computer are replaced. A copy is saved on this computer first. Nothing changes on your other computers." TextWrapping="Wrap" />
+                        <TextBlock x:Name="ChoiceEditsLine" FontSize="13" IsVisible="False" TextWrapping="Wrap" />
+                    </StackPanel>
+                </RadioButton>
+            </Border>
+            <Border x:Name="CombineOption" Classes="pairing-option" PointerPressed="OnCombineOptionPressed">
+                <RadioButton x:Name="CombineChoice" GroupName="PairingChoice" IsCheckedChanged="OnPairingChoiceChanged" AutomationProperties.Name="Combine both">
+                    <StackPanel Spacing="3">
+                        <TextBlock FontWeight="SemiBold" Text="Combine both" />
+                        <TextBlock x:Name="CombineDescription" FontSize="13" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </RadioButton>
+            </Border>
+            <TextBlock x:Name="ChoiceMessage" IsVisible="False" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="Auto,*,Auto">
+                <Button x:Name="ExportBackupButton" Classes="quiet" Padding="0,6" Click="OnExportBackupClicked" Content="Export backup file…" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="ChoiceCancelButton" Click="OnChoiceCancelClicked" Content="Cancel" />
+                    <Button x:Name="ChoiceContinueButton" Classes="accent" IsEnabled="False" Click="OnChoiceContinueClicked" Content="Continue" />
+                </StackPanel>
+            </Grid>
         </StackPanel>
 
         <StackPanel x:Name="ProgressPanel" IsVisible="False" Spacing="16">

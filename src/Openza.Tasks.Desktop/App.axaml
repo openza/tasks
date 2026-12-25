@@ -458,5 +458,11 @@
             <Setter Property="Margin" Value="0,4" />
             <Setter Property="Background" Value="{DynamicResource OpenzaSeparatorBrush}" />
         </Style>
+        <Style Selector="TextBlock.row-project-name">
+            <Setter Property="MaxWidth" Value="180" />
+        </Style>
+        <Style Selector="ListBox.wide-rows TextBlock.row-project-name">
+            <Setter Property="MaxWidth" Value="320" />
+        </Style>
     </Application.Styles>
 </Application>

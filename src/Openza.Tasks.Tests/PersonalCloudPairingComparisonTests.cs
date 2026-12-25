@@ -9,7 +9,7 @@ using Openza.Tasks.Core.PersonalCloud;
 namespace Openza.Tasks.Tests;
 
 /// <summary>Design step 6: a computer that already has tasks compares them with the cloud's before its first upload.</summary>
-public sealed class PersonalCloudPairingComparisonTests : IDisposable
+public sealed partial class PersonalCloudPairingComparisonTests : IDisposable
 {
     private const string Instance = "instance_workspace_test";
     private const string Device = "device_workspace_test";
@@ -106,11 +106,10 @@ public sealed class PersonalCloudPairingComparisonTests : IDisposable
         Assert.Null(await store.GetPersonalCloudPairingComparisonAsync(Instance, Device));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task The_first_download_compares_once_survives_a_restart_and_changes_nothing_else(bool paged)
+    [Fact]
+    public async Task An_older_cloud_without_paged_downloads_compares_once_survives_a_restart_and_applies_as_before()
     {
+        const bool paged = false;
         var store = await StoreAsync();
         await store.UpsertTaskAsync(new TaskItem { Id = "task_test", Title = "Example" });
         await store.UpsertTaskAsync(new TaskItem { Id = "task_local", Title = "Only here" });
@@ -132,7 +131,7 @@ public sealed class PersonalCloudPairingComparisonTests : IDisposable
         Assert.Equal((2, 2, 1, 0, 1, 1), (counts.LocalTasks, counts.CloudTasks, counts.SameId, counts.SameSource, counts.OnlyHere, counts.OnlyInCloud));
         Assert.Equal(DateTimeOffset.Parse("2026-10-13T00:00:00Z"), counts.CloudLastChanged);
         Assert.True(counts.NeedsChoice);
-        // Until the choice window exists, the download is applied as before: both places' tasks are here.
+        // Without a staged download there is nothing to hold, so it is applied as before: both places' tasks are here.
         Assert.NotNull(await restarted.GetTaskAsync("task_local"));
         Assert.NotNull(await restarted.GetTaskAsync("task_cloud"));
 

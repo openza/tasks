@@ -219,7 +219,7 @@ public sealed partial class DesktopCloudBacklogTests
             Assert.True(contents.IsEffectivelyVisible);
             var text = string.Join('\n', contents.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text));
             foreach (var expected in new[] { "Tasks, Spaces, projects and label names", "Todoist, Microsoft To Do and GitHub", "Todoist rules",
-                "OneDrive backup", "automatic sync choice", "Reminders, time entries, GitHub issue links", "already has tasks", "appear twice" })
+                "OneDrive backup", "automatic sync choice", "Reminders, time entries, GitHub issue links", "already has tasks", "before anything is uploaded" })
                 Assert.Contains(expected, text);
             Assert.Equal(0, context.Service.SyncCalls);
             Capture(dialog, "pair-panel");
