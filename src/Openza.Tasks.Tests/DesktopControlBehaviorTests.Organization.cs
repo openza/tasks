@@ -118,12 +118,11 @@ public sealed partial class DesktopControlBehaviorTests
         Click(pane, useSource ? context.Vm.UseSourceDatesText : "Keep Openza date");
         await Until(() => !context.Vm.HasSourceDateMismatch && !context.Vm.IsBusy);
         if (useSource) Assert.Equal(new DateOnly(2026, 11, 10), (await context.Store.GetTaskAsync("task-0"))!.PlannedOn);
-        Click(pane, "Show all 6 subtasks"); Assert.Equal(6, context.Vm.VisibleSubtasks.Count);
+        Assert.Equal(6, context.Vm.VisibleSubtasks.Count);
         context.Window.UpdateLayout();
         pane.GetVisualDescendants().OfType<CheckBox>().Single(box => AutomationProperties.GetName(box) == "Complete Child 5")
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await UntilAsync(async () => (await context.Store.GetTaskAsync("child-5"))!.IsCompleted);
         await Until(() => !context.Vm.IsBusy);
-        Click(pane, "Show fewer"); Assert.Equal(5, context.Vm.VisibleSubtasks.Count);
     });
 }

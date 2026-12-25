@@ -10,6 +10,8 @@ All notable changes to Openza Tasks will be documented in this file.
 - Pairing with an existing Personal Cloud lists what comes over to this computer and what doesn't. Afterwards, Settings shows a short list of what is left to set up, with a button for each setting.
 - A guide for moving to a new computer, with or without Personal Cloud.
 - `task to-project` in the command line turns a task with checklist items into a project, after making a restore point. The task goes to Recently deleted; a task linked to Todoist or Microsoft To Do stays linked. No app screen yet.
+- A checklist in the open task: add items with "Add item…", tick, rename, move and delete them (with Undo). An empty checklist waits behind Add detail. Todoist subtasks stay read-only.
+- Turn into project in the open task's More menu, for a task whose checklist grew. It says what will happen first.
 
 ### Changed
 - A repeating Todoist or Microsoft To Do task with a date that you add to Openza now starts with no status instead of Someday. It shows in Calendar, in Today on its day and in Overdue if missed, and stays out of Inbox, Next Actions and Someday. Tasks you already added keep their status.

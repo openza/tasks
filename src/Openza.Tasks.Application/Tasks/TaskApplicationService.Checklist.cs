@@ -37,6 +37,39 @@ public sealed partial class TaskApplicationService
         var siblings = await ListChecklistItemsAsync(item.ParentId, cancellationToken).ConfigureAwait(false);
         var changes = ChecklistOrdering.PlanMove(siblings, item.Id, move, relativeToId);
         if (changes.Count == 0) return siblings;
+        await ApplyChecklistOrderChangesAsync(sqlite, changes, item.Id, cancellationToken).ConfigureAwait(false);
+        return await ListChecklistItemsAsync(item.ParentId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Adds an item at the bottom of a task's checklist: a child task with status None in the parent's space
+    /// and project. Items made within the same second would otherwise tie, so when the new item ties with
+    /// another, or the checklist already has a chosen order, it gets an explicit place after the others.
+    /// </summary>
+    public async Task<TaskItem> AddChecklistItemAsync(string parentId, string title, CancellationToken cancellationToken = default)
+    {
+        var parent = await RequireTaskAsync(parentId, cancellationToken).ConfigureAwait(false);
+        var created = await CreateTaskAsync(new CreateTaskRequest
+        {
+            Title = title,
+            ParentId = parent.Id,
+            Space = parent.SpaceId,
+            Project = parent.ProjectId,
+            Status = TaskWorkflowStatus.None,
+        }, cancellationToken).ConfigureAwait(false);
+        if (Store is not SqliteTaskStore sqlite) return created;
+        var siblings = await ListChecklistItemsAsync(parent.Id, cancellationToken).ConfigureAwait(false);
+        var needsPlace = siblings.Any(item => item.Id != created.Id &&
+            (item.ChecklistOrder is not null || item.CreatedAt.ToUnixTimeSeconds() == created.CreatedAt.ToUnixTimeSeconds()));
+        if (!needsPlace) return created;
+        var changes = ChecklistOrdering.PlanMove(siblings, created.Id, ChecklistMove.Last);
+        if (changes.Count > 0) await ApplyChecklistOrderChangesAsync(sqlite, changes, created.Id, cancellationToken).ConfigureAwait(false);
+        return await RequireTaskAsync(created.Id, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ApplyChecklistOrderChangesAsync(SqliteTaskStore sqlite, IReadOnlyList<ChecklistOrderChange> changes, string conflictId,
+        CancellationToken cancellationToken)
+    {
         if (PersonalCloudTarget() is { } target && await sqlite.SupportsPersonalCloudWorkspaceAsync(target.InstanceId, cancellationToken).ConfigureAwait(false))
         {
             // One transaction: each item that already reached the cloud gets a task.patch with its new place, the
@@ -49,12 +82,12 @@ public sealed partial class TaskApplicationService
                     foreach (var change in changes)
                     {
                         var current = await RequireTaskAsync(change.TaskId, cancellationToken).ConfigureAwait(false);
-                        if (current.Revision != change.ExpectedRevision) throw new TaskConflictException(item.Id);
+                        if (current.Revision != change.ExpectedRevision) throw new TaskConflictException(conflictId);
                         if (await sqlite.IsPersonalCloudTaskRecoveryCopyAsync(target.InstanceId, current.Id, cancellationToken).ConfigureAwait(false) ||
                             !await sqlite.HasPersonalCloudEntityVersionAsync(target.InstanceId, current.Id, cancellationToken).ConfigureAwait(false))
                         {
                             if (!await sqlite.TrySetChecklistOrdersAsync([change], cancellationToken).ConfigureAwait(false))
-                                throw new TaskConflictException(item.Id);
+                                throw new TaskConflictException(conflictId);
                             continue;
                         }
                         await sqlite.PatchTaskWithPersonalCloudIntentAsync(current.Id,
@@ -66,13 +99,12 @@ public sealed partial class TaskApplicationService
             }
             catch (PersonalCloudK0ContractException error) when (error.Code == "version_conflict")
             {
-                throw new TaskConflictException(item.Id);
+                throw new TaskConflictException(conflictId);
             }
         }
         else if (!await sqlite.TrySetChecklistOrdersAsync(changes, cancellationToken).ConfigureAwait(false))
         {
-            throw new TaskConflictException(item.Id);
+            throw new TaskConflictException(conflictId);
         }
-        return await ListChecklistItemsAsync(item.ParentId, cancellationToken).ConfigureAwait(false);
     }
 }

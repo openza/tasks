@@ -148,7 +148,7 @@ The details pane is a task inspector, not a form.
 - Organize fields should appear as compact property rows: icon, label, current value, and chevron/plus. Do not show a visible grid of ComboBoxes and DatePickers by default.
 - Project gets readable room because names are often long. Priority remains compact because values are short.
 - Labels are a compact property section: selected chips plus a small add action. Do not use a full-width "Add label" field surface.
-- Subtasks are source subtasks/steps, if the parent has any; show completed/total progress and cap long lists behind `Show all`.
+- The checklist is plain lines with square tick boxes (round marks are task status rings); show completed/total progress on the row and every item in the pane. An empty checklist waits behind Add detail.
 - Notes are Openza-owned user text and belong in the main content area.
 - Openza-owned fields autosave quietly. Show local `Saving...` / `Saved` state in the pane instead of a toast for every edit.
 - Source section:
