@@ -83,19 +83,20 @@
         </Grid.ColumnDefinitions>
         <!-- App navigation -->
         <Border
+            x:Name="Sidebar"
             Grid.Column="0"
-            Background="{DynamicResource OpenzaPaneBackgroundBrush}"
-            BorderBrush="{DynamicResource OpenzaSeparatorBrush}"
-            BorderThickness="0,0,1,0">
+            Classes="sidebar"
+            Background="{DynamicResource OpenzaSidebarBackgroundBrush}"
+            TextElement.Foreground="{DynamicResource OpenzaSidebarTextBrush}">
             <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" Margin="0,10,0,12">
                 <Button x:Name="NavigationCollapseButton" Width="44" Height="36" Margin="8,0,0,10" Padding="0" HorizontalAlignment="Left" AutomationProperties.Name="Collapse navigation" Classes="quiet" ToolTip.Tip="Collapse navigation" Click="OnNavigationCollapseClicked">
                     <ic:FluentIcon Icon="Navigation" FontSize="20" />
                 </Button>
 
-                <Button Grid.Row="1" Height="40" Margin="8,0" Padding="14,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="Add task" Classes="primary-command" Click="OnAddTaskClicked" ToolTip.Tip="Add task (Ctrl+N)">
+                <Button Grid.Row="1" Height="40" Margin="8,0" Padding="14,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="Add task" Classes="nav-command" Click="OnAddTaskClicked" ToolTip.Tip="Add task (Ctrl+N)">
                     <StackPanel Orientation="Horizontal" Spacing="14">
-                        <ic:FluentIcon Icon="AddCircle" FontSize="20" />
-                        <TextBlock Classes="nav-label" VerticalAlignment="Center" FontWeight="SemiBold" Text="Add task" />
+                        <ic:FluentIcon Icon="Add" FontSize="20" />
+                        <TextBlock Classes="nav-label" VerticalAlignment="Center" Text="Add task" />
                     </StackPanel>
                 </Button>
 
@@ -136,10 +137,13 @@
                         <DataTemplate>
                             <Border Classes="navigation-row" Padding="12,0" CornerRadius="6" Tapped="OnNavigationItemTapped">
                                 <Grid ColumnDefinitions="26,*,Auto" ColumnSpacing="12">
-                                    <ic:FluentIcon VerticalAlignment="Center" Icon="{Binding Icon}" FontSize="19" />
+                                    <ic:FluentIcon VerticalAlignment="Center" Icon="{Binding Icon}" FontSize="19" IsVisible="{Binding HasIcon}" />
+                                    <views:StatusMark VerticalAlignment="Center" HorizontalAlignment="Center" Width="20" Height="20"
+                                                      IsVisible="{Binding HasStatusMark}" Status="{Binding StatusMarkValue}"
+                                                      Foreground="{Binding $parent[ListBoxItem].Foreground}" />
                                     <TextBlock Grid.Column="1" Classes="nav-label" VerticalAlignment="Center" FontSize="14" Text="{Binding Title}" />
-                                    <Border Grid.Column="2" Classes="nav-badge" MinWidth="22" Height="22" Padding="6,0" VerticalAlignment="Center" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="11" IsVisible="{Binding HasCount}">
-                                        <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12" Text="{Binding CountText}" />
+                                    <Border Grid.Column="2" Classes="nav-badge" MinWidth="22" Height="22" Padding="2,0" VerticalAlignment="Center" Background="Transparent" IsVisible="{Binding HasCount}">
+                                        <TextBlock Classes="nav-count" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="13" Text="{Binding CountText}" />
                                     </Border>
                                 </Grid>
                             </Border>

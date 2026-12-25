@@ -27,6 +27,16 @@ The ring at the start of a task shows its status and completes it. It is `Views/
 - Screen readers hear the name "Complete *title*" and the help text "Status: *status*". The row's own name also ends with the status, because the help text is not always read.
 - Rows, the Calendar's Today panel and the open task use the ring. Subtasks keep a plain check box. Row text no longer repeats the status, because the ring shows it. Recently deleted rows show no ring but keep its space.
 
+### Charcoal sidebar
+
+The sidebar is charcoal in both themes: `#1E293B` in light and `#0B1019` in dark. It has its own named colours, `OpenzaSidebar*Brush` in `Styles/DesignTokens.axaml` (background, hover, selected, selected hover, separator, text, selected text, count and focus), so nothing meant for the light page lands on it. Its styles are scoped to `Border.sidebar` in `App.axaml` and change no shared colour.
+
+- Text is white. Counts use a quieter grey-blue and turn white on the chosen list. The chosen list is a lighter charcoal and semibold.
+- Inbox, Next Actions, Waiting For and Someday show the same `StatusMark` as their tasks, so the sidebar teaches the marks. Lists that are not one status keep line icons, because a ring there would look like a status that does not exist.
+- Text and counts keep at least 4.5:1 contrast on every sidebar surface, and the light blue focus outline at least 3:1. `DesktopThemeTests` checks this.
+- Menus opened from the sidebar, such as the space list, open over the page and keep the page colours.
+- In high contrast the sidebar uses the system window and text colours, and the chosen list uses the system highlight.
+
 ## Historical WinUI design reference
 
 WinUI is frozen: its last Microsoft Store release is final, with no further releases or maintenance. Keep its project and retain existing Store installations until a future Avalonia replacement passes acceptance. The remaining sections describe the frozen **Openza Calm Fluent** WinUI baseline for historical and continuity reference. WinUI control names, XAML resource keys, Mica and Windows-specific examples describe that baseline; they do not prescribe Avalonia APIs or a screen-by-screen port. Apply the active Avalonia baseline above to all new UI work.

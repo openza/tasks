@@ -20,6 +20,52 @@ namespace Openza.Tasks.Tests;
 public sealed partial class DesktopControlBehaviorTests
 {
     [Fact]
+    public Task Sidebar_shows_status_rings_only_for_the_four_status_lists() => Run(async context =>
+    {
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        await Until(() => navigation.GetVisualDescendants().OfType<ListBoxItem>().Count() == context.Vm.NavigationItems.Count);
+        var expected = new Dictionary<TaskListKind, TaskItemStatus>
+        {
+            [TaskListKind.Inbox] = TaskItemStatus.Inbox,
+            [TaskListKind.NextActions] = TaskItemStatus.Next,
+            [TaskListKind.Waiting] = TaskItemStatus.Waiting,
+            [TaskListKind.Someday] = TaskItemStatus.Someday,
+        };
+        foreach (var container in navigation.GetVisualDescendants().OfType<ListBoxItem>())
+        {
+            var item = Assert.IsType<NavigationItemViewModel>(container.DataContext);
+            var mark = container.GetVisualDescendants().OfType<StatusMark>().Single();
+            var icon = container.GetVisualDescendants().OfType<FluentIcons.Avalonia.FluentIcon>().Single();
+            if (expected.TryGetValue(item.Kind, out var status))
+            {
+                Assert.True(mark.IsEffectivelyVisible, item.Title);
+                Assert.False(icon.IsVisible, item.Title);
+                Assert.Equal(status, mark.Status);
+                Assert.Equal(container.Foreground, mark.Foreground);
+            }
+            else
+            {
+                Assert.False(mark.IsVisible, item.Title);
+                Assert.True(icon.IsEffectivelyVisible, item.Title);
+            }
+        }
+    });
+
+    [Fact]
+    public Task Every_sidebar_list_still_opens_including_recently_deleted() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        foreach (var item in vm.NavigationItems.Reverse())
+        {
+            navigation.SelectedItem = item;
+            await Until(() => vm.SelectedNavigation == item && !vm.IsBusy);
+            Assert.Equal(item.PageTitle, vm.PageTitle);
+        }
+        Assert.Equal(TaskListKind.Inbox, vm.SelectedNavigation!.Kind);
+    });
+
+    [Fact]
     public Task Project_jump_sort_and_group_keep_suspended_filters_saved() => Run(async context =>
     {
         var vm = context.Vm;
