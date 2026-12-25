@@ -46,8 +46,6 @@ public sealed partial class TaskEditorView : UserControl
 
     private void OnCloseDetailsClicked(object? sender, RoutedEventArgs e) => Host?.OnCloseDetailsClicked(sender, e);
 
-    private void OnSubtaskCompletionClicked(object? sender, RoutedEventArgs e) => Host?.OnSubtaskCompletionClicked(sender, e);
-
     private void OnToggleCompletionClicked(object? sender, RoutedEventArgs e) => Host?.OnToggleCompletionClicked(sender, e);
 
     private void OnDetailEditorLostFocus(object? sender, RoutedEventArgs e) => Host?.OnDetailEditorLostFocus(sender, e);
@@ -64,7 +62,30 @@ public sealed partial class TaskEditorView : UserControl
 
     private void OnDeleteTaskClicked(object? sender, RoutedEventArgs e) => Host?.OnDeleteTaskClicked(sender, e);
 
-    private void OnToggleSubtasksClicked(object? sender, RoutedEventArgs e) => ViewModel?.ToggleSubtasks();
+    internal void OnSubtaskCompletionClickedFromChecklist(object? sender, RoutedEventArgs e) => Host?.OnSubtaskCompletionClicked(sender, e);
+
+    private async void OnDetailStatusChosen(object? sender, RoutedEventArgs e)
+    {
+        // The status row keeps focus, so the arrow keys can go on choosing.
+        if (CanSaveDetails)
+        {
+            await ViewModel!.SaveSelectedAsync();
+        }
+    }
+
+    // Move to space lists the spaces as they are when the menu opens.
+    private void OnMoreMenuOpening(object? sender, EventArgs e)
+    {
+        if (ViewModel is not { } viewModel) return;
+        DetailMoveMenu.Items.Clear();
+        foreach (var space in viewModel.EditableSpaceItems)
+        {
+            var item = new MenuItem { Header = space.Title, Tag = space };
+            item.Click += OnMoveTaskToSpaceClicked;
+            DetailMoveMenu.Items.Add(item);
+        }
+        DetailMoveMenu.IsEnabled = DetailMoveMenu.Items.Count > 0;
+    }
 
     private async void OnUseSourceDatesClicked(object? sender, RoutedEventArgs e)
     {
@@ -169,8 +190,8 @@ public sealed partial class TaskEditorView : UserControl
         if (ViewModel is not { HasSelectedTask: true } viewModel) return;
         var selected = viewModel.SelectedTask;
         viewModel.ClearDetailSchedule();
-        await viewModel.SaveSelectedAsync();
-        if (selected is not null) viewModel.CalendarDay.AnnounceUnscheduled(selected);
+        // Say "Unscheduled" only once the change is saved.
+        if (await viewModel.SaveSelectedAsync() && selected is not null) viewModel.CalendarDay.AnnounceUnscheduled(selected);
     }
 
     private async void OnReminderDateChanged(object? sender, SelectionChangedEventArgs e)

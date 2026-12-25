@@ -748,7 +748,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await UntilAsync(async () => !(await context.Store.GetTaskAsync("task-0"))!.Labels.Any(label => label.Name == "new"),
             () => $"labels={context.Vm.DetailLabels}; selected={context.Vm.SelectedTask?.Task.Id}; status={context.Vm.StatusMessage}; button enabled={remove.IsEnabled}");
-        var copy = (MenuFlyout)FindButton(pane, "Copy task").Flyout!;
+        var copy = context.Window.EditorMoreMenuItem("Copy");
         Assert.NotNull(context.Window.Clipboard);
         foreach (var item in copy.Items.OfType<MenuItem>().Where(item => item.IsVisible))
         {

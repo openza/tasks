@@ -77,6 +77,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string _detailNotes = string.Empty;
     private int _detailStatusIndex;
     private bool _detailWorkflowDraftPreservesCompletion;
+    private string _detailSaveText = string.Empty;
     private int _detailPriorityIndex = 1;
     private DateTimeOffset? _detailDate;
     private DateTimeOffset? _detailDeadline;
@@ -369,11 +370,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 using var detailUpdate = BeginDetailUpdate();
                 if (taskChanged)
                 {
+                    DetailSaveText = string.Empty;
                     Subtasks.Clear();
                     RefreshVisibleSubtasks();
                     SetSelectedGitHubLink(null);
                 }
                 LoadDetails(value?.Task);
+                OnPropertyChanged(nameof(DetailWorkflowStatus));
                 OnPropertyChanged(nameof(HasSelectedTask));
                 OnPropertyChanged(nameof(HasNoSelectedTask));
                 OnPropertyChanged(nameof(CanGoToSelectedTaskProject));
@@ -803,8 +806,36 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 if (_detailUpdateDepth == 0) _detailWorkflowDraftPreservesCompletion = false;
                 MarkDetailEdited();
+                OnPropertyChanged(nameof(DetailWorkflowStatus));
             }
         }
+    }
+
+    /// <summary>
+    /// The open task's workflow status, as the status row shows it. A completed task keeps
+    /// its workflow status, so choosing one here never reopens or completes the task, and
+    /// never changes its project.
+    /// </summary>
+    public TaskWorkflowStatus DetailWorkflowStatus
+    {
+        get => StatusFromIndex(DetailStatusIndex) is TaskItemStatus.Completed or TaskItemStatus.Cancelled
+            ? SelectedTask?.Task.WorkflowStatus ?? TaskWorkflowStatus.Inbox
+            : StatusFromIndex(DetailStatusIndex).ToWorkflowStatus();
+        set
+        {
+            if (value == DetailWorkflowStatus) return;
+            var keepCompletion = SelectedTask?.Task.IsCompleted == true &&
+                (_detailWorkflowDraftPreservesCompletion || StatusFromIndex(DetailStatusIndex) == TaskItemStatus.Completed);
+            DetailStatusIndex = StatusIndex(value.ToLegacyStatus(TaskCompletionState.Open));
+            if (keepCompletion) _detailWorkflowDraftPreservesCompletion = true;
+        }
+    }
+
+    /// <summary>"Saving…", "Saved" or "Not saved" for the open task; empty until it is edited.</summary>
+    public string DetailSaveText
+    {
+        get => _detailSaveText;
+        private set => SetProperty(ref _detailSaveText, value);
     }
 
     public int DetailPriorityIndex
@@ -2730,6 +2761,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (!ValidateDetailReminder() || !ValidateDetailSchedule()) return false;
         var taskId = SelectedTask.Task.Id;
         var valid = true;
+        var anySaved = false;
+        var saveTextBefore = DetailSaveText;
+        DetailSaveText = "Saving…";
         var succeeded = await RunBusyAsync(async () =>
         {
             if (SelectedTask?.Task is not { } baseline || baseline.Id != taskId) return;
@@ -2742,6 +2776,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 {
                     await _taskService.UpdateTaskFromSnapshotAsync(request, baseline);
                     savedChanges = true;
+                    anySaved = true;
                 }
 
                 if (draft.Version == _detailEditVersion && savedChanges)
@@ -2776,6 +2811,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 return;
             }
         });
+        // Say "Saved" only when something was saved, so opening a task does not claim it.
+        if (SelectedTask?.Task.Id == taskId)
+            DetailSaveText = !(succeeded && valid) ? "Not saved" : anySaved ? "Saved" : saveTextBefore;
         return succeeded && valid;
     }
 
