@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -2309,13 +2310,27 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         }
     }
 
-    // Escape in a date box with its calendar open closes only the calendar. The calendar's drop-down routes
-    // its keys through the window, so without this the same press would also close the open task.
+    // The date each picker held when its calendar opened, so Escape can put it back as the picker itself does.
+    private static readonly ConditionalWeakTable<CalendarDatePicker, StrongBox<DateTime?>> DateWhenCalendarOpened = new();
+
+    static MainWindow()
+    {
+        CalendarDatePicker.IsDropDownOpenProperty.Changed.AddClassHandler<CalendarDatePicker>((picker, change) =>
+        {
+            if (change.NewValue is true) DateWhenCalendarOpened.AddOrUpdate(picker, new StrongBox<DateTime?>(picker.SelectedDate));
+        });
+    }
+
+    // Escape in a date box with its calendar open closes only the calendar and cancels any date picked with
+    // the arrow keys. The calendar's drop-down routes its keys through the window, so without this the same
+    // press would also close the open task; handling it here also skips the picker's own cancel, so do that too.
     private void OnWindowKeyDownTunnel(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None) return;
         if (OpenDatePickerOf(e.Source) is not { } picker) return;
+        picker.Focus();
         picker.IsDropDownOpen = false;
+        if (DateWhenCalendarOpened.TryGetValue(picker, out var opened)) picker.SelectedDate = opened.Value;
         e.Handled = true;
     }
 

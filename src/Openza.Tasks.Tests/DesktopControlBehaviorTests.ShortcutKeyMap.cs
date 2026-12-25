@@ -169,7 +169,7 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
-    public Task Escape_in_an_open_date_calendar_closes_only_the_calendar() => Run(async context =>
+    public Task Escape_in_an_open_date_calendar_closes_only_the_calendar_and_cancels_the_pick() => Run(async context =>
     {
         var window = context.Window;
         await OpenFirstTaskAsync(context);
@@ -183,9 +183,12 @@ public sealed partial class DesktopControlBehaviorTests
         var calendar = Assert.IsType<Calendar>(popup.Child);
         Assert.Same(picker, MainWindow.OpenDatePickerOf(calendar));
         calendar.Focus();
+        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+        await Until(() => picker.SelectedDate == DateTime.Today.AddDays(1));
 
         window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         await Until(() => !picker.IsDropDownOpen);
+        Assert.Equal(DateTime.Today, picker.SelectedDate);
         Assert.NotNull(context.Vm.SelectedTask);
         Assert.Null(MainWindow.OpenDatePickerOf(calendar));
 
