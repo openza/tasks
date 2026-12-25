@@ -20,6 +20,112 @@ namespace Openza.Tasks.Tests;
 public sealed partial class DesktopControlBehaviorTests
 {
     [Fact]
+    public Task Sidebar_shows_status_rings_only_for_the_four_status_lists() => Run(async context =>
+    {
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        await Until(() => navigation.GetVisualDescendants().OfType<ListBoxItem>().Count() == context.Vm.NavigationItems.Count);
+        var expected = new Dictionary<TaskListKind, TaskItemStatus>
+        {
+            [TaskListKind.Inbox] = TaskItemStatus.Inbox,
+            [TaskListKind.NextActions] = TaskItemStatus.Next,
+            [TaskListKind.Waiting] = TaskItemStatus.Waiting,
+            [TaskListKind.Someday] = TaskItemStatus.Someday,
+        };
+        foreach (var container in navigation.GetVisualDescendants().OfType<ListBoxItem>())
+        {
+            var item = Assert.IsType<NavigationItemViewModel>(container.DataContext);
+            var mark = container.GetVisualDescendants().OfType<StatusMark>().Single();
+            var icon = container.GetVisualDescendants().OfType<FluentIcons.Avalonia.FluentIcon>().Single();
+            if (expected.TryGetValue(item.Kind, out var status))
+            {
+                Assert.True(mark.IsEffectivelyVisible, item.Title);
+                Assert.False(icon.IsVisible, item.Title);
+                Assert.Equal(status, mark.Status);
+                Assert.Equal(container.Foreground, mark.Foreground);
+            }
+            else
+            {
+                Assert.False(mark.IsVisible, item.Title);
+                Assert.True(icon.IsEffectivelyVisible, item.Title);
+            }
+        }
+    });
+
+    [Fact]
+    public Task Sidebar_groups_statuses_dates_and_the_rest_and_counts_only_five_lists() => Run(async context =>
+    {
+        var vm = context.Vm;
+        Assert.Equal(
+            ["Inbox", "Next Actions", "Waiting For", "Someday", "Today", "Calendar", "Overdue", "Projects", "Completed", "Recently deleted"],
+            vm.NavigationItems.Select(item => item.Title));
+        Assert.Equal([TaskListKind.Today, TaskListKind.Open],
+            vm.NavigationItems.Where(item => item.StartsGroup).Select(item => item.Kind));
+        Assert.Equal([TaskListKind.Inbox, TaskListKind.NextActions, TaskListKind.Waiting, TaskListKind.Today, TaskListKind.Overdue],
+            vm.NavigationItems.Where(item => item.ShowsCount).Select(item => item.Kind));
+
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        await Until(() => navigation.GetVisualDescendants().OfType<ListBoxItem>().Count() == vm.NavigationItems.Count);
+        foreach (var item in vm.NavigationItems)
+        {
+            item.Count = 3;
+            Assert.Equal(item.ShowsCount, item.HasCount);
+        }
+        // Every row is a list. A group's line sits inside its first row, so nothing else can be chosen.
+        Assert.All(navigation.GetVisualDescendants().OfType<ListBoxItem>(),
+            container => Assert.IsType<NavigationItemViewModel>(container.DataContext));
+        var lines = navigation.GetVisualDescendants().OfType<Border>()
+            .Where(border => border.Classes.Contains("nav-group-line") && border.IsEffectivelyVisible).ToList();
+        Assert.Equal(2, lines.Count);
+
+        var someday = vm.NavigationItems.Single(item => item.Kind == TaskListKind.Someday);
+        navigation.SelectedItem = someday;
+        await Until(() => vm.SelectedNavigation == someday && !vm.IsBusy);
+        var container = navigation.ContainerFromItem(someday)!;
+        container.Focus(NavigationMethod.Directional);
+        context.Window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
+        await Until(() => vm.SelectedNavigation?.Kind == TaskListKind.Today && !vm.IsBusy);
+    });
+
+    [Fact]
+    public Task Space_picker_shows_only_with_two_spaces_and_the_title_then_names_the_space() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var area = context.Window.FindControl<Panel>("SpacePickerArea")!;
+        var name = context.Window.FindControl<TextBlock>("TaskPageSpaceName")!;
+        Assert.Equal(1, vm.SpaceItems.Count(item => item.Space is not null));
+        Assert.False(area.IsVisible);
+        Assert.False(name.IsVisible);
+
+        await vm.CreateSpaceAsync("Side projects");
+        await Until(() => vm.HasSeveralSpaces && !vm.IsBusy);
+        Assert.True(area.IsVisible);
+        Assert.True(name.IsEffectivelyVisible);
+        Assert.Equal(vm.SpaceItems.Single(item => item.SpaceId == vm.SelectedSpace!.SpaceId).Title, name.Text);
+        Assert.NotEqual("All spaces", name.Text);
+
+        // The picker stays at the bottom, below the lists.
+        var picker = context.Window.FindControl<ComboBox>("SpacePicker")!;
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        context.Window.UpdateLayout();
+        Assert.True(picker.TranslatePoint(new Point(0, 0), context.Window)!.Value.Y >
+            navigation.TranslatePoint(new Point(0, 0), context.Window)!.Value.Y);
+    });
+
+    [Fact]
+    public Task Every_sidebar_list_still_opens_including_recently_deleted() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        foreach (var item in vm.NavigationItems.Reverse())
+        {
+            navigation.SelectedItem = item;
+            await Until(() => vm.SelectedNavigation == item && !vm.IsBusy);
+            Assert.Equal(item.PageTitle, vm.PageTitle);
+        }
+        Assert.Equal(TaskListKind.Inbox, vm.SelectedNavigation!.Kind);
+    });
+
+    [Fact]
     public Task Project_jump_sort_and_group_keep_suspended_filters_saved() => Run(async context =>
     {
         var vm = context.Vm;
@@ -73,6 +179,8 @@ public sealed partial class DesktopControlBehaviorTests
         var back = context.Window.FindControl<Button>("ProjectBackButton")!;
         context.Window.FindEditorControl<Button>("DetailGoToProjectButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => back.IsFocused && !vm.IsBusy);
+        // Back is focused just before the jump finishes; until it has, a click on Back is ignored.
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => !back.IsVisible && !vm.IsBusy);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
