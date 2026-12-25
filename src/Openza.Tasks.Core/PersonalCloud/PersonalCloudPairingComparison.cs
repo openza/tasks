@@ -21,6 +21,8 @@ public enum PersonalCloudPairingComparisonState
 {
     /// <summary>The cloud's tasks have not been read and compared yet. Starts again after a restart.</summary>
     Downloading,
+    /// <summary>Compared, and the user has to choose. The download stays staged and nothing is uploaded.</summary>
+    AwaitingChoice,
     /// <summary>Compared, or no comparison was possible. The first sync goes on as before.</summary>
     Complete,
 }
@@ -76,6 +78,10 @@ public sealed record PersonalCloudPairingCounts(
 public static class PersonalCloudPairingComparer
 {
     public static PersonalCloudPairingCounts Compare(IReadOnlyCollection<TaskItem> localTasks,
+        IEnumerable<JsonElement> cloudSnapshots, DateTimeOffset pairedAt) => Match(localTasks, cloudSnapshots, pairedAt).Counts;
+
+    /// <summary>The counts, and which task here matched which cloud task.</summary>
+    public static PersonalCloudPairingMatch Match(IReadOnlyCollection<TaskItem> localTasks,
         IEnumerable<JsonElement> cloudSnapshots, DateTimeOffset pairedAt)
     {
         var live = new Dictionary<string, CloudTask>(StringComparer.Ordinal);
@@ -108,21 +114,26 @@ public static class PersonalCloudPairingComparer
 
         var claimed = new HashSet<string>(StringComparer.Ordinal);
         var unmatched = new List<TaskItem>();
+        var sameIdSet = new HashSet<string>(StringComparer.Ordinal);
         int sameId = 0, sameSource = 0;
         DateTimeOffset? localLast = null;
         foreach (var task in localTasks)
         {
             localLast = Latest(localLast, LastChanged(task));
             // A task the cloud deleted still has its ID there: the cloud's state wins, so it is not "only here".
-            if (live.ContainsKey(task.Id) || deleted.Contains(task.Id)) { sameId++; claimed.Add(task.Id); }
+            if (live.ContainsKey(task.Id) || deleted.Contains(task.Id)) { sameId++; claimed.Add(task.Id); sameIdSet.Add(task.Id); }
             else unmatched.Add(task);
         }
         var onlyHere = new List<TaskItem>();
+        var bySourceMatch = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var task in unmatched)
         {
             if (PersonalCloudK0Mapper.CreateSafeSourceDescriptor(task) is { } source &&
                 bySource.TryGetValue(SourceKey(source.IntegrationKind, source.ExternalIdHash), out var cloudId) && claimed.Add(cloudId))
+            {
                 sameSource++;
+                bySourceMatch[task.Id] = cloudId;
+            }
             else onlyHere.Add(task);
         }
 
@@ -130,7 +141,7 @@ public static class PersonalCloudPairingComparer
         var titles = live.Where(pair => !claimed.Contains(pair.Key))
             .Select(pair => TitleKey(pair.Value.Title, pair.Value.ProjectId, pair.Value.PlannedOn))
             .ToHashSet(StringComparer.Ordinal);
-        return new(
+        var counts = new PersonalCloudPairingCounts(
             LocalTasks: localTasks.Count,
             CloudTasks: live.Count,
             SameId: sameId,
@@ -143,6 +154,9 @@ public static class PersonalCloudPairingComparer
             LocalLastChanged: localLast,
             CloudLastChanged: cloudLast,
             PairedAt: pairedAt);
+        return new(counts,
+            sameIdSet,
+            bySourceMatch, onlyHere.Select(task => task.Id).ToHashSet(StringComparer.Ordinal));
     }
 
     private sealed record CloudTask(string? Title, string? ProjectId, string? PlannedOn);
@@ -165,3 +179,12 @@ public static class PersonalCloudPairingComparer
         Text(item, name) is { } text && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var value) ? value : null;
 }
+
+/// <param name="SameId">Tasks here whose ID the cloud has, live or deleted.</param>
+/// <param name="SameSource">Tasks here matched by provider source, with the cloud task's ID.</param>
+/// <param name="OnlyHere">Tasks here without a match.</param>
+public sealed record PersonalCloudPairingMatch(
+    PersonalCloudPairingCounts Counts,
+    IReadOnlySet<string> SameId,
+    IReadOnlyDictionary<string, string> SameSource,
+    IReadOnlySet<string> OnlyHere);
