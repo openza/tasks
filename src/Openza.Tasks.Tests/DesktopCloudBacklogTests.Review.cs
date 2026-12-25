@@ -208,7 +208,7 @@ public sealed partial class DesktopCloudBacklogTests
     }, paired: false);
 
     [Fact]
-    public Task Reconnecting_an_app_warns_about_tasks_that_came_from_the_cloud() => Run(async context =>
+    public Task Reconnecting_an_app_no_longer_warns_about_tasks_that_came_from_the_cloud() => Run(async context =>
     {
         await context.AddProviderRequestAsync("todoist-1", IntegrationIds.Todoist, "confirmed");
         await context.AddProviderRequestAsync("microsoft-1", IntegrationIds.MicrosoftToDo, "confirmed");
@@ -218,7 +218,7 @@ public sealed partial class DesktopCloudBacklogTests
         foreach (var target in new[] { SetupChecklistTarget.Todoist, SetupChecklistTarget.MicrosoftToDo })
         {
             var text = context.Vm.SetupChecklist.Single(item => item.Target == target).Text;
-            Assert.Contains("Connected may list tasks you already have. Don't add those again.", text);
+            Assert.DoesNotContain("Connected may list tasks you already have", text);
             Assert.DoesNotContain("#", text);
         }
     });
