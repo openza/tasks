@@ -16,7 +16,7 @@ using Openza.Tasks.Desktop.Shell;
 namespace Openza.Tasks.Tests;
 
 [Collection(nameof(EditorTestCollection))]
-public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
+public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
 {
     [Theory]
     [InlineData(false, false)]
@@ -1278,7 +1278,7 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
         public Task OpenAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public int SyncCalls { get; private set; }
         public Func<CancellationToken, Task<PersonalCloudSyncResult>>? SyncAction { get; set; }
-        public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
+        public virtual Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
         {
             SyncCalls++;
             return SyncAction?.Invoke(cancellationToken) ?? Task.FromResult(syncResult ?? new PersonalCloudSyncResult(0, 0, 0));

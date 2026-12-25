@@ -735,6 +735,7 @@
                             <StackPanel Grid.Column="2" MaxWidth="210" HorizontalAlignment="Right" Spacing="8">
                                 <TextBlock HorizontalAlignment="Right" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding PersonalCloudStatusText}"/>
                                 <Button Classes="accent" Click="OnConnectPersonalCloudClicked" Content="{Binding PersonalCloudActionText}" IsEnabled="{Binding CanConnectPersonalCloud}"/>
+                                <Button x:Name="ChoosePairingButton" Click="OnChoosePairingClicked" IsVisible="{Binding HasWaitingPairingChoice}" AutomationProperties.Name="Choose what to do with the tasks on this computer"><TextBlock Text="Choose what to do with the tasks on this computer" TextWrapping="Wrap" TextAlignment="Center"/></Button>
                                 <Button Content="Retry Sync" Click="OnSyncClicked" IsVisible="{Binding CanRetryInitialSync}"/>
                                 <Button x:Name="SyncWaitingChangesButton" Content="Sync now" Click="OnSyncClicked" IsVisible="{Binding CanSyncWaitingChanges}"/>
                             </StackPanel>

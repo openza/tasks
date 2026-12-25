@@ -4,7 +4,7 @@ namespace Openza.Tasks.Desktop.Services.Continuity;
 
 // The composed service is the barrier, so callers outside the window also stay offline.
 internal sealed class WindowsSessionCloudService(WindowsContinuitySession session, IPersonalCloudSetupService inner)
-    : IPersonalCloudSetupService, IPersonalCloudProviderBridgeService, IPersonalCloudInitialSyncProgressService, IPersonalCloudDispatchStatusService, IPersonalCloudReleaseStatusService
+    : IPersonalCloudSetupService, IPersonalCloudProviderBridgeService, IPersonalCloudInitialSyncProgressService, IPersonalCloudDispatchStatusService, IPersonalCloudReleaseStatusService, IPersonalCloudPairingChoiceService
 {
     public Task<PersonalCloudReleaseStatus> CheckForCloudUpdateAsync(CancellationToken cancellationToken = default) =>
         inner is IPersonalCloudReleaseStatusService releases
@@ -51,4 +51,16 @@ internal sealed class WindowsSessionCloudService(WindowsContinuitySession sessio
         return Run(() => inner is IPersonalCloudDispatchStatusService dispatch ? dispatch.GetDispatchStatusAsync(cancellationToken)
             : Task.FromResult<PersonalCloudDispatchStatus?>(null));
     }
+    private IPersonalCloudPairingChoiceService PairingChoice => inner as IPersonalCloudPairingChoiceService
+        ?? throw new PersonalCloudK0ContractException("sync_unavailable", "Personal Cloud sync is not available in this build.");
+    public Task<PersonalCloudPairingComparison?> GetWaitingPairingChoiceAsync(CancellationToken cancellationToken = default) =>
+        inner is IPersonalCloudPairingChoiceService choice ? Run(() => choice.GetWaitingPairingChoiceAsync(cancellationToken))
+            : Task.FromResult<PersonalCloudPairingComparison?>(null);
+    public Task<int> CountEditsSincePairingAsync(CancellationToken cancellationToken = default) =>
+        Run(() => PairingChoice.CountEditsSincePairingAsync(cancellationToken));
+    public Task<Openza.Tasks.Core.Data.PersonalCloudPairingChoiceResult> ApplyPairingChoiceAsync(Openza.Tasks.Core.Data.PersonalCloudPairingChoice choice,
+        PersonalCloudPairingCounts shown, CancellationToken cancellationToken = default) =>
+        Run(() => PairingChoice.ApplyPairingChoiceAsync(choice, shown, cancellationToken));
+    public Task CancelPairingAsync(CancellationToken cancellationToken = default) =>
+        Run(() => PairingChoice.CancelPairingAsync(cancellationToken));
 }

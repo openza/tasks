@@ -107,6 +107,19 @@ public interface IPersonalCloudSetupService : IPersonalCloudSyncService
     Task RemoveAsync(CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+/// The choice a computer that already had tasks makes before its first upload: see
+/// docs/design/pairing-existing-tasks.md, step 8.
+/// </summary>
+public interface IPersonalCloudPairingChoiceService
+{
+    Task<PersonalCloudPairingComparison?> GetWaitingPairingChoiceAsync(CancellationToken cancellationToken = default);
+    Task<int> CountEditsSincePairingAsync(CancellationToken cancellationToken = default);
+    Task<Openza.Tasks.Core.Data.PersonalCloudPairingChoiceResult> ApplyPairingChoiceAsync(Openza.Tasks.Core.Data.PersonalCloudPairingChoice choice,
+        PersonalCloudPairingCounts shown, CancellationToken cancellationToken = default);
+    Task CancelPairingAsync(CancellationToken cancellationToken = default);
+}
+
 public sealed partial class PersonalCloudSetupService(
     PersonalCloudProvisioningCoordinator? coordinator,
     string artifactVersion,
@@ -116,7 +129,7 @@ public sealed partial class PersonalCloudSetupService(
     HttpClient? syncHttp = null,
     Openza.Tasks.Core.Data.SqliteTaskStore? taskStore = null,
     PersonalCloudManagementCoordinator? management = null,
-    PersonalCloudArtifactSlot? artifactSlot = null) : IPersonalCloudSetupService, IPersonalCloudProviderBridgeService, IPersonalCloudInitialSyncProgressService, IPersonalCloudDispatchStatusService, IPersonalCloudReadOnlyDispatchStatusService, IPersonalCloudReleaseStatusService
+    PersonalCloudArtifactSlot? artifactSlot = null) : IPersonalCloudSetupService, IPersonalCloudProviderBridgeService, IPersonalCloudInitialSyncProgressService, IPersonalCloudDispatchStatusService, IPersonalCloudReadOnlyDispatchStatusService, IPersonalCloudReleaseStatusService, IPersonalCloudPairingChoiceService
 {
     // Setup and upgrade share the artifact slot, so they never run concurrently.
     private readonly SemaphoreSlim _artifactOperation = new(1, 1);
