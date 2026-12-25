@@ -184,17 +184,17 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
 
             void CheckContrast(string state)
             {
+                // The modes are words on the page (no filled chip): measure against the page colour.
                 var foreground = Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Foreground).Color;
                 var background = Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Background).Color;
+                if (background.A == 0 && toggle.TryFindResource("OpenzaAppCanvasBrush", theme, out var canvas) && canvas is ISolidColorBrush page)
+                    background = page.Color;
                 var first = Luminance(foreground);
                 var second = Luminance(background);
                 Assert.True((Math.Max(first, second) + 0.05) / (Math.Min(first, second) + 0.05) >= 4.5,
                     $"{mode} in {theme} ({state}) uses {foreground} on {background}");
-                if (highContrast)
-                {
-                    Assert.Equal(colors.HighlightText, foreground);
-                    Assert.Equal(colors.Highlight, background);
-                }
+                // The chosen mode is underlined.
+                Assert.True(presenter.BorderBrush is ISolidColorBrush { Color.A: > 0 }, $"{mode} in {theme} ({state}) has no underline");
             }
         }
 

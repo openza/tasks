@@ -380,35 +380,43 @@
                             </DockPanel>
                             <WrapPanel x:Name="TaskHeaderCommands" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" ItemSpacing="4" LineSpacing="4">
                                 <Button Classes="list-command" Content="Empty" IsVisible="{Binding IsRecentlyDeletedView}" Click="OnEmptyRecentlyDeletedClicked" />
-                                <Border Padding="3" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="8" IsVisible="{Binding IsCalendarView}">
-                                    <StackPanel Orientation="Horizontal">
-                                        <StackPanel.Styles>
-                                            <Style Selector="ToggleButton.calendar-mode">
-                                                <Setter Property="MinHeight" Value="34" />
-                                                <Setter Property="Padding" Value="12,5" />
-                                                <Setter Property="Background" Value="Transparent" />
-                                                <Setter Property="BorderThickness" Value="0" />
-                                                <Setter Property="CornerRadius" Value="6" />
-                                                <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
-                                            </Style>
-                                            <Style Selector="ToggleButton.calendar-mode:checked:not(:disabled) /template/ ContentPresenter#PART_ContentPresenter">
-                                                <Setter Property="Background" Value="{DynamicResource AccentButtonBackground}" />
-                                                <Setter Property="Foreground" Value="{DynamicResource OpenzaOnAccentBrush}" />
-                                            </Style>
-                                            <Style Selector="ToggleButton.calendar-mode:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-                                                <Setter Property="Background" Value="{DynamicResource AccentButtonBackgroundPointerOver}" />
-                                            </Style>
-                                            <Style Selector="ToggleButton.calendar-mode:checked:pressed /template/ ContentPresenter#PART_ContentPresenter">
-                                                <Setter Property="Background" Value="{DynamicResource AccentButtonBackgroundPressed}" />
-                                            </Style>
-                                        </StackPanel.Styles>
-                                        <ToggleButton x:Name="CalendarListViewButton" Classes="calendar-mode" Content="List" IsChecked="{Binding IsCalendarListView, Mode=OneWay}" Click="OnCalendarListViewClicked" />
-                                        <ToggleButton x:Name="CalendarDayViewButton" Classes="calendar-mode" Content="Day" IsChecked="{Binding IsCalendarDayView, Mode=OneWay}" Click="OnCalendarDayViewClicked" />
-                                        <ToggleButton x:Name="CalendarWeekViewButton" Classes="calendar-mode" Content="Week" IsChecked="{Binding IsCalendarWeekView, Mode=OneWay}" Click="OnCalendarWeekViewClicked" />
-                                    </StackPanel>
-                                </Border>
-                                <ToggleButton x:Name="CalendarTodayPanelButton" MinHeight="40" Padding="12,8" Background="{DynamicResource OpenzaElevatedSurfaceBrush}" BorderBrush="{DynamicResource OpenzaBorderBrush}" BorderThickness="1" CornerRadius="6" AutomationProperties.Name="Today's tasks" ToolTip.Tip="Today's tasks" IsVisible="{Binding IsCalendarTimelineView}" IsChecked="{Binding CalendarDay.IsTodayPanelOpen, Mode=OneWay}" Click="OnCalendarTodayPanelClicked">
-                                    <StackPanel Orientation="Horizontal" Spacing="8"><ic:FluentIcon Icon="CalendarToday" FontSize="18" /><TextBlock Text="Today's tasks" /></StackPanel>
+                                <!-- List, Day and Week as quiet words: the chosen one is darker and underlined, no filled chip. -->
+                                <StackPanel Orientation="Horizontal" Spacing="2" Margin="0,0,6,0" IsVisible="{Binding IsCalendarView}">
+                                    <StackPanel.Styles>
+                                        <Style Selector="ToggleButton.calendar-mode">
+                                            <Setter Property="MinHeight" Value="32" />
+                                            <Setter Property="Padding" Value="8,4" />
+                                            <Setter Property="Background" Value="Transparent" />
+                                            <Setter Property="BorderBrush" Value="Transparent" />
+                                            <Setter Property="BorderThickness" Value="0,0,0,2" />
+                                            <Setter Property="CornerRadius" Value="0" />
+                                            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+                                        </Style>
+                                        <Style Selector="ToggleButton.calendar-mode /template/ ContentPresenter#PART_ContentPresenter">
+                                            <Setter Property="Background" Value="Transparent" />
+                                        </Style>
+                                        <Style Selector="ToggleButton.calendar-mode:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+                                            <Setter Property="Background" Value="Transparent" />
+                                            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+                                        </Style>
+                                        <Style Selector="ToggleButton.calendar-mode:checked /template/ ContentPresenter#PART_ContentPresenter">
+                                            <Setter Property="Background" Value="Transparent" />
+                                            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaAccentBrush}" />
+                                        </Style>
+                                        <Style Selector="ToggleButton.calendar-mode:checked">
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </Style>
+                                    </StackPanel.Styles>
+                                    <ToggleButton x:Name="CalendarListViewButton" Classes="calendar-mode" Content="List" IsChecked="{Binding IsCalendarListView, Mode=OneWay}" Click="OnCalendarListViewClicked" />
+                                    <ToggleButton x:Name="CalendarDayViewButton" Classes="calendar-mode" Content="Day" IsChecked="{Binding IsCalendarDayView, Mode=OneWay}" Click="OnCalendarDayViewClicked" />
+                                    <ToggleButton x:Name="CalendarWeekViewButton" Classes="calendar-mode" Content="Week" IsChecked="{Binding IsCalendarWeekView, Mode=OneWay}" Click="OnCalendarWeekViewClicked" />
+                                </StackPanel>
+                                <!-- Today's tasks opens beside the timeline; a header icon like the others. -->
+                                <ToggleButton x:Name="CalendarTodayPanelButton" Classes="header-icon-toggle" Width="32" Height="32" Padding="0"
+                                              AutomationProperties.Name="Today's tasks" ToolTip.Tip="Today's tasks" IsVisible="{Binding IsCalendarTimelineView}"
+                                              IsChecked="{Binding CalendarDay.IsTodayPanelOpen, Mode=OneWay}" Click="OnCalendarTodayPanelClicked">
+                                    <ic:FluentIcon Icon="CalendarToday" FontSize="18" />
                                 </ToggleButton>
                                 <Button x:Name="ProjectsCommand" Padding="12,8" Classes="command" Click="OnProjectsCommandClicked" IsVisible="False">
                                     <StackPanel Orientation="Horizontal" Spacing="8"><ic:FluentIcon Icon="Folder" FontSize="18" /><TextBlock Text="Projects" /></StackPanel>
