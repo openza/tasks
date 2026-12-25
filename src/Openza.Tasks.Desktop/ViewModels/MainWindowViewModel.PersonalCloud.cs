@@ -188,6 +188,7 @@ public sealed partial class MainWindowViewModel
         PersonalCloudStatusText = progress.Phase switch
         {
             PersonalCloudInitialSyncPhase.Complete => "Connected",
+            PersonalCloudInitialSyncPhase.Blocked when progress.ErrorCode == PersonalCloudSetupService.TaskConflictsOpenCode => "Conflicts to settle",
             PersonalCloudInitialSyncPhase.Blocked => "Sync blocked",
             PersonalCloudInitialSyncPhase.Interrupted => "Sync interrupted",
             _ => "Initial sync",
