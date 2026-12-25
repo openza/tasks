@@ -54,7 +54,7 @@ public sealed partial class DesktopControlBehaviorTests
         await context.Vm.CreateSpaceAsync("Disposable space");
         context.Window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var settings = context.Window.FindControl<ScrollViewer>("SettingsWorkspace")!;
-        await Until(() => settings.IsVisible); context.Window.UpdateLayout();
+        await Until(() => settings.IsVisible); await context.Window.ShowSettingsSectionAsync("SpacesAndLabels");
         Button SpaceButton(string action) => settings.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, action) &&
             button.DataContext is SpaceNavigationItemViewModel { Title: "Disposable space" });
         SpaceButton("Rename").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

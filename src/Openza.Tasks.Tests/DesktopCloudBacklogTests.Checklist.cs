@@ -81,7 +81,7 @@ public sealed partial class DesktopCloudBacklogTests
             Click(window, "Settings");
             var card = window.FindControl<Border>("SetupChecklistCard")!;
             await Until(() => card.IsVisible && context.Vm.SetupChecklist.Count == 6 && !context.Vm.IsBusy);
-            window.UpdateLayout();
+            await window.ShowSettingsSectionAsync("Sync");
             Capture(window, "setup-checklist");
             foreach (var (action, target) in new[]
             {
