@@ -12,6 +12,7 @@ All notable changes to Openza Tasks will be documented in this file.
 - `task to-project` in the command line turns a task with checklist items into a project, after making a restore point. The task goes to Recently deleted; a task linked to Todoist or Microsoft To Do stays linked. No app screen yet.
 
 ### Changed
+- A repeating Todoist or Microsoft To Do task with a date that you add to Openza now starts with no status instead of Someday. It shows in Calendar, in Today on its day and in Overdue if missed, and stays out of Inbox, Next Actions and Someday. Tasks you already added keep their status.
 - One Sync now uploads every waiting Personal Cloud change, unless a daily limit is reached or the cloud blocks a change. Previously each Sync sent at most 100 ordinary changes. A single Sync with many changes can therefore use the whole daily upload allowance. Changes for Todoist and Microsoft To Do are sent before the rest of a long queue, and a very long upload continues with the next Sync instead of timing out.
 - Settings and Sync show how many changes wait to upload and how many wait for Todoist or Microsoft To Do, or are stopped and need a look in Sync. Settings also says when automatic sync is off on a computer connected to Personal Cloud.
 

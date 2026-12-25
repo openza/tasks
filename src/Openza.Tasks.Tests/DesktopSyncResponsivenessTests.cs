@@ -99,10 +99,45 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
         var (_, vm, provider) = await CreateAsync();
         provider.Release.TrySetException(new InvalidOperationException("Offline test"));
         await vm.RunTodoistSyncAsync();
-        Assert.Contains("Offline test", vm.StatusMessage);
+        // The problem waits on the Sync page and the Sync mark instead of covering the task list.
+        Assert.DoesNotContain("Offline test", vm.StatusMessage);
+        var problem = Assert.Single(vm.SyncProblems);
+        Assert.Equal("Todoist didn't finish syncing.", problem.Title);
+        Assert.Contains("Offline test", problem.Detail);
+        Assert.False(problem.NeedsYou);
+        Assert.True(vm.HasSyncProblems);
+        Assert.False(vm.ShowNeedsYouLine);
         Assert.False(vm.IsSyncing);
         await vm.RunTodoistSyncAsync();
         Assert.Equal(2, provider.FetchCalls);
+    }
+
+    [Fact]
+    public async Task A_refused_sign_in_gets_a_line_above_the_list_until_it_is_fixed_or_hidden()
+    {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
+        var (_, vm, provider) = await CreateAsync();
+        provider.Release.TrySetException(new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized));
+        await vm.RunTodoistSyncAsync();
+
+        var problem = Assert.Single(vm.SyncProblems);
+        Assert.True(problem.NeedsYou);
+        Assert.True(problem.OpensSettings);
+        Assert.Equal("Todoist needs you to connect it again.", vm.NeedsYouLineText);
+        Assert.True(vm.ShowNeedsYouLine);
+        Assert.DoesNotContain("Unauthorized", vm.StatusMessage);
+
+        vm.HideNeedsYouLine();
+        Assert.False(vm.ShowNeedsYouLine);
+        Assert.True(vm.HasSyncProblems);
+
+        provider.Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.Release.TrySetResult();
+        await vm.RunTodoistSyncAsync();
+        Assert.Empty(vm.SyncProblems);
+        Assert.False(vm.HasSyncProblems);
+        Assert.False(vm.ShowNeedsYouLine);
     }
 
     [Fact]
@@ -338,7 +373,7 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
         public ProviderSnapshot Snapshot { get; set; } = new([], [], []);
         public string IntegrationId => IntegrationIds.Todoist;
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public async Task<ProviderSnapshot> FetchSnapshotAsync(CancellationToken cancellationToken = default)
         {
             FetchCalls++;

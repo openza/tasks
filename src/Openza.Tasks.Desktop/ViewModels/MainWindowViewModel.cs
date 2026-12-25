@@ -1368,6 +1368,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public void RefreshCalendarTime() => CalendarDay.SetNow(DateTimeOffset.Now);
 
+    /// <summary>After midnight (or waking from sleep on a new day), relative dates are read again.</summary>
+    public void RefreshForNewDay()
+    {
+        OnPropertyChanged(nameof(PageDateText));
+        foreach (var entry in TaskEntries) entry.RefreshTask();
+    }
+
     public Task SelectSpaceAsync(SpaceNavigationItemViewModel item)
     {
         Want(space: item, evenIfShown: true);
@@ -2168,7 +2175,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             LastSyncResult = $"Sync failed: {exception.Message}";
             SyncNotice = "Sync failed";
-            if (StatusMessage != TaskRefreshedMessage) SetPersistentStatusMessage(LastSyncResult, fromSync: true);
+            SetSyncRunProblems([new SyncProblem("Sync didn't finish.", $"{exception.Message} Your changes are kept and go with the next sync.", false)]);
         }
         finally { IsSyncing = false; OnPropertyChanged(nameof(CanRetryInitialSync)); _syncGate.Release(); }
     }
@@ -4186,6 +4193,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 }
                 group.Tasks.Add(task);
             }
+        }
+
+        // A project's own list grouped by project would only repeat the page title above its tasks.
+        if (groupMode == TaskGroupMode.Project && SelectedProject is not null && groups.Count == 1)
+        {
+            foreach (var task in groups.Values.First().Tasks)
+            {
+                yield return TaskListEntryViewModel.Item(task);
+            }
+            yield break;
         }
 
         foreach (var group in groups.Values.OrderBy(group => group.Assignment.SortKey, StringComparer.Ordinal).ThenBy(group => group.Assignment.Title, StringComparer.CurrentCultureIgnoreCase))

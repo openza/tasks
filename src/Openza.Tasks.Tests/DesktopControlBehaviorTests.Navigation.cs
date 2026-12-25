@@ -252,6 +252,9 @@ public sealed partial class DesktopControlBehaviorTests
             });
         }
 
+        // Wide enough that the list keeps row project links with the projects list and an open task beside it.
+        context.Window.Width = 1600;
+        await Until(() => context.Window.ClientSize.Width == 1600);
         var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
         var projects = context.Window.FindControl<ListBox>("ProjectList")!;
         var projectsNav = context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open);
@@ -3036,4 +3039,98 @@ public sealed partial class DesktopControlBehaviorTests
         await context.Vm.SelectTaskAsync(context.Vm.Tasks.First(item => item.Task.Id != task.Id));
         await Until(() => context.Vm.Tasks.All(item => item.Task.Id != task.Id));
     });
+
+    [Fact]
+    public Task Notes_read_formatted_and_show_the_markdown_as_typed_while_editing() => Run(async context =>
+    {
+        const string notes = "## Context\nThe grant closes on **31 January**.\n\n- [x] Land agreement\n- [ ] Budget\n\n" +
+            "Form: [grant page](https://example.org/grant), <https://example.org/plain>, [script](javascript:alert(1)) and [file](file:///etc/passwd)";
+        var task = (await context.Store.GetTaskAsync("task-0"))!;
+        await context.Store.UpsertTaskAsync(task with { Notes = notes });
+        await context.Vm.ApplySearchAsync();
+        context.Window.FindControl<ListBox>("TaskList")!.SelectedItem = context.Vm.TaskEntries.Single(item => item.Task?.Task.Id == "task-0");
+        await Until(() => context.Vm.SelectedTask?.Task.Id == "task-0" && !context.Vm.IsBusy && !context.Vm.IsUpdatingDetails);
+        context.Window.UpdateLayout();
+        var editor = context.Window.FindControl<TaskEditorView>("TaskEditor")!;
+        T Find<T>(string name) where T : Control => editor.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
+        var box = Find<TextBox>("DetailNotesBox");
+        var reader = Find<Border>("DetailNotesReader");
+        var view = Find<MarkdownView>("DetailNotesView");
+
+        Assert.True(reader.IsVisible);
+        Assert.Equal(0, box.Opacity);
+        var heading = view.GetVisualDescendants().OfType<TextBlock>().First();
+        Assert.Contains("markdown-heading", heading.Classes);
+        Assert.Equal("Context", heading.Inlines!.Text);
+        Assert.DoesNotContain(view.GetVisualDescendants().OfType<TextBlock>(), text => (text.Inlines?.Text ?? text.Text ?? "").Contains("**"));
+        // Only web and mail links open.
+        Assert.Equal(["https://example.org/grant", "https://example.org/plain"], view.Links.Select(uri => uri.AbsoluteUri));
+
+        // Focusing the notes (Tab or code) shows the Markdown exactly as typed.
+        Assert.True(box.Focus());
+        context.Window.UpdateLayout();
+        Assert.False(reader.IsVisible);
+        Assert.Equal(1, box.Opacity);
+        Assert.Equal(notes, box.Text);
+
+        // Leaving the notes reads them formatted again, and the stored text is unchanged.
+        Assert.True(editor.GetVisualDescendants().OfType<TextBox>().Single(text => AutomationProperties.GetName(text) == "Task title").Focus());
+        context.Window.UpdateLayout();
+        Assert.True(reader.IsVisible);
+        Assert.Equal(notes, (await context.Store.GetTaskAsync("task-0"))!.Notes);
+    });
+
+    [Fact]
+    public Task Weekly_review_keeps_projects_beside_an_open_task_and_shrinks_only_the_sidebar() => Run(async context =>
+    {
+        var window = context.Window;
+        window.Width = 1540;
+        await Until(() => window.ClientSize.Width == 1540);
+        var shell = window.FindControl<Grid>("ShellGrid")!;
+        var projectsPane = window.FindControl<Border>("ProjectsPane")!;
+        await context.Vm.SelectProjectAsync(context.Vm.ProjectItems.Single(item => item.Project.Id == "project"));
+        context.Vm.GroupIndex = 2;
+        await context.Vm.ApplyListOptionsAsync();
+        await Until(() => !context.Vm.IsBusy && context.Vm.TaskEntries.Count > 0);
+        // A project's own list doesn't repeat its name as a group heading.
+        Assert.DoesNotContain(context.Vm.TaskEntries, entry => entry.IsHeader);
+
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.First());
+        window.UpdateLayout();
+        Assert.True(projectsPane.IsVisible);
+        Assert.True(projectsPane.Bounds.Width >= 380);
+        Assert.True(window.FindControl<Border>("DetailsPane")!.IsVisible);
+        Assert.Contains("navigation-compact", shell.Classes);
+
+        // The sidebar button opens the sidebar again during the review, and closes it again.
+        var collapse = window.FindControl<Button>("NavigationCollapseButton")!;
+        collapse.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.DoesNotContain("navigation-compact", shell.Classes);
+        collapse.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Contains("navigation-compact", shell.Classes);
+
+        window.FindControl<TaskEditorView>("TaskEditor")!.GetVisualDescendants().OfType<Button>()
+            .Single(button => button.Name == "DetailCloseButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !context.Vm.HasSelectedTask);
+        window.UpdateLayout();
+        Assert.DoesNotContain("navigation-compact", shell.Classes);
+        Assert.True(projectsPane.IsVisible);
+    });
+
+    [Fact]
+    public void Project_without_next_or_waiting_tasks_is_marked_as_having_no_next_action()
+    {
+        var project = new ProjectItem { Id = "p", Name = "Stalled" };
+        Assert.True(new ProjectNavigationItemViewModel(project, 2, new OpenWorkflowCounts(0, 1, 0, 0, 1)).LacksNextAction);
+        Assert.False(new ProjectNavigationItemViewModel(project, 2, new OpenWorkflowCounts(0, 1, 1, 0, 0)).LacksNextAction);
+        // Waiting on someone else isn't stalled.
+        Assert.False(new ProjectNavigationItemViewModel(project, 1, new OpenWorkflowCounts(0, 0, 0, 1, 0)).LacksNextAction);
+        // A task tied to a day (a dated repeat with no status, say) keeps the project moving.
+        Assert.False(new ProjectNavigationItemViewModel(project, 1, new OpenWorkflowCounts(1, 0, 0, 0, 0, Dated: 1)).LacksNextAction);
+        Assert.False(new ProjectNavigationItemViewModel(project, 2, new OpenWorkflowCounts(0, 1, 0, 0, 1, Dated: 1)).LacksNextAction);
+        // An active project with no open tasks at all is the most stuck kind.
+        Assert.True(new ProjectNavigationItemViewModel(project, 0, default).LacksNextAction);
+        Assert.False(new ProjectNavigationItemViewModel(project with { Status = ProjectLifecycleStates.Completed }, 2, default).LacksNextAction);
+        Assert.False(new NoProjectPaneRow().LacksNextAction);
+    }
 }

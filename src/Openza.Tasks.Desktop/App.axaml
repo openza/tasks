@@ -2,6 +2,7 @@
     x:Class="Openza.Tasks.Desktop.App"
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:Openza.Tasks.Desktop.Views"
     RequestedThemeVariant="Default">
     <Application.Resources>
         <ResourceDictionary>
@@ -121,6 +122,9 @@
         <Style Selector="StackPanel.row-detail">
             <Setter Property="TextElement.FontSize" Value="{DynamicResource OpenzaMetadataSize}" />
             <Setter Property="TextElement.Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="ListBox.grouped-by-project StackPanel.row-detail.project, ListBox.narrow-rows StackPanel.row-detail.project">
+            <Setter Property="IsVisible" Value="False" />
         </Style>
         <Style Selector="ListBox.grouped-by-date StackPanel.row-detail.planned-date">
             <Setter Property="IsVisible" Value="False" />
@@ -401,6 +405,67 @@
         <Style Selector="MenuFlyoutPresenter, ContextMenu, FlyoutPresenter">
             <Setter Property="Background" Value="{DynamicResource OpenzaMenuBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource OpenzaMenuBorderBrush}" />
+        </Style>
+        <!-- Notes read as formatted Markdown (Views/MarkdownView). -->
+        <Style Selector="views|MarkdownView TextBlock">
+            <Setter Property="FontSize" Value="{DynamicResource OpenzaBodySize}" />
+            <Setter Property="LineHeight" Value="20" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="views|MarkdownView TextBlock.markdown-heading">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,4,0,0" />
+        </Style>
+        <Style Selector="views|MarkdownView TextBlock.markdown-h1">
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="LineHeight" Value="24" />
+        </Style>
+        <Style Selector="views|MarkdownView TextBlock.markdown-h2">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="LineHeight" Value="22" />
+        </Style>
+        <Style Selector="views|MarkdownView TextBlock.markdown-marker">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="views|MarkdownView TextBlock.markdown-done">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+            <Setter Property="TextDecorations" Value="Strikethrough" />
+        </Style>
+        <Style Selector="views|MarkdownView Run.markdown-link">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaAccentBrush}" />
+            <Setter Property="TextDecorations" Value="Underline" />
+        </Style>
+        <Style Selector="views|MarkdownView Run.markdown-code">
+            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, DejaVu Sans Mono, monospace" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+        <Style Selector="views|MarkdownView TextBlock.markdown-code">
+            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, DejaVu Sans Mono, monospace" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+        <Style Selector="views|MarkdownView Border.markdown-code-block">
+            <Setter Property="Background" Value="{DynamicResource OpenzaChipBackgroundBrush}" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="10,6" />
+        </Style>
+        <Style Selector="views|MarkdownView Border.markdown-quote">
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaBorderBrush}" />
+            <Setter Property="BorderThickness" Value="3,0,0,0" />
+            <Setter Property="Padding" Value="10,0,0,0" />
+        </Style>
+        <Style Selector="views|MarkdownView Border.markdown-quote TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="views|MarkdownView Border.markdown-rule">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Margin" Value="0,4" />
+            <Setter Property="Background" Value="{DynamicResource OpenzaSeparatorBrush}" />
+        </Style>
+        <Style Selector="TextBlock.row-project-name">
+            <Setter Property="MaxWidth" Value="180" />
+        </Style>
+        <Style Selector="ListBox.wide-rows TextBlock.row-project-name">
+            <Setter Property="MaxWidth" Value="320" />
         </Style>
     </Application.Styles>
 </Application>

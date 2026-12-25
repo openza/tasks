@@ -846,10 +846,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             return TaskWorkflowStatus.None;
         }
 
-        return ShouldBypassInbox(source) ? TaskWorkflowStatus.Someday : TaskWorkflowStatus.Inbox;
+        // A dated repeating task is tied to its day: it starts with no status so the date
+        // alone shows it in Calendar, Today and Overdue, outside Inbox, Next and Someday.
+        return IsDatedRepeat(source) ? TaskWorkflowStatus.None : TaskWorkflowStatus.Inbox;
     }
 
-    private static bool ShouldBypassInbox(ProviderSourceItem source) =>
+    private static bool IsDatedRepeat(ProviderSourceItem source) =>
         !string.IsNullOrWhiteSpace(source.RecurrenceRule) &&
         (source.PlannedOn is not null ||
             source.PlannedAt is not null ||
@@ -6372,12 +6374,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         }
 
         // One-time repair for stores written before dated repeating tasks stopped landing in
-        // Inbox (schema 3 and earlier, which predate cloud sync). Later, Inbox is the user's choice.
+        // Inbox (schema 3 and earlier, which predate cloud sync). They get no status, as newly
+        // added dated repeats do. Later, Inbox is the user's choice.
         if (schemaVersion < 4)
         {
             await ExecuteNonQueryAsync(connection, """
                 UPDATE tasks
-                SET workflow_status = 'someday',
+                SET workflow_status = 'none',
                     updated_at = COALESCE(updated_at, strftime('%s', 'now'))
                 WHERE completion_state = 'open'
                   AND workflow_status = 'inbox'

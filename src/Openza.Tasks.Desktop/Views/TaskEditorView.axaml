@@ -203,15 +203,23 @@
             <StackPanel Margin="0,0,0,20" Spacing="18">
                 <Border x:Name="DetailRail" Margin="31,0,8,0" Padding="12,2,0,6" BorderBrush="{DynamicResource OpenzaPanelRailBrush}" BorderThickness="2,0,0,0">
                     <StackPanel Spacing="14">
-                        <TextBox x:Name="DetailNotesBox"
-                            Padding="10,6"
-                            AutomationProperties.Name="Task notes"
-                            MinHeight="32" MaxHeight="320"
-                            PlaceholderText="Notes" AcceptsReturn="True"
-                            VerticalContentAlignment="Top"
-                            ScrollViewer.VerticalScrollBarVisibility="Auto"
-                            Text="{Binding DetailNotes, Mode=TwoWay}" TextWrapping="Wrap"
-                            LostFocus="OnDetailEditorLostFocus"/>
+                        <!-- Notes read formatted; pressing them (or Tab) shows the Markdown as typed for editing. -->
+                        <Panel x:Name="DetailNotesHost">
+                            <TextBox x:Name="DetailNotesBox"
+                                Padding="10,6"
+                                AutomationProperties.Name="Task notes"
+                                MinHeight="32" MaxHeight="320" VerticalAlignment="Top"
+                                PlaceholderText="Notes" AcceptsReturn="True"
+                                VerticalContentAlignment="Top"
+                                ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                Text="{Binding DetailNotes, Mode=TwoWay}" TextWrapping="Wrap"
+                                LostFocus="OnDetailEditorLostFocus"/>
+                            <Border x:Name="DetailNotesReader" Classes="notes-reader" IsVisible="False" Padding="10,6"
+                                    Background="Transparent" Cursor="Ibeam"
+                                    PointerReleased="OnNotesReaderPointerReleased">
+                                <views:MarkdownView x:Name="DetailNotesView" LinkPressed="OnNotesLinkPressed" />
+                            </Border>
+                        </Panel>
                         <views:TaskChecklistView x:Name="DetailChecklist" />
                         <StackPanel x:Name="DetailLines" Spacing="2">
                             <!-- Status: one line like the others; pressing it opens the five choices. -->
@@ -220,7 +228,7 @@
                             <Grid x:Name="DetailProjectLine" Margin="8,0,0,0" ColumnDefinitions="20,*,Auto" ColumnSpacing="3">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Folder" ToolTip.Tip="Project" />
                                 <Button x:Name="DetailProjectButton" Grid.Column="1" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Find or create project" Click="OnDetailProjectPickerClicked" ToolTip.Tip="{Binding DetailProject.Title, StringFormat='Project: {0}'}">
-                                    <TextBlock Text="{Binding DetailProject.Title}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding DetailProject.Title}" TextWrapping="Wrap" />
                                 </Button>
                                 <Button x:Name="DetailGoToProjectButton" Grid.Column="2" VerticalAlignment="Center" Classes="task-project-link" Content="Go to project →" IsVisible="{Binding CanGoToSelectedTaskProject}"
                                         AutomationProperties.Name="{Binding SelectedTask.GoToProjectAccessibleName}" Click="OnDetailGoToProjectClicked" />
@@ -262,7 +270,7 @@
                                     <Button.Flyout>
                                         <Flyout Placement="BottomEdgeAlignedLeft">
                                             <StackPanel Spacing="8" MinWidth="240">
-                                                <CalendarDatePicker x:Name="DetailScheduleDatePicker" HorizontalAlignment="Stretch" SelectedDateFormat="Custom" CustomDateFormatString="ddd d MMM yyyy" AutomationProperties.Name="Scheduled date" PlaceholderText="Day" SelectedDate="{Binding DetailScheduleDate, Mode=TwoWay}" SelectedDateChanged="OnScheduleDateChanged"/>
+                                                <CalendarDatePicker x:Name="DetailScheduleDatePicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Scheduled date" PlaceholderText="Day" SelectedDate="{Binding DetailScheduleDate, Mode=TwoWay}" SelectedDateChanged="OnScheduleDateChanged"/>
                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasDetailSchedule}">
                                                     <TimePicker x:Name="DetailScheduleTimePicker" HorizontalAlignment="Stretch" ClockIdentifier="24HourClock" AutomationProperties.Name="Scheduled start time" SelectedTime="{Binding DetailScheduleTime, Mode=TwoWay}" SelectedTimeChanged="OnScheduleTimeChanged"/>
                                                     <NumericUpDown x:Name="DetailScheduleDurationPicker" Grid.Column="1" Width="96" ShowButtonSpinner="False" AutomationProperties.Name="Scheduled duration in minutes" ToolTip.Tip="Length in minutes" Minimum="1" Maximum="525600" Increment="15" PlaceholderText="30 min" FormatString="0 min" Value="{Binding DetailScheduleDurationMinutes, Mode=TwoWay}" ValueChanged="OnScheduleDurationChanged"/>
@@ -339,7 +347,7 @@
                                         <Button.Flyout>
                                             <Flyout Placement="BottomEdgeAlignedLeft">
                                                 <StackPanel Spacing="8" MinWidth="240">
-                                                    <CalendarDatePicker x:Name="DetailReminderPicker" HorizontalAlignment="Stretch" SelectedDateFormat="Custom" CustomDateFormatString="ddd d MMM yyyy" AutomationProperties.Name="Task reminder date" PlaceholderText="Day" SelectedDate="{Binding DetailReminderDate, Mode=TwoWay}" SelectedDateChanged="OnReminderDateChanged"/>
+                                                    <CalendarDatePicker x:Name="DetailReminderPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Task reminder date" PlaceholderText="Day" SelectedDate="{Binding DetailReminderDate, Mode=TwoWay}" SelectedDateChanged="OnReminderDateChanged"/>
                                                     <TimePicker x:Name="DetailReminderTimePicker" HorizontalAlignment="Stretch" ClockIdentifier="24HourClock" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" AutomationProperties.Name="Task reminder time" SelectedTime="{Binding DetailReminderTime, Mode=TwoWay}" SelectedTimeChanged="OnReminderTimeChanged"/>
                                                     <Button HorizontalAlignment="Left" AutomationProperties.Name="Clear reminder" Content="Remove reminder" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" Click="OnClearReminderClicked" />
                                                 </StackPanel>

@@ -82,9 +82,9 @@ public sealed class TaskListItemViewModel
         get
         {
             var parts = new List<RowDetailPart>();
-            void Add(FluentIcons.Common.Icon icon, string text, bool alert = false, bool plannedDate = false)
+            void Add(FluentIcons.Common.Icon icon, string text, bool alert = false, bool plannedDate = false, bool project = false)
             {
-                if (!string.IsNullOrWhiteSpace(text)) parts.Add(new RowDetailPart(icon, text, alert, plannedDate));
+                if (!string.IsNullOrWhiteSpace(text)) parts.Add(new RowDetailPart(icon, text, alert, plannedDate, project));
             }
 
             var planned = Task.PlannedOn ?? (Task.PlannedAt is { } plannedAt ? DateOnly.FromDateTime(plannedAt.LocalDateTime) : (DateOnly?)null);
@@ -105,6 +105,8 @@ public sealed class TaskListItemViewModel
             Add(FluentIcons.Common.Icon.Tag, LabelSummaryText);
             Add(FluentIcons.Common.Icon.TextBulletList, SubtaskProgressText.Replace(" subtasks", string.Empty, StringComparison.Ordinal));
             Add(FluentIcons.Common.Icon.Search, MatchingSubtaskText);
+            // Where a row has no project link (Completed, for one), the project still shows as plain text.
+            if (!ShowProjectLink && !IsProjectView) Add(FluentIcons.Common.Icon.Folder, ProjectName, project: true);
             return parts;
         }
     }
@@ -211,4 +213,4 @@ public sealed class TaskListItemViewModel
 }
 
 /// <summary>One detail at the right of a task row: a small icon and its text.</summary>
-public sealed record RowDetailPart(FluentIcons.Common.Icon Icon, string Text, bool IsAlert, bool IsPlannedDate = false);
+public sealed record RowDetailPart(FluentIcons.Common.Icon Icon, string Text, bool IsAlert, bool IsPlannedDate = false, bool IsProject = false);
