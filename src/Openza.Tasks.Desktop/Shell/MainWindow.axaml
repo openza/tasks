@@ -124,7 +124,12 @@
 
                 <Button x:Name="SyncNavigationButton" Grid.Row="4" Height="32" Margin="4,2" Padding="14,0" HorizontalContentAlignment="Left" AutomationProperties.Name="Sync" Classes="nav-command" Click="OnSyncNavigationClicked">
                     <StackPanel Orientation="Horizontal" Spacing="10">
-                        <ic:FluentIcon Icon="ArrowSync" FontSize="16" />
+                        <Panel>
+                            <ic:FluentIcon Icon="ArrowSync" FontSize="16" />
+                            <!-- A sync problem shows as a small mark here instead of a message over the list. -->
+                            <Ellipse x:Name="SyncProblemMark" Width="7" Height="7" Margin="0,-2,-3,0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                     Fill="{DynamicResource OpenzaSidebarAlertBrush}" IsVisible="{Binding HasSyncProblems}"/>
+                        </Panel>
                         <TextBlock Classes="nav-label" VerticalAlignment="Center" Text="Sync" />
                     </StackPanel>
                 </Button>
@@ -200,6 +205,20 @@
         <Grid Grid.Column="1" RowDefinitions="*,Auto">
             <!-- Tasks shell: Projects | list | details/intake -->
             <Grid x:Name="TaskWorkspace" RowDefinitions="Auto,*" IsVisible="True">
+                <StackPanel>
+                <!-- Only a sync problem the person must fix themselves gets a line; the rest wait on the Sync page. -->
+                <Border x:Name="NeedsYouLine" Margin="20,12,20,0" Padding="12,4" Classes="settings-card" IsVisible="{Binding ShowNeedsYouLine}">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                        <ic:FluentIcon Icon="Warning" FontSize="16" VerticalAlignment="Center" Foreground="{DynamicResource OpenzaDangerBrush}"/>
+                        <TextBlock Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap" Text="{Binding NeedsYouLineText}"/>
+                        <HyperlinkButton x:Name="NeedsYouFixButton" Grid.Column="2" VerticalAlignment="Center" Content="Show me" Click="OnNeedsYouFixClicked"
+                                AutomationProperties.Name="Show how to fix the sync problem"/>
+                        <Button Grid.Column="3" Width="36" Height="36" Padding="0" Classes="quiet" Click="OnHideNeedsYouClicked"
+                                AutomationProperties.Name="Hide the sync problem line" ToolTip.Tip="Hide until something changes">
+                            <ic:FluentIcon Icon="Dismiss" FontSize="15"/>
+                        </Button>
+                    </Grid>
+                </Border>
                 <Border x:Name="WhatsNewBanner" Margin="20,12,20,0" Padding="12,4" Classes="settings-card" IsVisible="False">
                     <Grid ColumnDefinitions="*,Auto">
                         <StackPanel Orientation="Horizontal" Spacing="4">
@@ -212,6 +231,7 @@
                         </Button>
                     </Grid>
                 </Border>
+                </StackPanel>
                 <Grid x:Name="WorkbenchGrid" Grid.Row="1">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="0" />
@@ -652,6 +672,22 @@
             <ScrollViewer x:Name="SyncWorkspace" IsVisible="False" VerticalScrollBarVisibility="Auto">
                 <StackPanel MaxWidth="960" Margin="28,28,28,40" HorizontalAlignment="Stretch" Spacing="28">
                     <Grid ColumnDefinitions="*,Auto"><StackPanel Spacing="6"><TextBlock Classes="page-title" Text="Sync"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Use Openza Tasks locally, connect integrations, or prepare future automation routes." TextWrapping="Wrap"/></StackPanel><Button Grid.Column="1" Classes="accent" Click="OnSyncNowClicked" Content="Sync now" IsEnabled="{Binding !IsSyncing}"/></Grid>
+                    <Border x:Name="SyncProblemsCard" Padding="20" Classes="settings-card" IsVisible="{Binding HasSyncProblems}">
+                        <ItemsControl ItemsSource="{Binding SyncProblems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="vm:SyncProblem">
+                                    <Grid Margin="0,6" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                        <ic:FluentIcon Icon="Warning" FontSize="16" VerticalAlignment="Top" Margin="0,2,0,0" Foreground="{DynamicResource OpenzaDangerBrush}"/>
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock FontWeight="SemiBold" Text="{Binding Title}" TextWrapping="Wrap"/>
+                                            <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding Detail}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="2" VerticalAlignment="Center" Content="Open Settings" Click="OnSyncProblemSettingsClicked" IsVisible="{Binding OpensSettings}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
                     <StackPanel Spacing="10" IsVisible="{Binding HasSyncChangeNotices}">
                         <TextBlock FontWeight="SemiBold" Text="Labels changed by sync"/>
                         <ItemsControl ItemsSource="{Binding SyncChangeNotices}">
