@@ -321,7 +321,10 @@ public sealed partial class SqliteTaskStore
                 RevisionToken = c.RevisionToken,
                 CanKeepDesktop = reason is null,
                 IsProjectMove = c.IsProjectMove,
-                ResolutionNotice = (c.IsProjectMove
+                ResolutionNotice = (await OwnerAddRequestOpenAsync(connection, instanceId, c, cancellationToken).ConfigureAwait(false)
+                    ? "Your other computer has this item in its Connected list, so Openza asked it to add the item to Personal Cloud. " +
+                      "When its copy arrives, the two copies join by themselves, and nothing written in either is lost. You don't need to choose. "
+                    : string.Empty) + (c.IsProjectMove
                     ? "Uploads are paused until you choose Use cloud version. To retry, open Move to space… and review the new preview."
                     : c.RetainsRecoveryCopy
                     ? "Personal Cloud never accepted this new task, so your other computers and the web app don't have it. " +
@@ -492,6 +495,8 @@ public sealed partial class SqliteTaskStore
                 await JoinRefusedCopyAsync(connection, instanceId, conflict, join, keepDesktop: false, cancellationToken).ConfigureAwait(false); resolved++;
                 continue;
             }
+            // The item belongs to another computer that has not added it: ask that computer to add it, then join its copy.
+            if (await AskOwnerToAddRefusedCopyAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false)) continue;
             if (IsDuplicateRepeatFinish(conflict) && !await HasConflictUploadsAsync(connection, instanceId, conflict.TaskIds, cancellationToken).ConfigureAwait(false))
             {
                 await ResolveTaskConflictAsync(connection, instanceId, conflict, false, cancellationToken).ConfigureAwait(false); resolved++;
