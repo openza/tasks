@@ -129,6 +129,40 @@ public sealed class DesktopParityTests : IDisposable
     }
 
     [Fact]
+    public async Task A_saved_all_spaces_choice_opens_the_only_space_when_the_picker_is_hidden()
+    {
+        var store = await StoreAsync();
+        var preferences = new DesktopPreferencesStore(Path.Combine(_directory, "settings.json"));
+        await preferences.SaveAsync(new() { HasSelectedSpace = true, SelectedSpaceId = null, ShowGetStarted = false,
+            AutomaticRestorePointsEnabled = false });
+        var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), preferencesStore: preferences);
+        await vm.InitializeAsync();
+        Assert.False(vm.HasSeveralSpaces);
+        Assert.Equal(SpaceIds.Default, vm.SelectedSpace?.SpaceId);
+        Assert.Equal(SpaceIds.Default, preferences.Load().SelectedSpaceId);
+    }
+
+    [Fact]
+    public async Task Archiving_down_to_one_space_leaves_all_spaces_for_that_space()
+    {
+        var store = await StoreAsync();
+        await store.UpsertSpaceAsync(new SpaceItem { Id = "other", Name = "Other" });
+        var preferences = new DesktopPreferencesStore(Path.Combine(_directory, "settings.json"));
+        await preferences.SaveAsync(new() { ShowGetStarted = false, AutomaticRestorePointsEnabled = false });
+        var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), preferencesStore: preferences);
+        await vm.InitializeAsync();
+        await vm.SelectSpaceAsync(vm.SpaceItems.Single(item => item.Space is null));
+        Assert.Null(vm.SelectedSpace?.SpaceId);
+        await vm.ArchiveSpaceAsync(vm.SpaceItems.Single(item => item.SpaceId == "other"));
+        Assert.False(vm.HasSeveralSpaces);
+        Assert.Equal(SpaceIds.Default, vm.SelectedSpace?.SpaceId);
+        Assert.Equal(SpaceIds.Default, preferences.Load().SelectedSpaceId);
+        vm.NewProjectName = "Garden";
+        await vm.CreateProjectAsync();
+        Assert.Contains(vm.ProjectItems, item => item.Project.Name == "Garden");
+    }
+
+    [Fact]
     public async Task Sync_attempts_Microsoft_when_Todoist_fails_and_retains_result_after_edit()
     {
         using var ui = new TestUiThread();
