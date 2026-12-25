@@ -6,7 +6,8 @@ namespace Openza.Tasks.Core.PersonalCloud;
 public static class PersonalCloudProviderObservationCodec
 {
     public static bool IsObservation(string operation) => operation is PersonalCloudK0Protocol.ProviderObservedReopenOperation or
-        PersonalCloudK0Protocol.ProviderObservedCompletionOperation or PersonalCloudK0Protocol.SourceUnlinkOperation;
+        PersonalCloudK0Protocol.ProviderObservedCompletionOperation or PersonalCloudK0Protocol.SourceUnlinkOperation or
+        PersonalCloudK0Protocol.SourceTakeoverOperation;
 
     public static string CreateCompletion(string instanceId, string deviceId, string mutationId, long deviceSequence,
         string entityId, long baseEntityVersion, string completedAt, string observedAt, string clientCreatedAt)
@@ -23,6 +24,17 @@ public static class PersonalCloudProviderObservationCodec
         return Create(instanceId, deviceId, mutationId, deviceSequence, PersonalCloudK0Protocol.SourceUnlinkOperation,
             entityId, baseEntityVersion, new { integrationKind = source.IntegrationKind, externalIdHash = source.ExternalIdHash, observedAt },
             observedAt, clientCreatedAt);
+    }
+
+    /// <summary>Asks to become the computer that keeps this task in step with its connected app. The cloud allows it only after the old one was removed.</summary>
+    public static string CreateTakeover(string instanceId, string deviceId, string mutationId, long deviceSequence,
+        string entityId, long baseEntityVersion, string integrationKind, string externalIdHash, string clientCreatedAt)
+    {
+        if (string.IsNullOrWhiteSpace(integrationKind) || integrationKind.Length > 64 || externalIdHash.Length != 64 ||
+            externalIdHash.Any(c => !char.IsAsciiHexDigit(c) || char.IsUpper(c)))
+            throw new PersonalCloudK0ContractException("invalid_request", "The source takeover is invalid.");
+        return Create(instanceId, deviceId, mutationId, deviceSequence, PersonalCloudK0Protocol.SourceTakeoverOperation,
+            entityId, baseEntityVersion, new { integrationKind, externalIdHash }, clientCreatedAt, clientCreatedAt);
     }
 
     public static long BaseEntityVersion(string canonicalJson)
