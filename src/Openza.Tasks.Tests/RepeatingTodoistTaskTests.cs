@@ -36,7 +36,7 @@ public sealed class RepeatingTodoistTaskTests : IDisposable
     }
 
     [Fact]
-    public async Task Keeping_a_Todoist_repeat_ends_its_repeat_and_the_task_can_then_repeat_in_Openza()
+    public async Task Keeping_a_Todoist_repeat_carries_it_over_as_an_Openza_repeat()
     {
         var (store, service, task) = await AdoptAsync("every day");
         Assert.Equal("every day", task.EffectiveRecurrenceRule);
@@ -45,7 +45,7 @@ public sealed class RepeatingTodoistTaskTests : IDisposable
 
         var kept = (await service.KeepMissingProviderTaskAsync(task.Id))!;
 
-        Assert.True(string.IsNullOrEmpty(kept.EffectiveRecurrenceRule));
+        Assert.Equal(RepeatRule.Daily().ToString(), kept.RecurrenceRule);
         Assert.Contains("recurrenceRule", TaskFieldCapabilities.EditableFields(kept));
         await service.UpdateTaskAsync(new UpdateTaskRequest
         {

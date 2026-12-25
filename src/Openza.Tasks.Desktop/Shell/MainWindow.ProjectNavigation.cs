@@ -35,8 +35,12 @@ public sealed partial class MainWindow
         if (row is null && ReferenceEquals(source, TaskList) && !e.TryGetPosition(TaskList, out _) &&
             TaskList.SelectedItem is TaskListEntryViewModel entry)
             row = TaskList.ContainerFromItem(entry) as ListBoxItem;
-        if (row?.DataContext is TaskListEntryViewModel { Task: { } task })
-            TaskProjectMenu.Open(row, e, task, async () => await GoToTaskProjectAsync(task));
+        if (row?.DataContext is not TaskListEntryViewModel { Task: not null } rowEntry || ViewModel.IsRecentlyDeletedView)
+            return;
+        var menu = BuildRowMenu(row, rowEntry);
+        menu.Placement = e.TryGetPosition(row, out _) ? PlacementMode.Pointer : PlacementMode.Bottom;
+        menu.Open(row);
+        e.Handled = true;
     }
 
     private async void OnCalendarGoToProjectRequested(object? sender, TaskListItemViewModel task) =>

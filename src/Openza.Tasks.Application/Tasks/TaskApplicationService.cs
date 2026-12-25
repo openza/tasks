@@ -885,8 +885,47 @@ public sealed partial class TaskApplicationService(
     private static string? CloudMoment(DateTimeOffset? value) => value?.ToUniversalTime().ToString(
         "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>Keeps a task that the connected app no longer has, as an ordinary Openza task.</summary>
-    public async Task<TaskItem?> KeepMissingProviderTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Keeps a task that the connected app no longer has, as an ordinary Openza task. A repeat set
+    /// in Todoist carries over as an Openza repeat when it can be read.
+    /// </summary>
+    public async Task<TaskItem?> KeepMissingProviderTaskAsync(string taskId, CancellationToken cancellationToken = default) =>
+        (await KeepMissingProviderTaskWithRepeatAsync(taskId, cancellationToken).ConfigureAwait(false))?.Task;
+
+    /// <summary>
+    /// Like <see cref="KeepMissingProviderTaskAsync"/>, and also says what happened to a repeat
+    /// the task had in the connected app.
+    /// </summary>
+    public async Task<KeptMissingTask?> KeepMissingProviderTaskWithRepeatAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        if (Store is not SqliteTaskStore) return null;
+        using var lease = AcquirePersonalCloudAuthoringLease();
+        var before = await Store.GetTaskAsync(taskId, cancellationToken).ConfigureAwait(false);
+        var sourceRepeat = before is null || !string.IsNullOrWhiteSpace(before.RecurrenceRule) ? null : before.SourceRecurrenceRule;
+        if (await KeepMissingProviderTaskCoreAsync(taskId, cancellationToken).ConfigureAwait(false) is not { } kept) return null;
+        if (string.IsNullOrWhiteSpace(sourceRepeat)) return new(kept, null, null);
+
+        var anchor = kept.PlannedOn ?? LocalDay(kept.PlannedAt) ?? kept.DeadlineOn ?? LocalDay(kept.DeadlineAt);
+        if (before!.SourceIntegrationId != IntegrationIds.Todoist ||
+            !TodoistRepeatTranslator.TryTranslate(sourceRepeat, anchor, out var rule))
+            return new(kept, null, sourceRepeat);
+        try
+        {
+            var repeating = await UpdateTaskAsync(new UpdateTaskRequest
+            {
+                TaskId = kept.Id,
+                ExpectedRevision = kept.Revision,
+                RecurrenceRule = OptionalValue<string?>.Set(rule.ToString()),
+            }, cancellationToken).ConfigureAwait(false);
+            return new(repeating, rule, null);
+        }
+        catch (Exception error) when (error is OperationRestrictedException or TaskConflictException or ArgumentException)
+        {
+            return new(await RequireTaskAsync(kept.Id, cancellationToken).ConfigureAwait(false), null, sourceRepeat);
+        }
+    }
+
+    private async Task<TaskItem?> KeepMissingProviderTaskCoreAsync(string taskId, CancellationToken cancellationToken)
     {
         if (Store is not SqliteTaskStore sqlite) return null;
         using var lease = AcquirePersonalCloudAuthoringLease();
@@ -904,7 +943,7 @@ public sealed partial class TaskApplicationService(
         using var lease = AcquirePersonalCloudAuthoringLease();
         return await sqlite.ExecuteInTransactionAsync(async () =>
         {
-            if (await KeepMissingProviderTaskAsync(taskId, cancellationToken).ConfigureAwait(false) is not { } task) return false;
+            if (await KeepMissingProviderTaskCoreAsync(taskId, cancellationToken).ConfigureAwait(false) is not { } task) return false;
             await DeleteTaskFromSnapshotAsync(task, cancellationToken).ConfigureAwait(false);
             return true;
         }, cancellationToken, immediate: true).ConfigureAwait(false);

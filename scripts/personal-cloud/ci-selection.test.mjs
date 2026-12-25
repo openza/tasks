@@ -31,14 +31,22 @@ test('docs-only pull requests skip Snap and Windows but keep the packaging contr
   assert.doesNotMatch(contract, /^        if:/m, 'the packaging contract reads docs and must run for them');
 });
 
-test('code changes run Linux, Snap and Windows smoke; scheduled and manual runs use full Windows tests', () => {
+test('code PRs and merge groups run Windows smoke; main pushes, scheduled and manual runs use full Windows tests', () => {
   const smokeGate = stepGate('Run Windows smoke tests');
   const fullGate = stepGate('Run full Windows test suite');
   const checks = [linuxGate, snapGate, windowsGate, smokeGate, fullGate];
-  for (const event of ['pull_request', 'push', 'merge_group']) {
+  for (const event of ['pull_request', 'merge_group']) {
     assert.deepEqual(checks.map(gate => evaluate(gate, event)), [true, true, true, true, false], event);
   }
+  assert.deepEqual(checks.map(gate => evaluate(gate, 'push')), [true, true, true, false, true], 'push');
   for (const event of ['schedule', 'workflow_dispatch']) {
     assert.deepEqual(checks.map(gate => evaluate(gate, event)), [false, false, true, false, true], event);
   }
+});
+
+test('the Windows job blocks merges and main pushes are not cancelled', () => {
+  const [, job] = workflow.match(/^  build-test:\n((?:^    .+\n)+)/m) ?? [];
+  assert.ok(job, 'the build-test job must exist');
+  assert.doesNotMatch(job, /continue-on-error/, 'a Windows failure must fail the required check');
+  assert.match(workflow, /^  cancel-in-progress: \$\{\{ github\.event_name != 'push' \}\}$/m);
 });

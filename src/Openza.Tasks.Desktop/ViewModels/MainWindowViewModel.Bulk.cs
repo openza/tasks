@@ -73,7 +73,8 @@ public sealed partial class MainWindowViewModel
                         remaining.Remove(entry);
                 }
                 ShowBulkStatusMessage(results, remaining, action);
-                await RefreshAsyncCore();
+                // Keep the open task open, as other refreshes do; it closes only if it is gone.
+                await RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: true);
             }, rethrow: true, reportError: false);
         }
         finally { _taskBulkRunning = false; }

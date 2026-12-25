@@ -85,3 +85,10 @@ public sealed class TaskConflictException(string taskId)
 public sealed class OperationRestrictedException(string message) : InvalidOperationException(message);
 
 public sealed class ReferenceResolutionException(string message) : InvalidOperationException(message);
+
+/// <summary>
+/// A task kept after the connected app stopped having it. <paramref name="Repeat"/> is the Openza
+/// repeat it carries over; <paramref name="RepeatNotKept"/> is the app's repeat text when it could
+/// not be carried over.
+/// </summary>
+public sealed record KeptMissingTask(TaskItem Task, RepeatRule? Repeat, string? RepeatNotKept);
