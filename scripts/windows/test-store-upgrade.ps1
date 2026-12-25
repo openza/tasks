@@ -88,7 +88,17 @@ function Save-Screenshot([string]$name) {
     $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
     $path = Join-Path $OutputDirectory "$name.png"
     $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
-    $graphics.Dispose(); $bitmap.Dispose()
+    # Also print a small JPEG into the log, for reviewers who cannot download artifacts.
+    $small = [System.Drawing.Bitmap]::new($bitmap, [int]($bounds.Width / 2), [int]($bounds.Height / 2))
+    $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+    $quality = [System.Drawing.Imaging.EncoderParameters]::new(1)
+    $quality.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality, [long]70)
+    $stream = [IO.MemoryStream]::new()
+    $small.Save($stream, $jpeg, $quality)
+    Write-Host "SCREENSHOT-BEGIN $name"
+    Write-Host ([Convert]::ToBase64String($stream.ToArray()))
+    Write-Host "SCREENSHOT-END $name"
+    $stream.Dispose(); $small.Dispose(); $graphics.Dispose(); $bitmap.Dispose()
 }
 
 function Start-OpenzaTasks([string]$label, [int]$seconds = 40) {
