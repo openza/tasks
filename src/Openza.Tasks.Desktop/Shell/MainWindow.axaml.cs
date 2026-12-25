@@ -2327,7 +2327,10 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     private void OnWindowKeyDownTunnel(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None) return;
-        if (OpenDatePickerOf(e.Source) is not { } picker) return;
+        // The first time a calendar opens its pop-up is still being built, so the picker cannot move the focus
+        // into it and the key comes from wherever the focus was; any open calendar in this window counts then.
+        if ((OpenDatePickerOf(e.Source) ?? this.GetVisualDescendants().OfType<CalendarDatePicker>()
+                .FirstOrDefault(item => item.IsDropDownOpen)) is not { } picker) return;
         picker.Focus();
         picker.IsDropDownOpen = false;
         if (DateWhenCalendarOpened.TryGetValue(picker, out var opened)) picker.SelectedDate = opened.Value;
