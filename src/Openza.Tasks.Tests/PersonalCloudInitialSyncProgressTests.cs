@@ -200,6 +200,31 @@ public sealed partial class PersonalCloudInitialSyncProgressTests : IDisposable
         Assert.NotNull(await store.GetTaskAsync(handler.RemoteTask.Id));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task First_sync_of_a_computer_with_tasks_compares_them_and_still_uploads_them_as_before(bool workspace)
+    {
+        var (store, service, handler, _, _) = await CreateAsync(beginInitialSync: false);
+        handler.WorkspaceEnabled = workspace;
+        await store.UpsertTaskAsync(new TaskItem { Id = "local_task_00000001", Title = "Synthetic task only here" });
+        await store.BeginPersonalCloudInitialSyncAsync(Instance, Device);
+
+        var result = await service.SyncAsync();
+
+        Assert.True(result.InitialSyncProgress!.IsComplete);
+        Assert.Contains(handler.Operations, operation => operation.StartsWith("task.create", StringComparison.Ordinal));
+        var comparison = (await store.GetPersonalCloudPairingComparisonAsync(Instance, Device))!;
+        Assert.Equal(PersonalCloudPairingComparisonState.Complete, comparison.State);
+        if (workspace)
+        {
+            // The cloud is empty, so there is nothing to decide.
+            Assert.Equal((1, 0, 1), (comparison.Counts!.LocalTasks, comparison.Counts.CloudTasks, comparison.Counts.OnlyHere));
+            Assert.False(comparison.Counts.NeedsChoice);
+        }
+        else Assert.Null(comparison.Counts); // An older cloud sends no full copy to compare with.
+    }
+
     [Fact]
     public async Task Fully_acknowledged_seed_with_deferred_catch_up_stays_blocked()
     {
