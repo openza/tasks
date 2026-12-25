@@ -60,7 +60,7 @@ public class StatusPicker : WrapPanel
                 Content = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
-                    Spacing = 5,
+                    Spacing = 4,
                     Children =
                     {
                         mark,

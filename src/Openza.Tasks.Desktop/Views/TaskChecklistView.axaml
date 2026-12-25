@@ -11,7 +11,7 @@
     <!-- The open task's subtasks, under the notes. Room is left for "Add item…" as the last
          line, which comes with checklists (openza/tasks#206). -->
     <StackPanel IsVisible="{Binding HasSubtasks}" Spacing="2">
-        <TextBlock Margin="10,0,0,2" FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding SubtasksProgressText, StringFormat='Subtasks · {0}'}"/>
+        <!-- The row already shows progress (0/3), so the list carries no heading of its own. -->
         <ItemsControl x:Name="ChecklistItems" ItemsSource="{Binding VisibleSubtasks}">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>

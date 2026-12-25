@@ -38,11 +38,11 @@ public sealed partial class TaskEditorView : UserControl
             new("Project", "Folder", DetailProjectLine, vm => vm.DetailProject?.ProjectId is not null, () => DetailProjectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))),
             new("Date", "Calendar", DetailDateLine, vm => vm.DetailDate is not null, () => OpenPicker(DetailDatePicker)),
             new("Deadline", "Flag", DetailDeadlineLine, vm => vm.DetailDeadline is not null, () => OpenPicker(DetailDeadlinePicker)),
-            new("Time block", "CalendarClock", DetailTimeBlockLine, vm => vm.HasDetailSchedule, () => OpenPicker(DetailScheduleDatePicker)),
+            new("Time block", "CalendarClock", DetailTimeBlockLine, vm => vm.HasDetailSchedule, () => DetailTimeBlockButton.Flyout?.ShowAt(DetailTimeBlockButton)),
             new("Priority", "Important", DetailPriorityLine, vm => vm.DetailPriorityIndex != 2, () => { DetailPriorityBox.Focus(); DetailPriorityBox.IsDropDownOpen = true; }),
             new("Label", "Tag", DetailLabelsLine, vm => vm.DetailLabelItems.Count > 0, () => DetailLabelsBox.Focus()),
             new("Repeat", "ArrowRepeatAll", DetailRepeatLine, vm => vm.DetailRepeat.KindIndex != 0, () => DetailRepeatPicker.Focus()),
-            new("Reminder", "Alert", DetailReminderLine, vm => vm.DetailReminder is not null, () => OpenPicker(DetailReminderPicker)),
+            new("Reminder", "Alert", DetailReminderLine, vm => vm.DetailReminder is not null, () => DetailReminderButton.Flyout?.ShowAt(DetailReminderButton)),
         ];
         DataContextChanged += (_, _) => WatchViewModel();
     }

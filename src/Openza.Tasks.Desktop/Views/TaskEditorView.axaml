@@ -68,6 +68,31 @@
         <Style Selector="CalendarDatePicker:pointerover /template/ Button#PART_Button, CalendarDatePicker:focus-within /template/ Button#PART_Button">
             <Setter Property="Opacity" Value="1" />
         </Style>
+        <!-- A date reads as words ("Today", "Fri 2 Jan"); the picker's own text shows only while typing. -->
+        <Style Selector="CalendarDatePicker.friendly /template/ TextBox#PART_TextBox">
+            <Setter Property="Foreground" Value="Transparent" />
+        </Style>
+        <Style Selector="Panel.friendly-date:focus-within CalendarDatePicker.friendly /template/ TextBox#PART_TextBox">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="TextBlock.friendly-text">
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="10,0,0,0" />
+        </Style>
+        <Style Selector="Panel.friendly-date:focus-within TextBlock.friendly-text">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <!-- Go to project waits until the project line is pointed at or focused; More has it too. -->
+        <Style Selector="Grid#DetailProjectLine Button#DetailGoToProjectButton">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="Grid#DetailProjectLine:pointerover Button#DetailGoToProjectButton, Grid#DetailProjectLine:focus-within Button#DetailGoToProjectButton">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="TextBlock.prompt">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
         <Style Selector="Expander">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
@@ -112,8 +137,8 @@
         </Style>
         <Style Selector="RadioButton.status-choice">
             <Setter Property="MinHeight" Value="32" />
-            <Setter Property="Padding" Value="5,0,9,0" />
-            <Setter Property="Margin" Value="0,0,1,2" />
+            <Setter Property="Padding" Value="4,0,8,0" />
+            <Setter Property="Margin" Value="0,0,0,2" />
             <Setter Property="FontSize" Value="13" />
             <Setter Property="CornerRadius" Value="16" />
             <Setter Property="Background" Value="Transparent" />
@@ -197,22 +222,50 @@
                             <!-- Date -->
                             <Grid x:Name="DetailDateLine" ColumnDefinitions="20,*" ColumnSpacing="6">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Calendar" ToolTip.Tip="Date" />
-                                <CalendarDatePicker Grid.Column="1" x:Name="DetailDatePicker" AutomationProperties.Name="Task date" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDate}" PlaceholderText="Add date" ToolTip.Tip="Date" SelectedDate="{Binding DetailCalendarDate, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
+                                <Panel Grid.Column="1" Classes="friendly-date">
+                                    <CalendarDatePicker Classes="friendly" x:Name="DetailDatePicker" AutomationProperties.Name="Task date" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDate}" PlaceholderText="Add date" ToolTip.Tip="Date" SelectedDate="{Binding DetailCalendarDate, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
+                                    <TextBlock Classes="friendly-text" Text="{Binding #DetailDatePicker.SelectedDate, Converter={x:Static views:FriendlyDates.Date}}" />
+                                </Panel>
                             </Grid>
                             <!-- Deadline -->
                             <Grid x:Name="DetailDeadlineLine" ColumnDefinitions="20,*" ColumnSpacing="6">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Flag" ToolTip.Tip="Deadline" />
-                                <CalendarDatePicker Grid.Column="1" x:Name="DetailDeadlinePicker" AutomationProperties.Name="Task deadline" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDeadline}" PlaceholderText="Add deadline" ToolTip.Tip="Deadline" SelectedDate="{Binding DetailCalendarDeadline, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
+                                <Panel Grid.Column="1" Classes="friendly-date">
+                                    <CalendarDatePicker Classes="friendly" x:Name="DetailDeadlinePicker" AutomationProperties.Name="Task deadline" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDeadline}" PlaceholderText="Add deadline" ToolTip.Tip="Deadline" SelectedDate="{Binding DetailCalendarDeadline, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
+                                    <TextBlock Classes="friendly-text" Text="{Binding #DetailDeadlinePicker.SelectedDate, Converter={x:Static views:FriendlyDates.Date}}" />
+                                </Panel>
                             </Grid>
                             <!-- Time block -->
                             <Grid x:Name="DetailTimeBlockLine" ColumnDefinitions="20,*" ColumnSpacing="6">
                                 <ic:FluentIcon Classes="detail-icon" Icon="CalendarClock" ToolTip.Tip="Time block. Plans a time block in Openza without changing the task's date, deadline, or connected apps." />
-                                <WrapPanel Grid.Column="1" Orientation="Horizontal">
-                                    <CalendarDatePicker x:Name="DetailScheduleDatePicker" Width="150" Margin="0,0,4,2" AutomationProperties.Name="Scheduled date" PlaceholderText="Add time block" ToolTip.Tip="Plans a time block in Openza without changing the task's date, deadline, or connected apps." SelectedDate="{Binding DetailScheduleDate, Mode=TwoWay}" SelectedDateChanged="OnScheduleDateChanged"/>
-                                    <TimePicker x:Name="DetailScheduleTimePicker" Width="112" Margin="0,0,4,2" IsVisible="{Binding HasDetailSchedule}" AutomationProperties.Name="Scheduled start time" SelectedTime="{Binding DetailScheduleTime, Mode=TwoWay}" SelectedTimeChanged="OnScheduleTimeChanged"/>
-                                    <NumericUpDown x:Name="DetailScheduleDurationPicker" Width="84" Margin="0,0,4,2" IsVisible="{Binding HasDetailSchedule}" ShowButtonSpinner="False" AutomationProperties.Name="Scheduled duration in minutes" ToolTip.Tip="Length in minutes" Minimum="1" Maximum="525600" Increment="15" PlaceholderText="30 min" FormatString="0 min" Value="{Binding DetailScheduleDurationMinutes, Mode=TwoWay}" ValueChanged="OnScheduleDurationChanged"/>
-                                    <Button x:Name="DetailUnscheduleButton" Classes="icon-command" Margin="0,0,0,2" VerticalAlignment="Center" AutomationProperties.Name="Unschedule task" ToolTip.Tip="Unschedule" IsVisible="{Binding HasDetailSchedule}" Click="OnClearScheduleClicked"><ic:FluentIcon Icon="Dismiss" FontSize="14" /></Button>
-                                </WrapPanel>
+                                <Button x:Name="DetailTimeBlockButton" Grid.Column="1" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Time block"
+                                        ToolTip.Tip="Plans a time block in Openza without changing the task's date, deadline, or connected apps.">
+                                    <Panel>
+                                        <TextBlock IsVisible="{Binding HasDetailSchedule}">
+                                            <TextBlock.Text>
+                                                <MultiBinding Converter="{x:Static views:FriendlyDates.TimeBlock}">
+                                                    <Binding Path="DetailScheduleDate" />
+                                                    <Binding Path="DetailScheduleTime" />
+                                                    <Binding Path="DetailScheduleDurationMinutes" />
+                                                    <Binding Path="DetailCalendarDate" />
+                                                </MultiBinding>
+                                            </TextBlock.Text>
+                                        </TextBlock>
+                                        <TextBlock Classes="prompt" IsVisible="{Binding !HasDetailSchedule}" Text="Add time block" />
+                                    </Panel>
+                                    <Button.Flyout>
+                                        <Flyout Placement="BottomEdgeAlignedLeft">
+                                            <StackPanel Spacing="8" MinWidth="240">
+                                                <CalendarDatePicker x:Name="DetailScheduleDatePicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Scheduled date" PlaceholderText="Day" SelectedDate="{Binding DetailScheduleDate, Mode=TwoWay}" SelectedDateChanged="OnScheduleDateChanged"/>
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasDetailSchedule}">
+                                                    <TimePicker x:Name="DetailScheduleTimePicker" HorizontalAlignment="Stretch" ClockIdentifier="24HourClock" AutomationProperties.Name="Scheduled start time" SelectedTime="{Binding DetailScheduleTime, Mode=TwoWay}" SelectedTimeChanged="OnScheduleTimeChanged"/>
+                                                    <NumericUpDown x:Name="DetailScheduleDurationPicker" Grid.Column="1" Width="96" ShowButtonSpinner="False" AutomationProperties.Name="Scheduled duration in minutes" ToolTip.Tip="Length in minutes" Minimum="1" Maximum="525600" Increment="15" PlaceholderText="30 min" FormatString="0 min" Value="{Binding DetailScheduleDurationMinutes, Mode=TwoWay}" ValueChanged="OnScheduleDurationChanged"/>
+                                                </Grid>
+                                                <Button x:Name="DetailUnscheduleButton" HorizontalAlignment="Left" AutomationProperties.Name="Unschedule task" Content="Remove time block" IsVisible="{Binding HasDetailSchedule}" Click="OnClearScheduleClicked" />
+                                            </StackPanel>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
                             </Grid>
                             <!-- Priority -->
                             <Grid x:Name="DetailPriorityLine" ColumnDefinitions="20,*" ColumnSpacing="6">
@@ -265,11 +318,28 @@
                             <Grid x:Name="DetailReminderLine" ColumnDefinitions="20,*" ColumnSpacing="6">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Alert" ToolTip.Tip="Reminder. Stays on this device. Openza doesn't send reminder notifications yet." />
                                 <StackPanel Grid.Column="1" Spacing="2">
-                                    <WrapPanel Orientation="Horizontal">
-                                        <CalendarDatePicker x:Name="DetailReminderPicker" Width="150" Margin="0,0,4,2" AutomationProperties.Name="Task reminder date" PlaceholderText="Add reminder" SelectedDate="{Binding DetailReminderDate, Mode=TwoWay}" SelectedDateChanged="OnReminderDateChanged"/>
-                                        <TimePicker x:Name="DetailReminderTimePicker" Width="112" Margin="0,0,4,2" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" AutomationProperties.Name="Task reminder time" SelectedTime="{Binding DetailReminderTime, Mode=TwoWay}" SelectedTimeChanged="OnReminderTimeChanged"/>
-                                        <Button Classes="icon-command" Margin="0,0,0,2" VerticalAlignment="Center" ToolTip.Tip="Clear reminder" AutomationProperties.Name="Clear reminder" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" Click="OnClearReminderClicked"><ic:FluentIcon Icon="Dismiss" FontSize="14" /></Button>
-                                    </WrapPanel>
+                                    <Button x:Name="DetailReminderButton" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Reminder">
+                                        <Panel>
+                                            <TextBlock IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                                <TextBlock.Text>
+                                                    <MultiBinding Converter="{x:Static views:FriendlyDates.Reminder}">
+                                                        <Binding Path="DetailReminderDate" />
+                                                        <Binding Path="DetailReminderTime" />
+                                                    </MultiBinding>
+                                                </TextBlock.Text>
+                                            </TextBlock>
+                                            <TextBlock Classes="prompt" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNull}}" Text="Add reminder" />
+                                        </Panel>
+                                        <Button.Flyout>
+                                            <Flyout Placement="BottomEdgeAlignedLeft">
+                                                <StackPanel Spacing="8" MinWidth="240">
+                                                    <CalendarDatePicker x:Name="DetailReminderPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Task reminder date" PlaceholderText="Day" SelectedDate="{Binding DetailReminderDate, Mode=TwoWay}" SelectedDateChanged="OnReminderDateChanged"/>
+                                                    <TimePicker x:Name="DetailReminderTimePicker" HorizontalAlignment="Stretch" ClockIdentifier="24HourClock" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" AutomationProperties.Name="Task reminder time" SelectedTime="{Binding DetailReminderTime, Mode=TwoWay}" SelectedTimeChanged="OnReminderTimeChanged"/>
+                                                    <Button HorizontalAlignment="Left" AutomationProperties.Name="Clear reminder" Content="Remove reminder" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" Click="OnClearReminderClicked" />
+                                                </StackPanel>
+                                            </Flyout>
+                                        </Button.Flyout>
+                                    </Button>
                                     <TextBlock Classes="detail-note" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" Text="Stays on this device. Openza doesn't send reminder notifications yet."/>
                                 </StackPanel>
                             </Grid>

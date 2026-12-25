@@ -490,7 +490,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         var narrow = width < 900;
         if (narrow && _showProjectJumpList)
             showDetails = false;
-        var secondaryWidth = showDetails || _connectedPaneOpen ? Math.Clamp(width * 0.4, 420, 520) : 0;
+        var secondaryWidth = showDetails || _connectedPaneOpen ? Math.Clamp(width * 0.4, 440, 520) : 0;
         // Three panes must leave enough room for readable task titles and commands.
         var projectWidth = showProjects && (secondaryWidth == 0 || width >= 1240) ? 280 : 0;
         var narrowProjectWidth = narrow && showProjects && _narrowProjectsOpen ? Math.Min(300, width * 0.42) : 0;

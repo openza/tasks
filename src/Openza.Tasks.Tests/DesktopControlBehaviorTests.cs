@@ -311,7 +311,8 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.True(editor.IsFocused);
         editor.Text = notes;
-        Assert.True(context.Window.FindControl<TextBox>("SearchBox")!.Focus());
+        context.Window.OpenListSearch();
+        Assert.True(context.Window.FindControl<TextBox>("SearchBox")!.IsFocused);
         await UntilAsync(async () => (await context.Store.GetProjectAsync("project"))?.Description == notes);
         await Until(() => Equals(edit.Content, "Edit notes") && toggle.IsVisible);
         Assert.Equal(2, preview.MaxLines);
@@ -324,7 +325,8 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
         Assert.Equal(2, preview.MaxLines);
         edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         editor.Text = "";
-        Assert.True(context.Window.FindControl<TextBox>("SearchBox")!.Focus());
+        context.Window.OpenListSearch();
+        Assert.True(context.Window.FindControl<TextBox>("SearchBox")!.IsFocused);
         await UntilAsync(async () => (await context.Store.GetProjectAsync("project"))?.Description is null);
         await Until(() => Equals(edit.Content, "Add notes…") && !toggle.IsVisible);
     });
@@ -739,7 +741,7 @@ public sealed partial class DesktopControlBehaviorTests(EditorTestSession fixtur
             var input = Named<TextBox>(name); Assert.True(input.Focus());
             await Task.Delay(50);
             input.Text = value;
-            context.Window.FindControl<TextBox>("SearchBox")!.Focus();
+            context.Window.OpenListSearch();
             TaskItem? observed = null;
             await UntilAsync(async () =>
             {
