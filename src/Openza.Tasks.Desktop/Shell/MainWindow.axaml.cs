@@ -95,6 +95,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         {
             TaskList.Selection.Clear();
             update();
+            ShowNewListFromTop();
         });
         _taskSelectionContext = (ViewModel.SelectedNavigation?.Kind, ViewModel.SelectedProject?.Project.Id, ViewModel.IsCalendarTimelineView);
         TaskList.SelectionCleared += OnTaskSelectionCleared;
@@ -1829,6 +1830,19 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
         _showProjectJumpList = false;
         UpdateWorkbenchLayout();
+    }
+
+    // Another list opens at its top, or at the task that is open in it once the refresh has chosen it.
+    // A refresh of the list on screen does not come here, so it keeps its place.
+    private void ShowNewListFromTop()
+    {
+        if (TaskList.Scroll is ScrollViewer scroll && scroll.Offset.Y != 0)
+            scroll.Offset = new Vector(scroll.Offset.X, 0);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ViewModel.SelectedTask is { } selected && TaskEntriesItem(selected.Task.Id) is { } entry)
+                TaskList.ScrollIntoView(entry);
+        }, DispatcherPriority.Loaded);
     }
 
     private TaskListEntryViewModel? TaskEntriesItem(string? taskId) =>
