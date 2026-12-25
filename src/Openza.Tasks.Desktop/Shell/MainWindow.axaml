@@ -999,7 +999,7 @@
                                 <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding MicrosoftConnectionText}" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Grid>
-                        <WrapPanel Margin="46,0,0,0"><Button Margin="0,0,8,8" x:Name="ConnectMicrosoftToDoButton" Content="Connect / change account" Click="OnConnectMicrosoftClicked"/><Button Margin="0,0,8,8" Content="Disconnect" Click="OnDisconnectMicrosoftClicked"/>
+                        <WrapPanel Margin="46,0,0,0"><Button Margin="0,0,8,8" x:Name="ConnectMicrosoftToDoButton" Content="Connect / change account" Click="OnConnectMicrosoftClicked"/><Button Margin="0,0,8,8" Content="Disconnect" Click="OnDisconnectMicrosoftClicked" IsVisible="{Binding IsMicrosoftToDoConnected}"/>
                         <Button Margin="0,0,8,8" Content="Bring in my To Do lists as projects" Click="OnMicrosoftToDoMoveClicked" IsVisible="{Binding IsMicrosoftToDoConnected}"/></WrapPanel>
                     </StackPanel></Border>
 

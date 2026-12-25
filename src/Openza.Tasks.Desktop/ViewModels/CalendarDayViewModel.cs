@@ -303,10 +303,13 @@ public sealed class CalendarDayViewModel : ObservableObject
     public DateTimeOffset GetTimelineClickStart(double top) =>
         GetTimelineClickStartForDate(SelectedDate, top);
 
-    public DateTimeOffset GetTimelineClickStartForDate(DateOnly date, double top)
+    public DateTimeOffset GetTimelineClickStartForDate(DateOnly date, double top) =>
+        TimelineStartAt(date, top, RoundToQuarterHour);
+
+    private DateTimeOffset TimelineStartAt(DateOnly date, double top, Func<DateTime, DateTime> snap)
     {
         var clickedTime = LocalTimeAtTimelinePosition(date, top);
-        var roundedTime = RoundToQuarterHour(clickedTime);
+        var roundedTime = snap(clickedTime);
         if (IsInvalidLocalTime(roundedTime))
         {
             var dayStart = clickedTime.Date;
@@ -326,7 +329,8 @@ public sealed class CalendarDayViewModel : ObservableObject
         double top,
         int? existingDurationMinutes = null)
     {
-        var start = GetTimelineClickStartForDate(targetDate, top);
+        // A dropped task starts in the quarter hour under the pointer: dropping anywhere in 16:00-16:14 gives 16:00.
+        var start = TimelineStartAt(targetDate, top, FloorToQuarterHour);
         var durationMinutes = existingDurationMinutes is > 0 ? existingDurationMinutes.Value : DefaultDragDurationMinutes;
         return (start, AddTimelineDuration(start, TimeSpan.FromMinutes(durationMinutes)));
     }
@@ -551,6 +555,12 @@ public sealed class CalendarDayViewModel : ObservableObject
 
     private DateTimeOffset SnapLocalTime(DateTime localTime, TimeSpan? preferredOffset = null) =>
         ResolveLocalTime(RoundToQuarterHour(localTime), preferredOffset);
+
+    private static DateTime FloorToQuarterHour(DateTime localTime)
+    {
+        var quarters = Math.Floor(localTime.TimeOfDay.TotalMinutes / MinutesPerQuarterHour);
+        return localTime.Date.AddMinutes(quarters * MinutesPerQuarterHour);
+    }
 
     private static DateTime RoundToQuarterHour(DateTime localTime)
     {

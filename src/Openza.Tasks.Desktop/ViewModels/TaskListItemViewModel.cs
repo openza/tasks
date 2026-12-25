@@ -58,7 +58,8 @@ public sealed class TaskListItemViewModel
     public string MetadataText => FormatMetadata(IsProjectView ? string.Empty : ProjectName);
     // Checklist items in the open task have no ring, so their details still name the status. They leave out
     // the project: the open task already shows it, and an item takes its task's project.
-    public string SubtaskMetadataText => FormatMetadata(string.Empty, includeStatus: true);
+    // A checklist item has no place in Inbox, so only a status chosen for it (Next, Waiting, Someday) is named.
+    public string SubtaskMetadataText => FormatMetadata(string.Empty, includeStatus: Task.WorkflowStatus != TaskWorkflowStatus.Inbox);
     public string RowMetadataText => ShowProjectLink ? FormatMetadata(string.Empty) : MetadataText;
     public bool ShowRowMetadataPanel => ShowProjectLink || RowMetadataText.Length > 0;
 

@@ -2693,6 +2693,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (!await SaveSelectedAsync()) return;
 
+        // A dated task given time on another day moves to that day, so it never reads as dated one day and
+        // scheduled on the next. An undated task stays undated, and a date Openza can't edit stays as it is.
+        var day = start is { } at ? DateOnly.FromDateTime(CalendarDay.LocalDateTimeFor(at)) : (DateOnly?)null;
+        var moveDate = day is not null && item.Task.PlannedOn is { } planned && day != planned
+            && TaskFieldCapabilities.CanEdit(item.Task, "plannedOn");
         await UpdateTaskFromRowAsync(
             item,
             new UpdateTaskRequest
@@ -2700,6 +2705,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 TaskId = item.Task.Id,
                 ScheduledStart = OptionalValue<DateTimeOffset?>.Set(start),
                 ScheduledEnd = OptionalValue<DateTimeOffset?>.Set(end),
+                PlannedOn = moveDate ? OptionalValue<DateOnly?>.Set(day) : default,
             },
             start is null ? "Task unscheduled" : "Scheduled time saved");
     }

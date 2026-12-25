@@ -563,7 +563,7 @@ internal static partial class OpenzaCli
         var notes = new Option<string?>("--notes");
         var space = new Option<string?>("--space");
         var project = new Option<string?>("--project");
-        var parent = new Option<string?>("--parent") { Description = "Parent task ID; creates a subtask in the parent's space." };
+        var parent = new Option<string?>("--parent") { Description = "Parent task ID; creates a checklist item (a subtask with no status unless --status is given) in the parent's space." };
         var status = CreateStatusOption(requiredDefault: "inbox");
         var priority = CreatePriorityOption(requiredDefault: "normal");
         var date = CreateDateOption("--date");
@@ -581,7 +581,10 @@ internal static partial class OpenzaCli
             {
                 Title = parseResult.GetValue(title)!, Notes = parseResult.GetValue(notes), Space = parseResult.GetValue(space), Project = parseResult.GetValue(project),
                 ParentId = parseResult.GetValue(parent),
-                Status = ParseStatus(parseResult.GetValue(status)), Priority = ParsePriority(parseResult.GetValue(priority)), PlannedOn = parseResult.GetValue(date),
+                // A subtask is a checklist line: like one added in the app it has no status unless --status names one.
+                Status = parseResult.GetValue(parent) is not null && parseResult.GetResult(status) is not { Implicit: false }
+                    ? TaskWorkflowStatus.None : ParseStatus(parseResult.GetValue(status)),
+                Priority = ParsePriority(parseResult.GetValue(priority)), PlannedOn = parseResult.GetValue(date),
                 ReminderAt = parseResult.GetValue(reminder), DeadlineOn = parseResult.GetValue(deadline), Labels = parseResult.GetValue(labels) ?? [],
                 ScheduledStart = parseResult.GetValue(scheduledStart), DurationMinutes = parseResult.GetValue(duration),
             }, cancellationToken);
