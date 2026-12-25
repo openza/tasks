@@ -94,6 +94,8 @@ public sealed partial class PersonalCloudSetupService
             if (firstPass.StoppedByLimit || firstPass.BlockedCode is not null && !firstPass.CanContinueOtherWork)
                 return await FinishAsync(firstPass).ConfigureAwait(false);
 
+            // The first pass compares tasks when it downloads the cloud's copy. If it could not, the first upload goes on as before.
+            if (tracking) await taskStore.FinishPersonalCloudPairingComparisonAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
             var staged = await taskStore.ApplyPendingMicrosoftCategoriesAfterPullAsync(current, cancellationToken).ConfigureAwait(false);
             staged += await taskStore.StageUnpublishedTasksForPersonalCloudAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
             var pushed = firstPass.PushedMutations;
