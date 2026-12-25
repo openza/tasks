@@ -2046,6 +2046,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             IsTodoistConnected = false;
             TodoistConnectionText = "Not connected.";
             StatusMessage = "Todoist disconnected; imported tasks remain local";
+            ClearProviderProblem(IntegrationIds.Todoist);
         });
     }
 

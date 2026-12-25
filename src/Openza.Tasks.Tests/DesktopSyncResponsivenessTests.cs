@@ -141,6 +141,52 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
     }
 
     [Fact]
+    public async Task A_closed_line_comes_back_when_the_same_problem_returns_after_a_fix()
+    {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
+        var (_, vm, provider) = await CreateAsync();
+        provider.Release.TrySetException(new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized));
+        await vm.RunTodoistSyncAsync();
+        vm.HideNeedsYouLine();
+
+        provider.Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.Release.TrySetResult();
+        await vm.RunTodoistSyncAsync();
+        provider.Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.Release.TrySetException(new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized));
+        await vm.RunTodoistSyncAsync();
+
+        Assert.True(vm.ShowNeedsYouLine);
+    }
+
+    [Fact]
+    public async Task Disconnecting_the_app_clears_its_problem()
+    {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
+        var (_, vm, provider) = await CreateAsync();
+        provider.Release.TrySetException(new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized));
+        await vm.RunTodoistSyncAsync();
+        Assert.True(vm.HasSyncProblems);
+        Assert.Equal("Sync, 1 problem", vm.SyncNavigationName);
+
+        await vm.DisconnectTodoistAsync();
+
+        Assert.False(vm.HasSyncProblems);
+        Assert.False(vm.ShowNeedsYouLine);
+        Assert.Equal("Sync", vm.SyncNavigationName);
+    }
+
+    [Fact]
+    public void An_expired_Microsoft_sign_in_counts_as_needing_the_person()
+    {
+        var summary = Openza.Tasks.Core.Sync.SyncSummary.Failed(Openza.Tasks.Core.Models.IntegrationIds.MicrosoftToDo,
+            new Openza.Tasks.Core.Sync.ProviderSignInRequiredException("Sign in to your Microsoft account again."));
+        Assert.Equal(Openza.Tasks.Core.Sync.SyncSummary.AuthenticationRequiredCode, summary.ErrorCode);
+    }
+
+    [Fact]
     public async Task Incoming_snapshot_preserves_newer_pending_local_completion_and_date()
     {
         var (store, _, _) = await CreateAsync();
