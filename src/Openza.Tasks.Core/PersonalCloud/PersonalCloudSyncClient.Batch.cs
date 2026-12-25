@@ -13,6 +13,7 @@ public sealed partial class PersonalCloudSyncClient
     private bool _supportsLabelSpaces;
     private bool _supportsProjectMove;
     private bool _supportsTaskTrash;
+    private bool _supportsChecklistOrder;
     private bool _supportsBulkTaskEdits;
     private bool _supportsProviderScopes;
     private bool _supportsFanoutBudget;
@@ -252,7 +253,7 @@ public sealed partial class PersonalCloudSyncClient
             // Only the validated accepted prefix was acknowledged. Re-read the
             // rewritten suffix before sending anything at the rejected sequence.
             var snapshot = await store.PreparePersonalCloudLabelQueueAsync(connection.InstanceId, connection.DeviceId,
-                _supportsLabelSpaces, _supportsProjectMove, cancellationToken, _supportsTaskTrash, _supportsBulkTaskEdits, _supportsSourceUnlink).ConfigureAwait(false);
+                _supportsLabelSpaces, _supportsProjectMove, cancellationToken, _supportsTaskTrash, _supportsBulkTaskEdits, _supportsSourceUnlink, _supportsChecklistOrder).ConfigureAwait(false);
             labelsDeferred |= snapshot.Deferred;
             var pending = snapshot.Pending;
             prefix = await SelectBudgetPrefixAsync(pending, cancellationToken).ConfigureAwait(false);
@@ -271,6 +272,7 @@ public sealed partial class PersonalCloudSyncClient
         _supportsLabelSpaces = false;
         _supportsProjectMove = false;
         _supportsTaskTrash = false;
+        _supportsChecklistOrder = false;
         _supportsBulkTaskEdits = false;
         _supportsFanoutBudget = false;
         _supportsCatchupStatus = false;
@@ -292,6 +294,7 @@ public sealed partial class PersonalCloudSyncClient
             _supportsLabelSpaces = health.SupportsLabelSpaces;
             _supportsProjectMove = health.SupportsProjectMove;
             _supportsTaskTrash = health.SupportsTaskTrash;
+            _supportsChecklistOrder = health.SupportsChecklistOrder;
             _supportsBulkTaskEdits = health.SupportsBulkTaskEdits;
             _supportsProviderScopes = health.ProviderCatalogProtocolVersion == 2;
             _supportsWorkspacePaging = health.SupportsWorkspacePaging;

@@ -206,7 +206,7 @@ public sealed partial class SqliteTaskStore
         long expectedRevision, string instanceId, string deviceId, CancellationToken cancellationToken = default,
         IReadOnlyList<LabelItem>? labels = null, bool setParent = false, string? parentId = null)
     {
-        var allowed = new HashSet<string>("title notes workflowStatus priority plannedOn plannedAt deadlineOn deadlineAt scheduledStart scheduledEnd durationMinutes recurrenceRule projectId".Split(' '), StringComparer.Ordinal);
+        var allowed = new HashSet<string>("title notes workflowStatus priority plannedOn plannedAt deadlineOn deadlineAt scheduledStart scheduledEnd durationMinutes recurrenceRule projectId checklistOrder".Split(' '), StringComparer.Ordinal);
         var extended = labels is not null || setParent;
         if ((fields.Count == 0 && !extended) || fields.Keys.Any(k => !allowed.Contains(k)) || labels is { Count: > 128 }) throw PersonalCloudWorkspaceCodec.Invalid();
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -263,6 +263,12 @@ public sealed partial class SqliteTaskStore
         }
         if (fields.TryGetValue("workflowStatus", out var requestedStatus) && requestedStatus is not ("none" or "inbox" or "next" or "waiting" or "someday")) throw PersonalCloudWorkspaceCodec.Invalid();
         await UpsertTaskCoreAsync(connection, updated with { UpdatedAt = DateTimeOffset.UtcNow, Revision = updated.Revision + 1 }, cancellationToken).ConfigureAwait(false);
+        if (fields.ContainsKey("checklistOrder"))
+        {
+            if (updated.ChecklistOrder is < -ChecklistOrdering.MaxSafe or > ChecklistOrdering.MaxSafe) throw PersonalCloudWorkspaceCodec.Invalid();
+            await WorkspaceExecuteAsync(connection, "UPDATE tasks SET checklist_order=@o WHERE id=@id", cancellationToken,
+                ("@id", taskId), ("@o", updated.ChecklistOrder is { } order ? order : DBNull.Value)).ConfigureAwait(false);
+        }
         if (ProviderWriteBackPlanner.CreateDateUpdate(original, updated, DateTimeOffset.UtcNow) is { } pendingDate)
             await QueueTaskDateUpdateCoreAsync(connection, pendingDate, cancellationToken).ConfigureAwait(false);
         var payload = new Dictionary<string, object?> { ["fields"] = fields };
@@ -297,6 +303,8 @@ public sealed partial class SqliteTaskStore
                 "durationMinutes" => task with { DurationMinutes = field.Value.ValueKind == JsonValueKind.Null ? null : field.Value.GetInt32() },
                 "recurrenceRule" => task with { RecurrenceRule = WText(fields, field.Name) },
                 "projectId" => task with { ProjectId = WText(fields, field.Name) },
+                "checklistOrder" => task with { ChecklistOrder = field.Value.ValueKind == JsonValueKind.Null ? null
+                    : field.Value.TryGetInt64(out var order) ? order : throw PersonalCloudWorkspaceCodec.Invalid() },
                 _ => throw PersonalCloudWorkspaceCodec.Invalid(),
             };
         return task;

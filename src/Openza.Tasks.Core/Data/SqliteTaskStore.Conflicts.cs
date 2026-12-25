@@ -13,7 +13,7 @@ public sealed record PersonalCloudConflictField(string Name, string DesktopValue
         "title" => "Title", "notes" => "Notes", "workflowStatus" => "Workflow status", "priority" => "Priority",
         "plannedOn" => "Planned date", "plannedAt" => "Planned time", "deadlineOn" => "Deadline date",
         "deadlineAt" => "Deadline time", "scheduledStart" => "Scheduled start", "scheduledEnd" => "Scheduled end",
-        "durationMinutes" => "Duration (minutes)", "recurrenceRule" => "Recurrence", "projectId" => "Project", _ => Name,
+        "durationMinutes" => "Duration (minutes)", "recurrenceRule" => "Recurrence", "projectId" => "Project", "checklistOrder" => "Checklist position", _ => Name,
     };
 }
 public sealed record PersonalCloudTaskConflict(string TaskId, string Title, IReadOnlyList<PersonalCloudConflictField> Fields)
@@ -851,8 +851,13 @@ public sealed partial class SqliteTaskStore
             if (!restoredTasks.Contains(id) || rejectedEntities.Contains(("tasks", id))) continue;
             var task = (await SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken, id).ConfigureAwait(false)).SingleOrDefault();
             if (task is not null)
-                await UpsertTaskCoreAsync(connection, ApplyTaskPatch(task, JsonSerializer.SerializeToElement(mutation["payload"]!["fields"])),
-                    cancellationToken, retainReminder: true).ConfigureAwait(false);
+            {
+                var patched = ApplyTaskPatch(task, JsonSerializer.SerializeToElement(mutation["payload"]!["fields"]));
+                await UpsertTaskCoreAsync(connection, patched, cancellationToken, retainReminder: true).ConfigureAwait(false);
+                if (patched.ChecklistOrder != task.ChecklistOrder)
+                    await WorkspaceExecuteAsync(connection, "UPDATE tasks SET checklist_order=@o WHERE id=@id", cancellationToken,
+                        ("@id", id), ("@o", patched.ChecklistOrder is { } order ? order : DBNull.Value)).ConfigureAwait(false);
+            }
         }
         var taskIds = held.Where(m => ((string)m["operation"]!).StartsWith("task.", StringComparison.Ordinal))
             .Select(m => (string)m["entityId"]!).Concat(restore.Where(e => e.Kind == "tasks").Select(e => e.Id));

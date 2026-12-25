@@ -1,3 +1,4 @@
+using Openza.Tasks.Core.Data;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -134,6 +135,12 @@ public static class PersonalCloudWorkspaceCodec
         };
         if (kind is "catalog" or "routes" && item.TryGetProperty("scopeId", out _)) keys += " scopeId";
         if (kind == "tasks" && item.TryGetProperty("updatedAt", out _)) keys += " updatedAt";
+        if (kind == "tasks" && item.TryGetProperty("checklistOrder", out var checklistOrder))
+        {
+            keys += " checklistOrder";
+            if (checklistOrder.ValueKind != JsonValueKind.Null &&
+                (!checklistOrder.TryGetInt64(out var order) || order is < -ChecklistOrdering.MaxSafe or > ChecklistOrdering.MaxSafe)) throw Invalid();
+        }
         Keys(item, keys);
         foreach (var name in new[] { "id", "spaceId", "projectId", "parentId", "bridgeDeviceId", "catalogId", "adoptedTaskId", "sourceOwnerDeviceId", "moveToProjectId", "scopeId" })
             if (item.TryGetProperty(name, out _ ) && Text(item, name) is { } id) PersonalCloudK0Codec.ValidateIdentifier(id, name);

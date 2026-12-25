@@ -36,7 +36,8 @@ public sealed partial class SqliteTaskStore
 
     internal async Task<(IReadOnlyList<PersonalCloudK1OutboxEntry> Pending, bool Deferred)> PreparePersonalCloudLabelQueueAsync(
         string instanceId, string deviceId, bool supportsLabelSpaces, bool supportsProjectMove,
-        CancellationToken cancellationToken, bool supportsTaskTrash = false, bool supportsBulkTaskEdits = false, bool supportsSourceUnlink = true)
+        CancellationToken cancellationToken, bool supportsTaskTrash = false, bool supportsBulkTaskEdits = false, bool supportsSourceUnlink = true,
+        bool supportsChecklistOrder = true)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -52,7 +53,7 @@ public sealed partial class SqliteTaskStore
         }
 
         var waitingUnlinks = pending.Count == 0 ? [] : await ReadWaitingSourceUnlinksAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
-        if (pending.Count == 0 || supportsLabelSpaces && supportsProjectMove && supportsTaskTrash && supportsBulkTaskEdits && supportsSourceUnlink && waitingUnlinks.Count == 0 && pending.All(row => row.Sequence is not null))
+        if (pending.Count == 0 || supportsLabelSpaces && supportsProjectMove && supportsTaskTrash && supportsBulkTaskEdits && supportsSourceUnlink && supportsChecklistOrder && waitingUnlinks.Count == 0 && pending.All(row => row.Sequence is not null))
             return await SnapshotAsync(false).ConfigureAwait(false);
         var dependencies = await ReadLabelQueueDependenciesAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
         var heldEntities = new HashSet<string>(StringComparer.Ordinal);
@@ -118,7 +119,9 @@ public sealed partial class SqliteTaskStore
             // The cloud can't restore a task that was linked when it was deleted, so the deletion waits with the unlink.
             (!supportsSourceUnlink || waitingUnlinks.Contains(row.Id)) && row.Operation == PersonalCloudK0Protocol.SourceUnlinkOperation &&
                 pending.Any(later => later.Operation == "task.delete" && later.EntityId == row.EntityId) ||
-            !supportsBulkTaskEdits && row.Operation == "task.patch" && IsBulkTaskPatch(row.Json);
+            !supportsBulkTaskEdits && row.Operation == "task.patch" && IsBulkTaskPatch(row.Json) ||
+            // A checklist order waits on this computer until the cloud can keep it.
+            !supportsChecklistOrder && row.Operation == "task.patch" && IsChecklistOrderPatch(row.Json);
     }
 
     private static async Task<List<LabelQueueEntry>> ReadLabelQueueAsync(SqliteConnection connection, string instanceId, string deviceId,
@@ -185,6 +188,29 @@ public sealed partial class SqliteTaskStore
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             if (IsBulkTaskPatch(reader.GetString(0))) return true;
         return false;
+    }
+
+    internal async Task<bool> HasDeferredChecklistOrdersAsync(string instanceId, string deviceId, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT canonical_json FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d
+              AND acknowledged_at IS NULL AND device_sequence IS NULL AND operation='task.patch'
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@d", deviceId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            if (IsChecklistOrderPatch(reader.GetString(0))) return true;
+        return false;
+    }
+
+    private static bool IsChecklistOrderPatch(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return document.RootElement.GetProperty("payload").TryGetProperty("fields", out var fields) &&
+            fields.ValueKind == JsonValueKind.Object && fields.TryGetProperty("checklistOrder", out _);
     }
 
     private static bool IsBulkTaskPatch(string json)

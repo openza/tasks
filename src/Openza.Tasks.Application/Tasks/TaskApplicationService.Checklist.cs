@@ -1,5 +1,6 @@
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.PersonalCloud;
 
 namespace Openza.Tasks.Application.Tasks;
 
@@ -35,8 +36,43 @@ public sealed partial class TaskApplicationService
 
         var siblings = await ListChecklistItemsAsync(item.ParentId, cancellationToken).ConfigureAwait(false);
         var changes = ChecklistOrdering.PlanMove(siblings, item.Id, move, relativeToId);
-        if (!await sqlite.TrySetChecklistOrdersAsync(changes, cancellationToken).ConfigureAwait(false))
+        if (changes.Count == 0) return siblings;
+        if (PersonalCloudTarget() is { } target && await sqlite.SupportsPersonalCloudWorkspaceAsync(target.InstanceId, cancellationToken).ConfigureAwait(false))
+        {
+            // One transaction: each item that already reached the cloud gets a task.patch with its new place, the
+            // rest change only here. A cloud too old for the order keeps the patches waiting on this computer.
+            using var lease = AcquirePersonalCloudAuthoringLease();
+            try
+            {
+                await sqlite.ExecuteInTransactionAsync(async () =>
+                {
+                    foreach (var change in changes)
+                    {
+                        var current = await RequireTaskAsync(change.TaskId, cancellationToken).ConfigureAwait(false);
+                        if (current.Revision != change.ExpectedRevision) throw new TaskConflictException(item.Id);
+                        if (await sqlite.IsPersonalCloudTaskRecoveryCopyAsync(target.InstanceId, current.Id, cancellationToken).ConfigureAwait(false) ||
+                            !await sqlite.HasPersonalCloudEntityVersionAsync(target.InstanceId, current.Id, cancellationToken).ConfigureAwait(false))
+                        {
+                            if (!await sqlite.TrySetChecklistOrdersAsync([change], cancellationToken).ConfigureAwait(false))
+                                throw new TaskConflictException(item.Id);
+                            continue;
+                        }
+                        await sqlite.PatchTaskWithPersonalCloudIntentAsync(current.Id,
+                            new Dictionary<string, object?> { ["checklistOrder"] = change.Order },
+                            current.Revision, target.InstanceId, target.DeviceId, cancellationToken).ConfigureAwait(false);
+                    }
+                    return true;
+                }, cancellationToken, immediate: true).ConfigureAwait(false);
+            }
+            catch (PersonalCloudK0ContractException error) when (error.Code == "version_conflict")
+            {
+                throw new TaskConflictException(item.Id);
+            }
+        }
+        else if (!await sqlite.TrySetChecklistOrdersAsync(changes, cancellationToken).ConfigureAwait(false))
+        {
             throw new TaskConflictException(item.Id);
+        }
         return await ListChecklistItemsAsync(item.ParentId, cancellationToken).ConfigureAwait(false);
     }
 }

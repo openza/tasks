@@ -4,9 +4,18 @@ public sealed partial class PersonalCloudSyncClient
 {
     private async Task<long> ReplaceWorkspaceBaselineAsync(string accessToken, Func<bool> reserveAttempt, CancellationToken cancellationToken)
     {
+        var checkpoint = await ReplaceWorkspaceBaselineCoreAsync(accessToken, reserveAttempt, cancellationToken).ConfigureAwait(false);
+        // A baseline read with checklist order already has every task's order.
+        if (_supportsChecklistOrder)
+            await store.MarkPersonalCloudChecklistOrderHydratedAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
+        return checkpoint;
+    }
+
+    private async Task<long> ReplaceWorkspaceBaselineCoreAsync(string accessToken, Func<bool> reserveAttempt, CancellationToken cancellationToken)
+    {
         if (!_supportsWorkspacePaging)
         {
-            using var request = CreateAuthorizedRequest(HttpMethod.Get, "/sync/bootstrap?workspace=1" + (_supportsLabelSpaces ? "&labelSpaces=1" : "") + (_supportsTaskTrash ? "&taskTrash=1" : ""), accessToken);
+            using var request = CreateAuthorizedRequest(HttpMethod.Get, "/sync/bootstrap?workspace=1" + (_supportsLabelSpaces ? "&labelSpaces=1" : "") + (_supportsTaskTrash ? "&taskTrash=1" : "") + (_supportsChecklistOrder ? "&checklistOrder=1" : ""), accessToken);
             var json = await SendForJsonAsync(request, cancellationToken).ConfigureAwait(false);
             return await store.ReplacePersonalCloudWorkspaceFromBootstrapAsync(connection.InstanceId, connection.DeviceId, json, cancellationToken).ConfigureAwait(false);
         }
@@ -18,7 +27,7 @@ public sealed partial class PersonalCloudSyncClient
                 string? cursor = null;
                 do
                 {
-                    var path = "/sync/bootstrap?workspace=1&paged=1" + (_supportsLabelSpaces ? "&labelSpaces=1" : "") + (_supportsTaskTrash ? "&taskTrash=1" : "") + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor));
+                    var path = "/sync/bootstrap?workspace=1&paged=1" + (_supportsLabelSpaces ? "&labelSpaces=1" : "") + (_supportsTaskTrash ? "&taskTrash=1" : "") + (_supportsChecklistOrder ? "&checklistOrder=1" : "") + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor));
                     using var request = CreateAuthorizedRequest(HttpMethod.Get, path, accessToken);
                     var json = await SendForJsonAsync(request, cancellationToken).ConfigureAwait(false);
                     cursor = await store.StagePersonalCloudWorkspaceBootstrapPageAsync(transfer, cursor, json, cancellationToken).ConfigureAwait(false);
