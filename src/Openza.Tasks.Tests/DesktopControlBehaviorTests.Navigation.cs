@@ -112,6 +112,24 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Inactive_sidebar_keeps_the_count_colour_on_the_chosen_list() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        await Until(() => !vm.IsBusy);
+        context.Window.UpdateLayout();
+        var row = (ListBoxItem)navigation.ContainerFromItem(vm.SelectedNavigation!)!;
+        var count = row.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Classes.Contains("nav-count"));
+        Assert.True(context.Window.TryFindResource("OpenzaSidebarCountBrush", context.Window.ActualThemeVariant, out var countBrush));
+        Assert.True(context.Window.TryFindResource("OpenzaSidebarSelectedTextBrush", context.Window.ActualThemeVariant, out var selectedText));
+        Assert.Equal(selectedText, count.Foreground);
+
+        navigation.Classes.Add("navigation-inactive");
+        context.Window.UpdateLayout();
+        Assert.Equal(countBrush, count.Foreground);
+    });
+
+    [Fact]
     public Task Every_sidebar_list_still_opens_including_recently_deleted() => Run(async context =>
     {
         var vm = context.Vm;
@@ -209,10 +227,7 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.False(link.IsEffectivelyVisible);
         var back = context.Window.FindControl<Button>("ProjectBackButton")!;
         link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Until(() => vm.CanReturnFromProject && back.IsFocused && !vm.IsBusy);
-        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-        await Until(() => back.IsEffectivelyEnabled);
-        for (var i = 0; i < 5; i++) await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        await Until(() => back.IsFocused && !vm.IsBusy);
         back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => !back.IsVisible && !vm.IsBusy);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
@@ -315,6 +330,88 @@ public sealed partial class DesktopControlBehaviorTests
         context.Window.MouseUp(position, MouseButton.Right);
         await Until(() => openedMenu);
         Assert.Equal(original.Id, context.Vm.SelectedTask?.Task.Id);
+    });
+
+    [Fact]
+    public Task Changing_list_shows_the_new_tasks_in_the_rows_already_on_screen() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var original = (await context.Store.GetTaskAsync("task-0"))!;
+        for (var i = 1; i <= 6; i++)
+            await context.Store.UpsertTaskAsync(original with { Id = $"waiting-{i}", Title = $"Waiting {i}", Status = TaskItemStatus.Waiting });
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions));
+        var list = context.Window.FindControl<TaskListBox>("TaskList")!;
+        context.Window.UpdateLayout();
+        list.Selection.Select(0);
+        list.Selection.Select(1);
+        await Until(() => list.SelectedTaskCount == 2);
+        SelectableTextBlock Title(Control row) =>
+            row.GetVisualDescendants().OfType<SelectableTextBlock>().Single(text => text.Classes.Contains("task-title"));
+        var before = list.GetRealizedContainers().Select(Title).ToArray();
+
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Waiting));
+        context.Window.UpdateLayout();
+
+        // Building rows is the slow part of a change of list, so the ones on screen are kept and bound again.
+        var after = list.GetRealizedContainers().ToArray();
+        Assert.Equal(6, after.Length);
+        Assert.All(before, title => Assert.Contains(title, after.Select(Title)));
+        Assert.Equal(Enumerable.Range(1, 6).Select(i => $"Waiting {i}"), after
+            .OrderBy(row => list.IndexFromContainer(row)).Select(row => Title(row).Text));
+        Assert.Equal(0, list.SelectedTaskCount);
+        Assert.All(after, row => Assert.False(((ListBoxItem)row).IsSelected));
+        Assert.All(after, row => Assert.StartsWith("Waiting ", AutomationProperties.GetName(row)));
+
+        // Grouped, a row that showed a task can show a heading and back.
+        vm.GroupIndex = 1;
+        await vm.ApplyListOptionsAsync();
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions));
+        context.Window.UpdateLayout();
+        var first = list.GetRealizedContainers().OrderBy(row => list.IndexFromContainer(row)).First();
+        var entry = Assert.IsType<TaskListEntryViewModel>(first.DataContext);
+        Assert.Equal(vm.TaskEntries[0], entry);
+        Assert.Equal(entry.IsHeader, first.GetVisualDescendants().OfType<Button>().Single(button => button.Classes.Contains("group-heading")).IsVisible);
+        Assert.Equal(entry.IsTask, first.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("task-row")).IsVisible);
+    });
+
+    [Fact]
+    public Task Another_list_opens_at_the_top_and_a_refresh_keeps_the_place() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var original = (await context.Store.GetTaskAsync("task-0"))!;
+        for (var i = 1; i <= 40; i++)
+        {
+            await context.Store.UpsertTaskAsync(original with { Id = $"next-{i:D2}", Title = $"Next {i:D2}" });
+            await context.Store.UpsertTaskAsync(original with { Id = $"waiting-{i:D2}", Title = $"Waiting {i:D2}", Status = TaskItemStatus.Waiting });
+        }
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions));
+        var list = context.Window.FindControl<TaskListBox>("TaskList")!;
+        context.Window.UpdateLayout();
+        var scroll = Assert.IsType<ScrollViewer>(list.Scroll);
+        scroll.Offset = new Vector(0, 400);
+        context.Window.UpdateLayout();
+
+        await vm.ApplySearchAsync();
+        context.Window.UpdateLayout();
+        Assert.Equal(400, scroll.Offset.Y, precision: 1);
+
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Waiting));
+        context.Window.UpdateLayout();
+        Assert.Equal(0, scroll.Offset.Y);
+
+        // A task left open in a list is brought into view when that list opens again.
+        var target = vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "waiting-35");
+        list.SelectedItem = target;
+        await Until(() => vm.SelectedTask?.Task.Id == "waiting-35" && !vm.IsBusy);
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions));
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Waiting));
+        await Until(() => vm.SelectedTask?.Task.Id == "waiting-35" && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        context.Window.UpdateLayout();
+        var row = list.ContainerFromItem(vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "waiting-35"));
+        Assert.NotNull(row);
+        var top = row!.TranslatePoint(default, scroll)!.Value.Y;
+        Assert.InRange(top, 0, scroll.Viewport.Height - row.Bounds.Height);
     });
 
     [Fact]

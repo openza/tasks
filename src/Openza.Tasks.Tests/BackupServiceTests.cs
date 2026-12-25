@@ -895,6 +895,64 @@ public sealed class BackupServiceTests : IDisposable
         Assert.Empty(viewModel.StatusMessage);
     }
 
+    [Fact]
+    public async Task Pre_pairing_copy_is_saved_and_checked_only_when_there_are_tasks()
+    {
+        var fresh = await CreateDatabaseAsync("pre-pairing-fresh.db");
+        Assert.Null(await CreateService(fresh, Path.Combine(_directory, "pre-pairing-fresh")).CreatePrePairingBackupAsync());
+
+        var used = await CreateDatabaseAsync("pre-pairing-used.db", taskId: "task_before_pairing");
+        var service = CreateService(used, Path.Combine(_directory, "pre-pairing-used"));
+        var path = await service.CreatePrePairingBackupAsync();
+
+        var copy = Assert.Single(service.ListBackupInfo());
+        Assert.Equal(path, copy.Path);
+        Assert.Equal(BackupReasons.PrePairing, copy.Reason);
+        Assert.Equal(BackupIntegrityStatuses.Valid, copy.IntegrityStatus);
+        Assert.Equal(1, copy.TaskCount);
+        Assert.Equal("Before pairing", RestoreBackupRow.From(copy, "1.0.0", DateTimeOffset.Now).Reason);
+    }
+
+    [Fact]
+    public async Task Pre_pairing_copy_is_never_pruned()
+    {
+        var databasePath = await CreateDatabaseAsync("pre-pairing-retention.db", taskId: "task_pre_pairing_retention");
+        var service = CreateService(databasePath, Path.Combine(_directory, "pre-pairing-retention"),
+            new BackupRetentionPolicy(DailyBackups: 1, WeeklyBackups: 0, MonthlyBackups: 0, EventBackups: 1, SafetyBackups: 1));
+        var copy = (await service.CreatePrePairingBackupAsync())!;
+        foreach (var reason in new[] { BackupReasons.Daily, BackupReasons.Manual, BackupReasons.PreRestore, BackupReasons.PreImport })
+            for (var index = 0; index < 3; index++)
+            {
+                await service.CreateBackupAsync(reason);
+                await Task.Delay(5);
+            }
+
+        var backups = service.ListBackupInfo();
+        Assert.Contains(backups, backup => backup.Path == copy);
+        Assert.Single(backups, backup => backup.Reason == BackupReasons.Manual);
+    }
+
+    [Fact]
+    public async Task Pre_pairing_copy_restores_after_pairing_and_disconnecting()
+    {
+        var databasePath = await CreateDatabaseAsync("pre-pairing-restore.db", taskId: "task_only_before_pairing");
+        var service = CreateService(databasePath, Path.Combine(_directory, "pre-pairing-restore"));
+        var copy = (await service.CreatePrePairingBackupAsync())!;
+
+        var store = new SqliteTaskStore(databasePath);
+        await store.InitializeAsync();
+        await store.DeleteTaskAsync("task_only_before_pairing");
+        await store.UpsertTaskAsync(new TaskItem { Id = "task_from_the_cloud", Title = "Synthetic cloud task", SpaceId = SpaceIds.Default });
+        await store.BeginPersonalCloudInitialSyncAsync("instance_paired", "device_paired");
+        await store.SetPersonalCloudInitialSyncPhaseAsync("instance_paired", "device_paired", PersonalCloudInitialSyncPhase.Complete);
+
+        await service.RestoreBackupAsync(copy);
+
+        Assert.NotNull(await store.GetTaskAsync("task_only_before_pairing"));
+        Assert.Null(await store.GetTaskAsync("task_from_the_cloud"));
+        Assert.Contains(service.ListBackupInfo(), backup => backup.Path == copy);
+    }
+
     private BackupService CreateService(
         string databasePath,
         string? backupDirectory = null,

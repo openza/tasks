@@ -56,6 +56,8 @@ public sealed record TaskItem
     public DateOnly? DeadlineOn { get; init; }
     public DateTimeOffset? DeadlineAt { get; init; }
     public DateTimeOffset? ReminderAt { get; init; }
+    /// <summary>Manual place among the checklist items of the same task; null sorts after numbered items, then by created time and ID.</summary>
+    public long? ChecklistOrder { get; init; }
     public DateTimeOffset? ScheduledStart { get; init; }
     public DateTimeOffset? ScheduledEnd { get; init; }
     public int? DurationMinutes { get; init; }

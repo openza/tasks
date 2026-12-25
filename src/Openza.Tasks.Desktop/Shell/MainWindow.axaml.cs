@@ -13,6 +13,7 @@ using Openza.Tasks.Application.Tasks;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.Services;
+using Openza.Tasks.Desktop.Commands;
 using Openza.Tasks.Desktop.Dialogs;
 using Openza.Tasks.Desktop.Connected;
 using Openza.Tasks.Desktop.Services;
@@ -81,6 +82,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     {
         _preferencesStore = viewModel.PreferencesStore;
         InitializeComponent();
+        InitializeShortcuts();
         TaskList.AddHandler(KeyDownEvent, OnTaskListKeyDownTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         ViewModel = viewModel;
         DataContext = viewModel;
@@ -92,6 +94,12 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         TaskEditor.Host = this;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         ViewModel.PublishTaskRows = PublishTaskRows;
+        ViewModel.ReplaceTaskRows = update => PublishTaskRows(() =>
+        {
+            TaskList.Selection.Clear();
+            update();
+            ShowNewListFromTop();
+        });
         _taskSelectionContext = (ViewModel.SelectedNavigation?.Kind, ViewModel.SelectedProject?.Project.Id, ViewModel.IsCalendarTimelineView);
         TaskList.SelectionCleared += OnTaskSelectionCleared;
         CalendarDayView.TaskSelected += OnCalendarTaskSelected;
@@ -1767,6 +1775,11 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         }
 
         e.Handled = true;
+        await PickProjectForRowAsync(item);
+    }
+
+    private async Task PickProjectForRowAsync(TaskListItemViewModel item)
+    {
         var options = ViewModel.GetProjectOptionsForSpace(item.Task.SpaceId)
             .Select(option => new PickerOption(option.ProjectId ?? string.Empty, option.Title))
             .ToList();
@@ -1942,6 +1955,19 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
         _showProjectJumpList = false;
         UpdateWorkbenchLayout();
+    }
+
+    // Another list opens at its top, or at the task that is open in it once the refresh has chosen it.
+    // A refresh of the list on screen does not come here, so it keeps its place.
+    private void ShowNewListFromTop()
+    {
+        if (TaskList.Scroll is ScrollViewer scroll && scroll.Offset.Y != 0)
+            scroll.Offset = new Vector(scroll.Offset.X, 0);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ViewModel.SelectedTask is { } selected && TaskEntriesItem(selected.Task.Id) is { } entry)
+                TaskList.ScrollIntoView(entry);
+        }, DispatcherPriority.Loaded);
     }
 
     private TaskListEntryViewModel? TaskEntriesItem(string? taskId) =>
@@ -2139,80 +2165,51 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             QueueCalendarTodayCompletionPointerCleanup(pointerId);
         }
 
-        if (e.Key == Key.Escape)
+        // Only the exact keys count: Ctrl+Shift+K is not Ctrl+K, and Ctrl+Alt (AltGr on many
+        // Windows keyboards) types a character. See Commands/ShortcutCatalog.cs.
+        if (MatchShortcut(e) is not { } command)
         {
-            if (TaskWorkspace.IsVisible && ActiveTaskListSelectionCount >= 2)
-            {
+            return;
+        }
+
+        switch (command.Id)
+        {
+            case ShortcutCatalog.StepBack:
                 e.Handled = true;
-                if (ViewModel.IsCalendarTimelineView) CalendarDayView.ClearTaskSelection();
-                else TaskList.ClearTaskSelection();
+                await StepBackAsync();
                 return;
-            }
-            if (TaskWorkspace.IsVisible)
-            {
-                if (!await ViewModel.SaveSelectedAsync())
+            case ShortcutCatalog.SearchEverything:
+                e.Handled = true;
+                await OpenGlobalSearchAsync();
+                return;
+            case ShortcutCatalog.AddTask:
+                e.Handled = true;
+                if (!TaskWorkspace.IsVisible)
                 {
-                    e.Handled = true;
-                    return;
+                    ShowTaskWorkspace();
+                    var inbox = ViewModel.NavigationItems.First(item => item.Kind == Openza.Tasks.Core.Data.TaskListKind.Inbox);
+                    await ViewModel.SelectNavigationAsync(inbox);
                 }
-
-                ViewModel.SearchText = string.Empty;
-                _taskSearchTimer.Stop();
-                await ViewModel.ApplySearchAsync();
-                TaskList.SelectedItem = null;
-                ViewModel.CloseTaskDetails();
-                _connectedPaneOpen = false;
-                UpdateWorkbenchLayout();
-            }
-
-            e.Handled = true;
-            return;
-        }
-
-        // Windows reports AltGr as Ctrl+Alt, so those keys are typed characters, not shortcuts.
-        var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Alt);
-
-        if (ctrl && e.Key == Key.K)
-        {
-            await OpenGlobalSearchAsync();
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.N)
-        {
-            if (!TaskWorkspace.IsVisible)
-            {
-                ShowTaskWorkspace();
-                var inbox = ViewModel.NavigationItems.First(item => item.Kind == Openza.Tasks.Core.Data.TaskListKind.Inbox);
-                await ViewModel.SelectNavigationAsync(inbox);
-            }
-            OnAddTaskClicked(this, new RoutedEventArgs());
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.F)
-        {
-            if (TaskWorkspace.IsVisible)
-            {
-                OpenListSearch();
-            }
-            e.Handled = true;
-            return;
-        }
-
-        if (ctrl && e.Key == Key.S)
-        {
-            if (TaskWorkspace.IsVisible && ViewModel.HasSelectedTask)
-            {
-                await ViewModel.SaveSelectedAsync();
-            }
-            else
-            {
-                await ViewModel.RunTodoistSyncAsync();
-            }
-            e.Handled = true;
+                OnAddTaskClicked(this, new RoutedEventArgs());
+                return;
+            case ShortcutCatalog.FindInList:
+                e.Handled = true;
+                if (TaskWorkspace.IsVisible)
+                {
+                    OpenListSearch();
+                }
+                return;
+            case ShortcutCatalog.SaveTask:
+                // Ctrl+S only saves. Syncing has its own keys, F5 and Ctrl+R (#218).
+                e.Handled = true;
+                if (TaskWorkspace.IsVisible && ViewModel.HasSelectedTask)
+                {
+                    await ViewModel.SaveSelectedAsync();
+                }
+                return;
+            default:
+                await RunShortcutAsync(command, e);
+                return;
         }
     }
 

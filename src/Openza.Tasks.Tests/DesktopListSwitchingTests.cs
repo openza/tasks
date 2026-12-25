@@ -284,7 +284,22 @@ public sealed partial class DesktopListSwitchingTests(EditorTestSession fixture)
 
         await vm.SelectNavigationAsync(context.List(TaskListKind.Open));
         Assert.Equal(NotifyCollectionChangedAction.Reset, Assert.Single(rows));
-        Assert.Equal(NotifyCollectionChangedAction.Reset, Assert.Single(entries));
+        // The entries already there take the new list's rows; only the extra ones arrive, in one notice.
+        Assert.Equal(NotifyCollectionChangedAction.Add, Assert.Single(entries));
+        Assert.Equal(vm.Tasks.Select(row => row.Task.Id).Order(),
+            vm.TaskEntries.Where(entry => entry.IsTask).Select(entry => entry.Task!.Task.Id).Order());
+        // A refresh finds nothing to change, so every kept entry shows what a new one would.
+        rows.Clear();
+        entries.Clear();
+        await vm.ApplySearchAsync();
+        Assert.Empty(rows);
+        Assert.Empty(entries);
+
+        await vm.SelectNavigationAsync(context.List(TaskListKind.Inbox));
+        Assert.Equal(NotifyCollectionChangedAction.Reset, Assert.Single(rows));
+        Assert.Equal(NotifyCollectionChangedAction.Remove, Assert.Single(entries));
+        Assert.Equal(vm.Tasks.Select(row => row.Task.Id).Order(),
+            vm.TaskEntries.Where(entry => entry.IsTask).Select(entry => entry.Task!.Task.Id).Order());
 
         rows.Clear();
         entries.Clear();

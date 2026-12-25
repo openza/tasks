@@ -1263,7 +1263,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _defaultSpaceId = spaces.FirstOrDefault()?.Id ?? SpaceIds.Default;
             LoadSpaceCollections(spaces);
             AutomaticSyncEnabled = preferences.AutomaticSyncEnabled;
-            var initialSpace = SpaceItems.FirstOrDefault(item => item.SpaceId == preferredSpaceId) ?? SpaceItems[0];
+            var initialSpace = ShownSpaceFor(preferredSpaceId);
+            if (preferredSpaceId is null && initialSpace.Space is not null)
+            {
+                var savedSpaceId = initialSpace.SpaceId;
+                await _preferencesStore.UpdateAsync(saved => saved with
+                {
+                    SelectedSpaceId = savedSpaceId,
+                    HasSelectedSpace = true,
+                });
+            }
             var counts = preferences.ShowGetStarted
                 ? await Task.Run(() => _store.GetTaskCountsAsync(initialSpace.SpaceId))
                 : null;
@@ -1458,8 +1467,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (wasCurrent) SelectedTask = null;
             await ReloadSpacesAsync(nextSpaceId);
             StatusMessage = "Space archived";
-            if (wasCurrent)
-                await ShowListAsync(new ListTarget(nextSpaceId, SelectedNavigation ?? OpenNavigation, null));
+            // Down to one space, "All spaces" gives way to that space, as the picker is hidden.
+            var shownSpaceId = ShownSpaceFor(nextSpaceId).SpaceId;
+            if (wasCurrent || shownSpaceId != _currentSpaceId)
+                await ShowListAsync(new ListTarget(shownSpaceId, SelectedNavigation ?? OpenNavigation, null));
             else
                 await RefreshAsyncCore(SelectedTask?.Task.Id);
             // After the rows, so counting what waits to upload does not hold them back.
@@ -3525,11 +3536,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             SpaceId = selected.Task.SpaceId,
             ParentId = selected.Task.Id,
             Kind = TaskListKind.All,
-            SortMode = TaskSortMode.CreatedNewest,
-            SortDirection = TaskSortDirection.Descending,
             IncludeSubtasks = true,
         };
-        var items = await Task.Run(() => _store.GetTasksAsync(query));
+        var items = ChecklistOrdering.Sort(await Task.Run(() => _store.GetTasksAsync(query)));
         if (!ReferenceEquals(selected, SelectedTask)) return;
         Subtasks.Clear();
         foreach (var task in items)
@@ -3750,7 +3759,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var spaces = await Task.Run(() => _store.GetSpacesAsync());
         _defaultSpaceId = spaces.FirstOrDefault()?.Id ?? SpaceIds.Default;
         LoadSpaceCollections(spaces);
-        var shown = SpaceItems.FirstOrDefault(item => item.SpaceId == selectedSpaceId) ?? SpaceItems[0];
+        var shown = ShownSpaceFor(selectedSpaceId);
         if (commit) _currentSpaceId = shown.SpaceId;
         else LeaveMissingSpace(shown.SpaceId);
         OnPropertyChanged(nameof(ShownSpaceName));
@@ -3765,6 +3774,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
             SelectedSpaceId = savedSpaceId,
             HasSelectedSpace = true,
         });
+    }
+
+    // With one space the picker is hidden, so "All spaces" cannot be left shown with no way out of it:
+    // adding a project needs a space. The only space stands in for it.
+    private SpaceNavigationItemViewModel ShownSpaceFor(string? spaceId)
+    {
+        var item = SpaceItems.FirstOrDefault(candidate => candidate.SpaceId == spaceId) ?? SpaceItems[0];
+        return item.Space is null && !HasSeveralSpaces &&
+            SpaceItems.FirstOrDefault(candidate => candidate.Space is not null) is { } only
+            ? only
+            : item;
     }
 
     private void LoadSpaceCollections(IReadOnlyList<SpaceItem> spaces)
@@ -4127,10 +4147,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     // The window wraps row updates so a half-reconciled selection is not acted on.
     internal Action<Action> PublishTaskRows { get; set; } = update => update();
 
-    private void ReplaceRows(IReadOnlyList<TaskListItemViewModel> rows, IReadOnlyList<ProjectItem> projects) => PublishTaskRows(() =>
+    // The window clears the row selection first: the rows it keeps are about to show other tasks.
+    internal Action<Action> ReplaceTaskRows { get; set; } = update => update();
+
+    private void ReplaceRows(IReadOnlyList<TaskListItemViewModel> rows, IReadOnlyList<ProjectItem> projects) => ReplaceTaskRows(() =>
     {
         _taskRows.ReplaceAll(rows);
-        _entryRows.ReplaceAll(EnumerateTaskEntries(projects).ToArray());
+        _entryRows.Rebind(EnumerateTaskEntries(projects).ToArray(), (row, next) => row.Become(next));
     });
 
     private void BuildTaskEntries(IReadOnlyList<ProjectItem> projects) => PublishTaskRows(() =>

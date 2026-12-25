@@ -256,6 +256,14 @@ must include `Z` or an explicit UTC offset. JSON task output adds nullable
 Reminders stay on this device and do not send notifications or sync through
 Personal Cloud.
 
+`task checklist ID` lists a task's checklist items (its direct subtasks) in their
+shared order. `task move-item ID` moves one item among the items of its task with
+exactly one of `--first`, `--last`, `--up`, `--down`, `--before OTHER` or
+`--after OTHER`, and prints the checklist in its new order. Use `--revision N`
+to refuse the move if the item changed. Exit codes: 2 for a task that is not an
+item, a missing choice or an item of another task, 3 not found, 4 changed
+meanwhile. The order stays on this computer until Personal Cloud supports it.
+
 `task delete ID --dry-run` reports the task title and count of all subtasks
 (descendants, including nested levels) without changing data and does not
 require `--yes`. `task delete ID` moves the task and its descendants to Recently
@@ -314,7 +322,9 @@ the ID and number of restored tasks. If their original project is gone, the
 affected tasks are restored to Inbox.
 
 Safety restore points created before restore, import, or migration retain the
-newest ten independently of event-backup retention. Failed provider writes are
+newest ten independently of event-backup retention. A `pre-pairing` restore point,
+saved by the desktop app before it pairs with Personal Cloud, is never removed by
+retention; only deleting it removes it. Failed provider writes are
 separate from active pending intent. Completion, date, and title updates are
 retried up to five counted attempts; HTTP 404/410 drops the obsolete write. HTTP 401/403
 errors appear in `sync status` and `sync failed list` without consuming retries;

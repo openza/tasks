@@ -34,6 +34,29 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.False(synced);
     });
 
+    // Extra keys used to count as a match, so Ctrl+Shift+N also opened Add task. It now adds a project.
+    [Theory]
+    [InlineData(PhysicalKey.K)]
+    [InlineData(PhysicalKey.F)]
+    [InlineData(PhysicalKey.S)]
+    public Task Ctrl_shift_letters_do_not_trigger_window_shortcuts(PhysicalKey key) => Run(async context =>
+    {
+        var window = context.Window;
+        var search = window.FindControl<TextBox>("SearchBox")!;
+        var handled = false;
+        window.AddHandler(InputElement.KeyDownEvent, (_, e) => handled |= e.Handled, RoutingStrategies.Bubble, handledEventsToo: true);
+        var synced = false;
+        context.Vm.PropertyChanged += (_, e) => synced |= e.PropertyName == nameof(context.Vm.IsSyncing);
+
+        window.KeyPressQwerty(key, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await Task.Delay(100);
+
+        Assert.False(handled);
+        Assert.Empty(window.OwnedWindows);
+        Assert.False(search.IsFocused);
+        Assert.False(synced);
+    });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
