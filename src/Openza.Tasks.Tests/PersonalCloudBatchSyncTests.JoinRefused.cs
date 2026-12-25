@@ -102,15 +102,77 @@ public sealed partial class PersonalCloudBatchSyncTests
     }
 
     [Fact]
-    public async Task A_refused_copy_with_a_label_the_cloud_copy_lacks_is_not_joined()
+    public async Task A_label_only_the_copy_here_has_is_added_to_the_cloud_copy()
     {
         var (store, handler) = await ConflictStoreAsync();
         await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: null, notesInCloud: null, labelHere: true);
 
         await (await CreateClientAsync(store, handler)).SyncAsync();
 
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.Null(await store.GetTaskAsync("task_refused_copy"));
+        Assert.Contains((await store.GetTaskAsync("task_cloud_copy"))!.Labels, label => label.Name == "Only here");
+        var pending = await store.GetPendingPersonalCloudOutboxAsync(Instance, Device);
+        var add = Assert.Single(pending, entry => entry.Operation == "task.addLabel");
+        Assert.Equal("task_cloud_copy", add.EntityId);
+        using var sent = JsonDocument.Parse(add.CanonicalJson);
+        Assert.Equal(4, sent.RootElement.GetProperty("baseEntityVersion").GetInt64());
+    }
+
+    [Fact]
+    public async Task A_label_the_cloud_copy_has_under_its_own_id_is_matched_by_name()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: null, notesInCloud: null, labelHere: true,
+            changeCloud: cloud => cloud["labels"] = new JsonArray(new JsonObject { ["id"] = "label_cloud_same", ["name"] = "only here" }));
+
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.DoesNotContain(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), entry => entry.Operation == "task.addLabel");
+    }
+
+    [Fact]
+    public async Task A_label_taken_off_here_but_still_on_the_cloud_copy_keeps_the_conflict()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: null, notesInCloud: null, labelHere: true, removeLabelHere: true,
+            changeCloud: cloud => cloud["labels"] = new JsonArray(new JsonObject { ["id"] = "label_cloud_same", ["name"] = "Only here" }));
+
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
         Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
         Assert.NotNull(await store.GetTaskAsync("task_refused_copy"));
+    }
+
+    [Fact]
+    public async Task A_copy_finished_here_after_adding_finishes_the_cloud_copy_when_they_join()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: "Same", notesInCloud: "Same", completeHere: true);
+
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.Null(await store.GetTaskAsync("task_refused_copy"));
+        Assert.True((await store.GetTaskAsync("task_cloud_copy"))!.IsCompleted);
+        var complete = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), entry => entry.Operation == "task.complete");
+        Assert.Equal("task_cloud_copy", complete.EntityId);
+        PersonalCloudCompletionCodec.ParseMutation(complete.CanonicalJson, Instance);
+    }
+
+    [Fact]
+    public async Task A_copy_still_open_here_gives_way_to_a_cloud_copy_finished_elsewhere()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: "Same", notesInCloud: "Same",
+            changeCloud: cloud => { cloud["completionState"] = "completed"; cloud["completedAt"] = "2026-10-14T00:00:00.000Z"; });
+
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.True((await store.GetTaskAsync("task_cloud_copy"))!.IsCompleted);
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
     }
 
     [Fact]
@@ -195,24 +257,10 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
     }
 
-    [Fact]
-    public async Task A_copy_the_connected_app_completed_here_is_not_joined_to_an_open_cloud_copy()
-    {
-        var (store, handler) = await ConflictStoreAsync();
-        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: "Same", notesInCloud: "Same");
-        var here = (await store.GetTaskAsync("task_refused_copy"))!;
-        await store.UpsertTaskAsync(here with { CompletionState = TaskCompletionState.Completed, CompletedAt = DateTimeOffset.UtcNow });
-
-        await (await CreateClientAsync(store, handler)).SyncAsync();
-
-        Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
-        Assert.True((await store.GetTaskAsync("task_refused_copy"))!.IsCompleted);
-    }
-
     /// <summary>Adds a Todoist task here that Personal Cloud refuses, and the other computer's copy of it in the next download.</summary>
     private static async Task<JsonObject> RefusedCopyAndCloudCopyAsync(SqliteTaskStore store, Handler handler,
         string? notesHere, string? notesInCloud, string? editNotesHere = null, bool labelHere = false,
-        Action<JsonObject>? changeCloud = null, string? plannedOnHere = null)
+        Action<JsonObject>? changeCloud = null, string? plannedOnHere = null, bool removeLabelHere = false, bool completeHere = false)
     {
         var task = new TaskItem
         {
@@ -224,6 +272,10 @@ public sealed partial class PersonalCloudBatchSyncTests
         };
         await store.CreateRichTaskWithPersonalCloudIntentAsync(task, Instance, Device, JoinSource with { PlannedOn = plannedOnHere });
         var created = JsonNode.Parse(Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device)).CanonicalJson)!["payload"]!["task"]!.AsObject();
+        if (removeLabelHere)
+            await store.MutateTaskRelationshipWithPersonalCloudIntentAsync(task.Id, "task.removeLabel", "label_only_here", null, 2, Instance, Device);
+        if (completeHere)
+            await store.CompleteTaskWithPersonalCloudIntentAsync(task.Id, DateTimeOffset.Parse("2026-10-15T10:00:00Z"), 2, Instance, Device);
         if (editNotesHere is not null) await PatchAsync(store, task.Id, "notes", editNotesHere.Length == 0 ? null : editNotesHere);
 
         var cloud = JsonSerializer.SerializeToNode(PersonalCloudWorkspaceTests.TaskRecord("task_cloud_copy", 4))!.AsObject();
