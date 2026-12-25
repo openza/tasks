@@ -252,7 +252,10 @@
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="CornerRadius" Value="{DynamicResource OpenzaRowCornerRadius}" />
         </Style>
+        <!-- A row's title is not for selecting text: clicks go to the row, so a double-click opens the
+             task without also selecting a word. Copy is in the row's menu. -->
         <Style Selector="SelectableTextBlock.task-title">
+            <Setter Property="IsHitTestVisible" Value="False" />
             <Setter Property="FontSize" Value="14" />
             <Setter Property="FontWeight" Value="Normal" />
             <Setter Property="TextWrapping" Value="Wrap" />

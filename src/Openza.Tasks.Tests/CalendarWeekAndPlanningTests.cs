@@ -121,22 +121,26 @@ public sealed class CalendarWeekAndPlanningTests
     }
 
     [Fact]
-    public void Drop_schedule_uses_30_minute_default_and_15_minute_snapping()
+    public void Drop_schedule_uses_30_minute_default_and_the_quarter_hour_under_the_pointer()
     {
         var viewModel = new CalendarDayViewModel(TimeZoneInfo.Utc, DayOfWeek.Monday);
         viewModel.SetSelectedDate(TestWednesday);
 
-        // 09:08 -> snaps to 09:15, default 30 minutes -> 09:45
+        // 09:08 is in the 09:00 quarter hour, default 30 minutes -> 09:30
         var top = (9 * 60 + 8) * CalendarDayViewModel.HourHeight / 60;
         var (start, end) = viewModel.GetDropSchedule(TestWednesday, top);
 
-        Assert.Equal(AtUtc(TestWednesday, 9, 15), start);
-        Assert.Equal(AtUtc(TestWednesday, 9, 45), end);
+        Assert.Equal(AtUtc(TestWednesday, 9, 0), start);
+        Assert.Equal(AtUtc(TestWednesday, 9, 30), end);
+
+        // 09:14 is still in the 09:00 quarter hour; 09:15 starts the next one
+        Assert.Equal(AtUtc(TestWednesday, 9, 0), viewModel.GetDropSchedule(TestWednesday, (9 * 60 + 14) * CalendarDayViewModel.HourHeight / 60).Start);
+        Assert.Equal(AtUtc(TestWednesday, 9, 15), viewModel.GetDropSchedule(TestWednesday, (9 * 60 + 15) * CalendarDayViewModel.HourHeight / 60).Start);
 
         // Existing duration is preserved when positive
         var (startExisting, endExisting) = viewModel.GetDropSchedule(TestWednesday, top, existingDurationMinutes: 45);
-        Assert.Equal(AtUtc(TestWednesday, 9, 15), startExisting);
-        Assert.Equal(AtUtc(TestWednesday, 10, 0), endExisting);
+        Assert.Equal(AtUtc(TestWednesday, 9, 0), startExisting);
+        Assert.Equal(AtUtc(TestWednesday, 9, 45), endExisting);
     }
 
     [Fact]
@@ -299,7 +303,46 @@ public sealed class CalendarWeekAndPlanningTests
     }
 
     [Fact]
-    public async Task Scheduling_moving_resizing_and_unscheduling_provider_linked_tasks_never_writes_to_todoist_or_microsoft_todo()
+    public async Task Giving_a_dated_task_time_on_another_day_moves_its_date_and_an_undated_task_stays_undated()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"openza-cal-move-day-{Guid.NewGuid():N}.db");
+        try
+        {
+            var store = new SqliteTaskStore(dbPath);
+            await store.InitializeAsync();
+            var dated = new TaskItem { Id = "dated-1", Title = "Dated", PlannedOn = TestWednesday, CreatedAt = AtUtc(TestWednesday, 8) };
+            var undated = new TaskItem { Id = "undated-1", Title = "Undated", CreatedAt = AtUtc(TestWednesday, 8) };
+            await store.UpsertTaskAsync(dated);
+            await store.UpsertTaskAsync(undated);
+            var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), reminderTimeZone: TimeZoneInfo.Utc);
+            await vm.InitializeAsync();
+            var saturday = TestWednesday.AddDays(3);
+
+            // Same day: only the time is set.
+            await vm.SetCalendarTaskScheduleAsync(new TaskListItemViewModel(dated, null, TaskListKind.Calendar), AtUtc(TestWednesday, 16, 0), AtUtc(TestWednesday, 16, 30));
+            Assert.Equal(TestWednesday, (await store.GetTaskAsync(dated.Id))!.PlannedOn);
+
+            // Another day: the date moves with the time.
+            await vm.SetCalendarTaskScheduleAsync(new TaskListItemViewModel((await store.GetTaskAsync(dated.Id))!, null, TaskListKind.Calendar), AtUtc(saturday, 16, 0), AtUtc(saturday, 16, 30));
+            var moved = (await store.GetTaskAsync(dated.Id))!;
+            Assert.Equal(saturday, moved.PlannedOn);
+            Assert.Equal(AtUtc(saturday, 16, 0).ToUnixTimeMilliseconds(), moved.ScheduledStart!.Value.ToUnixTimeMilliseconds());
+
+            // Unscheduling keeps the date.
+            await vm.SetCalendarTaskScheduleAsync(new TaskListItemViewModel(moved, null, TaskListKind.Calendar), null, null);
+            Assert.Equal(saturday, (await store.GetTaskAsync(dated.Id))!.PlannedOn);
+
+            await vm.SetCalendarTaskScheduleAsync(new TaskListItemViewModel(undated, null, TaskListKind.Calendar), AtUtc(saturday, 9, 0), AtUtc(saturday, 9, 30));
+            Assert.Null((await store.GetTaskAsync(undated.Id))!.PlannedOn);
+        }
+        finally
+        {
+            if (File.Exists(dbPath)) File.Delete(dbPath);
+        }
+    }
+
+    [Fact]
+    public async Task Scheduling_provider_linked_tasks_writes_to_their_app_only_when_a_dated_task_moves_to_another_day()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"openza-cal-provider-{Guid.NewGuid():N}.db");
         try
@@ -356,9 +399,13 @@ public sealed class CalendarWeekAndPlanningTests
             async Task<TaskListItemViewModel> ReadScheduledTaskAsync(TaskListItemViewModel item) =>
                 new((await store.GetTaskAsync(item.Task.Id))!, null, TaskListKind.Calendar);
 
+            // The Todoist task was dated Wednesday and was given time on Thursday, so its date moved: that is
+            // an ordinary date edit and goes to Todoist. The undated To Do task stays undated: nothing goes there.
+            var todoistDate = Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
+            Assert.Equal(todoistTask.Id, todoistDate.TaskId);
+            Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.MicrosoftToDo));
             foreach (var provider in new[] { IntegrationIds.Todoist, IntegrationIds.MicrosoftToDo })
             {
-                Assert.Empty(await store.GetPendingTaskDateUpdatesAsync(provider));
                 Assert.Empty(await store.GetPendingTaskTitleUpdatesAsync(provider));
                 Assert.Empty(await store.GetPendingCompletionsAsync(provider));
             }
@@ -367,7 +414,7 @@ public sealed class CalendarWeekAndPlanningTests
             Assert.Null(savedTodoist!.ScheduledStart);
             Assert.Null(savedTodoist.ScheduledEnd);
             Assert.Null(savedTodoist.DurationMinutes);
-            Assert.Equal(new DateOnly(2026, 6, 17), savedTodoist.PlannedOn);
+            Assert.Equal(TestWednesday.AddDays(1), savedTodoist.PlannedOn);
 
             var savedMsTodo = await store.GetTaskAsync(msTodoTask.Id);
             Assert.Null(savedMsTodo!.ScheduledStart);

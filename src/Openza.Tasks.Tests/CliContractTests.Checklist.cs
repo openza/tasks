@@ -35,4 +35,27 @@ public sealed partial class CliContractTests
         Assert.Equal(3, (await RunAsync("task", "checklist", "task_missing")).ExitCode);
         Assert.Equal(4, (await RunAsync("task", "move-item", "task_two", "--first", "--revision", "999")).ExitCode);
     }
+    [Fact]
+    public async Task Items_added_under_a_task_have_no_status_unless_one_is_given()
+    {
+        await CreateStoreAsync();
+        var parent = await RunAsync("task", "add", "Synthetic trip", "--format", "json");
+        AssertSuccess(parent);
+        using var parentJson = JsonDocument.Parse(parent.Stdout);
+        var parentId = parentJson.RootElement.GetProperty("data").GetProperty("id").GetString()!;
+        Assert.Equal("inbox", parentJson.RootElement.GetProperty("data").GetProperty("status").GetString());
+
+        static string Status(string stdout)
+        {
+            using var json = JsonDocument.Parse(stdout);
+            return json.RootElement.GetProperty("data").GetProperty("status").GetString()!;
+        }
+
+        var item = await RunAsync("task", "add", "Pack the tent", "--parent", parentId, "--format", "json");
+        AssertSuccess(item);
+        Assert.Equal("none", Status(item.Stdout));
+        var waiting = await RunAsync("task", "add", "Borrow a stove", "--parent", parentId, "--status", "waiting", "--format", "json");
+        AssertSuccess(waiting);
+        Assert.Equal("waiting", Status(waiting.Stdout));
+    }
 }

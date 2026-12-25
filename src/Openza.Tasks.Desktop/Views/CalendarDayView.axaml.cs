@@ -93,6 +93,8 @@ public sealed partial class CalendarDayView : UserControl
     public event Func<DateTimeOffset, Task>? BlockPickerRequested;
     public event Action<Exception>? BlockPickerRequestFailed;
     public event Func<TaskListItemViewModel, DateTimeOffset?, DateTimeOffset?, Task>? BlockScheduleChangeRequested;
+    // A task dropped on another day's All day row moves to that day, with no time.
+    public event Func<TaskListItemViewModel, DateOnly, Task>? TaskDateChangeRequested;
     public event Func<TaskListItemViewModel, DateTimeOffset, DateTimeOffset, Task>? BlockEditRequested;
     public event Func<TaskListItemViewModel, Task<bool>>? TodayTaskCompletionRequested;
 
@@ -843,8 +845,16 @@ public sealed partial class CalendarDayView : UserControl
 
         var task = _draggingTask;
         var dropTarget = ResolveTaskDropTarget(e, task);
+        var allDayDate = dropTarget is null ? ResolveAllDayDropDate(e) : null;
         CancelTaskDrag();
         e.Handled = true;
+
+        if (allDayDate is { } date && date != task.Task.PlannedOn && TaskDateChangeRequested is { } moveDate)
+        {
+            await moveDate(task, date);
+            QueueTimelineRebuild();
+            return;
+        }
 
         if (dropTarget is not { } target || _viewModel is null || BlockScheduleChangeRequested is not { } handler)
             return;
@@ -907,6 +917,18 @@ public sealed partial class CalendarDayView : UserControl
         }
 
         return null;
+    }
+
+    // The day whose All day row is under the pointer in Week view, if any.
+    internal DateOnly? ResolveAllDayDropDate(PointerEventArgs e) =>
+        ResolveAllDayDropDate(e.GetPosition(WeekAllDayRow), e.GetPosition(WeekAllDayGrid));
+
+    internal DateOnly? ResolveAllDayDropDate(Point inRow, Point inGrid)
+    {
+        if (_viewModel is not { IsWeekView: true } || !WeekAllDayRow.IsEffectivelyVisible || WeekAllDayGrid.Bounds.Width <= 0) return null;
+        if (inRow.Y < 0 || inRow.Y > WeekAllDayRow.Bounds.Height || inGrid.X < 0 || inGrid.X >= WeekAllDayGrid.Bounds.Width) return null;
+        var column = (int)(inGrid.X / (WeekAllDayGrid.Bounds.Width / CalendarDayViewModel.DaysPerWeek));
+        return column >= 0 && column < _viewModel.WeekColumns.Count ? _viewModel.WeekColumns[column].Date : null;
     }
 
     private void UpdateTaskDropPreview(PointerEventArgs e)

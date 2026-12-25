@@ -154,7 +154,7 @@ public sealed partial class DesktopControlBehaviorTests
     [InlineData(TaskWorkflowStatus.Waiting, "Waiting")]
     [InlineData(TaskWorkflowStatus.Next, "Next")]
     [InlineData(TaskWorkflowStatus.Someday, "Someday")]
-    [InlineData(TaskWorkflowStatus.Inbox, "Status: Inbox")]
+    [InlineData(TaskWorkflowStatus.Inbox, "")]
     [InlineData(TaskWorkflowStatus.None, "")]
     public void Subtasks_without_a_ring_still_name_their_status(TaskWorkflowStatus status, string expected)
     {

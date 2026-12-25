@@ -123,6 +123,10 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         CalendarDayView.BlockPickerRequested += OnCalendarBlockPickerRequested;
         CalendarDayView.BlockPickerRequestFailed += OnCalendarBlockPickerRequestFailed;
         CalendarDayView.BlockScheduleChangeRequested += OnCalendarBlockScheduleChangeRequested;
+        CalendarDayView.TaskDateChangeRequested += async (task, date) =>
+        {
+            if (await ViewModel.SaveSelectedAsync()) await ViewModel.SetTaskDateFromRowAsync(task, date);
+        };
         CalendarDayView.BlockEditRequested += OnCalendarBlockEditRequested;
         CalendarDayView.TodayTaskCompletionRequested += OnCalendarTodayTaskCompletionRequested;
         AddHandler(InputElement.PointerPressedEvent, OnPointerPressed, RoutingStrategies.Tunnel);
