@@ -160,7 +160,10 @@ public sealed partial class PersonalCloudBatchSyncTests
         handler.ConflictEntity = task.Id;
         handler.ConflictCode = "source_identity_conflict";
         await (await CreateClientAsync(store, handler)).SyncAsync();
-        Assert.Equal(task.Id, Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance)).TaskId);
+        var card = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.Equal(task.Id, card.TaskId);
+        Assert.Equal("Local recovery copy", card.Title);
+        Assert.EndsWith("no longer linked to its connected app.", card.ResolutionNotice);
         await store.StageUnpublishedTasksForPersonalCloudAsync(Instance, Device);
         Assert.DoesNotContain(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), entry => entry.EntityId == task.Id);
         if (providerTaskMissing)
@@ -435,6 +438,9 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Equal("Call the plumber", card.Title);
         Assert.Equal("Changed on this desktop: Added on this desktop", card.Changes);
         Assert.DoesNotContain(task.Id, card.Title + card.Changes + card.ResolutionNotice);
+        Assert.Contains("your other computers and the web app don't have it", card.ResolutionNotice);
+        Assert.Contains("it is not deleted", card.ResolutionNotice);
+        Assert.False(card.CanKeepDesktop);
     }
 
     [Fact]

@@ -302,7 +302,10 @@ public sealed partial class SqliteTaskStore
                 ResolutionNotice = (c.IsProjectMove
                     ? "Uploads are paused until you choose Use cloud version. To retry, open Move to space… and review the new preview."
                     : c.RetainsRecoveryCopy
-                    ? "Use cloud version keeps this task as a local recovery copy without uploading it to this cloud."
+                    ? "Personal Cloud never accepted this new task, so your other computers and the web app don't have it. " +
+                      "Use cloud version keeps it on this desktop only: it is not deleted, but it and later changes to it won't sync" +
+                      (c.RetainsRecoveryCopy && await HasConnectedAppLinkAsync(connection, c.Id, cancellationToken).ConfigureAwait(false)
+                          ? ", and it is no longer linked to its connected app." : ".")
                     : c.Cloud is null
                     ? "No cached cloud record is available. Use cloud version discards the parked changes and restores the last known base when available; otherwise the local task is kept as a recovery copy until the next cloud download."
                     : reason is not null ? reason + " Only Use cloud version is available; it discards all parked desktop changes for this task."
@@ -344,6 +347,14 @@ public sealed partial class SqliteTaskStore
         }
         catch (SqliteException) { /* An old or partial database still gets a readable name below. */ }
         return key == "name" ? "A project without a name" : "A task without a title";
+    }
+
+    private static async Task<bool> HasConnectedAppLinkAsync(SqliteConnection connection, string taskId, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=@id AND source_integration_id IS NOT NULL)";
+        command.Parameters.AddWithValue("@id", taskId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0;
     }
 
     /// <summary>Changes that are not field values, such as completing or deleting, in plain words.</summary>
