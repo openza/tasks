@@ -38,7 +38,7 @@ public sealed class EditorTestCollection : ICollectionFixture<EditorTestSession>
 public sealed class DesktopEditorNavigationTests(EditorTestSession fixture)
 {
     [Fact]
-    public async Task Task_rows_expose_the_task_title_to_accessibility()
+    public async Task Task_rows_expose_the_task_title_and_status_to_accessibility()
     {
         await fixture.Session.Dispatch(async () =>
         {
@@ -56,7 +56,8 @@ public sealed class DesktopEditorNavigationTests(EditorTestSession fixture)
                 await WaitForAsync(() => !vm.IsBusy && window.FindControl<ListBox>("TaskList")!.GetVisualDescendants().OfType<ListBoxItem>().Any());
                 var row = window.FindControl<ListBox>("TaskList")!.GetVisualDescendants().OfType<ListBoxItem>()
                     .Single(item => item.DataContext is TaskListEntryViewModel { IsTask: true });
-                Assert.Equal("Synthetic accessible task", AutomationProperties.GetName(row));
+                // The ring shows the status, so the row's name says it too.
+                Assert.Equal("Synthetic accessible task, Inbox", AutomationProperties.GetName(row));
                 Assert.Equal("Today, 2 tasks", TaskListEntryViewModel.Header("today", "Today", 2, true).AccessibleName);
             }
             finally { window.Close(); await Task.Delay(100); TestDirectory.Delete(directory); }

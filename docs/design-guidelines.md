@@ -8,6 +8,25 @@ Use Avalonia's built-in controls and `FluentTheme`, following its official [them
 
 The [behavior contracts](behavior-contracts.md) define task semantics. Avalonia is the cross-platform desktop host; visual cleanup must not choose a new workflow policy. Linux Snap and Windows (Avalonia MSIX) are both active targets. Keep Core, Application and Desktop code Windows-compatible and free of Linux-only assumptions, with OS specifics behind platform services. Retain the Windows Dev gate and follow the transition design.
 
+### Ring
+
+The ring at the start of a task shows its status and completes it. It is `Views/StatusRing`, a check box, so keyboard, toggle state and screen readers work as for any check box; `Views/StatusMark` draws the marks.
+
+| Status | Mark |
+|---|---|
+| Inbox | Ring with a dot |
+| Next | Ring with a bolt |
+| Waiting For | Ring with the left half filled |
+| Someday | Dashed ring |
+| No status | Empty ring |
+| Completed | Filled ring with a tick |
+
+- The marks are drawn on a 22 by 22 grid at 20 pixels, inside a pressing area of at least 24 by 24. Statuses differ by shape, never by colour or transparency, so they stay apart in high contrast and in black and white.
+- The ring uses secondary text, and primary text while pointed at. The tick in a completed ring uses the open task's background. These come from existing theme resources, so high contrast uses the system text and window colours.
+- Pointing at an open ring, or reaching it by keyboard, shows a faint copy of the mark with a tick, so it is clear what pressing does. The tooltip says the status and what pressing does: "Waiting For. Press to complete", or "Completed. Press to reopen".
+- Screen readers hear the name "Complete *title*" and the help text "Status: *status*". The row's own name also ends with the status, because the help text is not always read.
+- Rows, the Calendar's Today panel and the open task use the ring. Subtasks keep a plain check box. Row text no longer repeats the status, because the ring shows it. Recently deleted rows show no ring but keep its space.
+
 ## Historical WinUI design reference
 
 WinUI is frozen: its last Microsoft Store release is final, with no further releases or maintenance. Keep its project and retain existing Store installations until a future Avalonia replacement passes acceptance. The remaining sections describe the frozen **Openza Calm Fluent** WinUI baseline for historical and continuity reference. WinUI control names, XAML resource keys, Mica and Windows-specific examples describe that baseline; they do not prescribe Avalonia APIs or a screen-by-screen port. Apply the active Avalonia baseline above to all new UI work.

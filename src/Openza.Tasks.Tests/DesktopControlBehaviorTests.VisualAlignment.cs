@@ -1,3 +1,4 @@
+using Openza.Tasks.Desktop.Views;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -68,9 +69,9 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Equal(3, rows.Length);
         foreach (var row in rows)
         {
-            var checkbox = row.GetVisualDescendants().OfType<CheckBox>().Single(box =>
+            var checkbox = row.GetVisualDescendants().OfType<StatusRing>().Single(box =>
                 AutomationProperties.GetName(box)?.StartsWith("Complete ", StringComparison.Ordinal) == true);
-            var glyph = checkbox.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "NormalRectangle");
+            var glyph = checkbox.GetVisualDescendants().OfType<StatusMark>().Single();
             var glyphTop = glyph.TranslatePoint(default, checkbox)!.Value.Y;
             Assert.InRange(glyphTop, 0, checkbox.Bounds.Height - glyph.Bounds.Height);
             var title = row.GetVisualDescendants().OfType<SelectableTextBlock>().First();

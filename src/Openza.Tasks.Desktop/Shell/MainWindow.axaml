@@ -536,7 +536,7 @@
                                             </Button>
                                             <Border Classes="task-row" MinHeight="60" Padding="10,10" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,0,0,1" CornerRadius="{DynamicResource OpenzaRowCornerRadius}" IsVisible="{Binding IsTask}" Tapped="OnTaskRowTapped" PointerEntered="OnTaskRowPointerEntered">
                                                 <Grid ColumnDefinitions="24,*,Auto,24" ColumnSpacing="12">
-                                                    <CheckBox Width="24" Height="32" VerticalAlignment="Center" IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}" AutomationProperties.Name="{Binding Task.Title, StringFormat='Complete {0}'}" IsChecked="{Binding Task.IsCompleted, Mode=OneWay}" Click="OnTaskCompletionClicked" />
+                                                    <views:StatusRing Width="24" Height="32" VerticalAlignment="Center" IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}" AutomationProperties.Name="{Binding Task.Title, StringFormat='Complete {0}'}" Status="{Binding Task.Task.WorkflowStatus}" IsChecked="{Binding Task.IsCompleted, Mode=OneWay}" Click="OnTaskCompletionClicked" />
                                                     <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
                                                         <SelectableTextBlock Classes="task-title" FontSize="14" FontWeight="Medium" MaxLines="3" Text="{Binding Task.Title}" TextTrimming="CharacterEllipsis" />
                                                         <DockPanel IsVisible="{Binding Task.ShowRowMetadataPanel}">
