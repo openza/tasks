@@ -299,6 +299,8 @@ public sealed partial class SqliteTaskStore
                         await DisplayConflictFieldValueAsync(connection, instanceId, field.Key, dependent.Cloud?[field.Key], cancellationToken).ConfigureAwait(false)));
                 }
             }
+            // The computer that owns the item was asked to add it; once it does, the copies join. Nothing to choose yet.
+            if (await OwnerAddRequestOpenAsync(connection, instanceId, c, cancellationToken).ConfigureAwait(false)) continue;
             var name = await ConflictTitleAsync(connection, c, cancellationToken).ConfigureAwait(false);
             if (await PlanRefusedCopyJoinAsync(connection, instanceId, c, cancellationToken).ConfigureAwait(false) is { } join)
             {
@@ -494,6 +496,8 @@ public sealed partial class SqliteTaskStore
                 await JoinRefusedCopyAsync(connection, instanceId, conflict, join, keepDesktop: false, cancellationToken).ConfigureAwait(false); resolved++;
                 continue;
             }
+            // The item belongs to another computer that has not added it: ask that computer to add it, then join its copy.
+            if (await AskOwnerToAddRefusedCopyAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false)) continue;
             if (IsDuplicateRepeatFinish(conflict) && !await HasConflictUploadsAsync(connection, instanceId, conflict.TaskIds, cancellationToken).ConfigureAwait(false))
             {
                 await ResolveTaskConflictAsync(connection, instanceId, conflict, false, cancellationToken).ConfigureAwait(false); resolved++;

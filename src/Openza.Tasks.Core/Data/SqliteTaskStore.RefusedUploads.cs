@@ -20,8 +20,29 @@ public sealed partial class SqliteTaskStore
             "provider.intent.request" when IsSkipRequest(refused.CanonicalJson) && code is "version_conflict" or "entity_not_found" or "invalid_transition" or
                 "source_not_found" or "source_identity_conflict" =>
                 await RemoveRefusedMutationAsync(refused, cancellationToken).ConfigureAwait(false),
+            // An add asked of the owner of an item (see AskOwnerToAddRefusedCopyAsync) that it can no longer add: the
+            // refused copy's card comes back for the person, and the request is not repeated.
+            "provider.intent.request" when IsAdoptRequest(refused.CanonicalJson, out var catalogId) && code is "version_conflict" or "entity_not_found" or
+                "invalid_transition" or "source_not_found" or "source_identity_conflict" or "parent_not_found" or "entity_exists" or "invalid_request" =>
+                await DropRefusedAdoptRequestAsync(refused, catalogId, cancellationToken).ConfigureAwait(false),
             _ => false,
         };
+
+    private static bool IsAdoptRequest(string canonicalJson, out string catalogId)
+    {
+        using var document = JsonDocument.Parse(canonicalJson);
+        var intent = document.RootElement.GetProperty("payload").GetProperty("intent");
+        catalogId = intent.TryGetProperty("catalogId", out var id) ? id.GetString() ?? "" : "";
+        return intent.GetProperty("action").GetString() == "adopt";
+    }
+
+    private async Task<bool> DropRefusedAdoptRequestAsync(PersonalCloudK1OutboxEntry refused, string catalogId, CancellationToken cancellationToken)
+    {
+        if (!await RemoveRefusedMutationAsync(refused, cancellationToken).ConfigureAwait(false)) return false;
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await MarkOwnerAddRequestRefusedAsync(connection, refused.InstanceId, catalogId, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
 
     private static bool IsSkipRequest(string canonicalJson)
     {
