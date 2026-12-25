@@ -57,20 +57,20 @@
             Background="{DynamicResource OpenzaSidebarBackgroundBrush}"
             TextElement.Foreground="{DynamicResource OpenzaSidebarTextBrush}">
             <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" Margin="0,10,0,12">
-                <Button x:Name="NavigationCollapseButton" Width="44" Height="36" Margin="8,0,0,10" Padding="0" HorizontalAlignment="Left" AutomationProperties.Name="Collapse navigation" Classes="quiet" ToolTip.Tip="Collapse navigation" Click="OnNavigationCollapseClicked">
-                    <ic:FluentIcon Icon="Navigation" FontSize="20" />
+                <Button x:Name="NavigationCollapseButton" Width="44" Height="32" Margin="4,0,0,8" Padding="14,0" HorizontalAlignment="Left" HorizontalContentAlignment="Left" AutomationProperties.Name="Collapse navigation" Classes="quiet" ToolTip.Tip="Collapse navigation" Click="OnNavigationCollapseClicked">
+                    <ic:FluentIcon Icon="Navigation" FontSize="16" />
                 </Button>
 
-                <Button Grid.Row="1" Height="40" Margin="8,0" Padding="14,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="Add task" Classes="nav-command" Click="OnAddTaskClicked" ToolTip.Tip="Add task (Ctrl+N)">
-                    <StackPanel Orientation="Horizontal" Spacing="14">
-                        <ic:FluentIcon Icon="Add" FontSize="20" />
+                <Button Grid.Row="1" Height="32" Margin="4,0" Padding="14,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="Add task" Classes="nav-command" Click="OnAddTaskClicked" ToolTip.Tip="Add task (Ctrl+N)">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <ic:FluentIcon Icon="Add" FontSize="16" />
                         <TextBlock Classes="nav-label" VerticalAlignment="Center" Text="Add task" />
                     </StackPanel>
                 </Button>
 
-                <Button Grid.Row="2" Height="40" Margin="8,8,8,0" Padding="14,0" HorizontalContentAlignment="Left" AutomationProperties.Name="Search tasks and projects" Classes="nav-command" Click="OnSearchCommandClicked" ToolTip.Tip="Search tasks and projects (Ctrl+K)">
-                    <StackPanel Orientation="Horizontal" Spacing="14">
-                        <ic:FluentIcon Icon="SearchSquare" FontSize="20" />
+                <Button Grid.Row="2" Height="32" Margin="4,2,4,0" Padding="14,0" HorizontalContentAlignment="Left" AutomationProperties.Name="Search tasks and projects" Classes="nav-command" Click="OnSearchCommandClicked" ToolTip.Tip="Search tasks and projects (Ctrl+K)">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <ic:FluentIcon Icon="Search" FontSize="16" />
                         <TextBlock Classes="nav-label" VerticalAlignment="Center" Text="Search" />
                     </StackPanel>
                 </Button>
@@ -104,15 +104,15 @@
                         <DataTemplate>
                             <StackPanel>
                             <!-- A group starts with a line. It belongs to the row, so arrow keys never stop on it. -->
-                            <Border Classes="nav-group-line" Height="1" Margin="10,8,10,8" IsVisible="{Binding StartsGroup}" />
-                            <Border Classes="navigation-row" Height="40" Padding="12,0" CornerRadius="6" BorderThickness="2" Tapped="OnNavigationItemTapped">
-                                <Grid ColumnDefinitions="26,*,Auto" ColumnSpacing="12">
-                                    <ic:FluentIcon VerticalAlignment="Center" Icon="{Binding Icon}" FontSize="19" IsVisible="{Binding HasIcon}" />
-                                    <views:StatusMark VerticalAlignment="Center" HorizontalAlignment="Center" Width="20" Height="20"
+                            <Border Classes="nav-group-line" Height="1" Margin="14,6,14,6" IsVisible="{Binding StartsGroup}" />
+                            <Border Classes="navigation-row" Height="32" Padding="12,0" CornerRadius="6" BorderThickness="2" Tapped="OnNavigationItemTapped">
+                                <Grid ColumnDefinitions="16,*,Auto" ColumnSpacing="10">
+                                    <ic:FluentIcon VerticalAlignment="Center" HorizontalAlignment="Center" Icon="{Binding Icon}" FontSize="16" IsVisible="{Binding HasIcon}" />
+                                    <views:StatusMark VerticalAlignment="Center" HorizontalAlignment="Center" Width="16" Height="16"
                                                       IsVisible="{Binding HasStatusMark}" Status="{Binding StatusMarkValue}"
                                                       Foreground="{Binding $parent[ListBoxItem].Foreground}" />
                                     <TextBlock Grid.Column="1" Classes="nav-label" VerticalAlignment="Center" FontSize="14" Text="{Binding Title}" />
-                                    <Border Grid.Column="2" Classes="nav-badge" MinWidth="22" Height="22" Padding="2,0" VerticalAlignment="Center" Background="Transparent" IsVisible="{Binding HasCount}">
+                                    <Border Grid.Column="2" Classes="nav-badge" MinWidth="22" Height="20" Padding="2,0" VerticalAlignment="Center" Background="Transparent" IsVisible="{Binding HasCount}">
                                         <TextBlock Classes="nav-count" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="13" Text="{Binding CountText}" />
                                     </Border>
                                 </Grid>
@@ -122,9 +122,9 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
 
-                <Button x:Name="SyncNavigationButton" Grid.Row="4" Height="40" Margin="8,2" Padding="14,0" HorizontalContentAlignment="Left" AutomationProperties.Name="Sync" Classes="nav-command" Click="OnSyncNavigationClicked">
-                    <StackPanel Orientation="Horizontal" Spacing="14">
-                        <ic:FluentIcon Icon="ArrowSync" FontSize="20" />
+                <Button x:Name="SyncNavigationButton" Grid.Row="4" Height="32" Margin="4,2" Padding="14,0" HorizontalContentAlignment="Left" AutomationProperties.Name="Sync" Classes="nav-command" Click="OnSyncNavigationClicked">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <ic:FluentIcon Icon="ArrowSync" FontSize="16" />
                         <TextBlock Classes="nav-label" VerticalAlignment="Center" Text="Sync" />
                     </StackPanel>
                 </Button>
@@ -135,9 +135,9 @@
                         x:Name="SpacePicker"
                         AutomationProperties.Name="Space"
                         Classes="space-picker"
-                        Height="36"
+                        Height="32"
                         HorizontalContentAlignment="Stretch"
-                        Margin="8,4"
+                        Margin="4,4"
                         ItemsSource="{Binding SpaceItems}"
                         SelectedItem="{Binding SelectedSpace, Mode=OneWay}"
                         SelectionChanged="OnSpaceSelectionChanged">
@@ -188,9 +188,9 @@
                     </Button>
                 </Panel>
 
-                <Button x:Name="SettingsNavigationButton" Grid.Row="6" Height="40" Margin="8,2" Padding="14,0" HorizontalContentAlignment="Left" AutomationProperties.Name="Settings" Classes="nav-command" Click="OnSettingsClicked">
-                    <StackPanel Orientation="Horizontal" Spacing="14">
-                        <ic:FluentIcon Icon="SettingsCogMultiple" FontSize="20" />
+                <Button x:Name="SettingsNavigationButton" Grid.Row="6" Height="32" Margin="4,2" Padding="14,0" HorizontalContentAlignment="Left" AutomationProperties.Name="Settings" Classes="nav-command" Click="OnSettingsClicked">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <ic:FluentIcon Icon="Settings" FontSize="16" />
                         <TextBlock Classes="nav-label" VerticalAlignment="Center" Text="Settings" />
                     </StackPanel>
                 </Button>
@@ -314,7 +314,7 @@
                                 <Button x:Name="ProjectBackButton" Classes="list-command" Content="← Back" AutomationProperties.Name="Back"
                                         VerticalAlignment="Center" IsVisible="{Binding CanReturnFromProject}" Click="OnProjectBackClicked" />
                                 <TextBlock x:Name="TaskPageTitle" Classes="page-title" Text="{Binding PageTitle}" />
-                                <TextBlock x:Name="TaskPageDate" Classes="page-date" VerticalAlignment="Bottom" Margin="2,0,0,5"
+                                <TextBlock x:Name="TaskPageDate" Classes="page-date" VerticalAlignment="Bottom" Margin="2,0,0,7"
                                            Text="{Binding PageDateText}" IsVisible="{Binding PageDateText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                 <!-- With two or more spaces, the list says which space it shows. -->
                                 <TextBlock x:Name="TaskPageSpaceName" VerticalAlignment="Bottom" Margin="0,0,0,5"

@@ -357,7 +357,7 @@
         </Style>
         <Style Selector="Border.sidebar ComboBox.space-picker">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarSeparatorBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
             <Setter Property="FocusAdorner">
                 <FocusAdornerTemplate>
@@ -367,7 +367,7 @@
         </Style>
         <Style Selector="Border.sidebar ComboBox.space-picker /template/ Border#Background">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarSeparatorBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
         <Style Selector="Border.sidebar ComboBox.space-picker:pointerover /template/ Border#Background">
             <Setter Property="Background" Value="{DynamicResource OpenzaSidebarHoverBrush}" />
