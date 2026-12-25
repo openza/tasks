@@ -97,6 +97,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         InitializeQuickAdd();
         InitializeShortcuts();
         TaskList.AddHandler(KeyDownEvent, OnTaskListKeyDownTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnWindowKeyDownTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         ViewModel = viewModel;
         DataContext = viewModel;
         var windowPreferences = _preferencesStore.Load();
@@ -2302,6 +2303,28 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         {
             await new ConfirmWindow("Could not turn into project", exception.Message, "Close", showCancel: false).ShowDialog<bool>(this);
         }
+    }
+
+    // Escape in a date box with its calendar open closes only the calendar. The calendar's drop-down routes
+    // its keys through the window, so without this the same press would also close the open task.
+    private void OnWindowKeyDownTunnel(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None) return;
+        if (OpenDatePickerOf(e.Source) is not { } picker) return;
+        picker.IsDropDownOpen = false;
+        e.Handled = true;
+    }
+
+    internal static CalendarDatePicker? OpenDatePickerOf(object? source)
+    {
+        // The calendar sits in the picker's drop-down, outside the window's visual tree, so walk the
+        // logical parents and templated parents instead.
+        for (var element = source as StyledElement; element is not null;
+             element = element.Parent ?? element.TemplatedParent as StyledElement)
+        {
+            if (element is CalendarDatePicker { IsDropDownOpen: true } picker) return picker;
+        }
+        return null;
     }
 
     private async void OnWindowKeyDown(object? sender, KeyEventArgs e)

@@ -164,4 +164,13 @@ public sealed partial class DesktopControlBehaviorTests
         var completed = new TaskListItemViewModel(new TaskItem { WorkflowStatus = status, CompletionState = TaskCompletionState.Completed }, null);
         Assert.Empty(completed.SubtaskMetadataText);
     }
+
+    [Fact]
+    public void Checklist_items_do_not_repeat_their_tasks_project()
+    {
+        var item = new TaskListItemViewModel(new TaskItem { WorkflowStatus = TaskWorkflowStatus.None, ProjectId = "project_home" }, "Home");
+        Assert.Empty(item.SubtaskMetadataText);
+        var waiting = new TaskListItemViewModel(new TaskItem { WorkflowStatus = TaskWorkflowStatus.Waiting, ProjectId = "project_home" }, "Home");
+        Assert.Equal("Waiting", waiting.SubtaskMetadataText);
+    }
 }

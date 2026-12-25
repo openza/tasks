@@ -7,6 +7,7 @@ using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Desktop.Commands;
 using Openza.Tasks.Desktop.Dialogs;
+using Openza.Tasks.Desktop.Shell;
 using Openza.Tasks.Desktop.ViewModels;
 using Openza.Tasks.Desktop.Views;
 
@@ -165,6 +166,31 @@ public sealed partial class DesktopControlBehaviorTests
 
         window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         await Until(() => context.Vm.SearchText.Length == 0);
+    });
+
+    [Fact]
+    public Task Escape_in_an_open_date_calendar_closes_only_the_calendar() => Run(async context =>
+    {
+        var window = context.Window;
+        await OpenFirstTaskAsync(context);
+        var picker = window.FindControl<TaskEditorView>("TaskEditor")!.GetVisualDescendants()
+            .OfType<CalendarDatePicker>().First(item => item.Name == "DetailDatePicker");
+        picker.SelectedDate = DateTime.Today;
+        await Until(() => picker.IsEffectivelyVisible);
+        picker.IsDropDownOpen = true;
+        var popup = picker.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Popup>().First();
+        await Until(() => popup.IsOpen);
+        var calendar = Assert.IsType<Calendar>(popup.Child);
+        Assert.Same(picker, MainWindow.OpenDatePickerOf(calendar));
+        calendar.Focus();
+
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        await Until(() => !picker.IsDropDownOpen);
+        Assert.NotNull(context.Vm.SelectedTask);
+        Assert.Null(MainWindow.OpenDatePickerOf(calendar));
+
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        await Until(() => context.Vm.SelectedTask is null);
     });
 
     [Fact]

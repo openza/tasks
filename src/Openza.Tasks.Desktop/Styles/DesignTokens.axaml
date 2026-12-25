@@ -71,6 +71,10 @@
             <SolidColorBrush x:Key="OpenzaAccentHoverBrush" Color="#E2E8F0" />
             <SolidColorBrush x:Key="OpenzaAccentPressedBrush" Color="#94A3B8" />
             <SolidColorBrush x:Key="OpenzaOnAccentBrush" Color="#0F172A" />
+            <!-- A ticked box is filled with the light accent in dark mode, so its tick is dark to stay visible. -->
+            <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#0F172A" />
+            <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#0F172A" />
+            <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="#0F172A" />
             <SolidColorBrush x:Key="OpenzaNavSelectedBrush" Color="#1E293B" />
             <SolidColorBrush x:Key="OpenzaNavSelectedHoverBrush" Color="#263447" />
             <SolidColorBrush x:Key="OpenzaNavSelectedPressedBrush" Color="#334155" />
