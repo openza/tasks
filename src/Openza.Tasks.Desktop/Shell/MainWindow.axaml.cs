@@ -92,6 +92,11 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         TaskEditor.Host = this;
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         ViewModel.PublishTaskRows = PublishTaskRows;
+        ViewModel.ReplaceTaskRows = update => PublishTaskRows(() =>
+        {
+            TaskList.Selection.Clear();
+            update();
+        });
         _taskSelectionContext = (ViewModel.SelectedNavigation?.Kind, ViewModel.SelectedProject?.Project.Id, ViewModel.IsCalendarTimelineView);
         TaskList.SelectionCleared += OnTaskSelectionCleared;
         CalendarDayView.TaskSelected += OnCalendarTaskSelected;

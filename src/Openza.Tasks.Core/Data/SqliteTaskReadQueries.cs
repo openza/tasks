@@ -135,6 +135,7 @@ internal static class SqliteTaskReadQueries
         var taskColumns = await GetColumnNamesAsync(connection, "tasks", cancellationToken).ConfigureAwait(false);
         var revisionProjection = taskColumns.Contains("revision") ? "t.revision" : "0 AS revision";
         var reminderProjection = taskColumns.Contains("reminder_at") ? "t.reminder_at" : "NULL AS reminder_at";
+        var checklistOrderProjection = taskColumns.Contains("checklist_order") ? "t.checklist_order" : "NULL AS checklist_order";
         var command = connection.CreateCommand();
         command.CommandText = """
             SELECT t.id, t.external_id, t.space_id, t.integration_id, t.title, t.description, t.source_description, t.project_id, t.parent_id,
@@ -143,13 +144,14 @@ internal static class SqliteTaskReadQueries
                    t.deadline_on, t.deadline_at, t.scheduled_start, t.scheduled_end, t.duration_minutes, t.recurrence_rule,
                    t.notes, t.provider_metadata, t.source_metadata, t.local_metadata,
                    t.created_at, t.updated_at, t.completed_at, t.provider_connection_id, psi.title, psi.source_project_name,
-                   psi.priority, psi.planned_on, psi.planned_at, psi.deadline_on, psi.deadline_at, @revision_projection, @reminder_projection
+                   psi.priority, psi.planned_on, psi.planned_at, psi.deadline_on, psi.deadline_at, @revision_projection, @reminder_projection, @checklist_order_projection
             FROM tasks t
             LEFT JOIN provider_source_items psi
               ON psi.provider_connection_id = t.source_connection_id
              AND psi.external_id = t.source_external_id
             """.Replace("@revision_projection", revisionProjection, StringComparison.Ordinal)
-                .Replace("@reminder_projection", reminderProjection, StringComparison.Ordinal);
+                .Replace("@reminder_projection", reminderProjection, StringComparison.Ordinal)
+                .Replace("@checklist_order_projection", checklistOrderProjection, StringComparison.Ordinal);
         var hasTombstones = await TableExistsAsync(connection, "personal_cloud_tombstones", cancellationToken).ConfigureAwait(false);
         var hasTrash = await TableExistsAsync(connection, "recently_deleted_tasks", cancellationToken).ConfigureAwait(false);
         if (deletedSince is not null && !hasTrash)
@@ -228,6 +230,7 @@ internal static class SqliteTaskReadQueries
                 SourceDeadlineAt = ReadDate(reader, 39),
                 Revision = reader.GetInt64(40),
                 ReminderAt = ReadDate(reader, 41),
+                ChecklistOrder = reader.IsDBNull(42) ? null : reader.GetInt64(42),
                 Labels = labelsByTask.GetValueOrDefault(id, []),
             });
         }
