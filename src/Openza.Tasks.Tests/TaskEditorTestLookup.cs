@@ -38,6 +38,23 @@ internal static class TaskEditorTestLookup
         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     }
 
+    /// <summary>
+    /// Shows a detail line that is not set yet, as picking it under Add detail does, for
+    /// example "Label" or "Deadline". Does nothing when the line already shows.
+    /// </summary>
+    public static async Task ShowEditorDetailAsync(this Window window, string name)
+    {
+        await Task.Delay(50);
+        window.UpdateLayout();
+        var button = window.FindEditorControl<Button>("DetailAddDetailButton")!;
+        var item = ((MenuFlyout)button.Flyout!).Items.OfType<MenuItem>().SingleOrDefault(entry => Equals(entry.Header, name));
+        if (item is null) return;
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        for (var wait = 0; wait < 200 && ((MenuFlyout)button.Flyout!).Items.OfType<MenuItem>().Any(entry => Equals(entry.Header, name)); wait++)
+            await Task.Delay(10);
+        window.UpdateLayout();
+    }
+
     private static IEnumerable<MenuItem> Flatten(IEnumerable<MenuItem> items) =>
         items.SelectMany(item => new[] { item }.Concat(Flatten(item.Items.OfType<MenuItem>())));
 }

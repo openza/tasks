@@ -33,6 +33,109 @@ public sealed partial class TaskEditorView : UserControl
                     picker.IsDropDownOpen = true;
             }, RoutingStrategies.Bubble, handledEventsToo: true);
         }
+        _lines =
+        [
+            new("Project", "Folder", DetailProjectLine, vm => vm.DetailProject?.ProjectId is not null, () => DetailProjectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))),
+            new("Date", "Calendar", DetailDateLine, vm => vm.DetailDate is not null, () => OpenPicker(DetailDatePicker)),
+            new("Deadline", "Flag", DetailDeadlineLine, vm => vm.DetailDeadline is not null, () => OpenPicker(DetailDeadlinePicker)),
+            new("Time block", "CalendarClock", DetailTimeBlockLine, vm => vm.HasDetailSchedule, () => OpenPicker(DetailScheduleDatePicker)),
+            new("Priority", "Important", DetailPriorityLine, vm => vm.DetailPriorityIndex != 2, () => { DetailPriorityBox.Focus(); DetailPriorityBox.IsDropDownOpen = true; }),
+            new("Label", "Tag", DetailLabelsLine, vm => vm.DetailLabelItems.Count > 0, () => DetailLabelsBox.Focus()),
+            new("Repeat", "ArrowRepeatAll", DetailRepeatLine, vm => vm.DetailRepeat.KindIndex != 0, () => DetailRepeatPicker.Focus()),
+            new("Reminder", "Alert", DetailReminderLine, vm => vm.DetailReminder is not null, () => OpenPicker(DetailReminderPicker)),
+        ];
+        DataContextChanged += (_, _) => WatchViewModel();
+    }
+
+    // Details that are not set hide behind Add detail. A detail that has
+    // been shown stays shown until another task opens, so clearing it does not make it jump away.
+    private sealed record DetailLine(string Name, string Icon, Control Line, Func<MainWindowViewModel, bool> IsSet, Action Open);
+    private readonly DetailLine[] _lines;
+    private readonly HashSet<string> _shownLines = [];
+    private MainWindowViewModel? _watched;
+    private string? _linesTaskId;
+
+    private void WatchViewModel()
+    {
+        if (_watched is not null)
+        {
+            _watched.PropertyChanged -= OnViewModelPropertyChanged;
+            _watched.DetailLabelItems.CollectionChanged -= OnLabelsChanged;
+            _watched.DetailRepeat.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+        _watched = ViewModel;
+        if (_watched is not null)
+        {
+            _watched.PropertyChanged += OnViewModelPropertyChanged;
+            _watched.DetailLabelItems.CollectionChanged += OnLabelsChanged;
+            _watched.DetailRepeat.PropertyChanged += OnViewModelPropertyChanged;
+        }
+        UpdateLines();
+    }
+
+    private void OnLabelsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => QueueUpdateLines();
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => QueueUpdateLines();
+
+    // The editor is filled one field at a time; look at the lines once it has finished.
+    private bool _linesQueued;
+    private void QueueUpdateLines()
+    {
+        if (_linesQueued) return;
+        _linesQueued = true;
+        Dispatcher.UIThread.Post(() => { _linesQueued = false; UpdateLines(); }, DispatcherPriority.Background);
+    }
+
+    private void UpdateLines()
+    {
+        if (ViewModel is not { } viewModel) return;
+        if (viewModel.IsUpdatingDetails) { QueueUpdateLines(); return; }
+        var taskId = viewModel.SelectedTask?.Task.Id;
+        if (taskId != _linesTaskId)
+        {
+            _linesTaskId = taskId;
+            _shownLines.Clear();
+        }
+        var hidden = 0;
+        foreach (var line in _lines)
+        {
+            if (line.IsSet(viewModel)) _shownLines.Add(line.Name);
+            line.Line.IsVisible = _shownLines.Contains(line.Name);
+            if (!line.Line.IsVisible) hidden++;
+        }
+        DetailAddDetailButton.IsVisible = hidden > 0;
+        FillAddDetailMenu();
+    }
+
+    private void FillAddDetailMenu()
+    {
+        AddDetailMenu.Items.Clear();
+        foreach (var line in _lines.Where(line => !line.Line.IsVisible))
+        {
+            var item = new MenuItem
+            {
+                Header = line.Name,
+                Icon = new FluentIcons.Avalonia.FluentIcon { Icon = Enum.Parse<FluentIcons.Common.Icon>(line.Icon), FontSize = 16 },
+            };
+            item.Click += (_, _) =>
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    _shownLines.Add(line.Name);
+                    UpdateLines();
+                    Dispatcher.UIThread.Post(() => line.Open(), DispatcherPriority.Background);
+                }, DispatcherPriority.Background);
+            };
+            AddDetailMenu.Items.Add(item);
+        }
+    }
+
+    private MenuFlyout AddDetailMenu => (MenuFlyout)DetailAddDetailButton.Flyout!;
+
+    private static void OpenPicker(CalendarDatePicker picker)
+    {
+        picker.Focus();
+        picker.IsDropDownOpen = true;
     }
 
     public ITaskEditorHost? Host { get; set; }

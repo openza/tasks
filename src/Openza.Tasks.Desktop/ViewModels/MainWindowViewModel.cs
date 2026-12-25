@@ -78,6 +78,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private int _detailStatusIndex;
     private bool _detailWorkflowDraftPreservesCompletion;
     private string _detailSaveText = string.Empty;
+    private string? _keptOpenRowId;
     private int _detailPriorityIndex = 1;
     private DateTimeOffset? _detailDate;
     private DateTimeOffset? _detailDeadline;
@@ -378,6 +379,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 using var detailUpdate = BeginDetailUpdate();
                 if (taskChanged)
                 {
+                    if (_keptOpenRowId is not null && _keptOpenRowId != value?.Task.Id)
+                    {
+                        // The kept row goes where it belongs once its task is no longer open.
+                        _keptOpenRowId = null;
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = RefreshAsync());
+                    }
                     DetailSaveText = string.Empty;
                     Subtasks.Clear();
                     RefreshVisibleSubtasks();
@@ -3253,6 +3260,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var viewKind = query.Kind;
         // Another list's rows share nothing worth keeping. Within one list they are matched up, which
         // keeps the selection, keyboard focus and scroll position.
+        // The open task keeps its row in this list until the panel closes
+        // or another task opens, even if an edit means it no longer belongs here.
+        _keptOpenRowId = null;
+        if (!contextChanged && SelectedTask?.Task.Id is { } openId && visibleRows.All(row => row.Task.Id != openId) &&
+            Tasks.FirstOrDefault(row => row.Task.Id == openId) is { } oldRow &&
+            snapshot.AllSpaceTasks.FirstOrDefault(task => task.Id == openId) is { IsCompleted: false } kept)
+        {
+            var names = projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
+            var keptRow = new TaskListItemViewModel(kept, names.GetValueOrDefault(kept.ProjectId ?? string.Empty), query.Kind, isProjectView,
+                subtaskProgress.GetValueOrDefault(kept.Id, string.Empty), matchingSubtasks.GetValueOrDefault(kept.Id, string.Empty));
+            var rows = visibleRows.ToList();
+            rows.Insert(Math.Min(Tasks.IndexOf(oldRow), rows.Count), keptRow);
+            visibleRows = rows.ToArray();
+            _keptOpenRowId = openId;
+        }
         if (contextChanged) ReplaceRows(visibleRows, projects);
         else
         {

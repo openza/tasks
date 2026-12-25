@@ -186,26 +186,26 @@
                         <views:StatusPicker x:Name="DetailStatusPicker" SelectedStatus="{Binding DetailWorkflowStatus, Mode=TwoWay}" StatusChosen="OnDetailStatusChosen" />
                         <StackPanel x:Name="DetailLines" Spacing="2">
                             <!-- Project -->
-                            <Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="6">
+                            <Grid x:Name="DetailProjectLine" ColumnDefinitions="20,*,Auto" ColumnSpacing="6">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Folder" ToolTip.Tip="Project" />
-                                <Button Grid.Column="1" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Find or create project" Click="OnDetailProjectPickerClicked" ToolTip.Tip="{Binding DetailProject.Title, StringFormat='Project: {0}'}">
+                                <Button x:Name="DetailProjectButton" Grid.Column="1" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Find or create project" Click="OnDetailProjectPickerClicked" ToolTip.Tip="{Binding DetailProject.Title, StringFormat='Project: {0}'}">
                                     <TextBlock Text="{Binding DetailProject.Title}" TextTrimming="CharacterEllipsis" />
                                 </Button>
                                 <Button x:Name="DetailGoToProjectButton" Grid.Column="2" VerticalAlignment="Center" Classes="task-project-link" Content="Go to project →" IsVisible="{Binding CanGoToSelectedTaskProject}"
                                         AutomationProperties.Name="{Binding SelectedTask.GoToProjectAccessibleName}" Click="OnDetailGoToProjectClicked" />
                             </Grid>
                             <!-- Date -->
-                            <Grid ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailDateLine" ColumnDefinitions="20,*" ColumnSpacing="6">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Calendar" ToolTip.Tip="Date" />
                                 <CalendarDatePicker Grid.Column="1" x:Name="DetailDatePicker" AutomationProperties.Name="Task date" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDate}" PlaceholderText="Add date" ToolTip.Tip="Date" SelectedDate="{Binding DetailCalendarDate, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
                             </Grid>
                             <!-- Deadline -->
-                            <Grid ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailDeadlineLine" ColumnDefinitions="20,*" ColumnSpacing="6">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Flag" ToolTip.Tip="Deadline" />
                                 <CalendarDatePicker Grid.Column="1" x:Name="DetailDeadlinePicker" AutomationProperties.Name="Task deadline" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDeadline}" PlaceholderText="Add deadline" ToolTip.Tip="Deadline" SelectedDate="{Binding DetailCalendarDeadline, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
                             </Grid>
                             <!-- Time block -->
-                            <Grid ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailTimeBlockLine" ColumnDefinitions="20,*" ColumnSpacing="6">
                                 <ic:FluentIcon Classes="detail-icon" Icon="CalendarClock" ToolTip.Tip="Time block. Plans a time block in Openza without changing the task's date, deadline, or connected apps." />
                                 <WrapPanel Grid.Column="1" Orientation="Horizontal">
                                     <CalendarDatePicker x:Name="DetailScheduleDatePicker" Width="150" Margin="0,0,4,2" AutomationProperties.Name="Scheduled date" PlaceholderText="Add time block" ToolTip.Tip="Plans a time block in Openza without changing the task's date, deadline, or connected apps." SelectedDate="{Binding DetailScheduleDate, Mode=TwoWay}" SelectedDateChanged="OnScheduleDateChanged"/>
@@ -215,12 +215,12 @@
                                 </WrapPanel>
                             </Grid>
                             <!-- Priority -->
-                            <Grid ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailPriorityLine" ColumnDefinitions="20,*" ColumnSpacing="6">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Important" ToolTip.Tip="Priority" />
-                                <ComboBox Grid.Column="1" HorizontalAlignment="Left" AutomationProperties.Name="Task priority" ToolTip.Tip="Priority" SelectedIndex="{Binding DetailPriorityIndex, Mode=TwoWay}" SelectionChanged="OnDetailEditorSelectionChanged"><ComboBoxItem Content="Urgent priority"/><ComboBoxItem Content="High priority"/><ComboBoxItem Content="Normal priority"/><ComboBoxItem Content="Low priority"/></ComboBox>
+                                <ComboBox x:Name="DetailPriorityBox" Grid.Column="1" HorizontalAlignment="Left" AutomationProperties.Name="Task priority" ToolTip.Tip="Priority" SelectedIndex="{Binding DetailPriorityIndex, Mode=TwoWay}" SelectionChanged="OnDetailEditorSelectionChanged"><ComboBoxItem Content="Urgent priority"/><ComboBoxItem Content="High priority"/><ComboBoxItem Content="Normal priority"/><ComboBoxItem Content="Low priority"/></ComboBox>
                             </Grid>
                             <!-- Labels -->
-                            <Grid ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailLabelsLine" ColumnDefinitions="20,*" ColumnSpacing="6">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Tag" ToolTip.Tip="Labels" />
                                 <StackPanel Grid.Column="1" Spacing="2">
                                     <ItemsControl ItemsSource="{Binding DetailLabelItems}">
@@ -257,12 +257,12 @@
                                 </StackPanel>
                             </Grid>
                             <!-- Repeat -->
-                            <Grid ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailRepeatLine" ColumnDefinitions="20,*" ColumnSpacing="6">
                                 <ic:FluentIcon Classes="detail-icon" Icon="ArrowRepeatAll" ToolTip.Tip="Repeat" />
                                 <views:RepeatPicker x:Name="DetailRepeatPicker" Grid.Column="1" DataContext="{Binding DetailRepeat}"/>
                             </Grid>
                             <!-- Reminder -->
-                            <Grid ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailReminderLine" ColumnDefinitions="20,*" ColumnSpacing="6">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Alert" ToolTip.Tip="Reminder. Stays on this device. Openza doesn't send reminder notifications yet." />
                                 <StackPanel Grid.Column="1" Spacing="2">
                                     <WrapPanel Orientation="Horizontal">
@@ -274,6 +274,15 @@
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
+                        <Button x:Name="DetailAddDetailButton" Classes="detail" Margin="-4,-8,0,0" HorizontalAlignment="Left" AutomationProperties.Name="Add detail" IsVisible="False">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <ic:FluentIcon Icon="Add" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" />
+                                <TextBlock Text="Add detail" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedLeft" />
+                            </Button.Flyout>
+                        </Button>
                     </StackPanel>
                 </Border>
                 <!-- Closed sections at the bottom -->
