@@ -18,6 +18,7 @@ public sealed partial class TaskEditorView : UserControl
         InitializeComponent();
         DetailLabelsBox.TextFilter = FilterLabelSuggestion;
         DetailLabelsBox.TextSelector = SelectLabelSuggestion;
+        LabelSuggestionBox.OpenSuggestionsOnClick(DetailLabelsBox);
     }
 
     public ITaskEditorHost? Host { get; set; }
