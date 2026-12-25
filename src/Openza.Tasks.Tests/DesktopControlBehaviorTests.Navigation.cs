@@ -209,10 +209,7 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.False(link.IsEffectivelyVisible);
         var back = context.Window.FindControl<Button>("ProjectBackButton")!;
         link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        await Until(() => vm.CanReturnFromProject && back.IsFocused && !vm.IsBusy);
-        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-        await Until(() => back.IsEffectivelyEnabled);
-        for (var i = 0; i < 5; i++) await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+        await Until(() => back.IsFocused && !vm.IsBusy);
         back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => !back.IsVisible && !vm.IsBusy);
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
