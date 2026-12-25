@@ -50,7 +50,7 @@ public sealed class DesktopLabelSuggestionTests(EditorTestSession fixture)
                 while (vm.SelectedNavigation is null || vm.IsBusy) await Task.Delay(10, deadline.Token);
                 await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
                 await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "a"));
-                window.UpdateLayout();
+                await window.ShowEditorDetailAsync("Label");
 
                 var box = window.GetLogicalDescendants().OfType<AutoCompleteBox>()
                     .Single(control => control.Name == "DetailLabelsBox");

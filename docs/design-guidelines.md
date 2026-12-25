@@ -37,6 +37,7 @@ The open task is a page about the task, not a form. It is `Views/TaskEditorView`
 - More holds Copy, Go to project, Move to space, the GitHub issue and Delete. The footer says Saved only after something was saved, and Not saved when a save fails.
 - The source date message sits under the title and is never hidden. Source details and Task information are closed sections at the bottom.
 - When the panel covers the list in a narrow window, it shows Back in place of Close.
+- An edit that moves the open task out of the list (a new date, project or status) does not take its row away while it is open; the row updates in place and leaves when the task closes.
 - Panel colours are `OpenzaPanelSurfaceBrush`, `OpenzaPanelRailBrush`, `OpenzaPanelHoverBrush`, `OpenzaPanelFieldBrush` and `OpenzaPanelFocusBrush`; high contrast maps them to the system window and text colours.
 
 ## Historical WinUI design reference

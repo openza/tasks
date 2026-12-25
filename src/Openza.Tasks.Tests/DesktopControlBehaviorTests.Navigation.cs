@@ -2805,4 +2805,30 @@ public sealed partial class DesktopControlBehaviorTests
         await Task.Delay(120);
         Assert.True(deadlineLine.IsVisible);
     });
+
+    [Fact]
+    public Task Changed_open_task_keeps_its_row_until_closed() => Run(async context =>
+    {
+        var existing = (await context.Store.GetTaskAsync("task-0"))!;
+        var task = existing with
+        {
+            Id = "kept-row-task", Title = "Water the seedlings", CompletionState = TaskCompletionState.Open,
+            PlannedOn = DateOnly.FromDateTime(DateTime.Today), ScheduledStart = null, ScheduledEnd = null,
+        };
+        await context.Store.UpsertTaskAsync(task);
+        await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Today));
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == task.Id));
+        var index = context.Vm.Tasks.IndexOf(context.Vm.SelectedTask!);
+
+        context.Vm.DetailDate = DateTimeOffset.Now.Date.AddDays(1);
+        Assert.True(await context.Vm.SaveSelectedAsync());
+        await context.Vm.RefreshExternalTaskChangesAsync();
+        var kept = Assert.Single(context.Vm.Tasks, item => item.Task.Id == task.Id);
+        Assert.Equal(DateOnly.FromDateTime(DateTime.Today.AddDays(1)), kept.Task.PlannedOn);
+        // It keeps its place, so Up and Down still reach its neighbours.
+        Assert.Equal(index, context.Vm.Tasks.IndexOf(kept));
+
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.First(item => item.Task.Id != task.Id));
+        await Until(() => context.Vm.Tasks.All(item => item.Task.Id != task.Id));
+    });
 }
