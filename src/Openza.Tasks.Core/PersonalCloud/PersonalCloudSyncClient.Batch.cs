@@ -260,7 +260,9 @@ public sealed partial class PersonalCloudSyncClient
         return (pushed, deferredBlocked, labelsDeferred);
     }
 
-    internal async Task DiscoverCapabilitiesAsync(CancellationToken cancellationToken)
+    /// <param name="prepareWaitingChanges">False for "Replace this computer's tasks": learn what the cloud supports without
+    /// turning held changes into uploads, so a preview changes nothing.</param>
+    internal async Task DiscoverCapabilitiesAsync(CancellationToken cancellationToken, bool prepareWaitingChanges = true)
     {
         if (_batchCapabilityKnown) return;
         _supportsWorkspace = await store.SupportsPersonalCloudWorkspaceAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
@@ -281,7 +283,8 @@ public sealed partial class PersonalCloudSyncClient
         _supportsProviderCommandCancellation = false;
         _supportsHistoricalCompletionImport = false;
         _cloudArtifactVersion = null;
-        await store.ReconcileUndeliverableProviderCommandsAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);
+        if (prepareWaitingChanges)
+            await store.ReconcileUndeliverableProviderCommandsAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);
         try
         {
             var health = await new PersonalCloudHealthClient(http).InspectAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false);
@@ -305,27 +308,31 @@ public sealed partial class PersonalCloudSyncClient
             _supportsHistoricalCompletionImport = health.SupportsHistoricalCompletionImport;
             _cloudArtifactVersion = health.ArtifactVersion;
             await store.SavePersonalCloudWorkspaceCapabilitiesAsync(connection.InstanceId, health.SupportsWorkspace, health.SupportsProviderCatalog, cancellationToken, health.ProviderCatalogProtocolVersion).ConfigureAwait(false);
-            if (_supportsHistoricalCompletionImport)
-                await store.PrepareDeferredHistoricalCompletionImportsAsync(connection.InstanceId, connection.DeviceId,
-                    health.ArtifactVersion, cancellationToken).ConfigureAwait(false);
-            if (_supportsProviderObservedReopen)
-                await store.PrepareProviderObservedReopensAsync(connection.InstanceId, connection.DeviceId,
-                    ObservationCapabilityKey(PersonalCloudK0Protocol.ProviderObservedReopenOperation), cancellationToken).ConfigureAwait(false);
-            if (_supportsProviderObservedCompletion)
-                await store.PrepareProviderObservedCompletionsAsync(connection.InstanceId, connection.DeviceId,
-                    ObservationCapabilityKey(PersonalCloudK0Protocol.ProviderObservedCompletionOperation), cancellationToken).ConfigureAwait(false);
-            if (_supportsSourceUnlink)
-                await store.PrepareSourceUnlinksAsync(connection.InstanceId, connection.DeviceId,
-                    ObservationCapabilityKey(PersonalCloudK0Protocol.SourceUnlinkOperation), cancellationToken).ConfigureAwait(false);
-            if (_supportsProviderCommandCancellation)
-                await store.PrepareProviderCommandCancellationsAsync(connection.InstanceId, connection.DeviceId,
-                    health.ArtifactVersion, cancellationToken).ConfigureAwait(false);
+            if (prepareWaitingChanges)
+            {
+                if (_supportsHistoricalCompletionImport)
+                    await store.PrepareDeferredHistoricalCompletionImportsAsync(connection.InstanceId, connection.DeviceId,
+                        health.ArtifactVersion, cancellationToken).ConfigureAwait(false);
+                if (_supportsProviderObservedReopen)
+                    await store.PrepareProviderObservedReopensAsync(connection.InstanceId, connection.DeviceId,
+                        ObservationCapabilityKey(PersonalCloudK0Protocol.ProviderObservedReopenOperation), cancellationToken).ConfigureAwait(false);
+                if (_supportsProviderObservedCompletion)
+                    await store.PrepareProviderObservedCompletionsAsync(connection.InstanceId, connection.DeviceId,
+                        ObservationCapabilityKey(PersonalCloudK0Protocol.ProviderObservedCompletionOperation), cancellationToken).ConfigureAwait(false);
+                if (_supportsSourceUnlink)
+                    await store.PrepareSourceUnlinksAsync(connection.InstanceId, connection.DeviceId,
+                        ObservationCapabilityKey(PersonalCloudK0Protocol.SourceUnlinkOperation), cancellationToken).ConfigureAwait(false);
+                if (_supportsProviderCommandCancellation)
+                    await store.PrepareProviderCommandCancellationsAsync(connection.InstanceId, connection.DeviceId,
+                        health.ArtifactVersion, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (PersonalCloudK0ContractException exception) when (exception.Code == "health_unsupported" && !_supportsWorkspace && catalogProtocol == 0)
         {
             await store.SavePersonalCloudWorkspaceCapabilitiesAsync(connection.InstanceId, false, false, cancellationToken).ConfigureAwait(false);
         }
-        _batchCapabilityKnown = true;
+        // A discovery that prepared nothing is done again, with preparing, before the next upload.
+        _batchCapabilityKnown = prepareWaitingChanges;
     }
 
     private static bool IsWorkspaceOperation(string operation) => operation is "space.put" or "project.put" or "project.delete" or "project.move" or "label.put" or "task.createRich" or "task.patch" or "task.moveTree" or "task.restore" or "task.purge" || operation.StartsWith("provider.", StringComparison.Ordinal);

@@ -8,7 +8,7 @@ public sealed partial class PersonalCloudSyncClient
     /// </summary>
     internal async Task<string> StageWorkspaceBaselineAsync(CancellationToken cancellationToken)
     {
-        await DiscoverCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+        await DiscoverCapabilitiesAsync(cancellationToken, prepareWaitingChanges: false).ConfigureAwait(false);
         if (!_supportsWorkspace || !_supportsWorkspacePaging)
             throw new PersonalCloudK0ContractException("upgrade_required", "Update your Personal Cloud first, then try again.");
         var access = await identity.IssueAccessTokenAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false);

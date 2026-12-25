@@ -154,8 +154,14 @@ public sealed partial class SqliteTaskStore
         }
         try { await EnsureNoPendingPersonalCloudIntentsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false); }
         catch (PersonalCloudK0ContractException error) when (error.Code == "pending_intents") { return new(PersonalCloudReplaceBlocker.ChangesWaiting); }
-        // Completions held until the cloud is updated, and reopens or unlinks seen in Todoist or Microsoft To Do, wait to be sent too.
-        foreach (var (table, filter) in new[] { ("personal_cloud_deferred_historical_completions", ""), ("personal_cloud_provider_observed_reopens", "") })
+        // Completions held until the cloud is updated, reopens or unlinks seen in Todoist or Microsoft To Do, and
+        // cancelled Connected commands not yet queued wait to be sent too.
+        foreach (var (table, filter) in new[]
+        {
+            ("personal_cloud_deferred_historical_completions", ""),
+            ("personal_cloud_provider_observed_reopens", ""),
+            ("personal_cloud_provider_command_cancellations", " AND mutation_id IS NULL"),
+        })
         {
             if (!await SqliteReadValues.TableExistsAsync(connection, table, cancellationToken).ConfigureAwait(false)) continue;
             var waiting = connection.CreateCommand();

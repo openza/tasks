@@ -100,6 +100,11 @@ public sealed partial class MainWindowViewModel
         PersonalCloudK0ContractException { Code: "upgrade_required" } =>
             "Your Personal Cloud needs an update first. Choose Update in Manage Personal Cloud, then try again.",
         PersonalCloudK0ContractException { Code: "sync_busy" } => "A sync is running. Wait for it to finish, then try again.",
+        PersonalCloudK0ContractException { Code: "connection_busy" } =>
+            "Another change to your tasks is being saved. Nothing was changed. Try again in a moment.",
+        // Windows: the credential vault refused this session, so cloud operations are paused.
+        InvalidOperationException { Message: Openza.Tasks.Desktop.Services.Continuity.WindowsContinuitySession.CloudAccessNotice } =>
+            $"{Openza.Tasks.Desktop.Services.Continuity.WindowsContinuitySession.CloudAccessNotice} Nothing was changed.",
         PersonalCloudK0ContractException { Code: "bootstrap_changed" } =>
             "Your Personal Cloud kept changing while Openza downloaded it. Nothing was changed. Try again in a moment.",
         PersonalCloudK0ContractException { Code: "unauthorized" or "invalid_response" or "sync_incomplete" } error =>

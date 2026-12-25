@@ -31,20 +31,24 @@ public sealed partial class PersonalCloudSetupService : IPersonalCloudReplaceTas
     }
 
     public Task<PersonalCloudReplacePreview> PreviewReplaceTasksAsync(CancellationToken cancellationToken = default) =>
-        WithStagedCloudTasksAsync((current, store, transfer) =>
+        WithStagedCloudTasksAsync((current, store, transfer, _) =>
             store.PreviewPersonalCloudReplaceAsync(current.InstanceId, current.DeviceId, transfer, cancellationToken), cancellationToken);
 
     public Task<PersonalCloudReplaceResult> ReplaceTasksAsync(PersonalCloudReplacePreview shown, Func<CancellationToken, Task> saveCopy,
         CancellationToken cancellationToken = default) =>
-        WithStagedCloudTasksAsync(async (current, store, transfer) =>
+        WithStagedCloudTasksAsync(async (current, store, transfer, holdEditsAsync) =>
         {
             var now = await store.PreviewPersonalCloudReplaceAsync(current.InstanceId, current.DeviceId, transfer, cancellationToken).ConfigureAwait(false);
             if (now != shown) return new PersonalCloudReplaceResult(true, now);
+            // No task edit, from this app or another one on the same tasks, may land between the copy and the
+            // replacement, or it would be in neither. A change before this point is in the copy, and one that
+            // changes the counts still stops the replacement.
+            await holdEditsAsync().ConfigureAwait(false);
             await saveCopy(cancellationToken).ConfigureAwait(false);
             return await store.ReplacePersonalCloudTasksAsync(current.InstanceId, current.DeviceId, transfer, shown, cancellationToken).ConfigureAwait(false);
         }, cancellationToken);
 
-    private async Task<T> WithStagedCloudTasksAsync<T>(Func<PersonalCloudConnectionProfile, SqliteTaskStore, string, Task<T>> use,
+    private async Task<T> WithStagedCloudTasksAsync<T>(Func<PersonalCloudConnectionProfile, SqliteTaskStore, string, Func<Task>, Task<T>> use,
         CancellationToken cancellationToken)
     {
         var (current, store) = RequireReplaceTasks();
@@ -53,13 +57,32 @@ public sealed partial class PersonalCloudSetupService : IPersonalCloudReplaceTas
         await _syncProgressGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            using var connectionLease = PersonalCloudConnectionLease.AcquireAuthoring(store.DatabasePath);
-            if (await store.GetPersonalCloudReplaceBlockerAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false) is { } blocker)
-                throw blocker.ToException();
-            var client = new PersonalCloudSyncClient(syncHttp!, deviceIdentity!, store, current);
-            var transfer = await client.StageWorkspaceBaselineAsync(cancellationToken).ConfigureAwait(false);
-            try { return await use(current, store, transfer).ConfigureAwait(false); }
-            finally { await store.DiscardPersonalCloudWorkspaceBootstrapAsync(transfer, CancellationToken.None).ConfigureAwait(false); }
+            var connectionLease = PersonalCloudConnectionLease.AcquireAuthoring(store.DatabasePath);
+            try
+            {
+                if (await store.GetPersonalCloudReplaceBlockerAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false) is { } blocker)
+                    throw blocker.ToException();
+                var client = new PersonalCloudSyncClient(syncHttp!, deviceIdentity!, store, current);
+                var transfer = await client.StageWorkspaceBaselineAsync(cancellationToken).ConfigureAwait(false);
+                try { return await use(current, store, transfer, HoldEditsAsync).ConfigureAwait(false); }
+                finally { await store.DiscardPersonalCloudWorkspaceBootstrapAsync(transfer, CancellationToken.None).ConfigureAwait(false); }
+            }
+            finally { connectionLease.Dispose(); }
+
+            // Trades the shared lease that task edits also take for the exclusive one, waiting briefly for an edit
+            // that is being saved.
+            async Task HoldEditsAsync()
+            {
+                connectionLease.Dispose();
+                for (var attempt = 0; ; attempt++)
+                {
+                    try { connectionLease = PersonalCloudConnectionLease.AcquireReplacement(store.DatabasePath); return; }
+                    catch (PersonalCloudK0ContractException error) when (error.Code == "connection_busy" && attempt < 20)
+                    {
+                        await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+            }
         }
         finally { _syncProgressGate.Release(); }
     }

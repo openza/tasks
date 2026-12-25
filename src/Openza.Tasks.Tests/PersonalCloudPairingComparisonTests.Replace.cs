@@ -162,6 +162,14 @@ public sealed partial class PersonalCloudPairingComparisonTests
     }
 
     [Fact]
+    public async Task A_cancelled_Connected_command_not_yet_queued_refuses_replacing()
+    {
+        var store = await PairedAndSyncedAsync();
+        await ExecuteAsync(store, $"INSERT INTO personal_cloud_provider_command_cancellations(instance_id,device_id,task_id,requested_seq,reason,created_at) VALUES('{Instance}','{Device}','task_test',1,'cancelled_attempt',1)");
+        Assert.Equal(PersonalCloudReplaceBlocker.ChangesWaiting, (await store.GetPersonalCloudReplaceBlockerAsync(Instance, Device))!.Code);
+    }
+
+    [Fact]
     public async Task An_empty_Space_that_still_holds_a_label_does_not_stop_replacing()
     {
         var store = await PairedAndSyncedAsync();

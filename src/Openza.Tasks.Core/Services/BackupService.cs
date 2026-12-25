@@ -80,12 +80,18 @@ public sealed class BackupService(
     /// Saves this computer's tasks just before "Replace this computer's tasks" replaces them with the Personal
     /// Cloud's. Kept until the user deletes it, like the copy made before pairing.
     /// </summary>
-    public Task<string?> CreatePreReplaceBackupAsync(CancellationToken cancellationToken = default) =>
-        CreatePrePairingBackupAsync("Tasks on this computer before they were replaced with the Personal Cloud's", cancellationToken, BackupReasons.PreReplace);
+    /// <summary>
+    /// The copy saved before "Replace this computer's tasks". Unlike the pairing copy it is saved even for a database
+    /// that looks fresh, so the restore point the app names afterwards always exists.
+    /// </summary>
+    public async Task<string> CreatePreReplaceBackupAsync(CancellationToken cancellationToken = default) =>
+        (await CreatePrePairingBackupAsync("Tasks on this computer before they were replaced with the Personal Cloud's", cancellationToken,
+            BackupReasons.PreReplace, skipFresh: false).ConfigureAwait(false))!;
 
-    private async Task<string?> CreatePrePairingBackupAsync(string note, CancellationToken cancellationToken, string reason = BackupReasons.PrePairing)
+    private async Task<string?> CreatePrePairingBackupAsync(string note, CancellationToken cancellationToken, string reason = BackupReasons.PrePairing,
+        bool skipFresh = true)
     {
-        if (await IsCurrentDatabaseFreshAsync(cancellationToken).ConfigureAwait(false)) return null;
+        if (skipFresh && await IsCurrentDatabaseFreshAsync(cancellationToken).ConfigureAwait(false)) return null;
         var path = await CreateBackupAsync(reason, cancellationToken, note).ConfigureAwait(false);
         if (ReadMetadata(path)?.IntegrityStatus != BackupIntegrityStatuses.Valid)
         {

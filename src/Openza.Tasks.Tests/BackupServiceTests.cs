@@ -914,12 +914,24 @@ public sealed class BackupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Copy_before_replacing_tasks_is_saved_even_for_a_database_that_looks_fresh()
+    {
+        var freshPath = await CreateDatabaseAsync("pre-replace-fresh.db");
+        var service = CreateService(freshPath, Path.Combine(_directory, "pre-replace-fresh"));
+        Assert.True(await service.IsCurrentDatabaseFreshAsync());
+
+        var copy = await service.CreatePreReplaceBackupAsync();
+
+        Assert.Equal(copy, Assert.Single(service.ListBackupInfo()).Path);
+    }
+
+    [Fact]
     public async Task Copy_before_replacing_tasks_is_labelled_and_never_pruned()
     {
         var databasePath = await CreateDatabaseAsync("pre-replace-retention.db", taskId: "task_pre_replace_retention");
         var service = CreateService(databasePath, Path.Combine(_directory, "pre-replace-retention"),
             new BackupRetentionPolicy(DailyBackups: 1, WeeklyBackups: 0, MonthlyBackups: 0, EventBackups: 1, SafetyBackups: 1));
-        var copy = (await service.CreatePreReplaceBackupAsync())!;
+        var copy = await service.CreatePreReplaceBackupAsync();
         var info = Assert.Single(service.ListBackupInfo());
         Assert.Equal(BackupReasons.PreReplace, info.Reason);
         Assert.Equal(BackupIntegrityStatuses.Valid, info.IntegrityStatus);

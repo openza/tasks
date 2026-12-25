@@ -81,6 +81,58 @@ public sealed class PersonalCloudWorkspacePagingTests : IDisposable
     }
 
     [Fact]
+    public async Task Replacing_from_settings_holds_task_edits_off_between_the_copy_and_the_replacement()
+    {
+        Directory.CreateDirectory(_directory);
+        var store = new SqliteTaskStore(Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".db")); await store.InitializeAsync();
+        var handler = new Handler(); var http = new HttpClient(handler);
+        var identity = new PersonalCloudDeviceIdentityClient(http, new InMemoryCredentialStore()); var origin = new Uri("https://synthetic.example.test/");
+        await identity.PairAsync(origin, "synthetic-one-time-grant-123456789", "Example", false);
+        var connection = new PersonalCloudConnectionProfile { ServiceOrigin = origin, InstanceId = Instance, DeviceId = Device, ArtifactVersion = "test", ConnectedAt = DateTimeOffset.UtcNow };
+        var service = new PersonalCloudSetupService(null!, "test", connectionStore: new SavedConnection(connection), deviceIdentity: identity, syncHttp: http, taskStore: store);
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, PersonalCloudWorkspaceTests.Page(1,
+            [PersonalCloudWorkspaceTests.Space()], [PersonalCloudWorkspaceTests.Project()], [PersonalCloudWorkspaceTests.TaskRecord()]));
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
+        await using (var sql = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await sql.OpenAsync();
+            var hydrate = sql.CreateCommand(); hydrate.CommandText = "UPDATE personal_cloud_workspace_capabilities SET hydrated=1";
+            await hydrate.ExecuteNonQueryAsync();
+        }
+        await store.UpsertTaskAsync(new TaskItem { Id = "task_only_here", Title = "Only here", SpaceId = "space_test" });
+        var pages = new[]
+        {
+            Baseline(9, "replace_projects", "spaces", PersonalCloudWorkspaceTests.Space()),
+            Baseline(9, "replace_tasks", "projects", PersonalCloudWorkspaceTests.Project()),
+            Baseline(9, null, "tasks", PersonalCloudWorkspaceTests.TaskRecord()),
+        };
+        handler.Bootstrap = (_, index) => Task.FromResult(Json(pages[index % pages.Length]));
+
+        var preview = await service.PreviewReplaceTasksAsync();
+        var editRefused = "";
+        var result = await service.ReplaceTasksAsync(preview, _ =>
+        {
+            // A task edit, here or in another app on the same tasks, takes the shared lease: it must wait.
+            var error = Assert.Throws<PersonalCloudK0ContractException>(() => PersonalCloudConnectionLease.AcquireAuthoring(store.DatabasePath));
+            editRefused = error.Code;
+            return Task.CompletedTask;
+        });
+
+        Assert.Equal(new PersonalCloudReplacePreview(2, 1, 1, 1, 0), preview);
+        Assert.False(result.CountsChanged);
+        Assert.Equal("connection_busy", editRefused);
+        Assert.Null(await store.GetTaskAsync("task_only_here"));
+        using (PersonalCloudConnectionLease.AcquireAuthoring(store.DatabasePath)) { }
+    }
+
+    private sealed class SavedConnection(PersonalCloudConnectionProfile connection) : IPersonalCloudConnectionStore
+    {
+        public PersonalCloudConnectionProfile? Load() => connection;
+        public Task SaveAsync(PersonalCloudConnectionProfile saved, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ClearAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    [Fact]
     public async Task Replace_this_computers_tasks_downloads_into_staging_and_replaces_only_when_applied()
     {
         var (store, client, handler) = await CreateAsync();
