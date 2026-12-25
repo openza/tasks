@@ -79,7 +79,7 @@ public static class TaskListProjection
         filtered = SortTasks(filtered, query);
 
         var sorted = filtered.ToList();
-        return query.Kind == TaskListKind.NoProject || query.IncludeSubtasks || !string.IsNullOrWhiteSpace(query.ParentId)
+        return query.IncludeSubtasks || !string.IsNullOrWhiteSpace(query.ParentId)
             ? sorted
             : ArrangeWithSubtasks(tasks, sorted, query);
     }
@@ -96,7 +96,8 @@ public static class TaskListProjection
         var projects = new Dictionary<string, OpenWorkflowCounts>(StringComparer.Ordinal);
         foreach (var task in tasks)
         {
-            if (task.IntegrationId != IntegrationIds.Local || !task.IsOpen)
+            // Checklist items count as part of their task, not on their own.
+            if (task.IntegrationId != IntegrationIds.Local || !task.IsOpen || !string.IsNullOrWhiteSpace(task.ParentId))
                 continue;
             if (IsOpenWithoutProject(task))
             {
@@ -192,21 +193,21 @@ public static class TaskListProjection
         var added = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<TaskItem>();
 
-        // A subtask must not bring a parent into Inbox or Completed that does not belong there:
-        // those parents are not counted. Search still shows the parent as context.
-        var searching = !string.IsNullOrWhiteSpace(query.SearchText);
-        bool CanShowAsParent(TaskItem parent) => searching || query.Kind switch
-        {
-            TaskListKind.Inbox => IsInInbox(parent),
-            TaskListKind.Completed => parent.IsCompleted,
-            _ => true,
-        };
+        // Checklist items never bring their task into a list: lists match on the task itself.
+        // Search shows the task as context for a matching item, and the date lists (Today,
+        // Calendar, Overdue) still show a task whose item has its own date.
+        var showsParentsOfItems = !string.IsNullOrWhiteSpace(query.SearchText) ||
+            query.Kind is TaskListKind.Today or TaskListKind.Calendar or TaskListKind.Overdue;
 
         foreach (var task in matchedTasks)
         {
-            if (!string.IsNullOrWhiteSpace(task.ParentId) && byId.TryGetValue(task.ParentId, out var parent) && CanShowAsParent(parent))
+            if (!string.IsNullOrWhiteSpace(task.ParentId) && byId.TryGetValue(task.ParentId, out var parent))
             {
-                AddTask(parent, includeAllChildren: false);
+                if (showsParentsOfItems)
+                {
+                    AddTask(parent, includeAllChildren: false);
+                }
+
                 continue;
             }
 

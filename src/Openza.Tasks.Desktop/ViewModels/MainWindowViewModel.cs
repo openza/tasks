@@ -3032,7 +3032,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var projectNames = projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
             var subtaskProgress = BuildSubtaskProgress(snapshot.AllSpaceTasks);
             var matchingSubtasks = BuildMatchingSubtaskText(snapshot.VisibleTasks, query.SearchText);
-            var visibleRows = snapshot.VisibleTasks.Where(task => query.Kind is TaskListKind.NoProject or TaskListKind.Deleted ||
+            var visibleRows = snapshot.VisibleTasks.Where(task => query.Kind is TaskListKind.Deleted ||
                     string.IsNullOrWhiteSpace(task.ParentId) || task.Id == projectJumpTaskId)
                 .Select(task => new TaskListItemViewModel(
                     task,
