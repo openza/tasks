@@ -194,13 +194,13 @@ public sealed partial class MainWindowViewModel
 
     private static readonly string[] ShownListProperties =
     [
-        nameof(PageTitle), nameof(ShownSpaceName), nameof(ShowsSpaceName), nameof(SelectedNavigation), nameof(SelectedProject), nameof(HasSelectedProject),
+        nameof(PageTitle), nameof(PageDateText), nameof(ShownSpaceName), nameof(ShowsSpaceName), nameof(SelectedNavigation), nameof(SelectedProject), nameof(HasSelectedProject),
         nameof(CanGoToSelectedTaskProject), nameof(CanReturnFromProject), nameof(IsCalendarView),
         nameof(IsCalendarDayView), nameof(IsCalendarWeekView), nameof(IsCalendarTimelineView),
         nameof(IsCalendarListView), nameof(IsNoProjectView), nameof(IsRecentlyDeletedView),
         nameof(SelectedSidebarNavigation), nameof(SelectedProjectPaneRow), nameof(SearchText),
         nameof(SortIndex), nameof(SortDirectionIndex), nameof(SortSummary), nameof(GroupIndex),
-        nameof(GroupSummary), nameof(PriorityFilterIndex), nameof(RepeatFilterIndex), nameof(SelectedLabelFilter),
+        nameof(GroupSummary), nameof(IsGroupedByProject), nameof(IsGroupedByDate), nameof(PriorityFilterIndex), nameof(RepeatFilterIndex), nameof(SelectedLabelFilter),
     ];
 
     private sealed record ListTarget(string? SpaceId, NavigationItemViewModel Navigation, ProjectNavigationItemViewModel? Project)

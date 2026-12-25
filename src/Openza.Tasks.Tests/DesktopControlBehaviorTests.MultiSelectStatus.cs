@@ -32,7 +32,8 @@ public sealed partial class DesktopControlBehaviorTests
         Expire();
         Assert.Equal("Task deleted", vm.StatusMessage);
         Assert.True(row.IsVisible);
-        Assert.True(window.FindControl<TextBox>("SearchBox")!.Focus());
+        window.OpenListSearch();
+        Assert.True(window.FindControl<TextBox>("SearchBox")!.IsFocused);
         Expire();
         Assert.Equal(string.Empty, vm.StatusMessage);
         Assert.False(row.IsVisible);
@@ -51,7 +52,8 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.True(bulk.Focus());
         Expire();
         Assert.True(vm.CanUndoTaskBulkAction);
-        Assert.True(window.FindControl<TextBox>("SearchBox")!.Focus());
+        window.OpenListSearch();
+        Assert.True(window.FindControl<TextBox>("SearchBox")!.IsFocused);
         Expire();
         Assert.False(vm.CanUndoTaskBulkAction);
         Assert.False(row.IsVisible);

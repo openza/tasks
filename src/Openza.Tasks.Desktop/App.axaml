@@ -97,12 +97,36 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
+        <!-- A row's project reads like its other details: quiet text with a folder, no box. -->
         <Style Selector="Button.task-project-link">
-            <Setter Property="Background" Value="{DynamicResource OpenzaChipBackgroundBrush}" />
-            <Setter Property="Foreground" Value="{DynamicResource OpenzaChipForegroundBrush}" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Padding" Value="6,2" />
-            <Setter Property="CornerRadius" Value="{DynamicResource OpenzaControlCornerRadius}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+            <Setter Property="FontSize" Value="{DynamicResource OpenzaMetadataSize}" />
+            <Setter Property="Padding" Value="4,2" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="CornerRadius" Value="4" />
+        </Style>
+        <Style Selector="Button.task-project-link /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="Button.task-project-link:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaRowHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="ListBox.narrow-rows Panel.row-project, ListBox.grouped-by-project Panel.row-project">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="StackPanel.row-detail">
+            <Setter Property="TextElement.FontSize" Value="{DynamicResource OpenzaMetadataSize}" />
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="ListBox.grouped-by-date StackPanel.row-detail.planned-date">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="StackPanel.row-detail.alert">
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource OpenzaDangerBrush}" />
         </Style>
         <Style Selector="TextBlock.section-title">
             <Setter Property="FontSize" Value="{DynamicResource OpenzaSectionTitleSize}" />
@@ -114,6 +138,26 @@
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <!-- The day beside the Today title: quieter and smaller, on the title's baseline. -->
+        <Style Selector="TextBlock.page-date">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <!-- Header commands are bare icons: no box until pointed at. -->
+        <Style Selector="Button.header-icon">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="Button.header-icon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaNavHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="TextBox.header-search">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Margin" Value="0,0,4,0" />
         </Style>
         <Style Selector="TextBlock.metadata, SelectableTextBlock.metadata">
             <Setter Property="FontSize" Value="{DynamicResource OpenzaMetadataSize}" />
@@ -158,16 +202,17 @@
             <Setter Property="Foreground" Value="{DynamicResource OpenzaDangerBrush}" />
         </Style>
         <Style Selector="TextBlock.row-detail-text">
-            <Setter Property="MaxWidth" Value="360" />
+            <Setter Property="MaxWidth" Value="220" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         </Style>
         <Style Selector="Border.task-row StackPanel.quick-actions">
             <Setter Property="IsVisible" Value="False" />
         </Style>
-        <Style Selector="Border.task-row:pointerover StackPanel.quick-actions, Border.task-row:focus-within StackPanel.quick-actions">
+        <!-- An open (selected) row keeps its details; Date and More come with the pointer or the keyboard. -->
+        <Style Selector="Border.task-row:pointerover StackPanel.quick-actions, ListBox.keyboard-focus ListBoxItem:focus-within Border.task-row StackPanel.quick-actions, Border.task-row StackPanel.quick-actions:focus-within">
             <Setter Property="IsVisible" Value="True" />
         </Style>
-        <Style Selector="Border.task-row:pointerover StackPanel.row-details, Border.task-row:focus-within StackPanel.row-details">
+        <Style Selector="Border.task-row:pointerover StackPanel.row-details, ListBox.keyboard-focus ListBoxItem:focus-within Border.task-row StackPanel.row-details">
             <Setter Property="IsVisible" Value="False" />
         </Style>
         <Style Selector="ListBox.hide-row-actions Border.task-row StackPanel.quick-actions">
@@ -326,7 +371,7 @@
         </Style>
         <Style Selector="Border.sidebar ComboBox.space-picker">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarSeparatorBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
             <Setter Property="FocusAdorner">
                 <FocusAdornerTemplate>
@@ -336,7 +381,7 @@
         </Style>
         <Style Selector="Border.sidebar ComboBox.space-picker /template/ Border#Background">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarSeparatorBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
         <Style Selector="Border.sidebar ComboBox.space-picker:pointerover /template/ Border#Background">
             <Setter Property="Background" Value="{DynamicResource OpenzaSidebarHoverBrush}" />
@@ -351,6 +396,11 @@
         </Style>
         <Style Selector="Border.sidebar ComboBox.space-picker /template/ PathIcon#DropDownGlyph">
             <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+        </Style>
+        <!-- Menus and small boxes use Openza's own colours, so dark ones match the blue-grey panels. -->
+        <Style Selector="MenuFlyoutPresenter, ContextMenu, FlyoutPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaMenuBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaMenuBorderBrush}" />
         </Style>
     </Application.Styles>
 </Application>
