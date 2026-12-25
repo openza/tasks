@@ -355,6 +355,46 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Another_list_opens_at_the_top_and_a_refresh_keeps_the_place() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var original = (await context.Store.GetTaskAsync("task-0"))!;
+        for (var i = 1; i <= 40; i++)
+        {
+            await context.Store.UpsertTaskAsync(original with { Id = $"next-{i:D2}", Title = $"Next {i:D2}" });
+            await context.Store.UpsertTaskAsync(original with { Id = $"waiting-{i:D2}", Title = $"Waiting {i:D2}", Status = TaskItemStatus.Waiting });
+        }
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions));
+        var list = context.Window.FindControl<TaskListBox>("TaskList")!;
+        context.Window.UpdateLayout();
+        var scroll = Assert.IsType<ScrollViewer>(list.Scroll);
+        scroll.Offset = new Vector(0, 400);
+        context.Window.UpdateLayout();
+
+        await vm.ApplySearchAsync();
+        context.Window.UpdateLayout();
+        Assert.Equal(400, scroll.Offset.Y, precision: 1);
+
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Waiting));
+        context.Window.UpdateLayout();
+        Assert.Equal(0, scroll.Offset.Y);
+
+        // A task left open in a list is brought into view when that list opens again.
+        var target = vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "waiting-35");
+        list.SelectedItem = target;
+        await Until(() => vm.SelectedTask?.Task.Id == "waiting-35" && !vm.IsBusy);
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions));
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Waiting));
+        await Until(() => vm.SelectedTask?.Task.Id == "waiting-35" && !vm.IsBusy);
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        context.Window.UpdateLayout();
+        var row = list.ContainerFromItem(vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "waiting-35"));
+        Assert.NotNull(row);
+        var top = row!.TranslatePoint(default, scroll)!.Value.Y;
+        Assert.InRange(top, 0, scroll.Viewport.Height - row.Bounds.Height);
+    });
+
+    [Fact]
     public Task Project_back_keeps_the_viewport_in_a_grouped_filtered_list() => Run(async context =>
     {
         var vm = context.Vm;
