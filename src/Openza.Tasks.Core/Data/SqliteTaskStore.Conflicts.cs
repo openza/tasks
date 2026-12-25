@@ -139,6 +139,8 @@ public sealed partial class SqliteTaskStore
         public bool IsProjectEdit { get; init; }
         /// <summary>The task a parked <c>task.createRich</c> would have created.</summary>
         public JsonObject? CreatedTask { get; init; }
+        /// <summary>The connected-app item a parked <c>task.createRich</c> named, if any.</summary>
+        public JsonObject? CreatedSource { get; init; }
     }
 
     private static string ConflictRecordKind(string operation) => operation.Split('.')[0] switch
@@ -189,7 +191,7 @@ public sealed partial class SqliteTaskStore
         foreach (var group in rows.GroupBy(r => r.Id))
         {
             var fields = new JsonObject(); var supported = true; var operations = new List<string>();
-            var isProjectEdit = false; JsonObject? createdTask = null;
+            var isProjectEdit = false; JsonObject? createdTask = null, createdSource = null;
             foreach (var row in group)
             {
                 var mutation = JsonNode.Parse(row.Json)!;
@@ -201,7 +203,11 @@ public sealed partial class SqliteTaskStore
                         if (field.Key is not ("spaceId" or "createdAt")) fields[field.Key] = field.Value?.DeepClone();
                     continue;
                 }
-                if (operation == "task.createRich") createdTask = mutation["payload"]?["task"]?.DeepClone() as JsonObject;
+                if (operation == "task.createRich")
+                {
+                    createdTask = mutation["payload"]?["task"]?.DeepClone() as JsonObject;
+                    createdSource = mutation["payload"]?["source"]?.DeepClone() as JsonObject;
+                }
                 // A new subtask is queued as its create followed by the move under its parent.
                 if (operation == "task.setParent" && createdTask is not null && operations.SequenceEqual(["task.createRich"]))
                 {
@@ -222,7 +228,7 @@ public sealed partial class SqliteTaskStore
             var first = group.First();
             var cloud = await ReadWorkspaceRecordAsync(connection, instanceId, ConflictRecordKind(JsonNode.Parse(first.Json)!["operation"]!.GetValue<string>()), group.Key, cancellationToken).ConfigureAwait(false);
             conflicts.Add(new(group.Key, first.Device, first.Base is null ? null : JsonNode.Parse(first.Base)!.AsObject(), cloud is { } value ? JsonNode.Parse(value.GetRawText())!.AsObject() : null, fields, supported, operations)
-            { RejectionCode = group.FirstOrDefault(r => r.Code is not null).Code, IsProjectEdit = isProjectEdit, CreatedTask = createdTask });
+            { RejectionCode = group.FirstOrDefault(r => r.Code is not null).Code, IsProjectEdit = isProjectEdit, CreatedTask = createdTask, CreatedSource = createdSource });
         }
         var indirect = await ReadConflictIndirectTasksAsync(connection, instanceId, cancellationToken).ConfigureAwait(false);
         var allIndirect = conflicts.Any(c => c.IsProjectMove)
@@ -291,8 +297,24 @@ public sealed partial class SqliteTaskStore
                         await DisplayConflictFieldValueAsync(connection, instanceId, field.Key, dependent.Cloud?[field.Key], cancellationToken).ConfigureAwait(false)));
                 }
             }
-            var reason = await ConflictReplayRestrictionAsync(connection, instanceId, c, cancellationToken).ConfigureAwait(false);
             var name = await ConflictTitleAsync(connection, c, cancellationToken).ConfigureAwait(false);
+            if (await PlanRefusedCopyJoinAsync(connection, instanceId, c, cancellationToken).ConfigureAwait(false) is { } join)
+            {
+                var differing = new List<PersonalCloudConflictField>();
+                foreach (var (field, values) in join.Differing)
+                    differing.Add(new(field,
+                        await DisplayConflictFieldValueAsync(connection, instanceId, field, values.Here, cancellationToken).ConfigureAwait(false),
+                        await DisplayConflictFieldValueAsync(connection, instanceId, field, values.There, cancellationToken).ConfigureAwait(false)));
+                result.Add(new(c.Id, name, differing)
+                {
+                    Changes = ConflictChangeSummary(c),
+                    RevisionToken = await ConflictRevisionAsync(connection, instanceId, c, cancellationToken).ConfigureAwait(false),
+                    ResolutionNotice = "Another computer added this task to Personal Cloud first, so there are two copies of it. " +
+                        "Both choices join them into one task on all your computers. Choose which version of the details above to keep.",
+                });
+                continue;
+            }
+            var reason = await ConflictReplayRestrictionAsync(connection, instanceId, c, cancellationToken).ConfigureAwait(false);
             result.Add(new(c.Id, c.IsProjectMove ? $"Move project: {name}" : name, fields)
             {
                 Changes = ConflictChangeSummary(c),
@@ -464,6 +486,12 @@ public sealed partial class SqliteTaskStore
         var resolved = 0;
         foreach (var conflict in (await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)).Where(c => !IsHeldForConnectedApps(c)))
         {
+            if (!await HasConflictUploadsAsync(connection, instanceId, conflict.TaskIds, cancellationToken).ConfigureAwait(false) &&
+                await PlanRefusedCopyJoinAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false) is { Differing.Count: 0 } join)
+            {
+                await JoinRefusedCopyAsync(connection, instanceId, conflict, join, keepDesktop: false, cancellationToken).ConfigureAwait(false); resolved++;
+                continue;
+            }
             if (IsDuplicateRepeatFinish(conflict) && !await HasConflictUploadsAsync(connection, instanceId, conflict.TaskIds, cancellationToken).ConfigureAwait(false))
             {
                 await ResolveTaskConflictAsync(connection, instanceId, conflict, false, cancellationToken).ConfigureAwait(false); resolved++;
@@ -507,7 +535,7 @@ public sealed partial class SqliteTaskStore
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var conflict = (await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)).SingleOrDefault(c => c.Id == taskId && !IsHeldForConnectedApps(c))
             ?? throw new PersonalCloudK0ContractException("entity_not_found", "This conflict no longer exists.");
-        if (expectedRevision is not null && !string.Equals(expectedRevision, conflict.RevisionToken, StringComparison.Ordinal))
+        if (expectedRevision is not null && !string.Equals(expectedRevision, await ConflictRevisionAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false), StringComparison.Ordinal))
             throw new PersonalCloudK0ContractException("conflict_changed", "This conflict changed. Review the refreshed card and choose again.");
         await ResolveTaskConflictAsync(connection, instanceId, conflict, keepDesktop, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -515,6 +543,14 @@ public sealed partial class SqliteTaskStore
 
     private async Task ResolveTaskConflictAsync(SqliteConnection connection, string instanceId, ConflictState conflict, bool keepDesktop, CancellationToken cancellationToken)
     {
+        // Two copies of one connected-app task: both choices join them, and the choice only says whose differing details stay.
+        if (await PlanRefusedCopyJoinAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false) is { } join)
+        {
+            if (await HasConflictUploadsAsync(connection, instanceId, conflict.TaskIds, cancellationToken).ConfigureAwait(false))
+                throw new PersonalCloudK0ContractException("pending_intents", "Sync the latest desktop edits before choosing a version.");
+            await JoinRefusedCopyAsync(connection, instanceId, conflict, join, keepDesktop, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         if (keepDesktop && await ConflictReplayRestrictionAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false) is not null)
             throw new PersonalCloudK0ContractException("invalid_transition", "Sync the latest cloud record before resolving this task. This edit cannot be safely replayed.");
         if (conflict.IsProjectMove)
