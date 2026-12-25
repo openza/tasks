@@ -85,6 +85,12 @@ public sealed partial class SqliteTaskStore
         }
         else
         {
+            // A Space or project with the same name takes the cloud's ID, so its tasks don't get a second "Home".
+            var folders = PersonalCloudPairingComparer.MatchFolders(
+                await ReadLocalPairingFoldersAsync(connection, instanceId, "spaces", cancellationToken).ConfigureAwait(false),
+                await ReadLocalPairingFoldersAsync(connection, instanceId, "projects", cancellationToken).ConfigureAwait(false),
+                ReadStagedWorkspaceSnapshots(connection, transferId, pages, cancellationToken));
+            await ChangeFolderIdsAsync(connection, folders, cancellationToken).ConfigureAwait(false);
             // A task matched by its Todoist or Microsoft To Do item takes the cloud task's ID, with every reference.
             await ChangeTaskIdsCoreAsync(connection, match.SameSource, cancellationToken).ConfigureAwait(false);
             var atPairing = await ReadPairingBaseAsync(connection, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
@@ -100,6 +106,52 @@ public sealed partial class SqliteTaskStore
             """, cancellationToken, ("@i", instanceId), ("@d", deviceId)).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new(false, match.Counts, edits);
+    }
+
+    /// <summary>
+    /// Spaces, and projects made in Openza, that this cloud has no record of. Projects mirrored from Todoist or
+    /// Microsoft To Do are never uploaded, so they are not matched either.
+    /// </summary>
+    private static async Task<IReadOnlyList<PersonalCloudPairingFolder>> ReadLocalPairingFoldersAsync(SqliteConnection connection, string instanceId,
+        string kind, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = kind == "spaces"
+            ? "SELECT id,name,NULL,NULL FROM spaces s WHERE NOT EXISTS(SELECT 1 FROM personal_cloud_workspace_records r WHERE r.instance_id=@i AND r.kind='spaces' AND r.entity_id=s.id)"
+            : "SELECT id,name,space_id,parent_id FROM projects p WHERE integration_id=@local AND NOT EXISTS(SELECT 1 FROM personal_cloud_workspace_records r WHERE r.instance_id=@i AND r.kind='projects' AND r.entity_id=p.id)";
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@local", IntegrationIds.Local);
+        var result = new List<PersonalCloudPairingFolder>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            result.Add(new(reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3)));
+        return result;
+    }
+
+    /// <summary>Every column that holds a Space ID or a project ID.</summary>
+    internal static readonly (string Table, string Column)[] SpaceIdColumns =
+        [("spaces", "id"), ("projects", "space_id"), ("tasks", "space_id"), ("labels", "space_id"), ("provider_source_items", "suggested_space_id")];
+    internal static readonly (string Table, string Column)[] ProjectIdColumns =
+        [("projects", "id"), ("projects", "parent_id"), ("tasks", "project_id"), ("recently_deleted_tasks", "project_id"),
+         ("personal_cloud_provider_intent_actions", "move_to_project_id")];
+
+    /// <summary>Moves matched Spaces and projects to the cloud's IDs inside the caller's transaction.</summary>
+    private static async Task ChangeFolderIdsAsync(SqliteConnection connection, PersonalCloudPairingFolderMatch folders, CancellationToken cancellationToken)
+    {
+        if (folders.Spaces.Count == 0 && folders.Projects.Count == 0) return;
+        var defer = connection.CreateCommand();
+        defer.CommandText = "PRAGMA defer_foreign_keys = ON";
+        await defer.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var (columns, map) in new[] { (SpaceIdColumns, folders.Spaces), (ProjectIdColumns, folders.Projects) })
+            foreach (var (oldId, newId) in map)
+                foreach (var (table, column) in columns)
+                {
+                    var update = connection.CreateCommand();
+                    update.CommandText = $"UPDATE {table} SET {column}=@new WHERE {column}=@old";
+                    update.Parameters.AddWithValue("@new", newId);
+                    update.Parameters.AddWithValue("@old", oldId);
+                    await update.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
     }
 
     /// <summary>Forgets a waiting choice after Cancel: the staged download, the comparison and the snapshot.</summary>

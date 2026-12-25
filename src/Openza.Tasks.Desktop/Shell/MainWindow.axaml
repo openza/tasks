@@ -353,8 +353,8 @@
                                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top" Margin="0,1,0,0">
                                                 <Ellipse x:Name="NoNextActionMark" Width="7" Height="7" VerticalAlignment="Center"
                                                          Stroke="{DynamicResource OpenzaNoNextActionBrush}" StrokeThickness="1.5"
-                                                         IsVisible="{Binding LacksNextAction}" ToolTip.Tip="No next action"
-                                                         AutomationProperties.Name="No next action" />
+                                                         IsVisible="{Binding LacksNextAction}" ToolTip.Tip="Nothing in Next, Waiting For or planned"
+                                                         AutomationProperties.Name="Nothing in Next, Waiting For or planned" />
                                                 <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding CountText}" />
                                             </StackPanel>
                                         </Grid>
@@ -581,7 +581,7 @@
                                                             <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="14" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate x:DataType="vm:RowDetailPart">
-                                                                    <StackPanel Orientation="Horizontal" Spacing="5" Classes.alert="{Binding IsAlert}" Classes.planned-date="{Binding IsPlannedDate}" Classes="row-detail">
+                                                                    <StackPanel Orientation="Horizontal" Spacing="5" Classes.alert="{Binding IsAlert}" Classes.planned-date="{Binding IsPlannedDate}" Classes.project="{Binding IsProject}" Classes="row-detail">
                                                                         <ic:FluentIcon Icon="{Binding Icon}" FontSize="14" VerticalAlignment="Center" />
                                                                         <TextBlock Classes="row-detail-text" VerticalAlignment="Center" Text="{Binding Text}" />
                                                                     </StackPanel>

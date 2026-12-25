@@ -198,12 +198,14 @@ public sealed partial class PersonalCloudPairingComparisonTests : IDisposable
         return store;
     }
 
-    private static async Task BootstrapAsync(SqliteTaskStore store, bool paged, long checkpoint, object[] tasks)
+    private static async Task BootstrapAsync(SqliteTaskStore store, bool paged, long checkpoint, object[] tasks,
+        object[]? spaces = null, object[]? projects = null)
     {
         string[] names = ["spaces", "projects", "tasks", "labels", "taskLabels", "tombstones", "sourceDescriptors", "externalCommands", "scopes", "catalog", "intents", "routes"];
         object[] Records(string name) => name switch
         {
-            "spaces" => [PersonalCloudWorkspaceTests.Space()], "projects" => [PersonalCloudWorkspaceTests.Project()], "tasks" => tasks, _ => [],
+            "spaces" => [PersonalCloudWorkspaceTests.Space(), .. spaces ?? []], "projects" => [PersonalCloudWorkspaceTests.Project(), .. projects ?? []],
+            "tasks" => tasks, _ => [],
         };
         if (!paged)
         {

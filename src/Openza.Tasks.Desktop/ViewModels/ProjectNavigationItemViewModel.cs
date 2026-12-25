@@ -43,11 +43,11 @@ public sealed class ProjectNavigationItemViewModel(ProjectItem project, int coun
     public override bool CanEdit => Project.IntegrationId == IntegrationIds.Local;
     public override string Title => Project.Name;
     public override string Color => Project.Color;
-    public override string AccessibleName => $"{Title}, {Project.EffectiveStatus}, {_count} open top-level tasks, {StatusCounts.Inbox} Inbox, {StatusCounts.Next} Next, {StatusCounts.Waiting} Waiting, {StatusCounts.Someday} Someday, {StatusCounts.None} None, {(LacksNextAction ? "no next action, " : "")}{IntegrationIds.DisplayName(Project.IntegrationId)}";
+    public override string AccessibleName => $"{Title}, {Project.EffectiveStatus}, {_count} open top-level tasks, {StatusCounts.Inbox} Inbox, {StatusCounts.Next} Next, {StatusCounts.Waiting} Waiting, {StatusCounts.Someday} Someday, {StatusCounts.None} None, {(LacksNextAction ? "nothing in Next, Waiting For or planned, " : "")}{IntegrationIds.DisplayName(Project.IntegrationId)}";
     public override string CountText => _count == 0 ? string.Empty : _count.ToString();
     public override string StatusCountsText => $"{StatusCounts.Inbox} Inbox · {StatusCounts.Next} Next";
-    // An active project with nothing in Next or Waiting For (or no open tasks at all) has stalled: the weekly review looks for these.
-    public override bool LacksNextAction => Project.IsActive && StatusCounts.Next == 0 && StatusCounts.Waiting == 0;
+    // An active project with nothing in Next or Waiting For and no open task tied to a day (Date, Deadline or time block), or no open tasks at all, has stalled: the weekly review looks for these.
+    public override bool LacksNextAction => Project.IsActive && StatusCounts.Next == 0 && StatusCounts.Waiting == 0 && StatusCounts.Dated == 0;
 
     internal ProjectNavigationItemViewModel UpdateFrom(ProjectNavigationItemViewModel updated)
     {

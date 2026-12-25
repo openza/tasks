@@ -3041,6 +3041,46 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Notes_read_formatted_and_show_the_markdown_as_typed_while_editing() => Run(async context =>
+    {
+        const string notes = "## Context\nThe grant closes on **31 January**.\n\n- [x] Land agreement\n- [ ] Budget\n\n" +
+            "Form: [grant page](https://example.org/grant), <https://example.org/plain>, [script](javascript:alert(1)) and [file](file:///etc/passwd)";
+        var task = (await context.Store.GetTaskAsync("task-0"))!;
+        await context.Store.UpsertTaskAsync(task with { Notes = notes });
+        await context.Vm.ApplySearchAsync();
+        context.Window.FindControl<ListBox>("TaskList")!.SelectedItem = context.Vm.TaskEntries.Single(item => item.Task?.Task.Id == "task-0");
+        await Until(() => context.Vm.SelectedTask?.Task.Id == "task-0" && !context.Vm.IsBusy && !context.Vm.IsUpdatingDetails);
+        context.Window.UpdateLayout();
+        var editor = context.Window.FindControl<TaskEditorView>("TaskEditor")!;
+        T Find<T>(string name) where T : Control => editor.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
+        var box = Find<TextBox>("DetailNotesBox");
+        var reader = Find<Border>("DetailNotesReader");
+        var view = Find<MarkdownView>("DetailNotesView");
+
+        Assert.True(reader.IsVisible);
+        Assert.Equal(0, box.Opacity);
+        var heading = view.GetVisualDescendants().OfType<TextBlock>().First();
+        Assert.Contains("markdown-heading", heading.Classes);
+        Assert.Equal("Context", heading.Inlines!.Text);
+        Assert.DoesNotContain(view.GetVisualDescendants().OfType<TextBlock>(), text => (text.Inlines?.Text ?? text.Text ?? "").Contains("**"));
+        // Only web and mail links open.
+        Assert.Equal(["https://example.org/grant", "https://example.org/plain"], view.Links.Select(uri => uri.AbsoluteUri));
+
+        // Focusing the notes (Tab or code) shows the Markdown exactly as typed.
+        Assert.True(box.Focus());
+        context.Window.UpdateLayout();
+        Assert.False(reader.IsVisible);
+        Assert.Equal(1, box.Opacity);
+        Assert.Equal(notes, box.Text);
+
+        // Leaving the notes reads them formatted again, and the stored text is unchanged.
+        Assert.True(editor.GetVisualDescendants().OfType<TextBox>().Single(text => AutomationProperties.GetName(text) == "Task title").Focus());
+        context.Window.UpdateLayout();
+        Assert.True(reader.IsVisible);
+        Assert.Equal(notes, (await context.Store.GetTaskAsync("task-0"))!.Notes);
+    });
+
+    [Fact]
     public Task Weekly_review_keeps_projects_beside_an_open_task_and_shrinks_only_the_sidebar() => Run(async context =>
     {
         var window = context.Window;
@@ -3085,6 +3125,9 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.False(new ProjectNavigationItemViewModel(project, 2, new OpenWorkflowCounts(0, 1, 1, 0, 0)).LacksNextAction);
         // Waiting on someone else isn't stalled.
         Assert.False(new ProjectNavigationItemViewModel(project, 1, new OpenWorkflowCounts(0, 0, 0, 1, 0)).LacksNextAction);
+        // A task tied to a day (a dated repeat with no status, say) keeps the project moving.
+        Assert.False(new ProjectNavigationItemViewModel(project, 1, new OpenWorkflowCounts(1, 0, 0, 0, 0, Dated: 1)).LacksNextAction);
+        Assert.False(new ProjectNavigationItemViewModel(project, 2, new OpenWorkflowCounts(0, 1, 0, 0, 1, Dated: 1)).LacksNextAction);
         // An active project with no open tasks at all is the most stuck kind.
         Assert.True(new ProjectNavigationItemViewModel(project, 0, default).LacksNextAction);
         Assert.False(new ProjectNavigationItemViewModel(project with { Status = ProjectLifecycleStates.Completed }, 2, default).LacksNextAction);
