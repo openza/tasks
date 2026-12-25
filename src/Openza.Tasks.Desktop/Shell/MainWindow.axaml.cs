@@ -2286,6 +2286,24 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         await ConfirmAndDeleteTaskAsync(task, () => ViewModel.DeleteSelectedAsync(task));
     }
 
+    async void ITaskEditorHost.OnTurnIntoProjectClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedTask?.Task is null) return;
+        try
+        {
+            var plan = await ViewModel.PreviewTurnSelectedTaskIntoProjectAsync();
+            if (!await new ConfirmWindow("Turn into project?", TurnIntoProjectText.Describe(plan), "Turn into project", showCancel: true)
+                    .ShowDialog<bool>(this))
+                return;
+            await ViewModel.TurnSelectedTaskIntoProjectAsync();
+            UpdateWorkbenchLayout();
+        }
+        catch (Exception exception)
+        {
+            await new ConfirmWindow("Could not turn into project", exception.Message, "Close", showCancel: false).ShowDialog<bool>(this);
+        }
+    }
+
     private async void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         if (_calendarTodayCompletionPointerPending && _calendarTodayCompletionPointerId is { } pointerId)

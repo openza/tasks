@@ -1,30 +1,93 @@
 <UserControl
     x:Class="Openza.Tasks.Desktop.Views.TaskChecklistView"
     xmlns="https://github.com/avaloniaui"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ic="using:FluentIcons.Avalonia">
     <UserControl.Styles>
         <!-- Checklist items keep a plain circle: they have no visible status. -->
+        <Style Selector="CheckBox.checklist-item">
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,2,0,0" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+        </Style>
+        <!-- Square boxes: a round mark means a task's status ring, and an item is not a task. -->
         <Style Selector="CheckBox.checklist-item /template/ Border#NormalRectangle">
-            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="CornerRadius" Value="4" />
+        </Style>
+        <!-- An item's text reads like the other lines and becomes a box only while it is edited. -->
+        <Style Selector="TextBox.checklist-text">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBox.checklist-text:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource OpenzaPanelHoverBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="TextBox.checklist-text:focus /template/ Border#PART_BorderElement">
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="TextBox.checklist-text.done">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="TextBox.checklist-add">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
+        <Style Selector="TextBox.checklist-add:focus">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <!-- An item's menu button shows on hover or keyboard focus, so the list stays calm. -->
+        <Style Selector="Button.checklist-more">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="Margin" Value="0,2,0,0" />
+        </Style>
+        <Style Selector="Grid.checklist-row:pointerover Button.checklist-more, Button.checklist-more:focus-within, Button.checklist-more.open">
+            <Setter Property="Opacity" Value="1" />
         </Style>
     </UserControl.Styles>
-    <!-- The open task's subtasks, under the notes. Room is left for "Add item…" as the last
-         line, which comes with checklists (openza/tasks#206). -->
-    <StackPanel IsVisible="{Binding HasSubtasks}" Spacing="2">
-        <!-- The row already shows progress (0/3), so the list carries no heading of its own. -->
+    <!-- The open task's checklist, under the notes. Rows already show progress (1/3), so the list carries no
+         heading. Every item shows; a long checklist scrolls with the panel. "Add item…" is the last line. -->
+    <StackPanel x:Name="ChecklistPanel" IsVisible="{Binding ShowChecklist}" Spacing="0">
         <ItemsControl x:Name="ChecklistItems" ItemsSource="{Binding VisibleSubtasks}">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                    <Grid Margin="8,2" ColumnDefinitions="Auto,*" ColumnSpacing="6">
-                        <CheckBox Classes="checklist-item" VerticalAlignment="Center" AutomationProperties.Name="{Binding Title, StringFormat='Complete {0}'}" IsChecked="{Binding IsCompleted, Mode=OneWay}" Click="OnSubtaskCompletionClicked"/>
-                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Title}" TextWrapping="Wrap"/>
-                            <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" IsVisible="{Binding SubtaskMetadataText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding SubtaskMetadataText}" TextTrimming="CharacterEllipsis"/>
+                    <Grid Classes="checklist-row" Margin="8,0,0,0" ColumnDefinitions="20,*,Auto" ColumnSpacing="3">
+                        <CheckBox Classes="checklist-item" AutomationProperties.Name="{Binding Title, StringFormat='Complete {0}'}" IsChecked="{Binding IsCompleted, Mode=OneWay}" Click="OnSubtaskCompletionClicked"/>
+                        <StackPanel Grid.Column="1" Spacing="0">
+                            <TextBox Classes="checklist-text" Classes.done="{Binding IsCompleted}" Text="{Binding Title, Mode=OneWay}"
+                                     AutomationProperties.Name="{Binding Title, StringFormat='Checklist item {0}'}"
+                                     KeyDown="OnItemKeyDown" LostFocus="OnItemLostFocus" Loaded="OnItemLoaded"/>
+                            <TextBlock Margin="10,0,0,4" FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" IsVisible="{Binding SubtaskMetadataText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding SubtaskMetadataText}" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
+                        <Button Grid.Column="2" Classes="checklist-more" AutomationProperties.Name="{Binding Title, StringFormat='Actions for {0}'}" ToolTip.Tip="Item actions">
+                            <ic:FluentIcon Icon="MoreHorizontal" FontSize="16" />
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="OnItemMenuOpening" Closed="OnItemMenuClosed">
+                                    <MenuItem Header="Rename" InputGesture="F2" Tag="rename" Click="OnItemMenuClicked"/>
+                                    <MenuItem Header="Move up" InputGesture="Alt+Up" Tag="up" Click="OnItemMenuClicked"/>
+                                    <MenuItem Header="Move down" InputGesture="Alt+Down" Tag="down" Click="OnItemMenuClicked"/>
+                                    <Separator/>
+                                    <MenuItem Header="Delete" Tag="delete" Click="OnItemMenuClicked"/>
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
                     </Grid>
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
-        <Button HorizontalAlignment="Left" Margin="4,0,0,0" Padding="6,4" Background="Transparent" BorderThickness="0" Click="OnToggleSubtasksClicked" Content="{Binding SubtasksToggleText}" IsVisible="{Binding CanToggleSubtasks}"/>
+        <Grid x:Name="ChecklistAddLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3" IsVisible="{Binding CanAddChecklistItem}">
+            <ic:FluentIcon Icon="Add" FontSize="14" Width="20" Margin="0,8,0,0" VerticalAlignment="Top" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" />
+            <TextBox x:Name="ChecklistAddBox" Grid.Column="1" Classes="checklist-text checklist-add" PlaceholderText="Add item…"
+                     AutomationProperties.Name="Add checklist item" KeyDown="OnAddKeyDown" LostFocus="OnAddLostFocus"/>
+        </Grid>
     </StackPanel>
 </UserControl>

@@ -19,7 +19,6 @@ namespace Openza.Tasks.Desktop.ViewModels;
 
 public sealed partial class MainWindowViewModel : ObservableObject
 {
-    private const int SubtaskPreviewLimit = 5;
     private const string TodoistTokenKey = "todoist-token";
     private const string ManualSyncBusyStatusMessage = "Another sync is already running.";
     private readonly ITaskStore _store;
@@ -37,7 +36,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private bool _isSyncing;
     private long _detailEditVersion;
     private int _detailUpdateDepth;
-    private bool _showAllSubtasks;
     private string? _sourceDateMismatchAcknowledgementKey;
     private readonly GitHubIssueService _gitHubIssueService;
     private readonly DesktopPreferencesStore _preferencesStore;
@@ -72,6 +70,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string _statusMessage = "Ready";
     private bool _isStatusMessagePersistent;
     private bool _canUndoTaskDeletion;
+    private string? _deletedChecklistItemParentId;
     private bool _isBusy;
     private string _detailTitle = string.Empty;
     private string _detailNotes = string.Empty;
@@ -460,8 +459,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         : $"{WaitingConnectedTaskCount} waiting, {SkippedConnectedTaskCount} skipped. Skipped tasks stay recoverable here.";
     public bool HasSubtasks => Subtasks.Count > 0;
     public string SubtasksProgressText => $"{Subtasks.Count(subtask => subtask.Task.IsCompleted)}/{Subtasks.Count}";
-    public bool CanToggleSubtasks => Subtasks.Count > SubtaskPreviewLimit;
-    public string SubtasksToggleText => _showAllSubtasks ? "Show fewer" : $"Show all {Subtasks.Count} subtasks";
     public bool HasSourceTask => SelectedTask?.Task is { } task && (task.IsProviderTask || task.HasProviderSource);
     public bool HasSourceDescription => !string.IsNullOrWhiteSpace(SelectedTask?.Task.SourceDescription);
     public bool HasLocalTaskMetadata => SelectedTask?.Task.IntegrationId == IntegrationIds.Local;
@@ -2789,10 +2786,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         private set => SetProperty(ref _canUndoTaskDeletion, value);
     }
 
-    private void ShowTaskDeletionUndo(string taskId)
+    private void ShowTaskDeletionUndo(string taskId, string message = "Task deleted", string? checklistParentId = null)
     {
         TaskDeletionUndoId = taskId;
-        StatusMessage = "Task deleted";
+        _deletedChecklistItemParentId = checklistParentId;
+        StatusMessage = message;
         CanUndoTaskDeletion = true;
     }
 
@@ -2817,9 +2815,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             CanUndoTaskDeletion = false;
             throw;
         }
+        // Undo of a checklist item keeps its task open, where the item comes back.
+        var itemParentId = taskId is not null && taskId == TaskDeletionUndoId ? _deletedChecklistItemParentId : null;
         TaskDeletionUndoId = null;
+        _deletedChecklistItemParentId = null;
         const string keptReason = "with unsynced changes or a sync conflict.";
-        StatusMessage = !permanently ? destinationNotice ?? "Task restored"
+        StatusMessage = !permanently && itemParentId is not null ? "Item restored"
+            : !permanently ? destinationNotice ?? "Task restored"
             : (count, kept.Count) switch
             {
                 (0, 0) => "Nothing was deleted",
@@ -2827,7 +2829,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 (0, var skipped) => $"Nothing was deleted. Kept {skipped} {(skipped == 1 ? "task" : "tasks")} {keptReason}",
                 var (removed, skipped) => $"Permanently deleted {removed} {(removed == 1 ? "task" : "tasks")}. Kept {skipped} {keptReason}",
             };
-        await RefreshAsyncCore();
+        if (itemParentId is not null) await RefreshAsyncCore(itemParentId, preserveEditor: true);
+        else await RefreshAsyncCore();
     }, rethrow: true, reportError: false);
 
     private Task UpdateTaskFromRowAsync(TaskListItemViewModel item, UpdateTaskRequest request, string statusMessage) =>
@@ -3051,21 +3054,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public async Task SelectTaskAsync(TaskListItemViewModel task)
     {
-        _showAllSubtasks = false;
         SelectedTask = task;
         await LoadSubtasksAsync();
         await LoadSelectedGitHubLinkAsync();
-    }
-
-    public void ToggleSubtasks()
-    {
-        if (!CanToggleSubtasks)
-        {
-            return;
-        }
-
-        _showAllSubtasks = !_showAllSubtasks;
-        RefreshVisibleSubtasks();
     }
 
     public async Task UseSourceDatesAsync()
@@ -3110,7 +3101,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(async () =>
         {
             await _taskService.SetCompletedFromSnapshotAsync(subtask.Task, !subtask.Task.IsCompleted);
-            StatusMessage = subtask.Task.IsCompleted ? "Subtask reopened" : "Subtask completed";
+            StatusMessage = subtask.Task.IsCompleted ? "Item unticked" : "Item ticked";
             await RefreshAsyncCore(parentId);
         });
     }
@@ -3601,15 +3592,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void RefreshVisibleSubtasks()
     {
         VisibleSubtasks.Clear();
-        foreach (var subtask in (_showAllSubtasks ? Subtasks : Subtasks.Take(SubtaskPreviewLimit)))
+        // Every item shows: a long checklist scrolls with the panel.
+        foreach (var subtask in Subtasks)
         {
             VisibleSubtasks.Add(subtask);
         }
 
         OnPropertyChanged(nameof(HasSubtasks));
         OnPropertyChanged(nameof(SubtasksProgressText));
-        OnPropertyChanged(nameof(CanToggleSubtasks));
-        OnPropertyChanged(nameof(SubtasksToggleText));
+        NotifyChecklistChanged();
     }
 
     private void LoadRestorePointsCore()

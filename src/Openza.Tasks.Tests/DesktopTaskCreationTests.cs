@@ -473,7 +473,7 @@ public sealed class DesktopTaskCreationTests : IDisposable
     }
 
     [Fact]
-    public async Task Subtask_inspector_previews_five_with_progress_and_can_expand()
+    public async Task Subtask_inspector_shows_every_item_with_progress()
     {
         var store = await CreateStoreAsync();
         var parent = CreateTask("parent-preview", "Parent");
@@ -492,14 +492,8 @@ public sealed class DesktopTaskCreationTests : IDisposable
         await viewModel.SelectTaskAsync(viewModel.Tasks.Single(item => item.Task.Id == parent.Id));
 
         Assert.Equal("1/6", viewModel.SubtasksProgressText);
-        Assert.Equal(5, viewModel.VisibleSubtasks.Count);
-        Assert.True(viewModel.CanToggleSubtasks);
-        Assert.Equal("Show all 6 subtasks", viewModel.SubtasksToggleText);
-
-        viewModel.ToggleSubtasks();
-
         Assert.Equal(6, viewModel.VisibleSubtasks.Count);
-        Assert.Equal("Show fewer", viewModel.SubtasksToggleText);
+        Assert.True(viewModel.ShowChecklist);
     }
 
     [Theory]

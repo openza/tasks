@@ -39,6 +39,9 @@ public sealed partial class TaskEditorView : UserControl
         }
         _lines =
         [
+            // An empty checklist waits behind Add detail like any other unset detail. A task that
+            // can't take items (a Todoist one, say) counts as set, so the menu never offers it.
+            new("Checklist", "TextBulletList", DetailChecklist, vm => vm.HasSubtasks || !vm.CanAddChecklistItem, () => DetailChecklist.FocusAddBox()),
             new("Project", "Folder", DetailProjectLine, vm => vm.DetailProject?.ProjectId is not null, () => DetailProjectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))),
             new("Date", "Calendar", DetailDateLine, vm => vm.DetailDate is not null, () => OpenPicker(DetailDatePicker)),
             new("Deadline", "Flag", DetailDeadlineLine, vm => vm.DetailDeadline is not null, () => OpenPicker(DetailDeadlinePicker)),
@@ -261,6 +264,8 @@ public sealed partial class TaskEditorView : UserControl
 
     private void OnDeleteTaskClicked(object? sender, RoutedEventArgs e) => Host?.OnDeleteTaskClicked(sender, e);
 
+    private void OnTurnIntoProjectClicked(object? sender, RoutedEventArgs e) => Host?.OnTurnIntoProjectClicked(sender, e);
+
     internal void OnSubtaskCompletionClickedFromChecklist(object? sender, RoutedEventArgs e) => Host?.OnSubtaskCompletionClicked(sender, e);
 
     private async void OnDetailStatusChosen(object? sender, RoutedEventArgs e)
@@ -446,4 +451,5 @@ public interface ITaskEditorHost
     void OnGitHubActionClicked(object? sender, RoutedEventArgs e);
     void OnMoveTaskToSpaceClicked(object? sender, RoutedEventArgs e);
     void OnDeleteTaskClicked(object? sender, RoutedEventArgs e);
+    void OnTurnIntoProjectClicked(object? sender, RoutedEventArgs e);
 }

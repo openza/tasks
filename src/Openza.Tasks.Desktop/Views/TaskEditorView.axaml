@@ -415,6 +415,7 @@
                             <MenuItem Header="Copy task information" Tag="metadata" Click="OnCopyTaskFieldClicked"/>
                         </MenuItem>
                         <MenuItem x:Name="DetailGoToProjectMenuItem" Header="Go to project" IsVisible="{Binding CanGoToSelectedTaskProject}" Click="OnDetailGoToProjectClicked"/>
+                        <MenuItem x:Name="DetailTurnIntoProjectMenuItem" Header="Turn into project…" IsVisible="{Binding CanTurnSelectedTaskIntoProject}" Click="OnTurnIntoProjectClicked"/>
                         <MenuItem x:Name="DetailMoveMenu" Header="Move to space"/>
                         <MenuItem x:Name="DetailGitHubMenuItem" Header="{Binding GitHubActionText}" Click="OnGitHubActionClicked"/>
                         <Separator/>
