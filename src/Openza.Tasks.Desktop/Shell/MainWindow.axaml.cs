@@ -1139,6 +1139,16 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             await ViewModel.SendFailedProviderWriteAsync(write.Id);
     }
 
+    private async void OnNeedsYouFixClicked(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.FirstNeedsYouProblem is { OpensSettings: true }) await OpenSettingsAsync();
+        else OnSyncNavigationClicked(sender, e);
+    }
+
+    private void OnHideNeedsYouClicked(object? sender, RoutedEventArgs e) => ViewModel.HideNeedsYouLine();
+
+    private async void OnSyncProblemSettingsClicked(object? sender, RoutedEventArgs e) => await OpenSettingsAsync();
+
     private async void OnSyncNavigationClicked(object? sender, RoutedEventArgs e)
     {
         if (!await ViewModel.SaveSelectedAsync()) return;

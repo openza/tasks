@@ -76,7 +76,9 @@ public sealed class ConnectedSyncApplicationService(
                 catch (Exception exception) when (!token.IsCancellationRequested || cancellationToken.IsCancellationRequested)
                 {
                     summaries.Add(new SyncSummary(integrationId, false, 0, 0, 0, 0, 0, 0, exception.Message)
-                    { ErrorCode = (exception as PersonalCloudK0ContractException)?.Code });
+                    {
+                        ErrorCode = SyncSummary.ErrorCodeFor(exception) ?? (exception as PersonalCloudK0ContractException)?.Code,
+                    });
                 }
             }
             await SyncProvider(IntegrationIds.Todoist);

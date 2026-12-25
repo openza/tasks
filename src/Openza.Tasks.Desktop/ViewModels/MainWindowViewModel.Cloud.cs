@@ -103,6 +103,7 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(OneDriveEnabled));
         OnPropertyChanged(nameof(IsOneDriveSignInOffered));
         if (enabled) await UploadCloudBackupsAsync(createNew: false);
+        else SetOneDriveProblem(null);
     }
 
     public async Task SetCloudEncryptionAsync(bool enabled, string? passphrase)
@@ -146,10 +147,11 @@ public sealed partial class MainWindowViewModel
             });
             LoadRestorePointsCore();
             var uploadedStatus = $"Backup uploaded · {DateTimeOffset.Now:g}";
+            SetOneDriveProblem(null);
             if (uploaded.Count == 0 || await RefreshCloudBackupsCoreAsync())
                 CloudStatus = uploadedStatus;
         }
-        catch (Exception exception) { CloudStatus = $"Cloud backup failed: {exception.Message}"; ReportError(CloudStatus); }
+        catch (Exception exception) { CloudStatus = $"Cloud backup failed: {exception.Message}"; SetOneDriveProblem(exception); }
         finally { _cloudGate.Release(); }
     }
 
@@ -192,6 +194,7 @@ public sealed partial class MainWindowViewModel
             CloudBackups.Clear();
             foreach (var backup in backups) CloudBackups.Add(backup);
             _oneDriveLastChecked = DateTimeOffset.Now;
+            SetOneDriveProblem(null);
             RefreshOneDriveCheckTime();
             RebuildRestoreBackups();
             return true;
@@ -199,6 +202,7 @@ public sealed partial class MainWindowViewModel
         catch (Exception exception)
         {
             CloudStatus = $"Couldn't load OneDrive backups: {exception.Message}";
+            if (IsSignInRequired(exception)) SetOneDriveProblem(exception);
             if (!quiet) ReportError(CloudStatus);
             return false;
         }

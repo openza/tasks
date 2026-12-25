@@ -2168,7 +2168,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             LastSyncResult = $"Sync failed: {exception.Message}";
             SyncNotice = "Sync failed";
-            if (StatusMessage != TaskRefreshedMessage) SetPersistentStatusMessage(LastSyncResult, fromSync: true);
+            SetSyncRunProblems([new SyncProblem("Sync didn't finish.", $"{exception.Message} Your changes are kept and go with the next sync.", false)]);
         }
         finally { IsSyncing = false; OnPropertyChanged(nameof(CanRetryInitialSync)); _syncGate.Release(); }
     }

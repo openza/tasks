@@ -27,6 +27,8 @@
             <SolidColorBrush x:Key="OpenzaNavSelectedHoverBrush" Color="#E7EBF0" />
             <SolidColorBrush x:Key="OpenzaNavSelectedPressedBrush" Color="#DDE3EA" />
             <SolidColorBrush x:Key="OpenzaDangerBrush" Color="#B42318" />
+            <!-- The sidebar is charcoal in both themes, so its alert mark uses one bright red. -->
+            <SolidColorBrush x:Key="OpenzaSidebarAlertBrush" Color="#F87171" />
             <SolidColorBrush x:Key="OpenzaOnDangerBrush" Color="#FFFFFFFF" />
             <SolidColorBrush x:Key="OpenzaPanelSurfaceBrush" Color="#EEF2F6" />
             <SolidColorBrush x:Key="OpenzaPanelRailBrush" Color="#CBD5E1" />
@@ -71,6 +73,8 @@
             <SolidColorBrush x:Key="OpenzaNavSelectedHoverBrush" Color="#263447" />
             <SolidColorBrush x:Key="OpenzaNavSelectedPressedBrush" Color="#334155" />
             <SolidColorBrush x:Key="OpenzaDangerBrush" Color="#F87171" />
+            <!-- The sidebar is charcoal in both themes, so its alert mark uses one bright red. -->
+            <SolidColorBrush x:Key="OpenzaSidebarAlertBrush" Color="#F87171" />
             <SolidColorBrush x:Key="OpenzaOnDangerBrush" Color="#1F0A0A" />
             <SolidColorBrush x:Key="OpenzaPanelSurfaceBrush" Color="#1B2434" />
             <SolidColorBrush x:Key="OpenzaPanelRailBrush" Color="#3B4A61" />
