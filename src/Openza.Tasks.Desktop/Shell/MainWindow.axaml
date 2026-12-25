@@ -560,7 +560,7 @@
                                                                 ToolTip.Tip="{Binding Task.GoToProjectAccessibleName}" Click="OnRowGoToProjectClicked">
                                                             <StackPanel Orientation="Horizontal" Spacing="5">
                                                                 <ic:FluentIcon Icon="Folder" FontSize="14" VerticalAlignment="Center" />
-                                                                <TextBlock MaxWidth="180" VerticalAlignment="Center" Text="{Binding Task.ProjectName}" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Classes="row-project-name" VerticalAlignment="Center" Text="{Binding Task.ProjectName}" TextTrimming="CharacterEllipsis" />
                                                             </StackPanel>
                                                         </Button>
                                                         </Panel>

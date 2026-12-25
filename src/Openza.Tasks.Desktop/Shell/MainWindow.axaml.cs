@@ -507,6 +507,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         TaskList.Classes.Set("hide-row-actions", listWidth < 480);
         // A narrow list (an open task beside it) leaves the project out of rows; the open task names it.
         TaskList.Classes.Set("narrow-rows", listWidth < 640);
+        // A wide list has room for most project names in full.
+        TaskList.Classes.Set("wide-rows", listWidth >= 1000);
         UpdateTaskFilterLayout(listWidth < 1000);
         Grid.SetRow(TaskHeaderCommands, narrowProjectWidth > 0 ? 2 : 0);
         Grid.SetRowSpan(TaskHeaderCommands, 1);
