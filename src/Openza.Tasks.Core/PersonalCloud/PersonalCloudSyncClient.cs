@@ -216,6 +216,8 @@ public sealed partial class PersonalCloudSyncClient(
                     ? PersonalCloudSyncResult.ProjectMoveUpgradeCode : PersonalCloudSyncResult.LabelSpacesUpgradeCode;
             canContinueOtherWork = true;
         }
+        if (pulled > 0)
+            await store.ResolveHeldCopiesAlreadyInPersonalCloudAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
         if (blockedCode == "fanout_bound_exceeded" && PersonalCloudDispatchHttp.PolicyFor(http) is { } retryPolicy)
             await retryPolicy.RecordFailureAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false);
         await ReportCatchupStatusAsync(cancellationToken).ConfigureAwait(false);

@@ -215,6 +215,8 @@ public sealed partial class PersonalCloudSyncClient
     {
         var access = await identity.IssueAccessTokenAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false);
         _hasConnectedAppsAccess = access.Capabilities.Contains("provider_bridge", StringComparer.Ordinal);
+        // A copy that another computer already brought into the cloud is not sent again.
+        await store.ResolveHeldCopiesAlreadyInPersonalCloudAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
         if (_hasConnectedAppsAccess && _supportsWorkspace &&
             await store.ReleaseHeldForConnectedAppsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) > 0)
             await store.StageUnpublishedTasksForPersonalCloudAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);

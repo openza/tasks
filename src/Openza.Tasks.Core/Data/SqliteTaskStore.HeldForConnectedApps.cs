@@ -87,6 +87,74 @@ public sealed partial class SqliteTaskStore
         return ids.Length;
     }
 
+    /// <summary>
+    /// A computer with access to connected apps brought the same connected-app task into Personal Cloud while this
+    /// computer held its own copy. A held copy that says the same as the cloud copy gives way to it, so the task shows
+    /// once. A held copy that differs (changed while held) is kept, so nothing typed here is lost; both then show.
+    /// Returns the number of held copies removed.
+    /// </summary>
+    internal async Task<int> ResolveHeldCopiesAlreadyInPersonalCloudAsync(string instanceId, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        if (!await TableExistsAsync(connection, "personal_cloud_task_conflicts", cancellationToken).ConfigureAwait(false) ||
+            !await TableExistsAsync(connection, "personal_cloud_provider_sources", cancellationToken).ConfigureAwait(false)) return 0;
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var heldIds = (await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false))
+            .Where(conflict => conflict.RejectionCode == HeldForConnectedApps && conflict.TaskIds.Count == 1)
+            .Select(conflict => conflict.Id).Distinct(StringComparer.Ordinal).ToArray();
+        var removed = 0;
+        foreach (var taskId in heldIds)
+        {
+            var held = (await SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken, taskId).ConfigureAwait(false)).FirstOrDefault();
+            if (held is not { SourceIntegrationId: { Length: > 0 } app, SourceExternalId: { Length: > 0 } external }) continue;
+            var match = connection.CreateCommand();
+            match.CommandText = """
+                SELECT s.task_id FROM personal_cloud_provider_sources s JOIN tasks t ON t.id=s.task_id
+                WHERE s.instance_id=@i AND s.task_id<>@id
+                  AND json_extract(s.source_json,'$.integrationKind')=@kind AND json_extract(s.source_json,'$.externalIdHash')=@hash
+                  AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones d WHERE d.instance_id=s.instance_id AND d.entity_id=s.task_id)
+                  AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks r WHERE r.task_id=t.id)
+                  AND NOT EXISTS(SELECT 1 FROM tasks c WHERE c.parent_id=@id)
+                LIMIT 1
+                """;
+            match.Parameters.AddWithValue("@i", instanceId);
+            match.Parameters.AddWithValue("@id", taskId);
+            match.Parameters.AddWithValue("@kind", app);
+            match.Parameters.AddWithValue("@hash", PersonalCloudOpaqueId("", $"{app}:{external}"));
+            if (await match.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not string cloudId) continue;
+            var cloud = (await SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken, cloudId).ConfigureAwait(false)).FirstOrDefault();
+            if (cloud is null || !SaysTheSame(held, cloud)) continue;
+
+            // Never sent, so there is nothing to delete in the cloud. The Connected item goes back to not added:
+            // the task now comes from the computer that keeps it up to date.
+            await WorkspaceExecuteAsync(connection, """
+                DELETE FROM personal_cloud_workspace_indirect_versions WHERE mutation_id IN(SELECT mutation_id FROM personal_cloud_task_conflicts
+                  WHERE instance_id=@i AND entity_id=@id);
+                DELETE FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id=@id;
+                UPDATE sync_item_links SET local_task_id=NULL,updated_at=@now WHERE local_task_id=@id;
+                UPDATE provider_source_items SET adopted_task_id=NULL,adoption_state=@not_adopted,missing_since=NULL,updated_at=@now
+                  WHERE adopted_task_id=@id;
+                """, cancellationToken, ("@i", instanceId), ("@id", taskId), ("@now", ToDbDate(DateTimeOffset.UtcNow)),
+                ("@not_adopted", ProviderSourceAdoptionStates.NotAdopted)).ConfigureAwait(false);
+            await ClearPendingProviderWritesForDeletedTaskAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, "DELETE FROM tasks WHERE id=@id", cancellationToken, ("@id", taskId)).ConfigureAwait(false);
+            removed++;
+        }
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return removed;
+    }
+
+    /// <summary>Whether the held copy holds nothing the cloud copy lacks: the fields a person edits are the same.</summary>
+    private static bool SaysTheSame(TaskItem held, TaskItem cloud) =>
+        held.Title == cloud.Title && (held.Notes ?? "") == (cloud.Notes ?? "") && held.Priority == cloud.Priority &&
+        held.Status == cloud.Status && held.ProjectId == cloud.ProjectId && held.SpaceId == cloud.SpaceId &&
+        held.PlannedOn == cloud.PlannedOn && held.PlannedAt == cloud.PlannedAt &&
+        held.DeadlineOn == cloud.DeadlineOn && held.DeadlineAt == cloud.DeadlineAt && held.ReminderAt == cloud.ReminderAt &&
+        held.ScheduledStart == cloud.ScheduledStart && held.DurationMinutes == cloud.DurationMinutes &&
+        held.RecurrenceRule == cloud.RecurrenceRule && held.CompletionState == cloud.CompletionState &&
+        held.Labels.Select(label => label.Name).Order(StringComparer.Ordinal)
+            .SequenceEqual(cloud.Labels.Select(label => label.Name).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+
     private static bool IsHeldForConnectedApps(ConflictState conflict) =>
         conflict.RejectionCode == HeldForConnectedApps || conflict.Dependents.Any(dependent => dependent.RejectionCode == HeldForConnectedApps);
 }
