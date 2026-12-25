@@ -14,31 +14,48 @@ internal static class SqliteTaskReadQueries
         var todayStart = bounds.Start.ToUnixTimeSeconds();
         var tomorrowStart = bounds.End.ToUnixTimeSeconds();
 
+        var activeFilter = "";
+        var childActiveFilter = "";
+        if (await TableExistsAsync(connection, "recently_deleted_tasks", cancellationToken).ConfigureAwait(false))
+        {
+            activeFilter += "\nAND NOT EXISTS (SELECT 1 FROM recently_deleted_tasks trash WHERE trash.task_id = tasks.id)";
+            childActiveFilter += " AND NOT EXISTS (SELECT 1 FROM recently_deleted_tasks ctrash WHERE ctrash.task_id = c.id)";
+        }
+        if (await TableExistsAsync(connection, "personal_cloud_tombstones", cancellationToken).ConfigureAwait(false))
+        {
+            activeFilter += "\nAND NOT EXISTS (SELECT 1 FROM personal_cloud_tombstones pct WHERE pct.product = 'tasks' AND pct.entity_id = tasks.id)";
+            childActiveFilter += " AND NOT EXISTS (SELECT 1 FROM personal_cloud_tombstones cpct WHERE cpct.product = 'tasks' AND cpct.entity_id = c.id)";
+        }
+
+        // A date on an open checklist item (a dated Todoist subtask) also puts its task in Today, Overdue and Calendar.
+        static string Today(string t) => $"""
+            (COALESCE({t}.planned_on, date({t}.planned_at, 'unixepoch', 'localtime')) = @today_date OR
+             COALESCE({t}.deadline_on, date({t}.deadline_at, 'unixepoch', 'localtime')) = @today_date OR
+             ({t}.scheduled_start >= @today_start AND {t}.scheduled_start < @tomorrow_start))
+            """;
+        static string Overdue(string t) => $"""
+            ((COALESCE({t}.planned_on, date({t}.planned_at, 'unixepoch', 'localtime')) IS NOT NULL
+                AND COALESCE({t}.planned_on, date({t}.planned_at, 'unixepoch', 'localtime')) < @today_date) OR
+             (COALESCE({t}.deadline_on, date({t}.deadline_at, 'unixepoch', 'localtime')) IS NOT NULL
+                AND COALESCE({t}.deadline_on, date({t}.deadline_at, 'unixepoch', 'localtime')) < @today_date))
+            """;
+        static string Calendar(string t) => $"""
+            ({t}.planned_on IS NOT NULL OR {t}.deadline_on IS NOT NULL OR {t}.planned_at IS NOT NULL OR
+             {t}.deadline_at IS NOT NULL OR {t}.scheduled_start IS NOT NULL)
+            """;
+        string WithItems(Func<string, string> condition) =>
+            $"({condition("tasks")} OR EXISTS (SELECT 1 FROM tasks c WHERE c.parent_id = tasks.id AND c.integration_id = 'openza_tasks' AND c.completion_state = 'open' AND {condition("c")}{childActiveFilter}))";
+
         var command = connection.CreateCommand();
-        command.CommandText = """
+        command.CommandText = $"""
             SELECT
               SUM(CASE WHEN completion_state = 'open' AND workflow_status = 'inbox' AND project_id IS NULL THEN 1 ELSE 0 END) AS inbox,
               SUM(CASE WHEN completion_state = 'open' AND workflow_status = 'next' THEN 1 ELSE 0 END) AS next_actions,
               SUM(CASE WHEN completion_state = 'open' AND workflow_status = 'waiting' THEN 1 ELSE 0 END) AS waiting,
               SUM(CASE WHEN completion_state = 'open' AND workflow_status = 'someday' THEN 1 ELSE 0 END) AS someday,
-              SUM(CASE WHEN completion_state = 'open' AND (
-                    COALESCE(planned_on, date(planned_at, 'unixepoch', 'localtime')) = @today_date OR
-                    COALESCE(deadline_on, date(deadline_at, 'unixepoch', 'localtime')) = @today_date OR
-                    (scheduled_start >= @today_start AND scheduled_start < @tomorrow_start)
-                  ) THEN 1 ELSE 0 END) AS today,
-              SUM(CASE WHEN completion_state = 'open' AND (
-                    (COALESCE(planned_on, date(planned_at, 'unixepoch', 'localtime')) IS NOT NULL
-                        AND COALESCE(planned_on, date(planned_at, 'unixepoch', 'localtime')) < @today_date) OR
-                    (COALESCE(deadline_on, date(deadline_at, 'unixepoch', 'localtime')) IS NOT NULL
-                        AND COALESCE(deadline_on, date(deadline_at, 'unixepoch', 'localtime')) < @today_date)
-                  ) THEN 1 ELSE 0 END) AS overdue,
-              SUM(CASE WHEN completion_state = 'open' AND (
-                    planned_on IS NOT NULL OR
-                    deadline_on IS NOT NULL OR
-                    planned_at IS NOT NULL OR
-                    deadline_at IS NOT NULL OR
-                    scheduled_start IS NOT NULL
-                  ) THEN 1 ELSE 0 END) AS calendar,
+              SUM(CASE WHEN completion_state = 'open' AND {WithItems(Today)} THEN 1 ELSE 0 END) AS today,
+              SUM(CASE WHEN completion_state = 'open' AND {WithItems(Overdue)} THEN 1 ELSE 0 END) AS overdue,
+              SUM(CASE WHEN completion_state = 'open' AND {WithItems(Calendar)} THEN 1 ELSE 0 END) AS calendar,
               SUM(CASE WHEN completion_state = 'open' THEN 1 ELSE 0 END) AS open_tasks,
               COUNT(*) AS all_tasks,
               SUM(CASE WHEN completion_state = 'completed' THEN 1 ELSE 0 END) AS completed
@@ -47,11 +64,6 @@ internal static class SqliteTaskReadQueries
               AND (@space_id IS NULL OR space_id = @space_id)
               AND parent_id IS NULL
             """;
-        var activeFilter = "";
-        if (await TableExistsAsync(connection, "recently_deleted_tasks", cancellationToken).ConfigureAwait(false))
-            activeFilter += "\nAND NOT EXISTS (SELECT 1 FROM recently_deleted_tasks trash WHERE trash.task_id = tasks.id)";
-        if (await TableExistsAsync(connection, "personal_cloud_tombstones", cancellationToken).ConfigureAwait(false))
-            activeFilter += "\nAND NOT EXISTS (SELECT 1 FROM personal_cloud_tombstones pct WHERE pct.product = 'tasks' AND pct.entity_id = tasks.id)";
         command.CommandText += activeFilter;
         command.Parameters.AddWithValue("@space_id", ToDbValue(spaceId));
         command.Parameters.AddWithValue("@today_date", TaskDateValues.ToStorageValue(todayDate));

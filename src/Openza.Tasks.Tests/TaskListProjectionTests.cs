@@ -29,8 +29,9 @@ public sealed class TaskListProjectionTests
         ];
         var query = new TaskQuery { Kind = TaskListKind.NoProject, SpaceId = "home" };
         var visible = TaskListProjection.Build(rows, query, Today);
-        Assert.Equal(new[] { "adopted", "inbox", "no-status" }, visible.Select(task => task.Id).Order());
-        Assert.Equal(new[] { "status:inbox", "status:none", "status:waiting" },
+        // "no-status" is a checklist item of "filed": it counts as part of its task, not on its own.
+        Assert.Equal(new[] { "adopted", "inbox" }, visible.Select(task => task.Id).Order());
+        Assert.Equal(new[] { "status:inbox", "status:waiting" },
             visible.Select(task => Assert.Single(TaskGroupBuilder.GetAssignments(task, null, TaskGroupMode.Status)).Key).Order());
         var counts = TaskListProjection.CountProjectTasks(rows.Where(task => task.SpaceId == query.SpaceId).ToArray());
         Assert.Equal(visible.Count, counts.NoProject);
@@ -117,7 +118,7 @@ public sealed class TaskListProjectionTests
             Row("child") with { ParentId = "parent" },
         ];
         var visible = TaskListProjection.Build(rows, new() { Kind = TaskListKind.Inbox }, Today);
-        Assert.Equal(new[] { "child" }, visible.Select(task => task.Id));
+        Assert.Empty(visible);
     }
 
     [Fact]
@@ -128,7 +129,84 @@ public sealed class TaskListProjectionTests
             Row("parent"), Row("child") with { ParentId = "parent", CompletionState = TaskCompletionState.Completed },
         ];
         var visible = TaskListProjection.Build(rows, new() { Kind = TaskListKind.Completed }, Today);
-        Assert.Equal(new[] { "child" }, visible.Select(task => task.Id));
+        Assert.Empty(visible);
+    }
+
+    [Theory]
+    [InlineData(TaskListKind.Inbox, TaskWorkflowStatus.Inbox)]
+    [InlineData(TaskListKind.NextActions, TaskWorkflowStatus.Next)]
+    [InlineData(TaskListKind.Waiting, TaskWorkflowStatus.Waiting)]
+    [InlineData(TaskListKind.Someday, TaskWorkflowStatus.Someday)]
+    public void Item_status_never_brings_its_task_into_a_status_list(TaskListKind kind, TaskWorkflowStatus itemStatus)
+    {
+        var parentStatus = itemStatus == TaskWorkflowStatus.Next ? TaskWorkflowStatus.Someday : TaskWorkflowStatus.Next;
+        TaskItem[] rows =
+        [
+            Row("parent") with { WorkflowStatus = parentStatus },
+            Row("item") with { ParentId = "parent", WorkflowStatus = itemStatus },
+        ];
+        Assert.Empty(TaskListProjection.Build(rows, new() { Kind = kind }, Today));
+        var counts = TaskListProjection.Counts(rows, null, Today);
+        Assert.Equal(0, kind switch
+        {
+            TaskListKind.Inbox => counts.Inbox,
+            TaskListKind.NextActions => counts.NextActions,
+            TaskListKind.Waiting => counts.Waiting,
+            _ => counts.Someday,
+        });
+    }
+
+    [Fact]
+    public void Task_in_a_status_list_shows_all_its_items_whatever_their_status()
+    {
+        TaskItem[] rows =
+        [
+            Row("parent") with { WorkflowStatus = TaskWorkflowStatus.Next },
+            Row("inbox-item") with { ParentId = "parent", CreatedAt = Moment(Today).AddMinutes(1) },
+            Row("next-item") with { ParentId = "parent", WorkflowStatus = TaskWorkflowStatus.Next, CreatedAt = Moment(Today).AddMinutes(2) },
+        ];
+        var visible = TaskListProjection.Build(rows, new() { Kind = TaskListKind.NextActions }, Today);
+        Assert.Equal(new[] { "parent", "inbox-item", "next-item" }, visible.Select(task => task.Id));
+    }
+
+    [Fact]
+    public void Item_project_never_brings_its_task_into_that_project_and_items_do_not_count()
+    {
+        TaskItem[] rows =
+        [
+            Row("parent") with { ProjectId = "home", WorkflowStatus = TaskWorkflowStatus.Next },
+            Row("item") with { ParentId = "parent", ProjectId = "garden", WorkflowStatus = TaskWorkflowStatus.Next },
+            Row("loose") with { ParentId = "parent" },
+            Row("own") with { ParentId = "parent", ProjectId = "home" },
+        ];
+        Assert.Empty(TaskListProjection.Build(rows, new() { Kind = TaskListKind.Open, ProjectId = "garden" }, Today));
+        Assert.Equal(new[] { "parent", "item", "loose", "own" },
+            TaskListProjection.Build(rows, new() { Kind = TaskListKind.Open, ProjectId = "home" }, Today).Select(task => task.Id));
+        Assert.Empty(TaskListProjection.Build(rows, new() { Kind = TaskListKind.NoProject }, Today));
+
+        var counts = TaskListProjection.CountProjectTasks(rows);
+        Assert.Equal(0, counts.NoProject);
+        Assert.False(counts.ByProject.ContainsKey("garden"));
+        Assert.Equal(new OpenWorkflowCounts(None: 0, Inbox: 0, Next: 1, Waiting: 0, Someday: 0), counts.ByProject["home"]);
+        Assert.Equal(1, TaskListProjection.Counts(rows, null, Today).ActiveByProject["home"]);
+    }
+
+    [Fact]
+    public void Completed_task_with_open_items_is_not_in_open_and_open_task_with_done_items_is_not_in_completed()
+    {
+        TaskItem[] rows =
+        [
+            Row("done") with { CompletionState = TaskCompletionState.Completed },
+            Row("open-item") with { ParentId = "done" },
+            Row("open") with { CreatedAt = Moment(Today).AddMinutes(-1) },
+            Row("done-item") with { ParentId = "open", CompletionState = TaskCompletionState.Completed },
+        ];
+        Assert.Equal(new[] { "open", "done-item" },
+            TaskListProjection.Build(rows, new() { Kind = TaskListKind.Open }, Today).Select(task => task.Id));
+        Assert.Equal(new[] { "done", "open-item" },
+            TaskListProjection.Build(rows, new() { Kind = TaskListKind.Completed }, Today).Select(task => task.Id));
+        var counts = TaskListProjection.Counts(rows, null, Today);
+        Assert.Equal((1, 1), (counts.Open, counts.Completed));
     }
 
     [Theory]
@@ -146,11 +224,19 @@ public sealed class TaskListProjectionTests
     }
 
     [Fact]
-    public void Subtask_due_today_still_shows_its_parent()
+    public void Subtask_due_today_shows_and_counts_its_open_parent_in_the_date_lists()
     {
-        TaskItem[] rows = [Row("parent"), Row("child") with { ParentId = "parent", PlannedOn = Today }];
-        var visible = TaskListProjection.Build(rows, new() { Kind = TaskListKind.Today }, Today);
-        Assert.Equal(new[] { "parent", "child" }, visible.Select(task => task.Id));
+        TaskItem[] rows =
+        [
+            Row("parent"), Row("child") with { ParentId = "parent", PlannedOn = Today },
+            Row("late") with { CreatedAt = Moment(Today).AddMinutes(-1) }, Row("late-item") with { ParentId = "late", DeadlineOn = Today.AddDays(-2) },
+            Row("done") with { CompletionState = TaskCompletionState.Completed }, Row("done-item") with { ParentId = "done", PlannedOn = Today },
+            Row("ticked-parent"), Row("ticked") with { ParentId = "ticked-parent", PlannedOn = Today, CompletionState = TaskCompletionState.Completed },
+        ];
+        Assert.Equal(new[] { "parent", "child" }, TaskListProjection.Build(rows, new() { Kind = TaskListKind.Today }, Today).Select(task => task.Id));
+        Assert.Equal(new[] { "late", "late-item" }, TaskListProjection.Build(rows, new() { Kind = TaskListKind.Overdue }, Today).Select(task => task.Id));
+        var counts = TaskListProjection.Counts(rows, null, Today);
+        Assert.Equal((1, 1, 2), (counts.Today, counts.Overdue, counts.Calendar));
     }
 
     [Fact]
@@ -178,6 +264,7 @@ public sealed class TaskListProjectionTests
             Assert.Equal(sql.ActiveByProject.OrderBy(pair => pair.Key), snapshot.Counts.ActiveByProject.OrderBy(pair => pair.Key));
             Assert.Equal(sql.NextByProject.OrderBy(pair => pair.Key), snapshot.Counts.NextByProject.OrderBy(pair => pair.Key));
             Assert.Equal(5, snapshot.AllSpaceTasks.Count);
+            Assert.Equal(3, sql.Today); // inbox, schedule, and project through its dated item
         }
         finally { TestDirectory.Delete(root); }
     }
