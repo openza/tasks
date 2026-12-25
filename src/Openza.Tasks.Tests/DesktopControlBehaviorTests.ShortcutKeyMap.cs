@@ -197,6 +197,27 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Escape_closes_an_open_date_calendar_even_when_the_focus_never_reached_it() => Run(async context =>
+    {
+        // The first time a calendar opens on Windows its pop-up is not ready for the focus yet.
+        var window = context.Window;
+        var entry = await OpenFirstTaskAsync(context);
+        var picker = window.FindControl<TaskEditorView>("TaskEditor")!.GetVisualDescendants()
+            .OfType<CalendarDatePicker>().First(item => item.Name == "DetailDatePicker");
+        await Until(() => picker.IsEffectivelyVisible);
+        picker.IsDropDownOpen = true;
+        var popup = picker.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Popup>().First();
+        await Until(() => popup.IsOpen);
+        var row = window.FindControl<TaskListBox>("TaskList")!.ContainerFromItem(entry)!;
+        row.Focus();
+        Assert.Null(MainWindow.OpenDatePickerOf(row));
+
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        await Until(() => !picker.IsDropDownOpen);
+        Assert.NotNull(context.Vm.SelectedTask);
+    });
+
+    [Fact]
     public Task F2_opens_the_highlighted_task_with_its_title_ready_to_edit() => Run(async context =>
     {
         var window = context.Window;
