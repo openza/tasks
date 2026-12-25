@@ -52,7 +52,7 @@ public sealed partial class SqliteTaskStore
     /// <summary>Changes that may be parked behind the new task: the copy here is judged as it is now, which includes them.</summary>
     private static readonly HashSet<string> JoinableLaterOperations = new(StringComparer.Ordinal)
     {
-        "task.complete", "task.reopen", "task.addLabel", "task.removeLabel", "task.setProject", "task.patch",
+        "task.complete", "task.reopen", "task.addLabel", "task.removeLabel", "task.setProject",
     };
 
     /// <summary>
@@ -106,12 +106,25 @@ public sealed partial class SqliteTaskStore
         if (local is null || cloudLocal is null || local.ParentId is not null || local.SpaceId != JoinText(cloud["spaceId"]) ||
             local.ReminderAt is not null && cloudLocal.ReminderAt is not null && local.ReminderAt != cloudLocal.ReminderAt)
             return null;
-        // Finished here and still open in the cloud: the cloud copy is finished too. Finished in the cloud and open here
-        // is the cloud's answer, unless this computer reopened it.
+        // Finished here by this computer and still open in the cloud: the cloud copy is finished too, unless the cloud copy
+        // changed after that (it may have been finished and reopened there). Finished in the cloud and open here is the
+        // cloud's answer, unless this computer reopened it. A copy finished here only by a refresh from the connected
+        // app is left for the person: the cloud copy may have been reopened on purpose.
         var cloudOpen = JoinText(cloud["completionState"]) == "open";
-        DateTimeOffset? completedAt = local.IsCompleted && cloudOpen ? local.CompletedAt ?? DateTimeOffset.UtcNow : null;
+        var parked = await ReadParkedOperationsAsync(connection, instanceId, conflict.Id, cancellationToken).ConfigureAwait(false);
+        DateTimeOffset? completedAt = null;
+        if (local.IsCompleted && cloudOpen)
+        {
+            var finish = parked.LastOrDefault(operation => operation.Operation is "task.complete" or "task.reopen");
+            if (finish.Operation != "task.complete" || JoinText(finish.Payload?["completedAt"]) is not { } at ||
+                !DateTimeOffset.TryParse(at, out var finishedAt))
+                return null;
+            if (JoinText(cloud["updatedAt"]) is { } updated && DateTimeOffset.TryParse(updated, out var cloudChanged) && cloudChanged > finishedAt)
+                return null;
+            completedAt = finishedAt;
+        }
         if (!local.IsCompleted && !cloudOpen && conflict.Operations.Contains("task.reopen")) return null;
-        var labels = await LabelsToAddToCloudCopyAsync(connection, instanceId, conflict, local, cloud, cancellationToken).ConfigureAwait(false);
+        var labels = await LabelsToAddToCloudCopyAsync(connection, instanceId, parked, local, cloud, cloudId, cancellationToken).ConfigureAwait(false);
         if (labels is null) return null;
         var edited = conflict.Fields.Select(field => field.Key).ToHashSet(StringComparer.Ordinal);
         if (conflict.Operations.Contains("task.setProject")) edited.Add("projectId");
@@ -225,9 +238,6 @@ public sealed partial class SqliteTaskStore
 
         var version = join.CloudVersion;
         if (fill.Count > 0) await ApplyJoinFillAsync(connection, instanceId, conflict.DeviceId, cloudId, fill, version++, cancellationToken).ConfigureAwait(false);
-        foreach (var (labelId, labelName) in join.Labels)
-            await MutateTaskRelationshipWithPersonalCloudIntentCoreAsync(connection, cloudId, "task.addLabel", labelId, labelName, version++,
-                instanceId, conflict.DeviceId, cancellationToken).ConfigureAwait(false);
         if (join.CompletedAt is { } completedAt)
         {
             var at = DateTimeOffset.FromUnixTimeMilliseconds(completedAt.ToUnixTimeMilliseconds());
@@ -239,6 +249,9 @@ public sealed partial class SqliteTaskStore
             await AppendWorkspaceMutationAsync(connection, instanceId, conflict.DeviceId, PersonalCloudK0Protocol.CompleteTaskOperation, cloudId, version++,
                 new { completedAt = PersonalCloudK0Mapper.FormatTimestamp(at) }, cancellationToken).ConfigureAwait(false);
         }
+        foreach (var (labelId, labelName) in join.Labels)
+            await MutateTaskRelationshipWithPersonalCloudIntentCoreAsync(connection, cloudId, "task.addLabel", labelId, labelName, version++,
+                instanceId, conflict.DeviceId, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Shows the details on the cloud copy here and queues the edit that gives them to the cloud.</summary>
@@ -285,31 +298,66 @@ public sealed partial class SqliteTaskStore
     }
 
     /// <summary>
-    /// The labels only the copy here has, each as the cloud knows it: the cloud's own label of that name when there is one.
-    /// Null when the copies can't be joined: this computer took off a label the cloud copy still has, or a label can't be
-    /// matched safely.
+    /// The labels this computer added to the copy here after adding the task, which the cloud copy lacks, each as the cloud
+    /// knows it. Null when the copies can't be joined without losing a label choice: a label the copy here has from
+    /// the start may be one the other computer took off, a label this computer took off may still be on the cloud copy,
+    /// or a label can't be matched safely.
     /// </summary>
     private static async Task<IReadOnlyList<(string Id, string Name)>?> LabelsToAddToCloudCopyAsync(SqliteConnection connection, string instanceId,
-        ConflictState conflict, TaskItem local, JsonObject cloud, CancellationToken cancellationToken)
+        IReadOnlyList<(string Operation, JsonNode? Payload)> parked, TaskItem local, JsonObject cloud, string cloudId, CancellationToken cancellationToken)
     {
         var cloudLabels = (cloud["labels"] as JsonArray ?? [])
             .Select(label => (Id: JoinText(label?["id"]), Name: JoinText(label?["name"])?.Trim()))
-            .Where(label => label.Id is not null && label.Name is not null).ToArray();
-        var hereNames = local.Labels.Select(label => label.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (conflict.Operations.Contains("task.removeLabel") && cloudLabels.Any(label => !hereNames.Contains(label.Name!))) return null;
+            .Where(label => label.Id is not null).ToArray();
+        var cloudIds = cloudLabels.Select(label => label.Id!).ToHashSet(StringComparer.Ordinal);
+        var onCloudCopyHere = connection.CreateCommand();
+        onCloudCopyHere.CommandText = "SELECT label_id FROM task_labels WHERE task_id=@id";
+        onCloudCopyHere.Parameters.AddWithValue("@id", cloudId);
+        await using (var reader = await onCloudCopyHere.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) cloudIds.Add(reader.GetString(0));
+        bool OnCloudCopy(LabelItem label) => cloudIds.Contains(label.Id) ||
+            cloudLabels.Any(known => known.Name is not null && string.Equals(known.Name, label.Name.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        if (parked.Any(operation => operation.Operation == "task.removeLabel") &&
+            cloudLabels.Any(known => local.Labels.All(label => label.Id != known.Id &&
+                !string.Equals(label.Name.Trim(), known.Name, StringComparison.OrdinalIgnoreCase))))
+            return null;
+        var addedHere = parked.Where(operation => operation.Operation == "task.addLabel")
+            .Select(operation => JoinText(operation.Payload?["label"]?["id"])).Where(id => id is not null).ToHashSet(StringComparer.Ordinal);
         var add = new List<(string Id, string Name)>();
-        foreach (var label in local.Labels)
+        foreach (var label in local.Labels.Where(label => !OnCloudCopy(label)))
         {
-            if (cloudLabels.Any(known => string.Equals(known.Name, label.Name.Trim(), StringComparison.OrdinalIgnoreCase))) continue;
-            var (id, name) = await FindCloudLabelAsync(connection, instanceId, label.Id, label.Name, local.SpaceId, cancellationToken).ConfigureAwait(false)
-                is { } known ? (known.Id, known.Name) : (label.Id, label.Name);
-            // The label must be one this computer has, or adding it here could clash with another label of the same name.
+            if (!addedHere.Contains(label.Id) || label.SpaceId is { } scope && scope != local.SpaceId) return null;
+            var (id, name) = await CloudKnowsLabelAsync(connection, instanceId, label.Id, cancellationToken).ConfigureAwait(false)
+                ? (label.Id, label.Name)
+                : await FindCloudLabelAsync(connection, instanceId, label.Id, label.Name, local.SpaceId, cancellationToken).ConfigureAwait(false)
+                    is { } known ? (known.Id, known.Name) : (label.Id, label.Name);
+            // The label must be one this computer has, in this Space, or adding it here could clash with another label.
             var exists = connection.CreateCommand();
-            exists.CommandText = "SELECT EXISTS(SELECT 1 FROM labels WHERE id=@id)";
+            exists.CommandText = "SELECT EXISTS(SELECT 1 FROM labels WHERE id=@id AND (space_id IS NULL OR space_id=@s))";
             exists.Parameters.AddWithValue("@id", id);
-            if (Convert.ToInt64(await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 0) return null;
+            exists.Parameters.AddWithValue("@s", (object?)local.SpaceId ?? DBNull.Value);
+            if (Convert.ToInt64(await exists.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 0 || cloudIds.Contains(id)) return null;
             if (!add.Any(item => item.Id == id)) add.Add((id, name));
         }
         return add;
+    }
+
+    /// <summary>The changes parked behind the new task, in order.</summary>
+    private static async Task<IReadOnlyList<(string Operation, JsonNode? Payload)>> ReadParkedOperationsAsync(SqliteConnection connection, string instanceId,
+        string taskId, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = "SELECT canonical_json FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id=@e ORDER BY device_sequence,rowid";
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@e", taskId);
+        var result = new List<(string, JsonNode?)>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var mutation = JsonNode.Parse(reader.GetString(0))!;
+            result.Add((mutation["operation"]!.GetValue<string>(), mutation["payload"]?.DeepClone()));
+        }
+        return result;
     }
 }
