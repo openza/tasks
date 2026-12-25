@@ -205,6 +205,48 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Changing_list_shows_the_new_tasks_in_the_rows_already_on_screen() => Run(async context =>
+    {
+        var vm = context.Vm;
+        var original = (await context.Store.GetTaskAsync("task-0"))!;
+        for (var i = 1; i <= 6; i++)
+            await context.Store.UpsertTaskAsync(original with { Id = $"waiting-{i}", Title = $"Waiting {i}", Status = TaskItemStatus.Waiting });
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions));
+        var list = context.Window.FindControl<TaskListBox>("TaskList")!;
+        context.Window.UpdateLayout();
+        list.Selection.Select(0);
+        list.Selection.Select(1);
+        await Until(() => list.SelectedTaskCount == 2);
+        SelectableTextBlock Title(Control row) =>
+            row.GetVisualDescendants().OfType<SelectableTextBlock>().Single(text => text.Classes.Contains("task-title"));
+        var before = list.GetRealizedContainers().Select(Title).ToArray();
+
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Waiting));
+        context.Window.UpdateLayout();
+
+        // Building rows is the slow part of a change of list, so the ones on screen are kept and bound again.
+        var after = list.GetRealizedContainers().ToArray();
+        Assert.Equal(6, after.Length);
+        Assert.All(before, title => Assert.Contains(title, after.Select(Title)));
+        Assert.Equal(Enumerable.Range(1, 6).Select(i => $"Waiting {i}"), after
+            .OrderBy(row => list.IndexFromContainer(row)).Select(row => Title(row).Text));
+        Assert.Equal(0, list.SelectedTaskCount);
+        Assert.All(after, row => Assert.False(((ListBoxItem)row).IsSelected));
+        Assert.All(after, row => Assert.StartsWith("Waiting ", AutomationProperties.GetName(row)));
+
+        // Grouped, a row that showed a task can show a heading and back.
+        vm.GroupIndex = 1;
+        await vm.ApplyListOptionsAsync();
+        await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.NextActions));
+        context.Window.UpdateLayout();
+        var first = list.GetRealizedContainers().OrderBy(row => list.IndexFromContainer(row)).First();
+        var entry = Assert.IsType<TaskListEntryViewModel>(first.DataContext);
+        Assert.Equal(vm.TaskEntries[0], entry);
+        Assert.Equal(entry.IsHeader, first.GetVisualDescendants().OfType<Button>().Single(button => button.Classes.Contains("group-heading")).IsVisible);
+        Assert.Equal(entry.IsTask, first.GetVisualDescendants().OfType<Border>().Single(border => border.Classes.Contains("task-row")).IsVisible);
+    });
+
+    [Fact]
     public Task Project_back_keeps_the_viewport_in_a_grouped_filtered_list() => Run(async context =>
     {
         var vm = context.Vm;
