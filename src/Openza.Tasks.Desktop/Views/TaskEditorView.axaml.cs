@@ -19,6 +19,8 @@ public sealed partial class TaskEditorView : UserControl
         DetailLabelsBox.TextFilter = FilterLabelSuggestion;
         DetailLabelsBox.TextSelector = SelectLabelSuggestion;
         LabelSuggestionBox.OpenSuggestionsOnClick(DetailLabelsBox);
+        foreach (var picker in new[] { DetailDatePicker, DetailDeadlinePicker, DetailScheduleDatePicker, DetailReminderPicker })
+            DatePickerTyping.TypeIntoBoxWhenCalendarIsOpen(picker);
     }
 
     public ITaskEditorHost? Host { get; set; }
