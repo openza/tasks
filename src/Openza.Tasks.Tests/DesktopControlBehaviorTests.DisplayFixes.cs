@@ -1,3 +1,4 @@
+using Openza.Tasks.Desktop.Views;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
@@ -128,11 +129,28 @@ public sealed partial class DesktopControlBehaviorTests
     {
         var task = new TaskItem { WorkflowStatus = status, CompletionState = TaskCompletionState.Completed };
         var row = new TaskListItemViewModel(task, null);
-        Assert.Empty(row.StatusText);
+        Assert.Equal("Completed", row.RingStatusName);
         Assert.Equal(status, row.Task.WorkflowStatus);
         var open = new TaskListItemViewModel(task with { CompletionState = TaskCompletionState.Open }, null);
-        Assert.NotEqual("Completed", open.StatusText);
-        if (status == TaskWorkflowStatus.Next) Assert.Equal("Next", open.StatusText);
-        if (status == TaskWorkflowStatus.None) Assert.Empty(open.StatusText);
+        Assert.Equal(StatusRing.StatusName(status), open.RingStatusName);
+        if (status == TaskWorkflowStatus.Next) Assert.Equal("Next", open.RingStatusName);
+        if (status == TaskWorkflowStatus.None) Assert.Equal("No status", open.RingStatusName);
+        // The ring shows the status, so the row's text does not repeat it.
+        Assert.Empty(open.MetadataText);
+    }
+
+    [Theory]
+    [InlineData(TaskWorkflowStatus.Waiting, "Waiting")]
+    [InlineData(TaskWorkflowStatus.Next, "Next")]
+    [InlineData(TaskWorkflowStatus.Someday, "Someday")]
+    [InlineData(TaskWorkflowStatus.Inbox, "Status: Inbox")]
+    [InlineData(TaskWorkflowStatus.None, "")]
+    public void Subtasks_without_a_ring_still_name_their_status(TaskWorkflowStatus status, string expected)
+    {
+        var row = new TaskListItemViewModel(new TaskItem { WorkflowStatus = status }, null);
+        Assert.Equal(expected, row.SubtaskMetadataText);
+        Assert.Empty(row.MetadataText);
+        var completed = new TaskListItemViewModel(new TaskItem { WorkflowStatus = status, CompletionState = TaskCompletionState.Completed }, null);
+        Assert.Empty(completed.SubtaskMetadataText);
     }
 }

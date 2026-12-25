@@ -14,7 +14,7 @@ public sealed class TaskListEntryViewModel : ObservableObject
     public bool IsGroupExpanded { get; private set; }
     public string GroupExpandGlyph => IsGroupExpanded ? "▾" : "▸";
     public TaskListItemViewModel? Task { get; private set; }
-    public string AccessibleName => IsHeader ? $"{GroupTitle}, {GroupCount}" : Task?.Title ?? string.Empty;
+    public string AccessibleName => IsHeader ? $"{GroupTitle}, {GroupCount}" : Task is { } task ? $"{task.Title}, {task.RingStatusName}" : string.Empty;
 
     public static TaskListEntryViewModel Header(string key, string title, int count, bool isExpanded) => new()
     {

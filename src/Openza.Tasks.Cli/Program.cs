@@ -470,6 +470,7 @@ internal static partial class OpenzaCli
         task.Subcommands.Add(BuildTaskCompletionCommand("reopen", false, format));
         task.Subcommands.Add(BuildTaskSkipCommand(format));
         task.Subcommands.Add(BuildTaskDeleteCommand(format));
+        task.Subcommands.Add(BuildTaskToProjectCommand(format));
         task.Subcommands.Add(BuildTaskRestoreCommand(format));
         return task;
     }
@@ -487,7 +488,7 @@ internal static partial class OpenzaCli
         createdAfter.Description = "Inclusive UTC calendar-date lower bound for createdAt (YYYY-MM-DD).";
         var createdBefore = CreateDateOption("--created-before");
         createdBefore.Description = "Inclusive UTC calendar-date upper bound for createdAt (YYYY-MM-DD).";
-        var includeSubtasks = new Option<bool>("--include-subtasks") { Description = "Include nested subtasks; default lists top-level tasks only, except no-project always includes subtasks." };
+        var includeSubtasks = new Option<bool>("--include-subtasks") { Description = "Include nested subtasks; default lists top-level tasks only." };
         var command = new Command("list", "List tasks.");
         foreach (var option in new Option[] { view, space, project, label, search, sort, descending, createdAfter, createdBefore, includeSubtasks }) command.Options.Add(option);
         command.SetAction(async (parseResult, cancellationToken) => await ExecuteAsync(parseResult, format, async context =>
@@ -510,7 +511,7 @@ internal static partial class OpenzaCli
                 ? await context.Service.ListLabelsAsync(cancellationToken)
                 : await context.Service.ListVisibleLabelsAsync(labelSpaceId, cancellationToken), x => x.Id, x => x.Name, "label");
             var kind = ParseView(parseResult.GetValue(view));
-            var includeNestedTasks = kind is TaskListKind.NoProject or TaskListKind.Deleted || parseResult.GetValue(includeSubtasks);
+            var includeNestedTasks = kind is TaskListKind.Deleted || parseResult.GetValue(includeSubtasks);
             var tasks = await context.Service.ListTasksAsync(new TaskQuery
             {
                 Kind = kind,

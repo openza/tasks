@@ -1,5 +1,8 @@
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -87,6 +90,68 @@ public sealed class DesktopLabelSuggestionTests(EditorTestSession fixture)
             finally
             {
                 Dispatcher.UIThread.UnhandledException -= OnUnhandled;
+                window.Close();
+                await Task.Delay(100);
+                TestDirectory.Delete(directory);
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    // Pressing a suggestion with the mouse adds that suggestion. The list used to be refilled in
+    // the middle of the press, so clicking the last label added the first one.
+    [Theory]
+    [InlineData("work")]
+    [InlineData("home")]
+    public async Task Clicking_a_label_suggestion_adds_the_label_clicked(string clicked)
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var directory = Path.Combine(Path.GetTempPath(), $"openza-label-click-{Guid.NewGuid():N}");
+            var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
+            await store.InitializeAsync();
+            foreach (var name in new[] { "errands", "home", "reading", "shopping", "work" })
+                await store.UpsertLabelAsync(new LabelItem { Id = name, Name = name, Color = "#123456" });
+            await store.UpsertTaskAsync(new() { Id = "a", Title = "Synthetic task" });
+            var preferences = new DesktopPreferencesStore(Path.Combine(directory, "settings.json"));
+            await preferences.SaveAsync(new() { AutomaticSyncEnabled = false, AutomaticRestorePointsEnabled = false, ShowGetStarted = false });
+            var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), preferencesStore: preferences);
+            var window = new MainWindow(vm) { Width = 1440, Height = 900 };
+            try
+            {
+                window.Show();
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                while (vm.SelectedNavigation is null || vm.IsBusy) await Task.Delay(10, deadline.Token);
+                await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+                await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "a"));
+                window.UpdateLayout();
+
+                var box = window.GetLogicalDescendants().OfType<AutoCompleteBox>()
+                    .Single(control => control.Name == "DetailLabelsBox");
+                var boxPoint = box.TranslatePoint(new Avalonia.Point(40, box.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(boxPoint, Avalonia.Input.MouseButton.Left);
+                window.MouseUp(boxPoint, Avalonia.Input.MouseButton.Left);
+                var list = box.GetVisualDescendants().OfType<Popup>().Single().Child!
+                    .GetVisualDescendants().OfType<ListBox>().Single();
+                ListBoxItem? row = null;
+                while ((row = list.GetVisualDescendants().OfType<ListBoxItem>()
+                    .FirstOrDefault(item => Equals(item.DataContext, clicked))) is null)
+                {
+                    await Task.Delay(10, deadline.Token);
+                    window.UpdateLayout();
+                }
+                var root = TopLevel.GetTopLevel(row)!;
+                root.UpdateLayout();
+                var point = row.TranslatePoint(new Avalonia.Point(20, row.Bounds.Height / 2), root)!.Value;
+                root.MouseDown(point, Avalonia.Input.MouseButton.Left);
+                root.MouseUp(point, Avalonia.Input.MouseButton.Left);
+
+                while (!(await store.GetTaskAsync("a"))!.Labels.Any()) await Task.Delay(10, deadline.Token);
+                Assert.Equal(clicked, Assert.Single((await store.GetTaskAsync("a"))!.Labels).Name);
+                Assert.Equal(clicked, Assert.Single(vm.DetailLabelItems));
+            }
+            finally
+            {
                 window.Close();
                 await Task.Delay(100);
                 TestDirectory.Delete(directory);

@@ -9,11 +9,11 @@ rejected; installation, package replacement and Store submission always need the
 maintainer's explicit approval.
 
 Keep Core, Application and Desktop code cross-platform and Windows-compatible,
-with OS-specific behavior behind platform services. The optional Windows CI job
-builds Avalonia and runs smoke tests on code PRs and pushes to main, and runs the
-full shared suite weekly and on manual dispatch. It is a nonblocking early warning only.
-It does not build WinUI or establish native package acceptance. Linux build/tests
-and Snap validation remain required.
+with OS-specific behavior behind platform services. The required Windows CI job
+builds Avalonia and runs smoke tests on code PRs and merge groups, so a Windows
+failure blocks the merge, and runs the full shared suite after every push to main,
+weekly and on manual dispatch. It does not build WinUI or establish native package
+acceptance. Linux build/tests and Snap validation remain required.
 
 The transition covers the matching WinUI-to-Avalonia package only. Automatic import
 of Flutter-era or other legacy stores is excluded.
