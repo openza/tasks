@@ -576,7 +576,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
 
         await UpsertProviderSourceItemCoreAsync(connection, source, cancellationToken).ConfigureAwait(false);
         var parentContext = await ResolveAdoptedParentTaskContextAsync(connection, source, cancellationToken).ConfigureAwait(false);
-        if (source.AdoptionState == ProviderSourceAdoptionStates.NotAdopted && parentContext is not null)
+        // A child that Personal Cloud already brought here belongs to the computer that shares it.
+        if (source.AdoptionState == ProviderSourceAdoptionStates.NotAdopted && parentContext is not null &&
+            !await IsProviderSourceAlreadyInPersonalCloudAsync(connection, source, cancellationToken).ConfigureAwait(false))
         {
             var now = DateTimeOffset.UtcNow;
             var task = CreateTaskFromSource(source, parentContext.SpaceId, now, parentContext);

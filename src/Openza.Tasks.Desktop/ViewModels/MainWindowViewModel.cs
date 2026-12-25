@@ -2138,7 +2138,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 : (await _store.AdoptProviderSourceItemsAsync([new ProviderSourceAdoptionRequest(item.Source.Id, targetSpaceId, destination)]))[0];
             if (task is null)
             {
-                StatusMessage = destination is null ? "That connected task is no longer available."
+                StatusMessage = (await _store.GetProviderSourceItemIdsAlreadyInPersonalCloudAsync()).Contains(item.Source.Id)
+                    ? "That task is already here from Personal Cloud, so it was not added again."
+                    : destination is null ? "That connected task is no longer available."
                     : "Could not add to the linked project. Check the task and destination in Microsoft To Do settings.";
             }
             else

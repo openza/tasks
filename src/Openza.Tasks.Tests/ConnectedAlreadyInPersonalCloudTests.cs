@@ -64,6 +64,25 @@ public sealed class ConnectedAlreadyInPersonalCloudTests : IDisposable
         (await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist, includeIgnored: true)).Single(item => item.ExternalId == todoistId);
 
     [Fact]
+    public async Task A_subtask_already_in_Personal_Cloud_is_not_added_under_its_added_parent()
+    {
+        var store = await CreateAsync("parent");
+        var parent = await SourceAsync(store, "parent");
+        Assert.NotNull(await store.AdoptProviderSourceItemAsync(parent.Id));
+        await AddCloudTaskAsync(store, "cloud_task_child", "child");
+        var before = await CountTasksAsync(store);
+
+        await store.UpsertProviderSourceItemAsync(new ProviderSourceItem
+        {
+            Id = "source_child", IntegrationId = IntegrationIds.Todoist, ProviderConnectionId = parent.ProviderConnectionId,
+            ExternalId = "child", ParentExternalId = "parent", Title = "Synthetic child",
+        });
+
+        Assert.Equal(before, await CountTasksAsync(store));
+        Assert.Equal(ProviderSourceAdoptionStates.NotAdopted, (await SourceAsync(store, "child")).AdoptionState);
+    }
+
+    [Fact]
     public async Task A_Todoist_task_already_in_Personal_Cloud_is_not_offered_or_added_again()
     {
         var store = await CreateAsync("one", "two");
