@@ -622,6 +622,8 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </StackPanel>
+                    <TextBlock x:Name="SyncHeldForConnectedAppsLine" IsVisible="{Binding HasTasksHeldForConnectedApps}" Text="{Binding TasksHeldForConnectedAppsText}" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite"/>
                     <StackPanel Spacing="10" IsVisible="{Binding HasMissingProviderTasks}">
                         <TextBlock FontWeight="SemiBold" Text="{Binding MissingProviderTasks.Count, StringFormat='No longer in the connected app ({0})'}"/>
                         <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="These tasks could not be found in the connected app. They stay in Openza until you choose what to do." TextWrapping="Wrap"/>
