@@ -24,6 +24,13 @@ public sealed class NavigationItemViewModel(string title, TaskListKind kind, Ico
     };
 
     public bool HasStatusMark => StatusMark is not null;
+
+    /// <summary>The sidebar comes in three groups: statuses, dates, then everything else.</summary>
+    public bool StartsGroup => Kind is TaskListKind.Today or TaskListKind.Open;
+
+    /// <summary>Only lists that ask for attention show a count. The numbers keep their meaning.</summary>
+    public bool ShowsCount => Kind is TaskListKind.Inbox or TaskListKind.NextActions or TaskListKind.Waiting
+        or TaskListKind.Today or TaskListKind.Overdue;
     public bool HasIcon => StatusMark is null;
     public TaskItemStatus StatusMarkValue => StatusMark ?? TaskItemStatus.None;
     public int Count
@@ -40,5 +47,5 @@ public sealed class NavigationItemViewModel(string title, TaskListKind kind, Ico
     }
 
     public string CountText => Count == 0 ? string.Empty : Count.ToString();
-    public bool HasCount => Count > 0;
+    public bool HasCount => ShowsCount && Count > 0;
 }

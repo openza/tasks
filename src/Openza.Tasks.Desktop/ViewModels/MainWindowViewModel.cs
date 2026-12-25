@@ -235,11 +235,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [
         new("Inbox", TaskListKind.Inbox, Icon.MailInbox),
         new("Next Actions", TaskListKind.NextActions, Icon.StarArrowRight),
+        new("Waiting For", TaskListKind.Waiting, Icon.ClockPause),
+        new("Someday", TaskListKind.Someday, Icon.ClockAlarm),
         new("Today", TaskListKind.Today, Icon.CalendarToday),
         new("Calendar", TaskListKind.Calendar, Icon.Calendar),
         new("Overdue", TaskListKind.Overdue, Icon.ClockWarning),
-        new("Waiting For", TaskListKind.Waiting, Icon.ClockPause),
-        new("Someday", TaskListKind.Someday, Icon.ClockAlarm),
         new("Projects", TaskListKind.Open, Icon.Folder),
         new("Completed", TaskListKind.Completed, Icon.CheckmarkCircle),
         new("Recently deleted", TaskListKind.Deleted, Icon.Delete),

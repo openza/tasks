@@ -52,6 +52,55 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
+    public Task Sidebar_groups_statuses_dates_and_the_rest_and_counts_only_five_lists() => Run(async context =>
+    {
+        var vm = context.Vm;
+        Assert.Equal(
+            ["Inbox", "Next Actions", "Waiting For", "Someday", "Today", "Calendar", "Overdue", "Projects", "Completed", "Recently deleted"],
+            vm.NavigationItems.Select(item => item.Title));
+        Assert.Equal([TaskListKind.Today, TaskListKind.Open],
+            vm.NavigationItems.Where(item => item.StartsGroup).Select(item => item.Kind));
+        Assert.Equal([TaskListKind.Inbox, TaskListKind.NextActions, TaskListKind.Waiting, TaskListKind.Today, TaskListKind.Overdue],
+            vm.NavigationItems.Where(item => item.ShowsCount).Select(item => item.Kind));
+
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        await Until(() => navigation.GetVisualDescendants().OfType<ListBoxItem>().Count() == vm.NavigationItems.Count);
+        foreach (var item in vm.NavigationItems)
+        {
+            item.Count = 3;
+            Assert.Equal(item.ShowsCount, item.HasCount);
+        }
+        // Every row is a list. A group's line sits inside its first row, so nothing else can be chosen.
+        Assert.All(navigation.GetVisualDescendants().OfType<ListBoxItem>(),
+            container => Assert.IsType<NavigationItemViewModel>(container.DataContext));
+        var lines = navigation.GetVisualDescendants().OfType<Border>()
+            .Where(border => border.Classes.Contains("nav-group-line") && border.IsEffectivelyVisible).ToList();
+        Assert.Equal(2, lines.Count);
+
+        var someday = vm.NavigationItems.Single(item => item.Kind == TaskListKind.Someday);
+        navigation.SelectedItem = someday;
+        await Until(() => vm.SelectedNavigation == someday && !vm.IsBusy);
+        var container = navigation.ContainerFromItem(someday)!;
+        container.Focus(NavigationMethod.Directional);
+        context.Window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
+        await Until(() => vm.SelectedNavigation?.Kind == TaskListKind.Today && !vm.IsBusy);
+    });
+
+    [Fact]
+    public Task Space_picker_sits_at_the_top_of_the_sidebar() => Run(context =>
+    {
+        var picker = context.Window.FindControl<ComboBox>("SpacePicker")!;
+        var add = context.Window.GetVisualDescendants().OfType<Button>()
+            .Single(button => AutomationProperties.GetName(button) == "Add task" && button.Classes.Contains("nav-command"));
+        var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
+        context.Window.UpdateLayout();
+        var pickerTop = picker.TranslatePoint(new Point(0, 0), context.Window)!.Value.Y;
+        Assert.True(pickerTop < add.TranslatePoint(new Point(0, 0), context.Window)!.Value.Y);
+        Assert.True(pickerTop < navigation.TranslatePoint(new Point(0, 0), context.Window)!.Value.Y);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task Every_sidebar_list_still_opens_including_recently_deleted() => Run(async context =>
     {
         var vm = context.Vm;
