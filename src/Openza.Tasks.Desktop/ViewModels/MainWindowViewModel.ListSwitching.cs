@@ -194,7 +194,7 @@ public sealed partial class MainWindowViewModel
 
     private static readonly string[] ShownListProperties =
     [
-        nameof(PageTitle), nameof(SelectedNavigation), nameof(SelectedProject), nameof(HasSelectedProject),
+        nameof(PageTitle), nameof(ShownSpaceName), nameof(ShowsSpaceName), nameof(SelectedNavigation), nameof(SelectedProject), nameof(HasSelectedProject),
         nameof(CanGoToSelectedTaskProject), nameof(CanReturnFromProject), nameof(IsCalendarView),
         nameof(IsCalendarDayView), nameof(IsCalendarWeekView), nameof(IsCalendarTimelineView),
         nameof(IsCalendarListView), nameof(IsNoProjectView), nameof(IsRecentlyDeletedView),

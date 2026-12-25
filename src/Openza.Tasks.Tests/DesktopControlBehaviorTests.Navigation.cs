@@ -87,17 +87,28 @@ public sealed partial class DesktopControlBehaviorTests
     });
 
     [Fact]
-    public Task Space_picker_sits_at_the_top_of_the_sidebar() => Run(context =>
+    public Task Space_picker_shows_only_with_two_spaces_and_the_title_then_names_the_space() => Run(async context =>
     {
+        var vm = context.Vm;
+        var area = context.Window.FindControl<Panel>("SpacePickerArea")!;
+        var name = context.Window.FindControl<TextBlock>("TaskPageSpaceName")!;
+        Assert.Equal(1, vm.SpaceItems.Count(item => item.Space is not null));
+        Assert.False(area.IsVisible);
+        Assert.False(name.IsVisible);
+
+        await vm.CreateSpaceAsync("Side projects");
+        await Until(() => vm.HasSeveralSpaces && !vm.IsBusy);
+        Assert.True(area.IsVisible);
+        Assert.True(name.IsEffectivelyVisible);
+        Assert.Equal(vm.SpaceItems.Single(item => item.SpaceId == vm.SelectedSpace!.SpaceId).Title, name.Text);
+        Assert.NotEqual("All spaces", name.Text);
+
+        // The picker stays at the bottom, below the lists.
         var picker = context.Window.FindControl<ComboBox>("SpacePicker")!;
-        var add = context.Window.GetVisualDescendants().OfType<Button>()
-            .Single(button => AutomationProperties.GetName(button) == "Add task" && button.Classes.Contains("nav-command"));
         var navigation = context.Window.FindControl<ListBox>("NavigationList")!;
         context.Window.UpdateLayout();
-        var pickerTop = picker.TranslatePoint(new Point(0, 0), context.Window)!.Value.Y;
-        Assert.True(pickerTop < add.TranslatePoint(new Point(0, 0), context.Window)!.Value.Y);
-        Assert.True(pickerTop < navigation.TranslatePoint(new Point(0, 0), context.Window)!.Value.Y);
-        return Task.CompletedTask;
+        Assert.True(picker.TranslatePoint(new Point(0, 0), context.Window)!.Value.Y >
+            navigation.TranslatePoint(new Point(0, 0), context.Window)!.Value.Y);
     });
 
     [Fact]
