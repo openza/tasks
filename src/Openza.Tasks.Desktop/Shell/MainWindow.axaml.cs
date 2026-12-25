@@ -80,6 +80,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     {
         _preferencesStore = viewModel.PreferencesStore;
         InitializeComponent();
+        TaskList.AddHandler(KeyDownEvent, OnTaskListKeyDownTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         ViewModel = viewModel;
         DataContext = viewModel;
         var windowPreferences = _preferencesStore.Load();
@@ -493,7 +494,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         var projectWidth = showProjects && (secondaryWidth == 0 || width >= 1240) ? 280 : 0;
         var narrowProjectWidth = narrow && showProjects && _narrowProjectsOpen ? Math.Min(300, width * 0.42) : 0;
         var listWidth = narrow ? width - narrowProjectWidth : width - secondaryWidth - projectWidth;
-        TaskList.Classes.Set("hide-row-actions", showDetails || listWidth < 640);
+        // Date and More stay on pointing unless the list is too narrow for them; More is also the right-click menu.
+        TaskList.Classes.Set("hide-row-actions", listWidth < 480);
         UpdateTaskFilterLayout(listWidth < 1000);
         Grid.SetRow(TaskHeaderCommands, narrowProjectWidth > 0 ? 2 : 0);
         Grid.SetRowSpan(TaskHeaderCommands, narrowProjectWidth > 0 ? 1 : 2);
@@ -617,29 +619,12 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private void UpdateTaskFilterLayout(bool compact)
     {
-        if (compact)
-        {
-            SearchBox.Width = double.NaN;
-            SearchBox.MaxWidth = double.PositiveInfinity;
-            SearchBox.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
-            Grid.SetRow(SearchBox, 0);
-            Grid.SetColumn(SearchBox, 0);
-            Grid.SetColumnSpan(SearchBox, 3);
-            Grid.SetRow(TaskFilterCommands, 1);
-            Grid.SetColumn(TaskFilterCommands, 0);
-            Grid.SetColumnSpan(TaskFilterCommands, 3);
-            return;
-        }
-
-        SearchBox.Width = 460;
-        SearchBox.MaxWidth = 480;
-        SearchBox.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
-        Grid.SetRow(SearchBox, 0);
-        Grid.SetColumn(SearchBox, 0);
-        Grid.SetColumnSpan(SearchBox, 1);
-        Grid.SetRow(TaskFilterCommands, 0);
-        Grid.SetColumn(TaskFilterCommands, 1);
-        Grid.SetColumnSpan(TaskFilterCommands, 1);
+        // The search box shares its row with the one sort, group and filter button.
+        SearchBox.Width = compact ? double.NaN : 460;
+        SearchBox.MaxWidth = compact ? double.PositiveInfinity : 480;
+        SearchBox.HorizontalAlignment = compact ? Avalonia.Layout.HorizontalAlignment.Stretch : Avalonia.Layout.HorizontalAlignment.Left;
+        Grid.SetColumnSpan(SearchBox, compact ? 2 : 1);
+        Grid.SetColumn(TaskFilterCommands, compact ? 2 : 1);
     }
 
     private void UpdateConnectedPaneForCurrentView(bool autoOpen)
@@ -1306,6 +1291,41 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     private async void OnClearLabelFilterClicked(object? sender, RoutedEventArgs e) =>
         await ChangeListFiltersAsync(() => ViewModel.SelectedLabelFilter = ViewModel.LabelFilterOptions.FirstOrDefault());
 
+    // One button holds sort, group and filter (Ring decision D). It shows the current choices when it opens.
+    private void OnListOptionsMenuOpening(object? sender, EventArgs e)
+    {
+        static void Check(MenuItem menu, Func<string, bool> isOn)
+        {
+            foreach (var item in menu.Items.OfType<MenuItem>()) item.IsChecked = item.Tag is string t && isOn(t);
+        }
+        Check(SortByMenu, t => t == ViewModel.SortIndex.ToString() || t == "d" + ViewModel.SortDirectionIndex);
+        Check(GroupByMenu, t => t == ViewModel.GroupIndex.ToString());
+        Check(FilterPriorityMenu, t => t == ViewModel.PriorityFilterIndex.ToString());
+        Check(FilterRepeatMenu, t => t == ViewModel.RepeatFilterIndex.ToString());
+        FilterLabelMenu.Items.Clear();
+        foreach (var option in ViewModel.LabelFilterOptions)
+        {
+            var item = new MenuItem { Header = option.Title, ToggleType = MenuItemToggleType.Radio, IsChecked = ReferenceEquals(option, ViewModel.SelectedLabelFilter) };
+            item.Click += async (_, _) => await ChangeListFiltersAsync(() => ViewModel.SelectedLabelFilter = option);
+            FilterLabelMenu.Items.Add(item);
+        }
+    }
+
+    private async void OnSortDirectionOptionClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string t }) { ViewModel.SortDirectionIndex = t == "d1" ? 1 : 0; await ApplyListOptionsCoalescedAsync(); }
+    }
+
+    private async void OnPriorityOptionClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string t }) await ChangeListFiltersAsync(() => ViewModel.PriorityFilterIndex = int.Parse(t));
+    }
+
+    private async void OnRepeatOptionClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string t }) await ChangeListFiltersAsync(() => ViewModel.RepeatFilterIndex = int.Parse(t));
+    }
+
     private async void OnClearAllFiltersClicked(object? sender, RoutedEventArgs e) =>
         await ChangeListFiltersAsync(() =>
         {
@@ -1384,9 +1404,31 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         UpdateTaskSelectionLayout();
         // A multi-selection that drops to one task must show that task, not the one opened before it.
         var droppedToOne = !_reconcilingTaskRows && e.RemovedItems.Count > 0 && list.SelectedTaskCount == 1;
+        // Arrow keys only move the highlight while no task is open; with a task open they switch it (Ring decision F).
+        var movedByKey = _taskListKeyMove;
+        _taskListKeyMove = false;
+        if (movedByKey && !ViewModel.HasSelectedTask) return;
         if (!ViewModel.IsRecentlyDeletedView && !_changingTaskSelection && (!list.IsSelectingTasks || droppedToOne) &&
             list.SelectedItem is TaskListEntryViewModel { Task: { } task })
         {
+            await SelectTaskAfterSavingAsync(task);
+        }
+    }
+
+    private bool _taskListKeyMove;
+
+    private async void OnTaskListKeyDownTunnel(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown)
+        {
+            _taskListKeyMove = true;
+            Dispatcher.UIThread.Post(() => _taskListKeyMove = false, DispatcherPriority.Background);
+        }
+        else if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None && !ViewModel.IsRecentlyDeletedView &&
+            e.Source is ListBoxItem or TaskListBox && TaskList.SelectedTaskCount == 1 &&
+            TaskList.SelectedItem is TaskListEntryViewModel { Task: { } task })
+        {
+            e.Handled = true;
             await SelectTaskAfterSavingAsync(task);
         }
     }
@@ -1490,11 +1532,83 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private async void OnClearRowDateClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { DataContext: TaskListEntryViewModel { Task: not null } entry })
+        if (sender is Control { DataContext: TaskListEntryViewModel { Task: not null } entry })
         {
             e.Handled = true;
             await ViewModel.SetTaskDateFromRowAsync(entry, null);
         }
+    }
+
+    // The row's More button and its right-click menu are the same menu, holding every row action.
+    private void OnRowMoreClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control { DataContext: TaskListEntryViewModel { Task: { } } entry } button) return;
+        e.Handled = true;
+        var row = button.FindAncestorOfType<ListBoxItem>() ?? (Control)button;
+        var menu = BuildRowMenu(row, entry);
+        menu.Placement = PlacementMode.BottomEdgeAlignedRight;
+        menu.PlacementTarget = button;
+        // Held on the button only while open, so a recycled row never shows another task's menu.
+        button.ContextMenu = menu;
+        menu.Closed += (_, _) => { if (ReferenceEquals(button.ContextMenu, menu)) button.ContextMenu = null; };
+        menu.Open(button);
+    }
+
+    internal ContextMenu BuildRowMenu(Control row, TaskListEntryViewModel entry)
+    {
+        var item = entry.Task!;
+        MenuItem Item(string header, EventHandler<RoutedEventArgs>? click, string? tag = null, bool enabled = true)
+        {
+            var menuItem = new MenuItem { Header = header, DataContext = entry, Tag = tag, IsEnabled = enabled };
+            AutomationProperties.SetName(menuItem, header);
+            if (click is not null) menuItem.Click += click;
+            return menuItem;
+        }
+
+        var date = Item("Date", null, enabled: item.CanEditDate);
+        date.Items.Add(Item("Choose a date…", (_, _) => OpenRowDatePicker(row, entry)));
+        date.Items.Add(Item("Clear date", OnClearRowDateMenuClicked));
+        var status = Item("Status", null);
+        foreach (var (header, tag) in new[] { ("Inbox", "0"), ("Next", "1"), ("Waiting For", "2"), ("Someday", "3"), ("None", "5") })
+            status.Items.Add(Item(header, OnRowStatusClicked, tag));
+        var priority = Item("Priority", null);
+        foreach (var (header, tag) in new[] { ("Urgent", "1"), ("High", "2"), ("Normal", "3"), ("Low", "4") })
+            priority.Items.Add(Item(header, OnRowPriorityClicked, tag));
+
+        var menu = new ContextMenu();
+        menu.Items.Add(date);
+        menu.Items.Add(Item("Project…", OnRowProjectButtonClicked));
+        menu.Items.Add(Item("Labels…", OnRowLabelsButtonClicked));
+        menu.Items.Add(status);
+        menu.Items.Add(priority);
+        menu.Items.Add(Item("Move to Space…", OnRowMoveSpaceButtonClicked));
+        if (item.ShowProjectLink)
+        {
+            var go = Item("Go to project", async (_, _) => await GoToTaskProjectAsync(item));
+            AutomationProperties.SetName(go, item.GoToProjectAccessibleName);
+            menu.Items.Add(go);
+        }
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Item("Delete", OnRowDeleteClicked));
+        return menu;
+    }
+
+    private void OpenRowDatePicker(Control row, TaskListEntryViewModel entry)
+    {
+        var picker = new CalendarDatePicker { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch, PlaceholderText = "Choose a date", DataContext = entry };
+        AutomationProperties.SetName(picker, "Choose a date");
+        picker.SelectedDateChanged += OnRowDateChanged;
+        var clear = new Button { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch, Content = "Clear date", DataContext = entry };
+        clear.Click += OnClearRowDateClicked;
+        var flyout = new Flyout { Placement = PlacementMode.Bottom, Content = new StackPanel { Width = 270, Spacing = 8, Children = { picker, clear } } };
+        flyout.ShowAt(row);
+    }
+
+    private async void OnClearRowDateMenuClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control { DataContext: TaskListEntryViewModel { Task: not null } entry }) return;
+        e.Handled = true;
+        await ViewModel.SetTaskDateFromRowAsync(entry, null);
     }
 
     private async void OnRowStatusClicked(object? sender, RoutedEventArgs e)
@@ -1529,7 +1643,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private async void OnRowProjectButtonClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { DataContext: TaskListEntryViewModel { Task: { } item } })
+        if (sender is not Control { DataContext: TaskListEntryViewModel { Task: { } item } })
         {
             return;
         }
@@ -1552,7 +1666,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private async void OnRowLabelsButtonClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { DataContext: TaskListEntryViewModel { Task: { } item } })
+        if (sender is not Control { DataContext: TaskListEntryViewModel { Task: { } item } })
         {
             return;
         }
@@ -1569,7 +1683,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private async void OnRowMoveSpaceButtonClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { DataContext: TaskListEntryViewModel { Task: { } item } })
+        if (sender is not Control { DataContext: TaskListEntryViewModel { Task: { } item } })
         {
             return;
         }
@@ -1589,7 +1703,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private async void OnRowDeleteClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { DataContext: TaskListEntryViewModel { Task: { } item } })
+        if (sender is not Control { DataContext: TaskListEntryViewModel { Task: { } item } })
         {
             return;
         }

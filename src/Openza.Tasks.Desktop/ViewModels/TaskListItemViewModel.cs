@@ -61,6 +61,36 @@ public sealed class TaskListItemViewModel
     public string RowMetadataText => ShowProjectLink ? FormatMetadata(string.Empty) : MetadataText;
     public bool ShowRowMetadataPanel => ShowProjectLink || RowMetadataText.Length > 0;
 
+    // Ring rows show their details on one line at the right, and only what the list does not already say:
+    // no "Today" in Today, and no project inside its own project.
+    public string RowDetailsText => string.Join("   ", new[]
+    {
+        ScheduledTimeText,
+        Task.EffectiveRecurrenceRule is null ? RowDateText : $"Repeats {RowDateText}".Trim(),
+        (Task.SourceIntegrationId ?? Task.IntegrationId) == IntegrationIds.Local ? string.Empty : SourceText,
+        LabelSummaryText,
+        SubtaskProgressText,
+        MatchingSubtaskText,
+        ShowProjectLink || IsProjectView ? string.Empty : ProjectName,
+    }.Where(value => !string.IsNullOrWhiteSpace(value)));
+    public bool HasRowDetails => RowDetailsText.Length > 0;
+
+    private string RowDateText
+    {
+        get
+        {
+            var planned = Task.PlannedOn ?? (Task.PlannedAt is { } plannedAt ? DateOnly.FromDateTime(plannedAt.LocalDateTime) : (DateOnly?)null);
+            var deadline = Task.DeadlineOn ?? (Task.DeadlineAt is { } deadlineAt ? DateOnly.FromDateTime(deadlineAt.LocalDateTime) : (DateOnly?)null);
+            var today = DateOnly.FromDateTime(DateTime.Now);
+            var plannedText = ViewKind == TaskListKind.Today && planned == today ? string.Empty : FormatDateValue(planned);
+            return string.Join("   ", new[]
+            {
+                plannedText,
+                deadline is null ? string.Empty : $"Due {FormatDateValue(deadline).ToLowerInvariant() switch { "today" => "today", "tomorrow" => "tomorrow", _ => FormatDateValue(deadline) }}",
+            }.Where(value => value.Length > 0));
+        }
+    }
+
     private string FormatMetadata(string projectName, bool includeStatus = false) => string.Join(" · ", new[]
     {
         projectName,

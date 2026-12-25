@@ -343,22 +343,89 @@ public sealed partial class DesktopListSwitchingTests(EditorTestSession fixture)
         // Something inside a row takes the focus.
         Named("Complete Captured").Focus();
         window.UpdateLayout();
-        Assert.Equal(7, Actions().Length);
-        var delete = (Button)Named("Delete Captured");
-        Assert.True(delete.Focus(NavigationMethod.Tab));
-        Assert.Same(delete, window.FocusManager!.GetFocusedElement());
+        Assert.Equal(2, Actions().Length);
+        var more = (Button)Named("More actions for Captured");
+        Assert.True(more.Focus(NavigationMethod.Tab));
+        Assert.Same(more, window.FocusManager!.GetFocusedElement());
 
         // The row itself takes the focus, as when arrowing through the list.
         Named("Complete Next one").FindAncestorOfType<ListBoxItem>()!.Focus();
         window.UpdateLayout();
-        Assert.Equal(14, Actions().Length);
-        Assert.Contains(Actions(), button => AutomationProperties.GetName(button) == "Delete Next one");
+        Assert.Equal(4, Actions().Length);
+        Assert.Contains(Actions(), button => AutomationProperties.GetName(button) == "More actions for Next one");
 
         // Pointer.
         var other = Named("Complete No project");
         window.MouseMove(other.TranslatePoint(new Point(60, 10), window)!.Value);
         window.UpdateLayout();
-        Assert.Equal(21, Actions().Length);
+        Assert.Equal(6, Actions().Length);
+    });
+
+    [Fact]
+    public Task A_finished_row_stays_a_moment_after_its_completion_is_saved() => Run(async context =>
+    {
+        var vm = context.Vm;
+        await vm.SelectNavigationAsync(context.List(TaskListKind.Open));
+        bool Listed(string id) => vm.TaskEntries.Any(entry => entry.Task?.Task.Id == id);
+        var captured = vm.Tasks.Single(task => task.Task.Id == "captured").Task;
+        var loose = vm.Tasks.Single(task => task.Task.Id == "loose").Task;
+
+        Assert.True(await vm.ToggleTaskCompletionAsync(captured));
+        // Saved at once; the row stays, showing its filled ring.
+        Assert.True((await context.Store.GetTaskAsync("captured"))!.IsCompleted);
+        Assert.True(vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "captured").Task!.Task.IsCompleted);
+
+        // A second quick finish is saved too, and both rows leave together.
+        Assert.True(await vm.ToggleTaskCompletionAsync(loose));
+        Assert.True((await context.Store.GetTaskAsync("loose"))!.IsCompleted);
+        Assert.True(Listed("captured") && Listed("loose"));
+        await Until(() => !Listed("captured") && !Listed("loose"));
+        Assert.True(vm.ShowUndoTaskBulkAction || vm.StatusMessage == "Task completed");
+    });
+
+    [Fact]
+    public Task A_finished_row_can_be_reopened_while_it_stays() => Run(async context =>
+    {
+        var vm = context.Vm;
+        await vm.SelectNavigationAsync(context.List(TaskListKind.Open));
+        var captured = vm.Tasks.Single(task => task.Task.Id == "captured").Task;
+        Assert.True(await vm.ToggleTaskCompletionAsync(captured));
+        var lingering = vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "captured").Task!.Task;
+        Assert.True(await vm.ToggleTaskCompletionAsync(lingering));
+        Assert.False((await context.Store.GetTaskAsync("captured"))!.IsCompleted);
+        await Task.Delay(MainWindowViewModel.CompletionLingerDelay + TimeSpan.FromMilliseconds(300));
+        Assert.Contains(vm.TaskEntries, entry => entry.Task?.Task.Id == "captured" && !entry.Task.Task.IsCompleted);
+    });
+
+    [Fact]
+    public Task Arrow_keys_move_the_highlight_and_switch_the_open_task_only_when_one_is_open() => Run(async context =>
+    {
+        var window = context.Window;
+        var vm = context.Vm;
+        var list = window.FindControl<ListBox>("TaskList")!;
+        await vm.SelectNavigationAsync(context.List(TaskListKind.Open));
+        window.UpdateLayout();
+        Assert.False(vm.HasSelectedTask);
+        var firstRow = list.Items.Cast<object>().ToList().FindIndex(item => item is TaskListEntryViewModel { Task: not null });
+        list.ScrollIntoView(firstRow);
+        window.UpdateLayout();
+        list.ContainerFromIndex(firstRow)!.Focus();
+
+        // Nothing open: Down only moves the highlight.
+        window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
+        await Until(() => list.SelectedItem is TaskListEntryViewModel { Task: not null });
+        await Task.Delay(150);
+        Assert.False(vm.HasSelectedTask);
+
+        // Enter opens the highlighted task.
+        var highlighted = ((TaskListEntryViewModel)list.SelectedItem!).Task!.Task.Id;
+        window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        await Until(() => vm.SelectedTask?.Task.Id == highlighted);
+
+        // A task open: Down switches the open task.
+        await Task.Delay(100);
+        window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
+        await Until(() => vm.SelectedTask is { } open && open.Task.Id != highlighted);
     });
 
     private Task Run(Func<Context, Task> action, Func<Context, Task>? beforeShow = null, bool realStore = false) => fixture.Session.Dispatch(async () =>

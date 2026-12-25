@@ -47,6 +47,14 @@ These contracts state the intended product meanings. Current behavior, exception
 - An empty message never shows before the list has been read. If a list cannot be read, the previous list stays, the highlight moves back and the error is shown.
 - Picks made while something is still loading are not queued: the last space, list and project asked for is what opens, and choosing the same one again does nothing. A project outside the wanted space opens as All tasks. Connected tasks always belong to the space shown.
 
+## Task list rows
+
+- Each row shows its ring, the title (wrapped, never cut off) and, on the right, quiet details: time, date, labels, subtask progress and, outside project lists, the project. Urgent and high priority show as a red "!" before the details. Today's own date is not repeated in Today.
+- Pointing at or focusing a row swaps its details for two buttons: Date and More. More, or a right-click on the row, lists Date, Project, Labels, Status, Priority, Move to Space, Go to project and Delete. Recently deleted keeps its Restore and Delete forever buttons.
+- Sorting, grouping and the label, priority and repeating filters share one button. While any filter is on, a line above the list says what is shown ("Showing only High priority, repeating tasks") with a Clear button.
+- Completing a row from its ring saves at once. The row keeps its filled ring for about a second, then the list closes up; finishing several in a row closes them up together after the last one, and pressing a lingering row's ring reopens it. Undo works as before.
+- With no task open, Up and Down only move the highlight and Enter opens the highlighted task. With a task open, Up and Down open the next or previous task, saving the open one first.
+
 ## Multi-select and bulk actions
 
 - Ctrl-click, Shift-click, the row checkbox, Shift+Up/Down and Ctrl+A select several tasks. Escape clears the selection. With two or more selected, the details pane is hidden and the bulk action bar shows; when the selection drops back to one, by clicking or because a refresh removed the others, the details show that task.
