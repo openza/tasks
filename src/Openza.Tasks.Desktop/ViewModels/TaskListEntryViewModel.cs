@@ -31,6 +31,12 @@ public sealed class TaskListEntryViewModel : ObservableObject
     /// Takes over another entry's header or task, so that a new list can reuse the rows already on
     /// screen. Only what differs is announced.
     /// </summary>
+    // Re-reads the row's task, for text that depends on today's date ("Tomorrow" becomes "Today").
+    internal void RefreshTask()
+    {
+        if (Task is not null) OnPropertyChanged(nameof(Task));
+    }
+
     internal void Become(TaskListEntryViewModel other)
     {
         var kindChanged = IsHeader != other.IsHeader;

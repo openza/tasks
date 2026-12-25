@@ -45,7 +45,7 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Contains(settings.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == $"App version: {context.Vm.AppVersion}");
         if (!OperatingSystem.IsWindows()) Assert.Equal("MSIX package: Not packaged", context.Vm.PackageVersionText);
         SaveFrame(context.Window, $"{prefix}_4_about");
-        await context.Store.UpsertTaskAsync(new TaskItem { Id = "done", Title = "Completed example", Status = TaskItemStatus.Completed, WorkflowStatus = TaskWorkflowStatus.Next });
+        await context.Store.UpsertTaskAsync(new TaskItem { Id = "done", Title = "Completed example", Status = TaskItemStatus.Completed, WorkflowStatus = TaskWorkflowStatus.Next, ProjectId = "project" });
         await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Completed));
         await Task.Delay(80);
         context.Window.UpdateLayout();
@@ -55,6 +55,8 @@ public sealed partial class DesktopControlBehaviorTests
         var renderedText = completedRow.GetVisualDescendants().OfType<TextBlock>()
             .Select(text => text.Text).Where(text => text is not null).ToArray();
         Assert.Contains("Completed example", renderedText);
+        // A completed row has no project link, so its project shows as plain text.
+        Assert.Contains("Release", renderedText);
         Assert.DoesNotContain(renderedText, text => text == "Next" || text!.Contains("· Next", StringComparison.Ordinal));
         SaveFrame(context.Window, $"{prefix}_5_completed");
     });

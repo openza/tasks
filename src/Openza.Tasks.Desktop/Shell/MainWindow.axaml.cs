@@ -72,6 +72,9 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         Interval = TimeSpan.FromMinutes(1),
     };
     private readonly DispatcherTimer _oneDriveCheckTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    // Notices a new day, so "Today", "Tomorrow" and the date beside Today stay true.
+    private readonly DispatcherTimer _dayTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private DateTime _shownDay = DateTime.Today;
     private readonly DispatcherTimer _cloudPauseTimer = new();
     private readonly DispatcherTimer _databaseChangeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private TaskDatabaseChangeMonitor? _databaseChangeMonitor;
@@ -130,6 +133,16 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         _cloudPauseTimer.Tick += OnCloudPauseTick;
         _oneDriveCheckTimer.Tick += OnOneDriveCheckTick;
         _databaseChangeTimer.Tick += OnDatabaseChangeTick;
+        _dayTimer.Tick += OnDayTimerTick;
+        _dayTimer.Start();
+    }
+
+    private void OnDayTimerTick(object? sender, EventArgs e)
+    {
+        if (DateTime.Today == _shownDay) return;
+        _shownDay = DateTime.Today;
+        ViewModel.RefreshForNewDay();
+        TaskEditor.RefreshFriendlyDates();
     }
 
     public MainWindowViewModel ViewModel { get; }
@@ -256,6 +269,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         _taskSearchTimer.Tick -= OnTaskSearchTick;
         _calendarClockTimer.Stop();
         _calendarClockTimer.Tick -= OnCalendarClockTick;
+        _dayTimer.Stop();
+        _dayTimer.Tick -= OnDayTimerTick;
         _cloudPauseTimer.Stop();
         _cloudPauseTimer.Tick -= OnCloudPauseTick;
         _oneDriveCheckTimer.Stop();
@@ -1441,7 +1456,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         }
 
         ViewModel.SearchText = SearchBox.Text ?? string.Empty;
-        UpdateListSearchVisibility();
+        // A focused box stays open while its query is cleared, so a new one can be typed.
+        if (!SearchBox.IsFocused) UpdateListSearchVisibility();
         _taskSearchTimer.Stop();
         _taskSearchTimer.Start();
     }
