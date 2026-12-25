@@ -2697,19 +2697,36 @@ public sealed partial class DesktopControlBehaviorTests
     [Fact]
     public Task Inspector_status_project_move_and_delete_controls_persist_changes() => Run(async context =>
     {
-        foreach (var (index, expected) in new[] { (0, TaskItemStatus.Inbox), (1, TaskItemStatus.Next), (2, TaskItemStatus.Waiting),
-            (3, TaskItemStatus.Someday), (4, TaskItemStatus.Completed), (5, TaskItemStatus.None) })
+        // The status row sets the workflow status only. The ring completes. Neither changes the other.
+        foreach (var (choice, completeFirst, expected) in new[] { ("Inbox", false, TaskWorkflowStatus.Inbox), ("Next", false, TaskWorkflowStatus.Next),
+            ("Waiting For", false, TaskWorkflowStatus.Waiting), ("Someday", false, TaskWorkflowStatus.Someday), ("None", true, TaskWorkflowStatus.None) })
         {
             var task = (await context.Store.GetTaskAsync("task-0"))!;
             await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == (task.IsCompleted ? TaskListKind.Completed : TaskListKind.Open)));
             await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
             await Task.Delay(60); context.Window.UpdateLayout();
-            context.Window.FindControl<Border>("DetailsPane")!.GetVisualDescendants().OfType<ComboBox>()
-                .Single(box => AutomationProperties.GetName(box) == "Task status").SelectedIndex = index;
-            await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.Status == expected);
+            var detailsPane = context.Window.FindControl<Border>("DetailsPane")!;
+            if (completeFirst)
+            {
+                detailsPane.GetVisualDescendants().OfType<StatusRing>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.IsCompleted);
+                await Until(() => !context.Vm.IsBusy && !context.Vm.IsUpdatingDetails);
+                Assert.Equal(TaskWorkflowStatus.Someday, (await context.Store.GetTaskAsync("task-0"))!.WorkflowStatus);
+                await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Completed));
+                await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
+                await Task.Delay(60); context.Window.UpdateLayout();
+                Assert.Equal(TaskWorkflowStatus.Someday, detailsPane.GetVisualDescendants().OfType<StatusPicker>().Single().SelectedStatus);
+            }
+            var before = (await context.Store.GetTaskAsync("task-0"))!;
+            detailsPane.GetVisualDescendants().OfType<StatusPicker>().Single().GetVisualDescendants().OfType<RadioButton>()
+                .Single(button => AutomationProperties.GetName(button) == choice).IsChecked = true;
+            await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.WorkflowStatus == expected);
             await Until(() => !context.Vm.IsBusy && !context.Vm.IsUpdatingDetails);
+            var after = (await context.Store.GetTaskAsync("task-0"))!;
+            Assert.Equal(before.IsCompleted, after.IsCompleted);
+            Assert.Equal(before.ProjectId, after.ProjectId);
         }
-        await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+        await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Completed));
         await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
         context.Window.UpdateLayout();
         var pane = context.Window.FindControl<Border>("DetailsPane")!;
@@ -2721,25 +2738,21 @@ public sealed partial class DesktopControlBehaviorTests
         Click(picker, "Choose");
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.ProjectId is null);
         await context.Vm.CreateSpaceAsync("Move destination");
-        var trigger = FindButton(pane, "Move to space");
-        trigger.Flyout!.ShowAt(trigger); context.Window.UpdateLayout();
-        var content = (ItemsControl)((Flyout)trigger.Flyout).Content!;
-        content.GetVisualDescendants().OfType<Button>().Single(button => button.DataContext is SpaceNavigationItemViewModel { Title: "Move destination" })
-            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        context.Window.ClickEditorMoreMenuItem("Move destination");
         var destination = context.Vm.EditableSpaceItems.Single(item => item.Title == "Move destination");
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.SpaceId == destination.SpaceId);
-        trigger.Flyout.Hide(); await Until(() => !context.Vm.IsBusy);
+        await Until(() => !context.Vm.IsBusy);
         await context.Vm.SelectSpaceAsync(destination);
         await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
         await context.Store.UpsertTaskAsync(new TaskItem
         {
             Id = "delete-child", Title = "Subtask", ParentId = "task-0", SpaceId = destination.SpaceId!,
         });
-        Click(pane, "Delete");
+        context.Window.ClickEditorMoreMenuItem("Delete");
         await Until(() => context.Window.OwnedWindows.OfType<ConfirmWindow>().Any());
         Click(context.Window.OwnedWindows.OfType<ConfirmWindow>().Single(), "Cancel");
         Assert.NotNull(await context.Store.GetTaskAsync("task-0"));
-        Click(pane, "Delete");
+        context.Window.ClickEditorMoreMenuItem("Delete");
         await Until(() => context.Window.OwnedWindows.OfType<ConfirmWindow>().Any());
         Click(context.Window.OwnedWindows.OfType<ConfirmWindow>().Single(), "Delete");
         await UntilAsync(async () => await context.Store.GetTaskAsync("task-0") is null);
@@ -2812,7 +2825,7 @@ public sealed partial class DesktopControlBehaviorTests
         });
         await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
         context.Window.UpdateLayout();
-        Click(context.Window.FindControl<Border>("DetailsPane")!, context.Vm.GitHubActionText);
+        context.Window.ClickEditorMoreMenuItem(context.Vm.GitHubActionText);
         await Until(() => context.Window.OwnedWindows.Any(window => window.Title == "GitHub issue"));
         var dialog = context.Window.OwnedWindows.Single(window => window.Title == "GitHub issue");
         Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), text => text.Text!.Contains("cannot access this issue"));
@@ -2840,8 +2853,7 @@ public sealed partial class DesktopControlBehaviorTests
 
         context.Vm.SelectedTask = context.Vm.Tasks.Single(item => item.Task.Id == "task-1");
         Assert.Null(context.Vm.SelectedGitHubLink);
-        var button = context.Window.FindEditorControl<Button>("DetailGitHubButton")!;
-        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        context.Window.FindEditorControl<MenuItem>("DetailGitHubMenuItem")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
         await Until(() => context.Window.OwnedWindows.Any(window => window.Title == "GitHub issue"));
         var dialog = context.Window.OwnedWindows.Single(window => window.Title == "GitHub issue");
@@ -2892,5 +2904,110 @@ public sealed partial class DesktopControlBehaviorTests
         await Until(() => context.Vm.IsStatusMessagePersistent);
         Assert.NotNull(await context.Store.GetTaskAsync("task-0"));
         Click(settings, "Close");
+    });
+
+    [Fact]
+    public Task Open_task_shows_back_only_when_it_covers_the_list() => Run(async context =>
+    {
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
+        foreach (var (width, covers) in new[] { (920d, true), (1440d, false) })
+        {
+            context.Window.Width = width;
+            await Task.Delay(60); context.Window.UpdateLayout();
+            Assert.Equal(covers, context.Window.FindEditorControl<Button>("DetailBackButton")!.IsVisible);
+            Assert.Equal(!covers, context.Window.FindEditorControl<Button>("DetailCloseButton")!.IsVisible);
+        }
+        context.Window.Width = 920;
+        await Task.Delay(60); context.Window.UpdateLayout();
+        context.Window.FindEditorControl<Button>("DetailBackButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !context.Vm.HasSelectedTask);
+    });
+
+    [Fact]
+    public Task Status_row_arrow_keys_choose_and_save_without_changing_project_or_completion() => Run(async context =>
+    {
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == "task-0"));
+        await Task.Delay(60); context.Window.UpdateLayout();
+        var before = (await context.Store.GetTaskAsync("task-0"))!;
+        var picker = context.Window.FindEditorControl<StatusPicker>("DetailStatusPicker")!;
+        var buttons = picker.GetVisualDescendants().OfType<RadioButton>().ToArray();
+        Assert.Equal(new[] { "Inbox", "Next", "Waiting For", "Someday", "None" }, buttons.Select(AutomationProperties.GetName));
+        Assert.Single(buttons, button => button.IsTabStop);
+        var start = Array.FindIndex(buttons, button => button.IsChecked == true);
+        picker.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right });
+        var expected = StatusPicker.Choices[(start + 1) % buttons.Length];
+        await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.WorkflowStatus == expected);
+        var after = (await context.Store.GetTaskAsync("task-0"))!;
+        Assert.Equal(before.ProjectId, after.ProjectId);
+        Assert.Equal(before.IsCompleted, after.IsCompleted);
+        Assert.True(buttons[(start + 1) % buttons.Length].IsTabStop);
+    });
+
+    [Fact]
+    public Task Unset_details_hide_behind_add_detail_and_stay_once_shown() => Run(async context =>
+    {
+        var task = context.Vm.Tasks.First(item => item.Task.DeadlineOn is null && item.Task.DeadlineAt is null);
+        await context.Vm.SelectTaskAsync(task);
+        await Task.Delay(120); context.Window.UpdateLayout();
+        var deadlineLine = context.Window.FindEditorControl<Control>("DetailDeadlineLine")!;
+        var addDetail = context.Window.FindEditorControl<Button>("DetailAddDetailButton")!;
+        Assert.False(deadlineLine.IsVisible);
+        Assert.True(addDetail.IsVisible);
+        Assert.Equal(context.Vm.DetailDate is not null, context.Window.FindEditorControl<Control>("DetailDateLine")!.IsVisible);
+
+        var menu = (MenuFlyout)addDetail.Flyout!;
+        var item = menu.Items.OfType<MenuItem>().Single(entry => Equals(entry.Header, "Deadline"));
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await Until(() => deadlineLine.IsVisible);
+        Assert.DoesNotContain(menu.Items.OfType<MenuItem>(), entry => Equals(entry.Header, "Deadline"));
+
+        // A shown detail stays while the task is open, even when still empty.
+        context.Vm.DetailPriorityIndex = context.Vm.DetailPriorityIndex;
+        await Task.Delay(120);
+        Assert.True(deadlineLine.IsVisible);
+
+        // Another task starts again from its own set details.
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.First(other => other.Task.Id != task.Task.Id && other.Task.DeadlineOn is null && other.Task.DeadlineAt is null));
+        await Until(() => !deadlineLine.IsVisible);
+    });
+
+    [Fact]
+    public Task Set_details_always_show_their_line() => Run(async context =>
+    {
+        var task = context.Vm.Tasks.First();
+        await context.Vm.SelectTaskAsync(task);
+        await Task.Delay(120);
+        var deadlineLine = context.Window.FindEditorControl<Control>("DetailDeadlineLine")!;
+        context.Vm.DetailDeadline = DateTimeOffset.Now.Date.AddDays(3);
+        await Until(() => deadlineLine.IsVisible);
+        context.Vm.DetailDeadline = null;
+        await Task.Delay(120);
+        Assert.True(deadlineLine.IsVisible);
+    });
+
+    [Fact]
+    public Task Changed_open_task_keeps_its_row_until_closed() => Run(async context =>
+    {
+        var existing = (await context.Store.GetTaskAsync("task-0"))!;
+        var task = existing with
+        {
+            Id = "kept-row-task", Title = "Water the seedlings", CompletionState = TaskCompletionState.Open,
+            PlannedOn = DateOnly.FromDateTime(DateTime.Today), ScheduledStart = null, ScheduledEnd = null,
+        };
+        await context.Store.UpsertTaskAsync(task);
+        await context.Vm.SelectNavigationAsync(context.Vm.NavigationItems.Single(item => item.Kind == TaskListKind.Today));
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.Single(item => item.Task.Id == task.Id));
+        var index = context.Vm.Tasks.IndexOf(context.Vm.SelectedTask!);
+
+        context.Vm.DetailDate = DateTimeOffset.Now.Date.AddDays(1);
+        Assert.True(await context.Vm.SaveSelectedAsync());
+        await context.Vm.RefreshExternalTaskChangesAsync();
+        var kept = Assert.Single(context.Vm.Tasks, item => item.Task.Id == task.Id);
+        Assert.Equal(DateOnly.FromDateTime(DateTime.Today.AddDays(1)), kept.Task.PlannedOn);
+        // It keeps its place, so Up and Down still reach its neighbours.
+        Assert.Equal(index, context.Vm.Tasks.IndexOf(kept));
+
+        await context.Vm.SelectTaskAsync(context.Vm.Tasks.First(item => item.Task.Id != task.Id));
+        await Until(() => context.Vm.Tasks.All(item => item.Task.Id != task.Id));
     });
 }

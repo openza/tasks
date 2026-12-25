@@ -77,6 +77,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string _detailNotes = string.Empty;
     private int _detailStatusIndex;
     private bool _detailWorkflowDraftPreservesCompletion;
+    private string _detailSaveText = string.Empty;
+    private string? _keptOpenRowId;
+    private TaskQuery? _lastShownQuery;
     private int _detailPriorityIndex = 1;
     private DateTimeOffset? _detailDate;
     private DateTimeOffset? _detailDeadline;
@@ -377,11 +380,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 using var detailUpdate = BeginDetailUpdate();
                 if (taskChanged)
                 {
+                    if (_keptOpenRowId is not null && _keptOpenRowId != value?.Task.Id)
+                    {
+                        // The kept row goes where it belongs once its task is no longer open.
+                        _keptOpenRowId = null;
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = RefreshAsync());
+                    }
+                    DetailSaveText = string.Empty;
                     Subtasks.Clear();
                     RefreshVisibleSubtasks();
                     SetSelectedGitHubLink(null);
                 }
                 LoadDetails(value?.Task);
+                OnPropertyChanged(nameof(DetailWorkflowStatus));
                 OnPropertyChanged(nameof(HasSelectedTask));
                 OnPropertyChanged(nameof(HasNoSelectedTask));
                 OnPropertyChanged(nameof(CanGoToSelectedTaskProject));
@@ -824,8 +835,36 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 if (_detailUpdateDepth == 0) _detailWorkflowDraftPreservesCompletion = false;
                 MarkDetailEdited();
+                OnPropertyChanged(nameof(DetailWorkflowStatus));
             }
         }
+    }
+
+    /// <summary>
+    /// The open task's workflow status, as the status row shows it. A completed task keeps
+    /// its workflow status, so choosing one here never reopens or completes the task, and
+    /// never changes its project.
+    /// </summary>
+    public TaskWorkflowStatus DetailWorkflowStatus
+    {
+        get => StatusFromIndex(DetailStatusIndex) is TaskItemStatus.Completed or TaskItemStatus.Cancelled
+            ? SelectedTask?.Task.WorkflowStatus ?? TaskWorkflowStatus.Inbox
+            : StatusFromIndex(DetailStatusIndex).ToWorkflowStatus();
+        set
+        {
+            if (value == DetailWorkflowStatus) return;
+            var keepCompletion = SelectedTask?.Task.IsCompleted == true &&
+                (_detailWorkflowDraftPreservesCompletion || StatusFromIndex(DetailStatusIndex) == TaskItemStatus.Completed);
+            DetailStatusIndex = StatusIndex(value.ToLegacyStatus(TaskCompletionState.Open));
+            if (keepCompletion) _detailWorkflowDraftPreservesCompletion = true;
+        }
+    }
+
+    /// <summary>"Saving…", "Saved" or "Not saved" for the open task; empty until it is edited.</summary>
+    public string DetailSaveText
+    {
+        get => _detailSaveText;
+        private set => SetProperty(ref _detailSaveText, value);
     }
 
     public int DetailPriorityIndex
@@ -2794,6 +2833,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (!ValidateDetailReminder() || !ValidateDetailSchedule()) return false;
         var taskId = SelectedTask.Task.Id;
         var valid = true;
+        var anySaved = false;
+        var saveTextBefore = DetailSaveText;
+        DetailSaveText = "Saving…";
         var succeeded = await RunBusyAsync(async () =>
         {
             if (SelectedTask?.Task is not { } baseline || baseline.Id != taskId) return;
@@ -2806,6 +2848,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 {
                     await _taskService.UpdateTaskFromSnapshotAsync(request, baseline);
                     savedChanges = true;
+                    anySaved = true;
                 }
 
                 if (draft.Version == _detailEditVersion && savedChanges)
@@ -2840,6 +2883,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 return;
             }
         });
+        // Say "Saved" only when something was saved, so opening a task does not claim it.
+        if (SelectedTask?.Task.Id == taskId)
+            DetailSaveText = !(succeeded && valid) ? "Not saved" : anySaved ? "Saved" : saveTextBefore;
         return succeeded && valid;
     }
 
@@ -3209,6 +3255,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var viewKind = query.Kind;
         // Another list's rows share nothing worth keeping. Within one list they are matched up, which
         // keeps the selection, keyboard focus and scroll position.
+        // The open task keeps its row in this list until the panel closes
+        // or another task opens, even if an edit means it no longer belongs here.
+        // A new search, filter or sort is the person's own choice, so the list follows it at once.
+        var sameQuery = query == _lastShownQuery;
+        _lastShownQuery = query;
+        _keptOpenRowId = null;
+        if (!contextChanged && sameQuery && SelectedTask?.Task.Id is { } openId && visibleRows.All(row => row.Task.Id != openId) &&
+            Tasks.FirstOrDefault(row => row.Task.Id == openId) is { } oldRow &&
+            snapshot.AllSpaceTasks.FirstOrDefault(task => task.Id == openId) is { IsCompleted: false } kept)
+        {
+            var names = projects.ToDictionary(project => project.Id, project => project.Name, StringComparer.Ordinal);
+            var keptRow = new TaskListItemViewModel(kept, names.GetValueOrDefault(kept.ProjectId ?? string.Empty), query.Kind, isProjectView,
+                subtaskProgress.GetValueOrDefault(kept.Id, string.Empty), matchingSubtasks.GetValueOrDefault(kept.Id, string.Empty));
+            var rows = visibleRows.ToList();
+            rows.Insert(Math.Min(Tasks.IndexOf(oldRow), rows.Count), keptRow);
+            visibleRows = rows.ToArray();
+            _keptOpenRowId = openId;
+        }
         if (contextChanged) ReplaceRows(visibleRows, projects);
         else
         {

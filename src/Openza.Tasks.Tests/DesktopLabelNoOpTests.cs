@@ -100,6 +100,8 @@ public sealed class DesktopLabelNoOpTests(EditorTestSession fixture)
                 box.Text = typedName;
                 box.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
                 Assert.Equal(storedName, Assert.Single(vm.DetailLabelItems));
+                Assert.True(string.IsNullOrEmpty(box.Text), "The label box clears after Enter.");
+                Assert.Null(box.SelectedItem);
                 Assert.Equivalent(before, await store.GetTaskAsync("a"), strict: true);
 
                 // Also exercise serialized editor input, with and without another real edit.

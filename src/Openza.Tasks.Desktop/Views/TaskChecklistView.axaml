@@ -1,0 +1,30 @@
+<UserControl
+    x:Class="Openza.Tasks.Desktop.Views.TaskChecklistView"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Styles>
+        <!-- Checklist items keep a plain circle: they have no visible status. -->
+        <Style Selector="CheckBox.checklist-item /template/ Border#NormalRectangle">
+            <Setter Property="CornerRadius" Value="10" />
+        </Style>
+    </UserControl.Styles>
+    <!-- The open task's subtasks, under the notes. Room is left for "Add item…" as the last
+         line, which comes with checklists (openza/tasks#206). -->
+    <StackPanel IsVisible="{Binding HasSubtasks}" Spacing="2">
+        <TextBlock Margin="10,0,0,2" FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding SubtasksProgressText, StringFormat='Subtasks · {0}'}"/>
+        <ItemsControl x:Name="ChecklistItems" ItemsSource="{Binding VisibleSubtasks}">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Grid Margin="8,2" ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                        <CheckBox Classes="checklist-item" VerticalAlignment="Center" AutomationProperties.Name="{Binding Title, StringFormat='Complete {0}'}" IsChecked="{Binding IsCompleted, Mode=OneWay}" Click="OnSubtaskCompletionClicked"/>
+                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Title}" TextWrapping="Wrap"/>
+                            <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" IsVisible="{Binding SubtaskMetadataText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding SubtaskMetadataText}" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                    </Grid>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button HorizontalAlignment="Left" Margin="4,0,0,0" Padding="6,4" Background="Transparent" BorderThickness="0" Click="OnToggleSubtasksClicked" Content="{Binding SubtasksToggleText}" IsVisible="{Binding CanToggleSubtasks}"/>
+    </StackPanel>
+</UserControl>

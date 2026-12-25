@@ -28,6 +28,11 @@
             <SolidColorBrush x:Key="OpenzaNavSelectedPressedBrush" Color="#DDE3EA" />
             <SolidColorBrush x:Key="OpenzaDangerBrush" Color="#B42318" />
             <SolidColorBrush x:Key="OpenzaOnDangerBrush" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="OpenzaPanelSurfaceBrush" Color="#EEF2F6" />
+            <SolidColorBrush x:Key="OpenzaPanelRailBrush" Color="#CBD5E1" />
+            <SolidColorBrush x:Key="OpenzaPanelHoverBrush" Color="#E2E8F0" />
+            <SolidColorBrush x:Key="OpenzaPanelFieldBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="OpenzaPanelFocusBrush" Color="#64748B" />
             <!-- The charcoal sidebar keeps its own colours, so nothing meant for the light page lands on it. -->
             <SolidColorBrush x:Key="OpenzaSidebarBackgroundBrush" Color="#1E293B" />
             <SolidColorBrush x:Key="OpenzaSidebarHoverBrush" Color="#293649" />
@@ -64,6 +69,11 @@
             <SolidColorBrush x:Key="OpenzaNavSelectedPressedBrush" Color="#334155" />
             <SolidColorBrush x:Key="OpenzaDangerBrush" Color="#F87171" />
             <SolidColorBrush x:Key="OpenzaOnDangerBrush" Color="#1F0A0A" />
+            <SolidColorBrush x:Key="OpenzaPanelSurfaceBrush" Color="#1B2434" />
+            <SolidColorBrush x:Key="OpenzaPanelRailBrush" Color="#3B4A61" />
+            <SolidColorBrush x:Key="OpenzaPanelHoverBrush" Color="#243044" />
+            <SolidColorBrush x:Key="OpenzaPanelFieldBrush" Color="#121A28" />
+            <SolidColorBrush x:Key="OpenzaPanelFocusBrush" Color="#94A3B8" />
             <!-- The charcoal sidebar keeps its own colours, so nothing meant for the light page lands on it. -->
             <SolidColorBrush x:Key="OpenzaSidebarBackgroundBrush" Color="#0B1019" />
             <SolidColorBrush x:Key="OpenzaSidebarHoverBrush" Color="#172033" />

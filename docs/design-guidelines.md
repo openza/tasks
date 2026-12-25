@@ -27,6 +27,19 @@ The ring at the start of a task shows its status and completes it. It is `Views/
 - Screen readers hear the name "Complete *title*" and the help text "Status: *status*". The row's own name also ends with the status, because the help text is not always read.
 - Rows, the Calendar's Today panel and the open task use the ring. Subtasks keep a plain check box. Row text no longer repeats the status, because the ring shows it. Recently deleted rows show no ring but keep its space.
 
+### Open task
+
+The open task is a page about the task, not a form. It is `Views/TaskEditorView` in the side panel, on the slate surface (`OpenzaPanelSurfaceBrush`).
+
+- The ring and title come first, with a line hanging from the ring. On that line, in order: notes, subtasks (`Views/TaskChecklistView`, plain circles, room for "Add item…"), the status row, then the details. Saved and More sit at the bottom.
+- The status row (`Views/StatusPicker`) is a radio group of Inbox, Next, Waiting For, Someday and None, with their marks. The chosen one uses the accent surface. Tab reaches the chosen status and the arrow keys choose another. Completion is not a choice here; the ring completes and reopens.
+- Each detail is one line: an icon, then its value. Only details that are set show a line; the rest wait behind "Add detail", a menu that adds the line and opens its choice. A line shown while the task is open stays until another task opens, so clearing a value does not make the line jump away. Fields show no box until pointed at or typed in. Pressing a date opens its calendar. Hints that used to be visible text (what a time block is, that reminders stay on this device) are in the icon's tooltip; the reminder note shows once a reminder is set.
+- More holds Copy, Go to project, Move to space, the GitHub issue and Delete. The footer says Saved only after something was saved, and Not saved when a save fails.
+- The source date message sits under the title and is never hidden. Source details and Task information are closed sections at the bottom.
+- When the panel covers the list in a narrow window, it shows Back in place of Close.
+- An edit that moves the open task out of the list (a new date, project or status) does not take its row away while it is open; the row updates in place and leaves when the task closes.
+- Panel colours are `OpenzaPanelSurfaceBrush`, `OpenzaPanelRailBrush`, `OpenzaPanelHoverBrush`, `OpenzaPanelFieldBrush` and `OpenzaPanelFocusBrush`; high contrast maps them to the system window and text colours.
+
 ### Charcoal sidebar
 
 The sidebar is charcoal in both themes: `#1E293B` in light and `#0B1019` in dark. It has its own named colours, `OpenzaSidebar*Brush` in `Styles/DesignTokens.axaml` (background, hover, selected, selected hover, separator, text, selected text, count and focus), so nothing meant for the light page lands on it. Its styles are scoped to `Border.sidebar` in `App.axaml` and change no shared colour.

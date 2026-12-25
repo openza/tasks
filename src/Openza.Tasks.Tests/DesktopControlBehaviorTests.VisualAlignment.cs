@@ -105,7 +105,7 @@ public sealed partial class DesktopControlBehaviorTests
         var pane = window.FindControl<Border>("DetailsPane")!;
         var bar = window.FindEditorControl<Grid>("DetailActionBar")!;
         Assert.True(pane.IsVisible);
-        var icons = new[] { "DetailCopyButton", "DetailGitHubButton", "DetailMoveButton" }
+        var icons = new[] { "DetailMoreButton" }
             .Select(name => window.FindEditorControl<Button>(name)!).ToArray();
         foreach (var button in icons)
         {

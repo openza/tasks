@@ -1,7 +1,9 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Openza.Tasks.Desktop.ViewModels;
 
 namespace Openza.Tasks.Desktop.Views;
@@ -21,9 +23,157 @@ public sealed partial class TaskEditorView : UserControl
         LabelSuggestionBox.OpenSuggestionsOnClick(DetailLabelsBox);
         foreach (var picker in new[] { DetailDatePicker, DetailDeadlinePicker, DetailScheduleDatePicker, DetailReminderPicker })
             DatePickerTyping.TypeIntoBoxWhenCalendarIsOpen(picker);
+        // Pressing a date opens its calendar, as pressing any other detail opens its choice.
+        // Typing a date still works by keyboard.
+        foreach (var picker in new[] { DetailDatePicker, DetailDeadlinePicker, DetailScheduleDatePicker, DetailReminderPicker })
+        {
+            picker.AddHandler(PointerReleasedEvent, (_, e) =>
+            {
+                // Only a press on the date itself: a day picked in the open calendar also
+                // reaches here, and must not open it again.
+                if (picker.IsEnabled && !picker.IsDropDownOpen && e.InitialPressMouseButton == MouseButton.Left &&
+                    e.Source is Visual source && source.FindAncestorOfType<TextBox>(includeSelf: true)?.TemplatedParent == picker)
+                    picker.IsDropDownOpen = true;
+            }, RoutingStrategies.Bubble, handledEventsToo: true);
+        }
+        _lines =
+        [
+            new("Project", "Folder", DetailProjectLine, vm => vm.DetailProject?.ProjectId is not null, () => DetailProjectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent))),
+            new("Date", "Calendar", DetailDateLine, vm => vm.DetailDate is not null, () => OpenPicker(DetailDatePicker)),
+            new("Deadline", "Flag", DetailDeadlineLine, vm => vm.DetailDeadline is not null, () => OpenPicker(DetailDeadlinePicker)),
+            new("Time block", "CalendarClock", DetailTimeBlockLine, vm => vm.HasDetailSchedule, () => OpenPicker(DetailScheduleDatePicker)),
+            new("Priority", "Important", DetailPriorityLine, vm => vm.DetailPriorityIndex != 2, () => { DetailPriorityBox.Focus(); DetailPriorityBox.IsDropDownOpen = true; }),
+            new("Label", "Tag", DetailLabelsLine, vm => vm.DetailLabelItems.Count > 0, () => DetailLabelsBox.Focus()),
+            new("Repeat", "ArrowRepeatAll", DetailRepeatLine, vm => vm.DetailRepeat.KindIndex != 0, () => DetailRepeatPicker.Focus()),
+            new("Reminder", "Alert", DetailReminderLine, vm => vm.DetailReminder is not null, () => OpenPicker(DetailReminderPicker)),
+        ];
+        DataContextChanged += (_, _) => { if (VisualRoot is not null) WatchViewModel(); };
+    }
+
+    // Details that are not set hide behind Add detail. A detail that has
+    // been shown stays shown until another task opens, so clearing it does not make it jump away.
+    private sealed record DetailLine(string Name, string Icon, Control Line, Func<MainWindowViewModel, bool> IsSet, Action Open);
+    private readonly DetailLine[] _lines;
+    private readonly HashSet<string> _shownLines = [];
+    private MainWindowViewModel? _watched;
+    private string? _linesTaskId;
+
+    // Watch the window's view model only while shown, so a closed window leaves nothing behind.
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        WatchViewModel();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        WatchViewModel(stop: true);
+    }
+
+    private void WatchViewModel(bool stop = false)
+    {
+        if (_watched is not null)
+        {
+            _watched.PropertyChanged -= OnViewModelPropertyChanged;
+            _watched.DetailLabelItems.CollectionChanged -= OnLabelsChanged;
+            _watched.DetailRepeat.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+        _watched = stop ? null : ViewModel;
+        if (_watched is not null)
+        {
+            _watched.PropertyChanged += OnViewModelPropertyChanged;
+            _watched.DetailLabelItems.CollectionChanged += OnLabelsChanged;
+            _watched.DetailRepeat.PropertyChanged += OnViewModelPropertyChanged;
+        }
+        if (!stop) UpdateLines();
+    }
+
+    private void OnLabelsChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => QueueUpdateLines();
+
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => QueueUpdateLines();
+
+    // The editor is filled one field at a time; look at the lines once it has finished.
+    private bool _linesQueued;
+    private void QueueUpdateLines()
+    {
+        if (_linesQueued) return;
+        _linesQueued = true;
+        Dispatcher.UIThread.Post(() => { _linesQueued = false; UpdateLines(); }, DispatcherPriority.Background);
+    }
+
+    private void UpdateLines()
+    {
+        if (_watched is not { } viewModel) return;
+        if (viewModel.IsUpdatingDetails) { QueueUpdateLines(); return; }
+        var taskId = viewModel.SelectedTask?.Task.Id;
+        if (taskId != _linesTaskId)
+        {
+            _linesTaskId = taskId;
+            _shownLines.Clear();
+        }
+        var hidden = 0;
+        foreach (var line in _lines)
+        {
+            if (line.IsSet(viewModel)) _shownLines.Add(line.Name);
+            line.Line.IsVisible = _shownLines.Contains(line.Name);
+            if (!line.Line.IsVisible) hidden++;
+        }
+        DetailAddDetailButton.IsVisible = hidden > 0;
+        FillAddDetailMenu();
+    }
+
+    private void FillAddDetailMenu()
+    {
+        AddDetailMenu.Items.Clear();
+        foreach (var line in _lines.Where(line => !line.Line.IsVisible))
+        {
+            var item = new MenuItem
+            {
+                Header = line.Name,
+                Icon = new FluentIcons.Avalonia.FluentIcon { Icon = Enum.Parse<FluentIcons.Common.Icon>(line.Icon), FontSize = 16 },
+            };
+            item.Click += (_, _) =>
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    _shownLines.Add(line.Name);
+                    UpdateLines();
+                    Dispatcher.UIThread.Post(() => line.Open(), DispatcherPriority.Background);
+                }, DispatcherPriority.Background);
+            };
+            AddDetailMenu.Items.Add(item);
+        }
+    }
+
+    private MenuFlyout AddDetailMenu => (MenuFlyout)DetailAddDetailButton.Flyout!;
+
+    private static void OpenPicker(CalendarDatePicker picker)
+    {
+        picker.Focus();
+        picker.IsDropDownOpen = true;
     }
 
     public ITaskEditorHost? Host { get; set; }
+
+    /// <summary>
+    /// True when the panel covers the task list, in a narrow window. It then shows Back,
+    /// which returns to the list, in place of Close.
+    /// </summary>
+    public bool CoversList
+    {
+        get => DetailBackButton.IsVisible;
+        set
+        {
+            DetailBackButton.IsVisible = value;
+            DetailCloseButton.IsVisible = !value;
+            // Keep the line hanging from the ring, which Back moves to the right.
+            var shift = value ? 36 : 0;
+            DetailRail.Margin = new Thickness(31 + shift, 0, 14, 0);
+            SourceDateMessage.Margin = new Thickness(56 + shift, 10, 20, 0);
+            DetailActionBar.Margin = new Thickness(51 + shift, 6, 14, 12);
+        }
+    }
 
     private MainWindowViewModel? ViewModel => DataContext as MainWindowViewModel;
 
@@ -49,8 +199,6 @@ public sealed partial class TaskEditorView : UserControl
 
     private void OnCloseDetailsClicked(object? sender, RoutedEventArgs e) => Host?.OnCloseDetailsClicked(sender, e);
 
-    private void OnSubtaskCompletionClicked(object? sender, RoutedEventArgs e) => Host?.OnSubtaskCompletionClicked(sender, e);
-
     private void OnToggleCompletionClicked(object? sender, RoutedEventArgs e) => Host?.OnToggleCompletionClicked(sender, e);
 
     private void OnDetailEditorLostFocus(object? sender, RoutedEventArgs e) => Host?.OnDetailEditorLostFocus(sender, e);
@@ -67,7 +215,30 @@ public sealed partial class TaskEditorView : UserControl
 
     private void OnDeleteTaskClicked(object? sender, RoutedEventArgs e) => Host?.OnDeleteTaskClicked(sender, e);
 
-    private void OnToggleSubtasksClicked(object? sender, RoutedEventArgs e) => ViewModel?.ToggleSubtasks();
+    internal void OnSubtaskCompletionClickedFromChecklist(object? sender, RoutedEventArgs e) => Host?.OnSubtaskCompletionClicked(sender, e);
+
+    private async void OnDetailStatusChosen(object? sender, RoutedEventArgs e)
+    {
+        // The status row keeps focus, so the arrow keys can go on choosing.
+        if (CanSaveDetails)
+        {
+            await ViewModel!.SaveSelectedAsync();
+        }
+    }
+
+    // Move to space lists the spaces as they are when the menu opens.
+    private void OnMoreMenuOpening(object? sender, EventArgs e)
+    {
+        if (ViewModel is not { } viewModel) return;
+        DetailMoveMenu.Items.Clear();
+        foreach (var space in viewModel.EditableSpaceItems)
+        {
+            var item = new MenuItem { Header = space.Title, Tag = space };
+            item.Click += OnMoveTaskToSpaceClicked;
+            DetailMoveMenu.Items.Add(item);
+        }
+        DetailMoveMenu.IsEnabled = DetailMoveMenu.Items.Count > 0;
+    }
 
     private async void OnUseSourceDatesClicked(object? sender, RoutedEventArgs e)
     {
@@ -172,8 +343,8 @@ public sealed partial class TaskEditorView : UserControl
         if (ViewModel is not { HasSelectedTask: true } viewModel) return;
         var selected = viewModel.SelectedTask;
         viewModel.ClearDetailSchedule();
-        await viewModel.SaveSelectedAsync();
-        if (selected is not null) viewModel.CalendarDay.AnnounceUnscheduled(selected);
+        // Say "Unscheduled" only once the change is saved.
+        if (await viewModel.SaveSelectedAsync() && selected is not null) viewModel.CalendarDay.AnnounceUnscheduled(selected);
     }
 
     private async void OnReminderDateChanged(object? sender, SelectionChangedEventArgs e)

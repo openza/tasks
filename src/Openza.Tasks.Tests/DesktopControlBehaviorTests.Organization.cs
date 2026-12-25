@@ -111,10 +111,9 @@ public sealed partial class DesktopControlBehaviorTests
             Assert.InRange(left, 0, pane.Bounds.Width - button.Bounds.Width);
         }
         SaveFrame(context.Window, $"source-date-actions-{useSource}");
-        var source = pane.GetVisualDescendants().OfType<Expander>().Single();
+        var source = context.Window.FindEditorControl<Expander>("SourceSection")!;
         source.IsExpanded = false; source.IsExpanded = true; Assert.True(source.IsExpanded);
-        var copy = (MenuFlyout)FindButton(pane, "Copy task").Flyout!;
-        copy.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "Copy source")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        context.Window.ClickEditorMoreMenuItem("Copy source");
         await UntilAsync(async () => (await context.Window.Clipboard!.TryGetTextAsync())!.Contains("Remote title"));
         Click(pane, useSource ? context.Vm.UseSourceDatesText : "Keep Openza date");
         await Until(() => !context.Vm.HasSourceDateMismatch && !context.Vm.IsBusy);
