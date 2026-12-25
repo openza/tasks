@@ -200,7 +200,7 @@ public sealed partial class MainWindowViewModel
         nameof(IsCalendarListView), nameof(IsNoProjectView), nameof(IsRecentlyDeletedView),
         nameof(SelectedSidebarNavigation), nameof(SelectedProjectPaneRow), nameof(SearchText),
         nameof(SortIndex), nameof(SortDirectionIndex), nameof(SortSummary), nameof(GroupIndex),
-        nameof(GroupSummary), nameof(IsGroupedByProject), nameof(PriorityFilterIndex), nameof(RepeatFilterIndex), nameof(SelectedLabelFilter),
+        nameof(GroupSummary), nameof(IsGroupedByProject), nameof(IsGroupedByDate), nameof(PriorityFilterIndex), nameof(RepeatFilterIndex), nameof(SelectedLabelFilter),
     ];
 
     private sealed record ListTarget(string? SpaceId, NavigationItemViewModel Navigation, ProjectNavigationItemViewModel? Project)

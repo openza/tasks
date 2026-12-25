@@ -507,6 +507,7 @@
                             <views:TaskListBox AutomationProperties.Name="Tasks"
                                 x:Name="TaskList"
                                 Classes.grouped-by-project="{Binding IsGroupedByProject}"
+                                Classes.grouped-by-date="{Binding IsGroupedByDate}"
                                 Margin="28,14,22,0"
                                 Background="Transparent"
                                 BorderThickness="0"
@@ -544,7 +545,7 @@
                                                             <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="14" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate x:DataType="vm:RowDetailPart">
-                                                                    <StackPanel Orientation="Horizontal" Spacing="5" Classes.alert="{Binding IsAlert}" Classes="row-detail">
+                                                                    <StackPanel Orientation="Horizontal" Spacing="5" Classes.alert="{Binding IsAlert}" Classes.planned-date="{Binding IsPlannedDate}" Classes="row-detail">
                                                                         <ic:FluentIcon Icon="{Binding Icon}" FontSize="14" VerticalAlignment="Center" />
                                                                         <TextBlock Classes="row-detail-text" VerticalAlignment="Center" Text="{Binding Text}" />
                                                                     </StackPanel>

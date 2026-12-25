@@ -82,9 +82,9 @@ public sealed class TaskListItemViewModel
         get
         {
             var parts = new List<RowDetailPart>();
-            void Add(FluentIcons.Common.Icon icon, string text, bool alert = false)
+            void Add(FluentIcons.Common.Icon icon, string text, bool alert = false, bool plannedDate = false)
             {
-                if (!string.IsNullOrWhiteSpace(text)) parts.Add(new RowDetailPart(icon, text, alert));
+                if (!string.IsNullOrWhiteSpace(text)) parts.Add(new RowDetailPart(icon, text, alert, plannedDate));
             }
 
             var planned = Task.PlannedOn ?? (Task.PlannedAt is { } plannedAt ? DateOnly.FromDateTime(plannedAt.LocalDateTime) : (DateOnly?)null);
@@ -95,7 +95,7 @@ public sealed class TaskListItemViewModel
             if (Task.EffectiveRecurrenceRule is not null)
                 Add(FluentIcons.Common.Icon.ArrowRepeatAll, plannedText.Length > 0 ? plannedText : "Repeats");
             else
-                Add(FluentIcons.Common.Icon.Calendar, plannedText);
+                Add(FluentIcons.Common.Icon.Calendar, plannedText, plannedDate: true);
             if (deadline is { } due)
             {
                 var dueText = FormatDateValue(due);
@@ -211,4 +211,4 @@ public sealed class TaskListItemViewModel
 }
 
 /// <summary>One detail at the right of a task row: a small icon and its text.</summary>
-public sealed record RowDetailPart(FluentIcons.Common.Icon Icon, string Text, bool IsAlert);
+public sealed record RowDetailPart(FluentIcons.Common.Icon Icon, string Text, bool IsAlert, bool IsPlannedDate = false);

@@ -609,12 +609,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 _collapsedTaskGroups.Clear();
                 OnPropertyChanged(nameof(GroupSummary));
                 OnPropertyChanged(nameof(IsGroupedByProject));
+                OnPropertyChanged(nameof(IsGroupedByDate));
             }
         }
     }
 
     /// <summary>Rows grouped under project headings need not name their project again.</summary>
     public bool IsGroupedByProject => GroupIndex == 2;
+
+    /// <summary>Rows under date headings need not repeat their date.</summary>
+    public bool IsGroupedByDate => GroupIndex == 1;
 
     public string GroupSummary => $"Group: {GroupIndex switch
     {
