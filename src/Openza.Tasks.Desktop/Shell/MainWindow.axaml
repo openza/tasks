@@ -521,6 +521,7 @@
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>
                                                         </ItemsControl>
+                                                        <Panel Classes="row-project" VerticalAlignment="Center">
                                                         <Button Classes="task-project-link" VerticalAlignment="Center"
                                                                 IsVisible="{Binding Task.ShowProjectLink}" AutomationProperties.Name="{Binding Task.GoToProjectAccessibleName}"
                                                                 ToolTip.Tip="{Binding Task.GoToProjectAccessibleName}" Click="OnRowGoToProjectClicked">
@@ -529,6 +530,7 @@
                                                                 <TextBlock MaxWidth="180" VerticalAlignment="Center" Text="{Binding Task.ProjectName}" TextTrimming="CharacterEllipsis" />
                                                             </StackPanel>
                                                         </Button>
+                                                        </Panel>
                                                     </StackPanel>
                                                     <Grid Grid.Column="3" VerticalAlignment="Center">
                                                         <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding $parent[Window].DataContext.IsRecentlyDeletedView}">

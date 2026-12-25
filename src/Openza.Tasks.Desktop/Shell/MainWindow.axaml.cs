@@ -497,6 +497,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         var listWidth = narrow ? width - narrowProjectWidth : width - secondaryWidth - projectWidth;
         // Date and More stay on pointing unless the list is too narrow for them; More is also the right-click menu.
         TaskList.Classes.Set("hide-row-actions", listWidth < 480);
+        // A narrow list (an open task beside it) leaves the project out of rows; the open task names it.
+        TaskList.Classes.Set("narrow-rows", listWidth < 640);
         UpdateTaskFilterLayout(listWidth < 1000);
         Grid.SetRow(TaskHeaderCommands, narrowProjectWidth > 0 ? 2 : 0);
         Grid.SetRowSpan(TaskHeaderCommands, 1);
@@ -1497,6 +1499,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         if (DataContext is not MainWindowViewModel) return;
         var count = ActiveTaskListSelectionCount;
         TaskSelectionBar.IsVisible = count >= 2;
+        // The select boxes on every row show only while several tasks are being selected.
+        TaskList.Classes.Set("multi-selecting", count >= 2);
         TaskBulkActions.IsVisible = !ViewModel.IsRecentlyDeletedView;
         TaskSelectionCount.Text = count >= 2 ? $"{count} selected" : null;
         UpdateWorkbenchLayout();

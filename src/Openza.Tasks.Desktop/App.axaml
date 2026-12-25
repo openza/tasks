@@ -115,6 +115,9 @@
             <Setter Property="Background" Value="{DynamicResource OpenzaRowHoverBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
         </Style>
+        <Style Selector="ListBox.narrow-rows Panel.row-project">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
         <Style Selector="StackPanel.row-detail">
             <Setter Property="TextElement.FontSize" Value="{DynamicResource OpenzaMetadataSize}" />
             <Setter Property="TextElement.Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
@@ -202,10 +205,11 @@
         <Style Selector="Border.task-row StackPanel.quick-actions">
             <Setter Property="IsVisible" Value="False" />
         </Style>
-        <Style Selector="Border.task-row:pointerover StackPanel.quick-actions, Border.task-row:focus-within StackPanel.quick-actions">
+        <!-- An open (selected) row keeps its details; Date and More come with the pointer or the keyboard. -->
+        <Style Selector="Border.task-row:pointerover StackPanel.quick-actions, ListBoxItem:focus-visible Border.task-row StackPanel.quick-actions, Border.task-row StackPanel.quick-actions:focus-within">
             <Setter Property="IsVisible" Value="True" />
         </Style>
-        <Style Selector="Border.task-row:pointerover StackPanel.row-details, Border.task-row:focus-within StackPanel.row-details">
+        <Style Selector="Border.task-row:pointerover StackPanel.row-details, ListBoxItem:focus-visible Border.task-row StackPanel.row-details">
             <Setter Property="IsVisible" Value="False" />
         </Style>
         <Style Selector="ListBox.hide-row-actions Border.task-row StackPanel.quick-actions">

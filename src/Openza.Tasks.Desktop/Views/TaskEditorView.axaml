@@ -208,10 +208,10 @@
                             Text="{Binding DetailNotes, Mode=TwoWay}" TextWrapping="Wrap"
                             LostFocus="OnDetailEditorLostFocus"/>
                         <views:TaskChecklistView x:Name="DetailChecklist" />
-                        <views:StatusPicker x:Name="DetailStatusPicker" SelectedStatus="{Binding DetailWorkflowStatus, Mode=TwoWay}" StatusChosen="OnDetailStatusChosen" />
+                        <views:StatusPicker x:Name="DetailStatusPicker" Margin="6,0,0,0" SelectedStatus="{Binding DetailWorkflowStatus, Mode=TwoWay}" StatusChosen="OnDetailStatusChosen" />
                         <StackPanel x:Name="DetailLines" Spacing="2">
                             <!-- Project -->
-                            <Grid x:Name="DetailProjectLine" ColumnDefinitions="20,*,Auto" ColumnSpacing="6">
+                            <Grid x:Name="DetailProjectLine" Margin="8,0,0,0" ColumnDefinitions="20,*,Auto" ColumnSpacing="3">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Folder" ToolTip.Tip="Project" />
                                 <Button x:Name="DetailProjectButton" Grid.Column="1" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Find or create project" Click="OnDetailProjectPickerClicked" ToolTip.Tip="{Binding DetailProject.Title, StringFormat='Project: {0}'}">
                                     <TextBlock Text="{Binding DetailProject.Title}" TextTrimming="CharacterEllipsis" />
@@ -220,7 +220,7 @@
                                         AutomationProperties.Name="{Binding SelectedTask.GoToProjectAccessibleName}" Click="OnDetailGoToProjectClicked" />
                             </Grid>
                             <!-- Date -->
-                            <Grid x:Name="DetailDateLine" ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailDateLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Calendar" ToolTip.Tip="Date" />
                                 <Panel Grid.Column="1" Classes="friendly-date">
                                     <CalendarDatePicker Classes="friendly" x:Name="DetailDatePicker" AutomationProperties.Name="Task date" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDate}" PlaceholderText="Add date" ToolTip.Tip="Date" SelectedDate="{Binding DetailCalendarDate, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
@@ -228,7 +228,7 @@
                                 </Panel>
                             </Grid>
                             <!-- Deadline -->
-                            <Grid x:Name="DetailDeadlineLine" ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailDeadlineLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Flag" ToolTip.Tip="Deadline" />
                                 <Panel Grid.Column="1" Classes="friendly-date">
                                     <CalendarDatePicker Classes="friendly" x:Name="DetailDeadlinePicker" AutomationProperties.Name="Task deadline" HorizontalAlignment="Stretch" IsEnabled="{Binding CanEditDetailDeadline}" PlaceholderText="Add deadline" ToolTip.Tip="Deadline" SelectedDate="{Binding DetailCalendarDeadline, Mode=TwoWay}" SelectedDateChanged="OnDetailDateChanged"/>
@@ -236,7 +236,7 @@
                                 </Panel>
                             </Grid>
                             <!-- Time block -->
-                            <Grid x:Name="DetailTimeBlockLine" ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailTimeBlockLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
                                 <ic:FluentIcon Classes="detail-icon" Icon="CalendarClock" ToolTip.Tip="Time block. Plans a time block in Openza without changing the task's date, deadline, or connected apps." />
                                 <Button x:Name="DetailTimeBlockButton" Grid.Column="1" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Time block"
                                         ToolTip.Tip="Plans a time block in Openza without changing the task's date, deadline, or connected apps.">
@@ -268,12 +268,12 @@
                                 </Button>
                             </Grid>
                             <!-- Priority -->
-                            <Grid x:Name="DetailPriorityLine" ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailPriorityLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Important" ToolTip.Tip="Priority" />
                                 <ComboBox x:Name="DetailPriorityBox" Grid.Column="1" HorizontalAlignment="Left" AutomationProperties.Name="Task priority" ToolTip.Tip="Priority" SelectedIndex="{Binding DetailPriorityIndex, Mode=TwoWay}" SelectionChanged="OnDetailEditorSelectionChanged"><ComboBoxItem Content="Urgent priority"/><ComboBoxItem Content="High priority"/><ComboBoxItem Content="Normal priority"/><ComboBoxItem Content="Low priority"/></ComboBox>
                             </Grid>
                             <!-- Labels -->
-                            <Grid x:Name="DetailLabelsLine" ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailLabelsLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Tag" ToolTip.Tip="Labels" />
                                 <StackPanel Grid.Column="1" Spacing="2">
                                     <ItemsControl ItemsSource="{Binding DetailLabelItems}">
@@ -310,12 +310,12 @@
                                 </StackPanel>
                             </Grid>
                             <!-- Repeat -->
-                            <Grid x:Name="DetailRepeatLine" ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailRepeatLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
                                 <ic:FluentIcon Classes="detail-icon" Icon="ArrowRepeatAll" ToolTip.Tip="Repeat" />
                                 <views:RepeatPicker x:Name="DetailRepeatPicker" Grid.Column="1" DataContext="{Binding DetailRepeat}"/>
                             </Grid>
                             <!-- Reminder -->
-                            <Grid x:Name="DetailReminderLine" ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <Grid x:Name="DetailReminderLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
                                 <ic:FluentIcon Classes="detail-icon" Icon="Alert" ToolTip.Tip="Reminder. Stays on this device. Openza doesn't send reminder notifications yet." />
                                 <StackPanel Grid.Column="1" Spacing="2">
                                     <Button x:Name="DetailReminderButton" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Reminder">
@@ -344,8 +344,8 @@
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
-                        <Button x:Name="DetailAddDetailButton" Classes="detail" Margin="-4,-8,0,0" HorizontalAlignment="Left" AutomationProperties.Name="Add detail" IsVisible="False">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="DetailAddDetailButton" Classes="detail" Margin="1,-8,0,0" HorizontalAlignment="Left" AutomationProperties.Name="Add detail" IsVisible="False">
+                            <StackPanel Orientation="Horizontal" Spacing="16">
                                 <ic:FluentIcon Icon="Add" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" />
                                 <TextBlock Text="Add detail" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" />
                             </StackPanel>
