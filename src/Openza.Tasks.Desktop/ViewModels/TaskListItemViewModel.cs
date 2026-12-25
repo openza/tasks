@@ -56,8 +56,9 @@ public sealed class TaskListItemViewModel
         ? $"{start.LocalDateTime:HH:mm} – {(Task.ScheduledEnd ?? start.AddHours(1)).LocalDateTime:HH:mm}"
         : string.Empty;
     public string MetadataText => FormatMetadata(IsProjectView ? string.Empty : ProjectName);
-    // Subtasks in the open task have no ring, so their details still name the status.
-    public string SubtaskMetadataText => FormatMetadata(IsProjectView ? string.Empty : ProjectName, includeStatus: true);
+    // Checklist items in the open task have no ring, so their details still name the status. They leave out
+    // the project: the open task already shows it, and an item takes its task's project.
+    public string SubtaskMetadataText => FormatMetadata(string.Empty, includeStatus: true);
     public string RowMetadataText => ShowProjectLink ? FormatMetadata(string.Empty) : MetadataText;
     public bool ShowRowMetadataPanel => ShowProjectLink || RowMetadataText.Length > 0;
 
