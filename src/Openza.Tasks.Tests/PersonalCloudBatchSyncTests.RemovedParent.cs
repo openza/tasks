@@ -25,7 +25,7 @@ public sealed partial class PersonalCloudBatchSyncTests
         handler.CurrentCheckpoint = 2;
         handler.ChangePageJson = PersonalCloudWorkspaceTests.Page(2, projects: [PersonalCloudWorkspaceTests.Project(2, "2026-10-14T00:00:00.000Z")]);
 
-        await (await CreateClientAsync(store, handler)).SyncAsync();
+        // One sync: the refusal waits for the download that shows the removal, then the task is sent again.
         var result = await (await CreateClientAsync(store, handler)).SyncAsync();
 
         Assert.Null(result.BlockedCode);
@@ -35,6 +35,29 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Equal(("space_test", (string?)null, "Keep these notes"), (task.SpaceId, task.ProjectId, task.Notes));
         Assert.Contains(handler.Envelopes, json => json.Contains("task_removed_project") && json.Contains("\"projectId\":null"));
         Assert.Contains(handler.Envelopes, json => json.Contains("Waiting behind it"));
+        Assert.Contains(await store.GetSyncNoticesAsync(), notice => notice.Message.Contains("“Added here”") && notice.Message.Contains("no project"));
+    }
+
+    [Fact]
+    public async Task A_new_task_whose_project_moved_to_another_Space_elsewhere_follows_it()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(new TaskItem
+        {
+            Id = "task_moved_project", Title = "Added here", SpaceId = "space_test", ProjectId = "project_test",
+        }, Instance, Device);
+        handler.ConflictEntity = "task_moved_project"; handler.ConflictOperation = "task.createRich"; handler.ConflictCode = "parent_not_found";
+        handler.ConflictUnless = "space_destination";
+        handler.CurrentCheckpoint = 2;
+        var project = JsonSerializer.SerializeToNode(PersonalCloudWorkspaceTests.Project(2))!;
+        project["spaceId"] = "space_destination";
+        handler.ChangePageJson = PersonalCloudWorkspaceTests.Page(2, projects: [project]);
+
+        var result = await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        Assert.Null(result.BlockedCode);
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Contains(handler.Envelopes, json => json.Contains("task_moved_project") && json.Contains("\"projectId\":\"project_test\"") && json.Contains("space_destination"));
     }
 
     [Theory]
@@ -55,7 +78,7 @@ public sealed partial class PersonalCloudBatchSyncTests
         space["deletedAt"] = "2026-10-14T00:00:00.000Z";
         handler.ChangePageJson = PersonalCloudWorkspaceTests.Page(2, spaces: [space]);
 
-        await (await CreateClientAsync(store, handler)).SyncAsync();
+        // One sync: the refusal waits for the download that shows the removal, then the task is sent again.
         var result = await (await CreateClientAsync(store, handler)).SyncAsync();
 
         Assert.Null(result.BlockedCode);

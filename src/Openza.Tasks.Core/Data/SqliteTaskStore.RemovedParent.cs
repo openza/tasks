@@ -29,31 +29,28 @@ public sealed partial class SqliteTaskStore
         var spaceId = Text(task["spaceId"]); var projectId = Text(task["projectId"]);
         if (spaceId is null) return false;
 
-        string targetSpace = spaceId;
-        if (!await CloudRecordUsableAsync(connection, refused.InstanceId, "spaces", spaceId, null, cancellationToken).ConfigureAwait(false))
+        // Only a Space or project the cloud has removed or archived counts. One it has never had may still be on its way.
+        string targetSpace = spaceId; string? targetProject = projectId;
+        if (await CloudRecordRemovedAsync(connection, refused.InstanceId, "spaces", spaceId, cancellationToken).ConfigureAwait(false))
         {
             if (await OpenCloudSpaceAsync(connection, refused.InstanceId, spaceId, cancellationToken).ConfigureAwait(false) is not { } open) return false;
-            targetSpace = open;
+            (targetSpace, targetProject) = (open, null);
         }
-        else if (projectId is null ||
-            await CloudRecordUsableAsync(connection, refused.InstanceId, "projects", projectId, spaceId, cancellationToken).ConfigureAwait(false))
-            return false;
+        else if (projectId is not null &&
+            await CloudRecordRemovedAsync(connection, refused.InstanceId, "projects", projectId, cancellationToken).ConfigureAwait(false))
+            targetProject = null;
+        else if (projectId is not null && await ReadWorkspaceRecordAsync(connection, refused.InstanceId, "projects", projectId, cancellationToken).ConfigureAwait(false) is { } moved &&
+            moved.GetProperty("spaceId").GetString() is { } projectSpace && projectSpace != spaceId &&
+            !await CloudRecordRemovedAsync(connection, refused.InstanceId, "spaces", projectSpace, cancellationToken).ConfigureAwait(false) &&
+            await ReadWorkspaceRecordAsync(connection, refused.InstanceId, "spaces", projectSpace, cancellationToken).ConfigureAwait(false) is not null)
+            targetSpace = projectSpace; // The project moved to another Space elsewhere: the task follows it.
+        else return false;
 
-        // The new task: in the Space it can go to, without the removed project, and without labels of the old Space.
-        task["spaceId"] = targetSpace;
-        task["projectId"] = null;
-        if (targetSpace != spaceId && task["labels"] is JsonArray labels)
-            foreach (var label in labels.ToArray())
-                if (await LabelSpaceAsync(connection, Text(label?["id"]) ?? "", cancellationToken).ConfigureAwait(false) is { } scope && scope != targetSpace)
-                    labels.Remove(label);
-        await ReplaceQueuedMutationAsync(connection, refused.MutationId, envelope, cancellationToken).ConfigureAwait(false);
-
-        // Later edits that would put it back in the removed project.
         var later = connection.CreateCommand();
         later.CommandText = """
             SELECT mutation_id,canonical_json FROM personal_cloud_outbox
             WHERE instance_id=@i AND device_id=@d AND entity_id=@e AND acknowledged_at IS NULL AND mutation_id<>@m
-              AND operation IN('task.patch','task.setProject')
+            ORDER BY device_sequence
             """;
         later.Parameters.AddWithValue("@i", refused.InstanceId);
         later.Parameters.AddWithValue("@d", refused.DeviceId);
@@ -63,43 +60,78 @@ public sealed partial class SqliteTaskStore
         await using (var reader = await later.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 rows.Add((reader.GetString(0), JsonNode.Parse(reader.GetString(1))!.AsObject()));
+        // A later change tied to the old Space (a label, a parent, another move) can't follow the task to a new Space.
+        if (targetSpace != spaceId && rows.Any(row => (string?)row.Json["operation"] is not ("task.patch" or "task.setProject" or "task.complete" or "task.reopen") ||
+                row.Json["payload"]?["fields"] is JsonObject f && (f.ContainsKey("labelIds") || f.ContainsKey("parentId") ||
+                    f.ContainsKey("projectId") && Text(f["projectId"]) is { } fieldProject && fieldProject != projectId) ||
+                (string?)row.Json["operation"] == "task.setProject" && Text(row.Json["payload"]?["project"]?["id"]) is { } setProject && setProject != projectId ||
+                row.Json["payload"]?["parentId"] is not null))
+            return false;
+
+        // The new task: in the Space it can go to, without the removed project, and without labels of the old Space.
+        var droppedLabels = new List<string>();
+        task["spaceId"] = targetSpace;
+        task["projectId"] = targetProject;
+        if (targetSpace != spaceId && task["labels"] is JsonArray labels)
+            foreach (var label in labels.ToArray())
+                if (await LabelSpaceAsync(connection, Text(label?["id"]) ?? "", cancellationToken).ConfigureAwait(false) is { } scope && scope != targetSpace)
+                {
+                    droppedLabels.Add(Text(label?["name"]) ?? "");
+                    labels.Remove(label);
+                }
+        await ReplaceQueuedMutationAsync(connection, refused.MutationId, envelope, cancellationToken).ConfigureAwait(false);
+
+        // Later edits that would put it back in the removed project.
         foreach (var (id, json) in rows)
         {
             var fields = (string?)json["operation"] == "task.patch" ? json["payload"]?["fields"] as JsonObject : null;
             var project = (string?)json["operation"] == "task.setProject" ? Text(json["payload"]?["project"]?["id"]) : Text(fields?["projectId"]);
-            if (project is null || project != projectId && targetSpace == spaceId) continue;
+            if (project is null || project != projectId || targetProject == projectId) continue;
             if (fields is not null) fields["projectId"] = null;
             else json["payload"]!["project"] = null;
             await ReplaceQueuedMutationAsync(connection, id, json, cancellationToken).ConfigureAwait(false);
         }
 
-        await WorkspaceExecuteAsync(connection, "UPDATE tasks SET space_id=@s, project_id=NULL, revision=revision+1 WHERE id=@id", cancellationToken,
-            ("@s", targetSpace), ("@id", refused.EntityId)).ConfigureAwait(false);
+        // The task here, unless a later edit here already moved it on.
+        await WorkspaceExecuteAsync(connection, """
+            UPDATE tasks SET space_id=CASE WHEN space_id=@old THEN @s ELSE space_id END,
+                project_id=CASE WHEN project_id=@oldProject THEN @p ELSE project_id END, revision=revision+1
+            WHERE id=@id
+            """, cancellationToken, ("@s", targetSpace), ("@old", spaceId), ("@oldProject", (object?)projectId ?? DBNull.Value),
+            ("@p", (object?)targetProject ?? DBNull.Value), ("@id", refused.EntityId)).ConfigureAwait(false);
         if (targetSpace != spaceId)
             await RemoveOutOfScopeTaskLabelsAsync(connection, refused.EntityId, targetSpace, cancellationToken).ConfigureAwait(false);
+        var title = Text(task["title"]) ?? "A task";
+        var where = targetSpace == spaceId ? "" : $" It is now in {await SpaceNameAsync(connection, targetSpace, cancellationToken).ConfigureAwait(false)}.";
+        var why = targetSpace != spaceId && targetProject == projectId
+            ? $"Its project was moved to {await SpaceNameAsync(connection, targetSpace, cancellationToken).ConfigureAwait(false)} on another computer, so “{title}” moved with it."
+            : targetSpace != spaceId
+            ? $"The Space of “{title}” was removed on another computer before this task was sent.{where}"
+            : $"The project of “{title}” was removed on another computer before this task was sent, so it now has no project.";
+        if (droppedLabels.Count > 0) why += $" Labels of the old Space were taken off: {string.Join(", ", droppedLabels.Select(name => $"“{name}”"))}.";
+        await AddSyncNoticeAsync(connection, "task-parent-removed", refused.EntityId, why, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return true;
 
         static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
     }
 
-    /// <summary>Whether Personal Cloud has this Space or project, not removed and not archived (a project in the given Space).</summary>
-    private static async Task<bool> CloudRecordUsableAsync(SqliteConnection connection, string instanceId, string kind, string id, string? spaceId,
-        CancellationToken cancellationToken)
+    /// <summary>Whether Personal Cloud has removed or archived this Space or project. One it has no record of is not removed.</summary>
+    private static async Task<bool> CloudRecordRemovedAsync(SqliteConnection connection, string instanceId, string kind, string id, CancellationToken cancellationToken)
     {
-        if (await ReadWorkspaceRecordAsync(connection, instanceId, kind, id, cancellationToken).ConfigureAwait(false) is not { } record ||
-            record.GetProperty("deletedAt").ValueKind != JsonValueKind.Null)
-            return false;
+        if (await ReadWorkspaceRecordAsync(connection, instanceId, kind, id, cancellationToken).ConfigureAwait(false) is not { } record) return false;
+        if (record.GetProperty("deletedAt").ValueKind != JsonValueKind.Null) return true;
         return kind == "spaces"
-            ? !(record.TryGetProperty("isArchived", out var archived) && archived.ValueKind == JsonValueKind.True)
-            : record.GetProperty("status").GetString() != "archived" && record.GetProperty("spaceId").GetString() == spaceId;
+            ? record.TryGetProperty("isArchived", out var archived) && archived.ValueKind == JsonValueKind.True
+            : record.TryGetProperty("status", out var status) && status.GetString() == "archived";
     }
 
     /// <summary>The default Space when Personal Cloud still has it open, otherwise its first open Space.</summary>
     private static async Task<string?> OpenCloudSpaceAsync(SqliteConnection connection, string instanceId, string removedSpaceId, CancellationToken cancellationToken)
     {
         if (removedSpaceId != SpaceIds.Default &&
-            await CloudRecordUsableAsync(connection, instanceId, "spaces", SpaceIds.Default, null, cancellationToken).ConfigureAwait(false))
+            await ReadWorkspaceRecordAsync(connection, instanceId, "spaces", SpaceIds.Default, cancellationToken).ConfigureAwait(false) is not null &&
+            !await CloudRecordRemovedAsync(connection, instanceId, "spaces", SpaceIds.Default, cancellationToken).ConfigureAwait(false))
             return SpaceIds.Default;
         var command = connection.CreateCommand();
         command.CommandText = """
