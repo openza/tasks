@@ -125,6 +125,7 @@ public sealed class DesktopAboutLinksTests(EditorTestSession fixture)
                 window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var settings = window.FindControl<ScrollViewer>("SettingsWorkspace")!;
                 await WaitForAsync(() => settings.IsVisible && !vm.IsBusy);
+                await window.ShowSettingsSectionAsync("About");
                 window.UpdateLayout();
                 var card = settings.GetVisualDescendants().OfType<Border>()
                     .Last(border => border.Classes.Contains("settings-card"));

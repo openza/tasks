@@ -651,7 +651,7 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
                 window.FindControl<Button>("SettingsNavigationButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
                 var settings = window.FindControl<ScrollViewer>("SettingsWorkspace")!;
                 while (!settings.IsVisible || !vm.HasPersonalCloudTaskConflicts) await Task.Delay(10, deadline.Token);
-                window.UpdateLayout();
+                await window.ShowSettingsSectionAsync("Sync");
                 Assert.Single(vm.PersonalCloudTaskConflicts);
                 Assert.Contains("1 task(s) have conflicting edits", vm.PersonalCloudSummaryText);
                 var texts = settings.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
