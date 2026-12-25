@@ -366,11 +366,11 @@
 
                     <Grid x:Name="TaskListPane" Grid.Column="1" Background="{DynamicResource OpenzaAppCanvasBrush}" RowDefinitions="Auto,Auto,*,Auto">
                         <Grid Margin="28,28,28,0" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
-                            <!-- A long title ends with an ellipsis before the header icons instead of running under them. -->
+                            <!-- A long title wraps to a second line, then ends with an ellipsis, before the header icons instead of running under them. -->
                             <DockPanel LastChildFill="False" HorizontalSpacing="10">
                                 <Button x:Name="ProjectBackButton" Classes="list-command" Content="← Back" AutomationProperties.Name="Back"
                                         VerticalAlignment="Center" IsVisible="{Binding CanReturnFromProject}" Click="OnProjectBackClicked" />
-                                <TextBlock x:Name="TaskPageTitle" Classes="page-title" Text="{Binding PageTitle}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding PageTitle}" />
+                                <TextBlock x:Name="TaskPageTitle" Classes="page-title" Text="{Binding PageTitle}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding PageTitle}" />
                                 <TextBlock x:Name="TaskPageDate" Classes="page-date" VerticalAlignment="Bottom" Margin="2,0,0,7"
                                            Text="{Binding PageDateText}" IsVisible="{Binding PageDateText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                 <!-- With two or more spaces, the list says which space it shows. -->
