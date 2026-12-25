@@ -76,6 +76,8 @@ public sealed class DesktopEditorNavigationTests(EditorTestSession fixture)
             var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
             await store.InitializeAsync();
             await store.UpsertTaskAsync(new TaskItem { Id = "task", Title = "Synthetic task" });
+            // A saved "All spaces" choice only stays with two spaces; with one, that space stands in for it.
+            await store.UpsertSpaceAsync(new SpaceItem { Id = "second", Name = "Second space" });
             var preferences = new DesktopPreferencesStore(Path.Combine(directory, "settings.json"));
             await preferences.SaveAsync(new() { LastView = view, ShowGetStarted = false, HasSelectedSpace = true,
                 AutomaticSyncEnabled = false, AutomaticRestorePointsEnabled = false });
