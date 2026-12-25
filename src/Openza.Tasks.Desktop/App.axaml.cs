@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
@@ -45,6 +46,10 @@ public sealed partial class App : Avalonia.Application
                 {
                     Title = DesktopDataPaths.Runtime.DisplayName,
                 };
+                // A hidden window (quick add on, window closed) must not keep Openza open after Quit.
+                desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                if (preferences.QuickAddEnabled && Services.QuickAdd.StartAtSignIn.LaunchedAtSignIn)
+                    ((MainWindow)desktop.MainWindow).StartHidden();
                 desktop.MainWindow.Opened += (_, _) => WindowsContinuityHost.AttachReadyWindow(desktop.MainWindow);
                 desktop.Exit += (_, _) => { _runtimeLease?.Dispose(); WindowsContinuityHost.Close(); };
             }

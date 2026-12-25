@@ -86,6 +86,14 @@ The agreed key map lives in `src/Openza.Tasks.Desktop/Commands/ShortcutCatalog.c
 - Escape does one step a press: a multi-selection, then the open task (saved first), then the list search.
 - A key held down acts once.
 
+### Quick add from anywhere
+
+- Off by default; turned on in Settings, where the key is chosen by pressing it (default Ctrl+Alt+Space). Windows only for now; other systems say it is not available yet.
+- The key works in any app and opens one line. Enter adds the task to the Inbox of the shown space with no project, date or label, and closes; Escape or clicking elsewhere closes. Nothing typed is lost if saving fails: the line comes back with the text.
+- If another app already holds the chosen key, Settings says so and keeps the previous key; it never fails silently. A Ctrl+Alt key also fires for AltGr with the same key, because Windows reports AltGr as Ctrl+Alt.
+- While quick add is on, closing the window keeps Openza running with an icon by the clock (Open, Add a task, Quit). Signing out or shutting down still closes it. With quick add off, closing quits as before.
+- "Start Openza when I sign in to Windows" is off by default, offered only while quick add is on, and starts Openza by the clock without opening the window. Turning quick add off turns it off too.
+
 ## Implementation and preservation rules
 
 The [scheduling contract](scheduling-and-recurrence.md) details current day/instant, scheduled-start, recurrence and completion behavior.

@@ -30,6 +30,10 @@
             <desktop:ExecutionAlias Alias="openza-dev.exe" />
           </uap3:AppExecutionAlias>
         </uap3:Extension>
+        <!-- Quick add's "Start Openza when I sign in to Windows" (off until the person turns it on in Settings). -->
+        <desktop:Extension Category="windows.startupTask" Executable="Openza.Tasks.Desktop.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="OpenzaTasksStartup" Enabled="false" DisplayName="Openza Tasks Dev" />
+        </desktop:Extension>
       </Extensions>
     </Application>
   </Applications>

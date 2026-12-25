@@ -81,6 +81,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     {
         _preferencesStore = viewModel.PreferencesStore;
         InitializeComponent();
+        InitializeQuickAdd();
         InitializeShortcuts();
         TaskList.AddHandler(KeyDownEvent, OnTaskListKeyDownTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         ViewModel = viewModel;
@@ -155,6 +156,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         if (!await ViewModel.InitializeAsync()) return;
         AutomaticSyncToggle.IsChecked = ViewModel.AutomaticSyncEnabled;
         _initialized = true;
+        StartQuickAdd();
         // A click made during startup moved a highlight and nothing else.
         ShowWantedInControls();
         if (File.Exists(ViewModel.DatabasePath))
@@ -316,6 +318,13 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         ViewModel.ConnectedAdoptionProgress.Stop();
         if (!await SaveProjectNotesEditorAsync() || !await ViewModel.SaveSelectedAsync())
         {
+            return;
+        }
+
+        // With quick add on, closing the window keeps Openza by the clock; Quit on its icon closes it.
+        if (e.CloseReason == WindowCloseReason.WindowClosing && KeepsRunningByTheClock)
+        {
+            Hide();
             return;
         }
 
