@@ -188,6 +188,7 @@ public sealed partial class PersonalCloudSetupService
     }
 
     public const string PairingChoiceRequiredCode = "pairing_choice_required";
+    public const string TaskConflictsOpenCode = "task_conflicts_open";
 
     /// <summary>What the first comparison found, for the choice window. Null when no choice is waiting.</summary>
     public async Task<PersonalCloudPairingComparison?> GetWaitingPairingChoiceAsync(CancellationToken cancellationToken = default)
@@ -244,7 +245,13 @@ public sealed partial class PersonalCloudSetupService
                         ? result.BlockedCode : "conflict", cancellationToken).ConfigureAwait(false);
             else if (progress is { Total: not null } && progress.Acknowledged == progress.Total
                 && await taskStore.GetDeferredPersonalCloudChangeCountAsync(current.InstanceId, cancellationToken).ConfigureAwait(false) == 0)
-                await PublishInitialProgressAsync(current, PersonalCloudInitialSyncPhase.Complete, cancellationToken: cancellationToken).ConfigureAwait(false);
+            {
+                // Everything is uploaded, but the first sync is complete only once no conflict is open.
+                if ((await taskStore.GetPersonalCloudTaskConflictsAsync(current.InstanceId, cancellationToken).ConfigureAwait(false)).Count > 0)
+                    await PublishInitialProgressAsync(current, PersonalCloudInitialSyncPhase.Blocked, TaskConflictsOpenCode, cancellationToken).ConfigureAwait(false);
+                else
+                    await PublishInitialProgressAsync(current, PersonalCloudInitialSyncPhase.Complete, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
             else
                 await PublishInitialProgressAsync(current, PersonalCloudInitialSyncPhase.Interrupted, "interrupted", cancellationToken).ConfigureAwait(false);
         }

@@ -46,6 +46,8 @@ public sealed partial class SqliteTaskStore
             !rejected.Operation.StartsWith("task.", StringComparison.Ordinal) ||
             code is not ("version_conflict" or "entity_not_found" or "entity_exists" or "invalid_transition" or "parent_not_found" or "source_identity_conflict"))
             return false;
+        if (code == "parent_not_found" && rejected.Operation == "task.createRich")
+            return await RehomeNewTaskFromRemovedParentAsync(rejected, cancellationToken).ConfigureAwait(false);
         if (code == "parent_not_found" && rejected.Operation != "task.setParent") return false;
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
