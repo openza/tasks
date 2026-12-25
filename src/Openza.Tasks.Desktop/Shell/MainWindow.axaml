@@ -124,7 +124,12 @@
 
                 <Button x:Name="SyncNavigationButton" Grid.Row="4" Height="32" Margin="4,2" Padding="14,0" HorizontalContentAlignment="Left" AutomationProperties.Name="Sync" Classes="nav-command" Click="OnSyncNavigationClicked">
                     <StackPanel Orientation="Horizontal" Spacing="10">
-                        <ic:FluentIcon Icon="ArrowSync" FontSize="16" />
+                        <Panel>
+                            <ic:FluentIcon Icon="ArrowSync" FontSize="16" />
+                            <!-- A sync problem shows as a small mark here instead of a message over the list. -->
+                            <Ellipse x:Name="SyncProblemMark" Width="7" Height="7" Margin="0,-2,-3,0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                     Fill="{DynamicResource OpenzaSidebarAlertBrush}" IsVisible="{Binding HasSyncProblems}"/>
+                        </Panel>
                         <TextBlock Classes="nav-label" VerticalAlignment="Center" Text="Sync" />
                     </StackPanel>
                 </Button>
@@ -200,6 +205,20 @@
         <Grid Grid.Column="1" RowDefinitions="*,Auto">
             <!-- Tasks shell: Projects | list | details/intake -->
             <Grid x:Name="TaskWorkspace" RowDefinitions="Auto,*" IsVisible="True">
+                <StackPanel>
+                <!-- Only a sync problem the person must fix themselves gets a line; the rest wait on the Sync page. -->
+                <Border x:Name="NeedsYouLine" Margin="20,12,20,0" Padding="12,4" Classes="settings-card" IsVisible="{Binding ShowNeedsYouLine}">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                        <ic:FluentIcon Icon="Warning" FontSize="16" VerticalAlignment="Center" Foreground="{DynamicResource OpenzaDangerBrush}"/>
+                        <TextBlock Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap" Text="{Binding NeedsYouLineText}"/>
+                        <HyperlinkButton x:Name="NeedsYouFixButton" Grid.Column="2" VerticalAlignment="Center" Content="Show me" Click="OnNeedsYouFixClicked"
+                                AutomationProperties.Name="Show how to fix the sync problem"/>
+                        <Button Grid.Column="3" Width="36" Height="36" Padding="0" Classes="quiet" Click="OnHideNeedsYouClicked"
+                                AutomationProperties.Name="Hide the sync problem line" ToolTip.Tip="Hide until something changes">
+                            <ic:FluentIcon Icon="Dismiss" FontSize="15"/>
+                        </Button>
+                    </Grid>
+                </Border>
                 <Border x:Name="WhatsNewBanner" Margin="20,12,20,0" Padding="12,4" Classes="settings-card" IsVisible="False">
                     <Grid ColumnDefinitions="*,Auto">
                         <StackPanel Orientation="Horizontal" Spacing="4">
@@ -212,6 +231,7 @@
                         </Button>
                     </Grid>
                 </Border>
+                </StackPanel>
                 <Grid x:Name="WorkbenchGrid" Grid.Row="1">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="0" />
@@ -322,14 +342,21 @@
                                 </ListBox.Styles>
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid MinHeight="34" Margin="10,4" ColumnDefinitions="10,*,Auto" ColumnSpacing="10">
-                                            <Border Width="8" Height="8" VerticalAlignment="Center" CornerRadius="4" Background="{Binding Color}" />
-                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                                <TextBlock Classes="project-title" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock IsVisible="{Binding HasStatusCounts}" Classes="metadata" FontSize="12"
-                                                           Text="{Binding StatusCountsText}" />
+                                        <Grid Margin="10,8" ColumnDefinitions="10,*,Auto" ColumnSpacing="10">
+                                            <!-- The dot sits beside the name's first line, however many lines the name takes. -->
+                                            <Border Width="8" Height="8" Margin="0,6,0,0" VerticalAlignment="Top" CornerRadius="4" Background="{Binding Color}" />
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Top" Spacing="1">
+                                                <!-- Long names wrap to a second line rather than being cut. -->
+                                                <TextBlock Classes="project-title" Text="{Binding Title}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
-                                            <TextBlock Grid.Column="2" VerticalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding CountText}" />
+                                            <!-- Inbox and Next counts stay in the screen-reader name; the row is one quiet line with a mark for a stalled project. -->
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top" Margin="0,1,0,0">
+                                                <Ellipse x:Name="NoNextActionMark" Width="7" Height="7" VerticalAlignment="Center"
+                                                         Stroke="{DynamicResource OpenzaNoNextActionBrush}" StrokeThickness="1.5"
+                                                         IsVisible="{Binding LacksNextAction}" ToolTip.Tip="No next action"
+                                                         AutomationProperties.Name="No next action" />
+                                                <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding CountText}" />
+                                            </StackPanel>
                                         </Grid>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
@@ -339,17 +366,18 @@
 
                     <Grid x:Name="TaskListPane" Grid.Column="1" Background="{DynamicResource OpenzaAppCanvasBrush}" RowDefinitions="Auto,Auto,*,Auto">
                         <Grid Margin="28,28,28,0" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
+                            <!-- A long title ends with an ellipsis before the header icons instead of running under them. -->
+                            <DockPanel LastChildFill="False" HorizontalSpacing="10">
                                 <Button x:Name="ProjectBackButton" Classes="list-command" Content="← Back" AutomationProperties.Name="Back"
                                         VerticalAlignment="Center" IsVisible="{Binding CanReturnFromProject}" Click="OnProjectBackClicked" />
-                                <TextBlock x:Name="TaskPageTitle" Classes="page-title" Text="{Binding PageTitle}" />
+                                <TextBlock x:Name="TaskPageTitle" Classes="page-title" Text="{Binding PageTitle}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding PageTitle}" />
                                 <TextBlock x:Name="TaskPageDate" Classes="page-date" VerticalAlignment="Bottom" Margin="2,0,0,7"
                                            Text="{Binding PageDateText}" IsVisible="{Binding PageDateText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                 <!-- With two or more spaces, the list says which space it shows. -->
                                 <TextBlock x:Name="TaskPageSpaceName" VerticalAlignment="Bottom" Margin="0,0,0,5"
                                            FontSize="{StaticResource OpenzaBodySize}" Foreground="{DynamicResource OpenzaTextSecondaryBrush}"
                                            Text="{Binding ShownSpaceName}" IsVisible="{Binding ShowsSpaceName}" />
-                            </StackPanel>
+                            </DockPanel>
                             <WrapPanel x:Name="TaskHeaderCommands" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" ItemSpacing="4" LineSpacing="4">
                                 <Button Classes="list-command" Content="Empty" IsVisible="{Binding IsRecentlyDeletedView}" Click="OnEmptyRecentlyDeletedClicked" />
                                 <Border Padding="3" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="8" IsVisible="{Binding IsCalendarView}">
@@ -558,7 +586,7 @@
                                                                 ToolTip.Tip="{Binding Task.GoToProjectAccessibleName}" Click="OnRowGoToProjectClicked">
                                                             <StackPanel Orientation="Horizontal" Spacing="5">
                                                                 <ic:FluentIcon Icon="Folder" FontSize="14" VerticalAlignment="Center" />
-                                                                <TextBlock MaxWidth="180" VerticalAlignment="Center" Text="{Binding Task.ProjectName}" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Classes="row-project-name" VerticalAlignment="Center" Text="{Binding Task.ProjectName}" TextTrimming="CharacterEllipsis" />
                                                             </StackPanel>
                                                         </Button>
                                                         </Panel>
@@ -652,6 +680,22 @@
             <ScrollViewer x:Name="SyncWorkspace" IsVisible="False" VerticalScrollBarVisibility="Auto">
                 <StackPanel MaxWidth="960" Margin="28,28,28,40" HorizontalAlignment="Stretch" Spacing="28">
                     <Grid ColumnDefinitions="*,Auto"><StackPanel Spacing="6"><TextBlock Classes="page-title" Text="Sync"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Use Openza Tasks locally, connect integrations, or prepare future automation routes." TextWrapping="Wrap"/></StackPanel><Button Grid.Column="1" Classes="accent" Click="OnSyncNowClicked" Content="Sync now" IsEnabled="{Binding !IsSyncing}"/></Grid>
+                    <Border x:Name="SyncProblemsCard" Padding="20" Classes="settings-card" IsVisible="{Binding HasSyncProblems}">
+                        <ItemsControl ItemsSource="{Binding SyncProblems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="vm:SyncProblem">
+                                    <Grid Margin="0,6" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                        <ic:FluentIcon Icon="Warning" FontSize="16" VerticalAlignment="Top" Margin="0,2,0,0" Foreground="{DynamicResource OpenzaDangerBrush}"/>
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock FontWeight="SemiBold" Text="{Binding Title}" TextWrapping="Wrap"/>
+                                            <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding Detail}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="2" VerticalAlignment="Center" Content="Open Settings" Click="OnSyncProblemSettingsClicked" IsVisible="{Binding OpensSettings}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
                     <StackPanel Spacing="10" IsVisible="{Binding HasSyncChangeNotices}">
                         <TextBlock FontWeight="SemiBold" Text="Labels changed by sync"/>
                         <ItemsControl ItemsSource="{Binding SyncChangeNotices}">
@@ -780,6 +824,7 @@
                             <StackPanel Grid.Column="2" MaxWidth="210" HorizontalAlignment="Right" Spacing="8">
                                 <TextBlock HorizontalAlignment="Right" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding PersonalCloudStatusText}"/>
                                 <Button Classes="accent" Click="OnConnectPersonalCloudClicked" Content="{Binding PersonalCloudActionText}" IsEnabled="{Binding CanConnectPersonalCloud}"/>
+                                <Button x:Name="ChoosePairingButton" Click="OnChoosePairingClicked" IsVisible="{Binding HasWaitingPairingChoice}" AutomationProperties.Name="Choose what to do with the tasks on this computer"><TextBlock Text="Choose what to do with the tasks on this computer" TextWrapping="Wrap" TextAlignment="Center"/></Button>
                                 <Button Content="Retry Sync" Click="OnSyncClicked" IsVisible="{Binding CanRetryInitialSync}"/>
                                 <Button x:Name="SyncWaitingChangesButton" Content="Sync now" Click="OnSyncClicked" IsVisible="{Binding CanSyncWaitingChanges}"/>
                             </StackPanel>

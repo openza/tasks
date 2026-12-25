@@ -83,6 +83,36 @@ public sealed partial class SqliteTaskStore
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var pages = await ReadStagedWorkspacePageCountAsync(connection, transferId, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
+        await EnsureNoPendingPersonalCloudIntentsAsync(connection, instanceId, cancellationToken, allowHeldForConnectedApps: true).ConfigureAwait(false);
+        if (await RecordPersonalCloudPairingComparisonAsync(connection, instanceId, deviceId,
+            ReadStagedWorkspaceSnapshots(connection, transferId, pages, cancellationToken), cancellationToken, transferId).ConfigureAwait(false))
+        {
+            // The user chooses first. The download stays staged; nothing here changes and nothing is uploaded.
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            throw PairingChoiceRequired();
+        }
+        var checkpoint = await ApplyStagedWorkspaceBootstrapAsync(connection, transferId, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return checkpoint;
+    }
+
+    internal static PersonalCloudK0ContractException PairingChoiceRequired() => new("pairing_choice_required",
+        "This computer already has tasks. Choose what to do with them before they are uploaded.");
+
+    private static async Task<int> ReadStagedWorkspacePageCountAsync(SqliteConnection connection, string transferId, string instanceId, string deviceId,
+        CancellationToken cancellationToken)
+    {
+        var read = connection.CreateCommand();
+        read.CommandText = "SELECT page_count FROM personal_cloud_workspace_bootstraps WHERE id=@b AND instance_id=@i AND device_id=@d AND complete=1 AND page_count>0";
+        read.Parameters.AddWithValue("@b", transferId); read.Parameters.AddWithValue("@i", instanceId); read.Parameters.AddWithValue("@d", deviceId);
+        return await read.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is long pages ? (int)pages : throw PersonalCloudWorkspaceCodec.Invalid();
+    }
+
+    /// <summary>Applies a complete staged download inside the caller's transaction, and removes it.</summary>
+    private async Task<long> ApplyStagedWorkspaceBootstrapAsync(SqliteConnection connection, string transferId, string instanceId, string deviceId,
+        CancellationToken cancellationToken)
+    {
         var read = connection.CreateCommand();
         read.CommandText = "SELECT checkpoint,page_count FROM personal_cloud_workspace_bootstraps WHERE id=@b AND instance_id=@i AND device_id=@d AND complete=1 AND page_count>0";
         read.Parameters.AddWithValue("@b", transferId); read.Parameters.AddWithValue("@i", instanceId); read.Parameters.AddWithValue("@d", deviceId);
@@ -92,9 +122,6 @@ public sealed partial class SqliteTaskStore
             if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) throw PersonalCloudWorkspaceCodec.Invalid();
             checkpoint = reader.GetInt64(0); pages = reader.GetInt32(1);
         }
-        await EnsureNoPendingPersonalCloudIntentsAsync(connection, instanceId, cancellationToken, allowHeldForConnectedApps: true).ConfigureAwait(false);
-        await RecordPersonalCloudPairingComparisonAsync(connection, instanceId, deviceId,
-            ReadStagedWorkspaceSnapshots(connection, transferId, pages, cancellationToken), cancellationToken).ConfigureAwait(false);
         await CreateIncomingWorkspaceTasksAsync(connection, cancellationToken).ConfigureAwait(false);
         var restorableIds = new HashSet<string>(StringComparer.Ordinal);
         for (var index = 0; index < pages; index++)
@@ -118,7 +145,6 @@ public sealed partial class SqliteTaskStore
         }
         await FinishWorkspaceBootstrapAsync(connection, instanceId, deviceId, checkpoint, cancellationToken).ConfigureAwait(false);
         await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_workspace_bootstraps WHERE id=@b", cancellationToken, ("@b", transferId)).ConfigureAwait(false);
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return checkpoint;
     }
 
@@ -145,7 +171,11 @@ public sealed partial class SqliteTaskStore
     public async Task DiscardPersonalCloudWorkspaceBootstrapAsync(string transferId, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_workspace_bootstraps WHERE id=@b", cancellationToken, ("@b", transferId)).ConfigureAwait(false);
+        // A download kept for the user's choice stays until the choice or Cancel.
+        await WorkspaceExecuteAsync(connection, """
+            DELETE FROM personal_cloud_workspace_bootstraps WHERE id=@b AND NOT EXISTS(
+              SELECT 1 FROM personal_cloud_pairing_comparison WHERE transfer_id=@b AND state='awaiting_choice')
+            """, cancellationToken, ("@b", transferId)).ConfigureAwait(false);
     }
 
     private static PersonalCloudK0ContractException BootstrapLimit() => new("sync_incomplete", "The Personal Cloud baseline exceeds this sync's safe download limit. The current replica and pending edits have been preserved.");

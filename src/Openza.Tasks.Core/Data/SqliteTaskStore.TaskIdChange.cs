@@ -37,6 +37,8 @@ public sealed partial class SqliteTaskStore
         ("provider_completion_confirmations", "task_id"),
         ("provider_ignored_completions", "task_id"),
         ("sync_notices", "entity_id"),
+        // Each task as it was at pairing, so edits made before the choice are still found.
+        ("personal_cloud_pairing_base", "task_id"),
     ];
 
     /// <summary>
@@ -90,6 +92,13 @@ public sealed partial class SqliteTaskStore
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken, immediate: true).ConfigureAwait(false);
+        await ChangeTaskIdsCoreAsync(connection, newIds, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>The ID change inside the caller's transaction, after the IDs themselves were checked.</summary>
+    private static async Task ChangeTaskIdsCoreAsync(SqliteConnection connection, IReadOnlyDictionary<string, string> newIds, CancellationToken cancellationToken)
+    {
         foreach (var (oldId, newId) in newIds)
         {
             if (!await TaskRowExistsAsync(connection, oldId, cancellationToken).ConfigureAwait(false))
@@ -125,7 +134,6 @@ public sealed partial class SqliteTaskStore
             move.Parameters.AddWithValue("@new", newId);
             await move.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<bool> TaskRowExistsAsync(SqliteConnection connection, string id, CancellationToken cancellationToken)

@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Openza.Tasks.Core.Data;
 
 namespace Openza.Tasks.Core.PersonalCloud;
 
@@ -49,6 +50,10 @@ public sealed partial class PersonalCloudSetupService
             await EnsureDispatchAvailableAsync(cancellationToken).ConfigureAwait(false);
 
             var initial = await taskStore.GetPersonalCloudInitialSyncProgressAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
+            // Nothing is sent or applied until the user chooses what happens to this computer's tasks.
+            if (await taskStore.GetPersonalCloudPairingComparisonAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false)
+                is { State: PersonalCloudPairingComparisonState.AwaitingChoice })
+                return await PairingChoiceRequiredAsync(current, cancellationToken).ConfigureAwait(false);
             var uploaded = 0;
             var downloaded = 0;
             // Legacy journals do not identify their initial seed. Pending ordinary edits are not evidence of first sync.
@@ -88,7 +93,12 @@ public sealed partial class PersonalCloudSetupService
             // The baseline below would otherwise delete these tasks again.
             if (tracking && initial!.Total is null)
                 await taskStore.StageUnconnectedTaskRestoresAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
-            var firstPass = await client.SyncAsync(MayStartPass, cancellationToken).ConfigureAwait(false);
+            PersonalCloudSyncResult firstPass;
+            try { firstPass = await client.SyncAsync(MayStartPass, cancellationToken).ConfigureAwait(false); }
+            catch (PersonalCloudK0ContractException exception) when (exception.Code == "pairing_choice_required")
+            {
+                return await PairingChoiceRequiredAsync(current, cancellationToken).ConfigureAwait(false);
+            }
             uploaded = firstPass.PushedMutations;
             downloaded = firstPass.PulledChanges;
             if (firstPass.StoppedByLimit || firstPass.BlockedCode is not null && !firstPass.CanContinueOtherWork)
@@ -165,6 +175,63 @@ public sealed partial class PersonalCloudSetupService
         }
     }
 
+    private async Task<PersonalCloudSyncResult> PairingChoiceRequiredAsync(PersonalCloudConnectionProfile current, CancellationToken cancellationToken)
+    {
+        await PublishInitialProgressAsync(current, PersonalCloudInitialSyncPhase.Blocked, PairingChoiceRequiredCode, cancellationToken,
+            reportToCloud: false).ConfigureAwait(false);
+        var checkpoint = await taskStore!.GetPersonalCloudCheckpointAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
+        return new PersonalCloudSyncResult(0, 0, checkpoint)
+        {
+            BlockedCode = PairingChoiceRequiredCode,
+            InitialSyncProgress = await GetInitialSyncProgressAsync(cancellationToken).ConfigureAwait(false),
+        };
+    }
+
+    public const string PairingChoiceRequiredCode = "pairing_choice_required";
+
+    /// <summary>What the first comparison found, for the choice window. Null when no choice is waiting.</summary>
+    public async Task<PersonalCloudPairingComparison?> GetWaitingPairingChoiceAsync(CancellationToken cancellationToken = default)
+    {
+        if (taskStore is null || CurrentConnection is not { } current) return null;
+        var comparison = await taskStore.GetPersonalCloudPairingComparisonAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
+        return comparison is { State: PersonalCloudPairingComparisonState.AwaitingChoice, Counts: not null } ? comparison : null;
+    }
+
+    /// <summary>How many tasks here were added, changed or removed since pairing.</summary>
+    public async Task<int> CountEditsSincePairingAsync(CancellationToken cancellationToken = default) =>
+        taskStore is null || CurrentConnection is not { } current ? 0
+            : await taskStore.CountPersonalCloudPairingEditsAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>
+    /// Applies the user's choice. The caller saves a restore point first, then applies the returned edits
+    /// again as ordinary edits, and syncs. When <see cref="PersonalCloudPairingChoiceResult.CountsChanged"/>
+    /// is true nothing was applied: show the new counts and ask again.
+    /// </summary>
+    public async Task<PersonalCloudPairingChoiceResult> ApplyPairingChoiceAsync(PersonalCloudPairingChoice choice, PersonalCloudPairingCounts shown,
+        CancellationToken cancellationToken = default)
+    {
+        using var syncLease = taskStore is null ? null : PersonalCloudSyncLease.Acquire(taskStore.DatabasePath);
+        var current = CurrentConnection ?? throw new PersonalCloudK0ContractException("not_connected", "Personal Cloud is not connected.");
+        if (taskStore is null) throw new PersonalCloudK0ContractException("sync_unavailable", "Personal Cloud sync is not available in this build.");
+        var result = await taskStore.ApplyPersonalCloudPairingChoiceAsync(current.InstanceId, current.DeviceId, choice, shown, cancellationToken).ConfigureAwait(false);
+        if (!result.CountsChanged)
+            await PublishInitialProgressAsync(current, PersonalCloudInitialSyncPhase.Preparing, cancellationToken: cancellationToken, reportToCloud: false).ConfigureAwait(false);
+        return result;
+    }
+
+    /// <summary>
+    /// Cancel before the choice: revokes this computer's access, forgets the connection and the staged
+    /// download. Tasks here stay as they are, edits after pairing included; nothing was sent. If the cloud
+    /// cannot be reached, nothing changes and Cancel can be repeated.
+    /// </summary>
+    public async Task CancelPairingAsync(CancellationToken cancellationToken = default)
+    {
+        var current = CurrentConnection ?? throw new PersonalCloudK0ContractException("not_connected", "Personal Cloud is not connected.");
+        await DisconnectAsync(cancellationToken).ConfigureAwait(false);
+        if (taskStore is not null)
+            await taskStore.ForgetPersonalCloudPairingAsync(current.InstanceId, current.DeviceId, CancellationToken.None).ConfigureAwait(false);
+    }
+
     private async Task<PersonalCloudSyncResult> FinishPassAsync(PersonalCloudConnectionProfile current,
         PersonalCloudSyncResult result, bool tracking, CancellationToken cancellationToken)
     {
@@ -173,7 +240,7 @@ public sealed partial class PersonalCloudSetupService
             var progress = await taskStore.GetPersonalCloudInitialSyncProgressAsync(current.InstanceId, current.DeviceId, cancellationToken).ConfigureAwait(false);
             if (result.BlockedCode is not null)
                 await PublishInitialProgressAsync(current, PersonalCloudInitialSyncPhase.Blocked,
-                    result.BlockedCode is "local_budget_exceeded" or "local_operation_budget_exceeded" or "fanout_bound_exceeded" or "catchup_status_unavailable" or PersonalCloudSyncResult.LabelSpacesUpgradeCode
+                    result.BlockedCode is PairingChoiceRequiredCode or "local_budget_exceeded" or "local_operation_budget_exceeded" or "fanout_bound_exceeded" or "catchup_status_unavailable" or PersonalCloudSyncResult.LabelSpacesUpgradeCode
                         ? result.BlockedCode : "conflict", cancellationToken).ConfigureAwait(false);
             else if (progress is { Total: not null } && progress.Acknowledged == progress.Total
                 && await taskStore.GetDeferredPersonalCloudChangeCountAsync(current.InstanceId, cancellationToken).ConfigureAwait(false) == 0)

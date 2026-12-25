@@ -33,7 +33,51 @@ public sealed partial class SqliteTaskStore
         comparison.Parameters.AddWithValue("@d", deviceId);
         comparison.Parameters.AddWithValue("@now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         comparison.Parameters.AddWithValue("@local", IntegrationIds.Local);
-        await comparison.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        if (await comparison.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0) return;
+        foreach (var task in (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false)).Where(task => task.IntegrationId == IntegrationIds.Local))
+        {
+            var snapshot = connection.CreateCommand();
+            snapshot.CommandText = "INSERT OR IGNORE INTO personal_cloud_pairing_base(instance_id,device_id,task_id,task_json) VALUES(@i,@d,@t,@j)";
+            snapshot.Parameters.AddWithValue("@i", instanceId);
+            snapshot.Parameters.AddWithValue("@d", deviceId);
+            snapshot.Parameters.AddWithValue("@t", task.Id);
+            snapshot.Parameters.AddWithValue("@j", JsonSerializer.Serialize(task));
+            await snapshot.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// True while a computer that had tasks has paired but not yet compared them or chosen what to do.
+    /// Edits are then saved only here, as without Personal Cloud, and nothing is uploaded.
+    /// Synchronous on purpose: every edit asks, and the row is read by its key.
+    /// </summary>
+    public bool IsPersonalCloudUploadHeldForPairing(string instanceId, string deviceId)
+    {
+        var current = _transactionConnection.Value;
+        using var owned = current is null ? new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = DatabasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 5,
+        }.ToString()) : null;
+        var connection = current ?? owned!;
+        if (owned is not null)
+        {
+            if (!File.Exists(DatabasePath)) return false;
+            owned.Open();
+            using var busy = owned.CreateCommand();
+            busy.CommandText = "PRAGMA busy_timeout = 5000";
+            busy.ExecuteNonQuery();
+        }
+        var command = connection.CreateCommand();
+        command.CommandText = "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_cloud_pairing_comparison')";
+        if (Convert.ToInt64(command.ExecuteScalar()) != 0) return false;
+        // A first sync that is already complete never holds, whatever an unfinished comparison says.
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM personal_cloud_pairing_comparison WHERE instance_id=@i AND device_id=@d AND state IN ('downloading','awaiting_choice'))
+            AND NOT EXISTS(SELECT 1 FROM personal_cloud_initial_sync WHERE instance_id=@i AND device_id=@d AND phase='Complete')
+            """;
+        command.Parameters.AddWithValue("@i", instanceId);
+        command.Parameters.AddWithValue("@d", deviceId);
+        return Convert.ToInt64(command.ExecuteScalar()) != 0;
     }
 
     public async Task<PersonalCloudPairingComparison?> GetPersonalCloudPairingComparisonAsync(
@@ -54,8 +98,12 @@ public sealed partial class SqliteTaskStore
         var pairedAt = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(1));
         var counts = reader.IsDBNull(3) ? null : new PersonalCloudPairingCounts(reader.GetInt32(3), reader.GetInt32(4), reader.GetInt32(5),
             reader.GetInt32(6), reader.GetInt32(7), reader.GetInt32(8), reader.GetInt32(9), reader.GetInt32(10), Moment(11), Moment(12), pairedAt);
-        return new(instanceId, deviceId, reader.GetString(0) == "complete" ? PersonalCloudPairingComparisonState.Complete
-            : PersonalCloudPairingComparisonState.Downloading, pairedAt, Moment(2), counts);
+        return new(instanceId, deviceId, reader.GetString(0) switch
+        {
+            "complete" => PersonalCloudPairingComparisonState.Complete,
+            "awaiting_choice" => PersonalCloudPairingComparisonState.AwaitingChoice,
+            _ => PersonalCloudPairingComparisonState.Downloading,
+        }, pairedAt, Moment(2), counts);
     }
 
     /// <summary>
@@ -63,24 +111,38 @@ public sealed partial class SqliteTaskStore
     /// applies the download and before it changes anything here. Runs once per pairing; after a crash
     /// the transaction is rolled back and the comparison is made again with the next download.
     /// </summary>
-    private async Task RecordPersonalCloudPairingComparisonAsync(SqliteConnection connection, string instanceId, string deviceId,
-        IEnumerable<JsonElement> cloudSnapshots, CancellationToken cancellationToken)
+    /// <returns>True when the user has to choose first: the download in <paramref name="holdTransferId"/> is then kept
+    /// staged, the state is <c>awaiting_choice</c>, and the caller must not apply it.</returns>
+    private async Task<bool> RecordPersonalCloudPairingComparisonAsync(SqliteConnection connection, string instanceId, string deviceId,
+        IEnumerable<JsonElement> cloudSnapshots, CancellationToken cancellationToken, string? holdTransferId = null)
     {
         var read = connection.CreateCommand();
         read.CommandText = "SELECT paired_at FROM personal_cloud_pairing_comparison WHERE instance_id=@i AND device_id=@d AND state='downloading'";
         read.Parameters.AddWithValue("@i", instanceId);
         read.Parameters.AddWithValue("@d", deviceId);
-        if (await read.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not long pairedAt) return;
+        if (await read.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not long pairedAt) return false;
         var local = (await ReadTasksAsync(connection, cancellationToken).ConfigureAwait(false))
             .Where(task => task.IntegrationId == IntegrationIds.Local).ToList();
         var counts = PersonalCloudPairingComparer.Compare(local, cloudSnapshots, DateTimeOffset.FromUnixTimeMilliseconds(pairedAt));
+        var hold = counts.NeedsChoice && holdTransferId is not null;
+        await WritePairingCountsAsync(connection, instanceId, deviceId, counts, hold ? "awaiting_choice" : "complete", hold ? holdTransferId : null,
+            "downloading", cancellationToken).ConfigureAwait(false);
+        return hold;
+    }
+
+    private static async Task WritePairingCountsAsync(SqliteConnection connection, string instanceId, string deviceId,
+        PersonalCloudPairingCounts counts, string state, string? transferId, string fromState, CancellationToken cancellationToken)
+    {
         var write = connection.CreateCommand();
         write.CommandText = """
-            UPDATE personal_cloud_pairing_comparison SET state='complete',compared_at=@now,local_tasks=@local,cloud_tasks=@cloud,
+            UPDATE personal_cloud_pairing_comparison SET state=@state,transfer_id=@transfer,compared_at=@now,local_tasks=@local,cloud_tasks=@cloud,
                 same_id=@sameId,same_source=@sameSource,only_here=@onlyHere,only_here_recent=@recent,only_in_cloud=@onlyCloud,
                 same_title=@sameTitle,local_last_changed=@localLast,cloud_last_changed=@cloudLast
-            WHERE instance_id=@i AND device_id=@d AND state='downloading'
+            WHERE instance_id=@i AND device_id=@d AND state=@from
             """;
+        write.Parameters.AddWithValue("@state", state);
+        write.Parameters.AddWithValue("@transfer", (object?)transferId ?? DBNull.Value);
+        write.Parameters.AddWithValue("@from", fromState);
         write.Parameters.AddWithValue("@i", instanceId);
         write.Parameters.AddWithValue("@d", deviceId);
         write.Parameters.AddWithValue("@now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());

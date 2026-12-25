@@ -16,7 +16,7 @@ using Openza.Tasks.Desktop.Shell;
 namespace Openza.Tasks.Tests;
 
 [Collection(nameof(EditorTestCollection))]
-public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
+public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
 {
     [Theory]
     [InlineData(false, false)]
@@ -52,8 +52,13 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
 
                 await vm.RunTodoistSyncAsync();
-                Assert.Contains("Synthetic sync failure.", vm.StatusMessage);
-                Assert.True(vm.IsStatusMessagePersistent);
+                // The failure waits on the Sync page and the Sync mark; nothing covers the task list.
+                Assert.DoesNotContain("Synthetic sync failure.", vm.StatusMessage);
+                Assert.False(vm.IsStatusMessagePersistent);
+                var problem = Assert.Single(vm.SyncProblems);
+                Assert.Equal("Personal Cloud didn't finish syncing.", problem.Title);
+                Assert.Contains("Synthetic sync failure.", problem.Detail);
+                Assert.False(vm.ShowNeedsYouLine);
 
                 if (taskConflict)
                 {
@@ -73,9 +78,10 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                         .Invoke(window, [null, EventArgs.Empty]);
                     Assert.False(row.IsVisible);
                     await vm.RunTodoistSyncAsync();
-                    Assert.Contains("Synthetic sync failure.", vm.StatusMessage);
-                    Assert.True(vm.IsStatusMessagePersistent);
-                    Assert.True(row.IsVisible);
+                    Assert.DoesNotContain("Synthetic sync failure.", vm.StatusMessage);
+                    Assert.False(row.IsVisible);
+                    Assert.True(window.FindControl<Avalonia.Controls.Shapes.Ellipse>("SyncProblemMark")!.IsVisible);
+                    Assert.False(window.FindControl<Border>("NeedsYouLine")!.IsVisible);
                     return true;
                 }
 
@@ -83,8 +89,10 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
                 await vm.RunTodoistSyncAsync();
 
                 Assert.Equal("Sync complete", vm.SyncNotice);
-                Assert.Equal(taskConflict ? "This task was updated elsewhere. The view has been refreshed." : "", vm.StatusMessage);
+                if (taskConflict) Assert.Equal("This task was updated elsewhere. The view has been refreshed.", vm.StatusMessage);
+                Assert.DoesNotContain("Synthetic sync failure.", vm.StatusMessage);
                 Assert.False(vm.IsStatusMessagePersistent);
+                Assert.Empty(vm.SyncProblems);
                 return true;
             }
             finally
@@ -1278,7 +1286,7 @@ public sealed class DesktopPersonalCloudSettingsTests(EditorTestSession fixture)
         public Task OpenAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public int SyncCalls { get; private set; }
         public Func<CancellationToken, Task<PersonalCloudSyncResult>>? SyncAction { get; set; }
-        public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
+        public virtual Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default)
         {
             SyncCalls++;
             return SyncAction?.Invoke(cancellationToken) ?? Task.FromResult(syncResult ?? new PersonalCloudSyncResult(0, 0, 0));
