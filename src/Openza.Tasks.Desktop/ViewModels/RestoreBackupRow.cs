@@ -78,6 +78,7 @@ public sealed record RestoreBackupRow
                 BackupReasons.PreRestore => "Before restore",
                 BackupReasons.PreImport => "Before import",
                 BackupReasons.PreMigration => "Before migration",
+                BackupReasons.PrePairing => "Before pairing",
                 BackupReasons.Legacy => "Legacy",
                 _ => "Backup",
             },

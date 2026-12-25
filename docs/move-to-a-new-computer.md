@@ -38,7 +38,7 @@ Tasks that the old computer added from Todoist or Microsoft To Do stay tied to t
 
 Pairing adds the tasks on this computer to your Personal Cloud and to your other computers. Tasks that exist in both places can then appear twice, and tasks you finished or deleted elsewhere can come back.
 
-If the tasks on the new computer are an old copy you don't need, export a backup file first with **Settings → Data and recovery → Export backup file**. There is no button that replaces them with your Personal Cloud tasks.
+Before pairing, the app saves a restore point of the tasks on this computer, marked **Before pairing** under **Settings → Data and recovery → Restore**. It is kept until you delete it. To go back to those tasks, disconnect Personal Cloud and restore it. If the copy can't be saved, for example because the disk is full, pairing stops and nothing changes. A restore point stays inside the app, so for a copy you can keep elsewhere, use **Settings → Data and recovery → Export backup file** first. There is no button yet that replaces the tasks on this computer with your Personal Cloud tasks.
 
 ## Without Personal Cloud
 
