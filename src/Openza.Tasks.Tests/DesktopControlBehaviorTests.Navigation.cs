@@ -222,7 +222,9 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Null(vm.SelectedTask);
         context.Window.UpdateLayout();
         var link = list.GetVisualDescendants().OfType<Button>().First(button =>
-            button.IsEffectivelyVisible && AutomationProperties.GetName(button) == "Go to project Release");
+            AutomationProperties.GetName(button) == "Go to project Release");
+        // Grouped by project, rows hide their own project link (the heading names it), so click it directly.
+        Assert.False(link.IsEffectivelyVisible);
         var back = context.Window.FindControl<Button>("ProjectBackButton")!;
         link.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Until(() => back.IsFocused && !vm.IsBusy);
@@ -408,6 +410,10 @@ public sealed partial class DesktopControlBehaviorTests
         context.Window.UpdateLayout();
         var row = list.ContainerFromItem(vm.TaskEntries.Single(entry => entry.Task?.Task.Id == "waiting-35"));
         Assert.NotNull(row);
+        // Its row is highlighted again, and nothing else is.
+        Assert.True(((ListBoxItem)row!).IsSelected);
+        Assert.Equal(1, list.SelectedTaskCount);
+        Assert.Equal("waiting-35", vm.SelectedTask?.Task.Id);
         var top = row!.TranslatePoint(default, scroll)!.Value.Y;
         Assert.InRange(top, 0, scroll.Viewport.Height - row.Bounds.Height);
     });
@@ -2736,7 +2742,7 @@ public sealed partial class DesktopControlBehaviorTests
                 Assert.Equal(TaskWorkflowStatus.Someday, detailsPane.GetVisualDescendants().OfType<StatusPicker>().Single().SelectedStatus);
             }
             var before = (await context.Store.GetTaskAsync("task-0"))!;
-            detailsPane.GetVisualDescendants().OfType<StatusPicker>().Single().GetVisualDescendants().OfType<RadioButton>()
+            detailsPane.GetVisualDescendants().OfType<StatusPicker>().Single().ChoiceButtons
                 .Single(button => AutomationProperties.GetName(button) == choice).IsChecked = true;
             await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.WorkflowStatus == expected);
             await Until(() => !context.Vm.IsBusy && !context.Vm.IsUpdatingDetails);
@@ -2948,17 +2954,19 @@ public sealed partial class DesktopControlBehaviorTests
         await Task.Delay(60); context.Window.UpdateLayout();
         var before = (await context.Store.GetTaskAsync("task-0"))!;
         var picker = context.Window.FindEditorControl<StatusPicker>("DetailStatusPicker")!;
-        var buttons = picker.GetVisualDescendants().OfType<RadioButton>().ToArray();
+        Assert.Equal("Status: " + StatusPicker.Label(before.WorkflowStatus), AutomationProperties.GetName(picker.LineButton));
+        var buttons = picker.ChoiceButtons.ToArray();
         Assert.Equal(new[] { "Inbox", "Next", "Waiting For", "Someday", "None" }, buttons.Select(AutomationProperties.GetName));
         Assert.Single(buttons, button => button.IsTabStop);
         var start = Array.FindIndex(buttons, button => button.IsChecked == true);
-        picker.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right });
+        picker.ChoicesPanel.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right });
         var expected = StatusPicker.Choices[(start + 1) % buttons.Length];
         await UntilAsync(async () => (await context.Store.GetTaskAsync("task-0"))!.WorkflowStatus == expected);
         var after = (await context.Store.GetTaskAsync("task-0"))!;
         Assert.Equal(before.ProjectId, after.ProjectId);
         Assert.Equal(before.IsCompleted, after.IsCompleted);
         Assert.True(buttons[(start + 1) % buttons.Length].IsTabStop);
+        Assert.Equal("Status: " + StatusPicker.Label(expected), AutomationProperties.GetName(picker.LineButton));
     });
 
     [Fact]

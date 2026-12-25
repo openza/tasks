@@ -317,6 +317,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var contextChanged = _selectedNavigation?.Kind != value?.Kind;
             if (SetProperty(ref _selectedNavigation, value))
             {
+                OnPropertyChanged(nameof(PageDateText));
                 if (contextChanged)
                 {
                     ClearProjectJump();
@@ -359,6 +360,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     _collapsedTaskGroups.Clear();
                 }
                 OnPropertyChanged(nameof(HasSelectedProject));
+                OnPropertyChanged(nameof(PageDateText));
                 OnPropertyChanged(nameof(CanGoToSelectedTaskProject));
                 OnPropertyChanged(nameof(IsGetStartedVisible));
                 OnPropertyChanged(nameof(SelectedProjectPaneRow));
@@ -606,9 +608,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 _collapsedTaskGroups.Clear();
                 OnPropertyChanged(nameof(GroupSummary));
+                OnPropertyChanged(nameof(IsGroupedByProject));
+                OnPropertyChanged(nameof(IsGroupedByDate));
             }
         }
     }
+
+    /// <summary>Rows grouped under project headings need not name their project again.</summary>
+    public bool IsGroupedByProject => GroupIndex == 2;
+
+    /// <summary>Rows under date headings need not repeat their date.</summary>
+    public bool IsGroupedByDate => GroupIndex == 1;
 
     public string GroupSummary => $"Group: {GroupIndex switch
     {
@@ -739,8 +749,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public string PageTitle
     {
         get => _pageTitle;
-        private set => SetProperty(ref _pageTitle, value);
+        private set
+        {
+            if (SetProperty(ref _pageTitle, value)) OnPropertyChanged(nameof(PageDateText));
+        }
     }
+
+    /// <summary>The day beside the Today title, such as "Fri 25 December"; empty on other lists.</summary>
+    public string PageDateText => SelectedProject is null && SelectedNavigation is { Kind: TaskListKind.Today } today &&
+        PageTitle == today.PageTitle
+        ? DateTime.Today.ToString("ddd d MMMM", System.Globalization.CultureInfo.CurrentCulture)
+        : string.Empty;
 
     public string PageSubtitle
     {

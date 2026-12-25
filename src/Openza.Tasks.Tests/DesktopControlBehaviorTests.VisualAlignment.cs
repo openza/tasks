@@ -76,8 +76,8 @@ public sealed partial class DesktopControlBehaviorTests
             var glyphTop = glyph.TranslatePoint(default, checkbox)!.Value.Y;
             Assert.InRange(glyphTop, 0, checkbox.Bounds.Height - glyph.Bounds.Height);
             var title = row.GetVisualDescendants().OfType<SelectableTextBlock>().Single(text => text.Classes.Contains("task-title"));
-            var details = row.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Classes.Contains("row-detail-text"));
-            Assert.Equal(!string.IsNullOrEmpty(details.Text), details.IsEffectivelyVisible);
+            var details = row.GetVisualDescendants().OfType<ItemsControl>().Single(items => items.Classes.Contains("row-detail-parts"));
+            Assert.Equal(!string.IsNullOrEmpty(AutomationProperties.GetName(details)), details.IsEffectivelyVisible);
             var top = checkbox.TranslatePoint(default, row)!.Value.Y;
             ringTopInRow ??= top;
             // The ring stays beside the first line, however many lines the title wraps to.

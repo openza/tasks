@@ -200,7 +200,9 @@
     <Style Selector="ListBoxItem CheckBox.task-selection">
         <Setter Property="Opacity" Value="0" />
     </Style>
-    <Style Selector="ListBoxItem:pointerover CheckBox.task-selection, ListBoxItem:focus-within CheckBox.task-selection, ListBoxItem:selected CheckBox.task-selection">
+    <!-- The select box appears where the pointer is, while several tasks are selected, or for the keyboard;
+         a task that is only open keeps its details instead. -->
+    <Style Selector="ListBoxItem:pointerover CheckBox.task-selection, ListBox.multi-selecting ListBoxItem CheckBox.task-selection, ListBoxItem:focus-visible CheckBox.task-selection, CheckBox.task-selection:focus-visible">
         <Setter Property="Opacity" Value="1" />
     </Style>
     <Style Selector="Border.task-row:pointerover, Border.navigation-row:pointerover">
