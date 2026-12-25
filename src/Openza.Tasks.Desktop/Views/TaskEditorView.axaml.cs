@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -86,6 +87,13 @@ public sealed partial class TaskEditorView : UserControl
     private async void OnNotesLinkPressed(object? sender, Uri uri)
     {
         if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher) await launcher.LaunchUriAsync(uri);
+    }
+
+    /// <summary>Re-reads the friendly date words ("Today", "Tomorrow") after the day changes.</summary>
+    public void RefreshFriendlyDates()
+    {
+        foreach (var text in this.GetVisualDescendants().OfType<TextBlock>().Where(text => text.Classes.Contains("friendly-text")))
+            BindingOperations.GetBindingExpressionBase(text, TextBlock.TextProperty)?.UpdateTarget();
     }
 
     // Details that are not set hide behind Add detail. A detail that has

@@ -1368,6 +1368,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public void RefreshCalendarTime() => CalendarDay.SetNow(DateTimeOffset.Now);
 
+    /// <summary>After midnight (or waking from sleep on a new day), relative dates are read again.</summary>
+    public void RefreshForNewDay()
+    {
+        OnPropertyChanged(nameof(PageDateText));
+        foreach (var entry in TaskEntries) entry.RefreshTask();
+    }
+
     public Task SelectSpaceAsync(SpaceNavigationItemViewModel item)
     {
         Want(space: item, evenIfShown: true);

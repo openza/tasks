@@ -270,7 +270,7 @@
                                     <Button.Flyout>
                                         <Flyout Placement="BottomEdgeAlignedLeft">
                                             <StackPanel Spacing="8" MinWidth="240">
-                                                <CalendarDatePicker x:Name="DetailScheduleDatePicker" HorizontalAlignment="Stretch" SelectedDateFormat="Custom" CustomDateFormatString="ddd d MMM yyyy" AutomationProperties.Name="Scheduled date" PlaceholderText="Day" SelectedDate="{Binding DetailScheduleDate, Mode=TwoWay}" SelectedDateChanged="OnScheduleDateChanged"/>
+                                                <CalendarDatePicker x:Name="DetailScheduleDatePicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Scheduled date" PlaceholderText="Day" SelectedDate="{Binding DetailScheduleDate, Mode=TwoWay}" SelectedDateChanged="OnScheduleDateChanged"/>
                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasDetailSchedule}">
                                                     <TimePicker x:Name="DetailScheduleTimePicker" HorizontalAlignment="Stretch" ClockIdentifier="24HourClock" AutomationProperties.Name="Scheduled start time" SelectedTime="{Binding DetailScheduleTime, Mode=TwoWay}" SelectedTimeChanged="OnScheduleTimeChanged"/>
                                                     <NumericUpDown x:Name="DetailScheduleDurationPicker" Grid.Column="1" Width="96" ShowButtonSpinner="False" AutomationProperties.Name="Scheduled duration in minutes" ToolTip.Tip="Length in minutes" Minimum="1" Maximum="525600" Increment="15" PlaceholderText="30 min" FormatString="0 min" Value="{Binding DetailScheduleDurationMinutes, Mode=TwoWay}" ValueChanged="OnScheduleDurationChanged"/>
@@ -347,7 +347,7 @@
                                         <Button.Flyout>
                                             <Flyout Placement="BottomEdgeAlignedLeft">
                                                 <StackPanel Spacing="8" MinWidth="240">
-                                                    <CalendarDatePicker x:Name="DetailReminderPicker" HorizontalAlignment="Stretch" SelectedDateFormat="Custom" CustomDateFormatString="ddd d MMM yyyy" AutomationProperties.Name="Task reminder date" PlaceholderText="Day" SelectedDate="{Binding DetailReminderDate, Mode=TwoWay}" SelectedDateChanged="OnReminderDateChanged"/>
+                                                    <CalendarDatePicker x:Name="DetailReminderPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Task reminder date" PlaceholderText="Day" SelectedDate="{Binding DetailReminderDate, Mode=TwoWay}" SelectedDateChanged="OnReminderDateChanged"/>
                                                     <TimePicker x:Name="DetailReminderTimePicker" HorizontalAlignment="Stretch" ClockIdentifier="24HourClock" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" AutomationProperties.Name="Task reminder time" SelectedTime="{Binding DetailReminderTime, Mode=TwoWay}" SelectedTimeChanged="OnReminderTimeChanged"/>
                                                     <Button HorizontalAlignment="Left" AutomationProperties.Name="Clear reminder" Content="Remove reminder" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" Click="OnClearReminderClicked" />
                                                 </StackPanel>

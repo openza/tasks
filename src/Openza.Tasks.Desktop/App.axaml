@@ -123,6 +123,9 @@
             <Setter Property="TextElement.FontSize" Value="{DynamicResource OpenzaMetadataSize}" />
             <Setter Property="TextElement.Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
         </Style>
+        <Style Selector="ListBox.grouped-by-project StackPanel.row-detail.project, ListBox.narrow-rows StackPanel.row-detail.project">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
         <Style Selector="ListBox.grouped-by-date StackPanel.row-detail.planned-date">
             <Setter Property="IsVisible" Value="False" />
         </Style>
