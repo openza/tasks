@@ -533,7 +533,7 @@ public sealed partial class SqliteTaskStore
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var read = connection.CreateCommand();
-        read.CommandText = "SELECT local_sequence,device_sequence,entity_id,canonical_json FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND mutation_id=@m AND operation IN ('task.providerObservedReopen','task.providerObservedCompletion','source.unlink','provider.catalog.put','label.put','task.addLabel','task.removeLabel') AND device_sequence IS NOT NULL AND acknowledged_at IS NULL";
+        read.CommandText = "SELECT local_sequence,device_sequence,entity_id,canonical_json FROM personal_cloud_outbox WHERE instance_id=@i AND device_id=@d AND mutation_id=@m AND operation IN ('task.providerObservedReopen','task.providerObservedCompletion','source.unlink','provider.catalog.put','provider.intent.request','label.put','task.addLabel','task.removeLabel') AND device_sequence IS NOT NULL AND acknowledged_at IS NULL";
         read.Parameters.AddWithValue("@i", instanceId); read.Parameters.AddWithValue("@d", deviceId); read.Parameters.AddWithValue("@m", mutationId);
         (long Local, long Sequence, string TaskId, string Json)? rejected = null;
         await using (var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))

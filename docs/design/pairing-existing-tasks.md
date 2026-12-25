@@ -111,7 +111,7 @@ A change that is being sent at that moment, or has an unknown outcome, blocks th
 
 **Old deletions.** With "Combine both", a local task whose ID the cloud has never seen could be new here or deleted elsewhere before the cloud was filled. The data cannot tell these apart. The window therefore gives the count, and "Use my Personal Cloud tasks" is the answer for an old copy.
 
-**Skipped items** are a local decision today. Syncing them needs a cloud field, so that is a later step.
+**Skipped items** follow the user to every computer (answer 5, its own pull request). No cloud field is needed: the catalog record of the owning computer already carries `isSkipped`, and the web app already asks the owner to skip or restore an item. Another computer that sees the same item takes over a skip made elsewhere, and asks the owner for a skip or unskip made there. On first contact, skipped wins.
 
 ## Taking over Todoist from a removed computer
 
