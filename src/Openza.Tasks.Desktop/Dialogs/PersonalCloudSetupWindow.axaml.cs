@@ -1,5 +1,9 @@
+using System.Globalization;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.PersonalCloud;
 using Openza.Tasks.Desktop.ViewModels;
 
@@ -30,12 +34,13 @@ public sealed partial class PersonalCloudSetupWindow : Window
         _viewModel = null!;
     }
 
-    public PersonalCloudSetupWindow(MainWindowViewModel viewModel, bool pairExisting = false) : this()
+    public PersonalCloudSetupWindow(MainWindowViewModel viewModel, bool pairExisting = false, PersonalCloudPairingComparison? waitingChoice = null) : this()
     {
         _viewModel = viewModel;
         DataContext = viewModel;
         Title = "Set up Personal Cloud";
-        if (pairExisting) OnPairExistingClicked(this, new RoutedEventArgs());
+        if (waitingChoice is not null) _ = ShowChoiceAsync(waitingChoice);
+        else if (pairExisting) OnPairExistingClicked(this, new RoutedEventArgs());
     }
 
     private void OnCancelClicked(object? sender, RoutedEventArgs e) => Close();
@@ -70,6 +75,11 @@ public sealed partial class PersonalCloudSetupWindow : Window
         if (result is not null)
         {
             _setupFinished = true;
+            if (await _viewModel.GetWaitingPairingChoiceAsync() is { } waiting)
+            {
+                await ShowChoiceAsync(waiting);
+                return;
+            }
             Close();
             return;
         }
@@ -185,8 +195,154 @@ public sealed partial class PersonalCloudSetupWindow : Window
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        if (_applyingChoice) { e.Cancel = true; return; }
         if (!_setupStarted || _setupFinished) return;
         e.Cancel = true;
         OnCloseClicked(sender, new RoutedEventArgs());
+    }
+
+    private PersonalCloudPairingCounts? _choiceCounts;
+    private bool _applyingChoice;
+
+    private async Task ShowChoiceAsync(PersonalCloudPairingComparison comparison)
+    {
+        ReviewPanel.IsVisible = false;
+        PairPanel.IsVisible = false;
+        ProgressPanel.IsVisible = false;
+        ChoicePanel.IsVisible = true;
+        Title = "Set up Personal Cloud";
+        if (comparison.Counts is not { } counts) return;
+        ShowChoiceCounts(counts, preselect: true);
+        var edits = await _viewModel.CountEditsSincePairingAsync();
+        ChoiceEditsLine.Text = edits == 1
+            ? "1 task here was added or changed after pairing. It is kept only in the saved copy."
+            : $"{edits} tasks here were added or changed after pairing. They are kept only in the saved copy.";
+        ChoiceEditsLine.IsVisible = edits > 0;
+    }
+
+    private void ShowChoiceCounts(PersonalCloudPairingCounts counts, bool preselect)
+    {
+        _choiceCounts = counts;
+        var now = DateTimeOffset.Now;
+        ChoiceLocalFacts.Text = Facts(counts.LocalTasks, counts.LocalLastChanged, now);
+        ChoiceCloudFacts.Text = Facts(counts.CloudTasks, counts.CloudLastChanged, now);
+        ChoiceMatched.Text = counts.Matched switch
+        {
+            0 => "No task looks the same in both places.",
+            1 => "1 task looks the same in both places.",
+            var n => $"{n} tasks look the same in both places.",
+        };
+        var details = counts.OnlyHereRecent switch
+        {
+            0 => "No task only here changed in the last 30 days.",
+            1 => "1 task only here changed in the last 30 days.",
+            var n => $"{n} tasks only here changed in the last 30 days.",
+        };
+        if (counts.SameTitle == 1) details += " 1 task only here matches a Personal Cloud task by title, project and date.";
+        else if (counts.SameTitle > 1) details += $" {counts.SameTitle} tasks only here match a Personal Cloud task by title, project and date.";
+        ChoiceDetails.Text = details;
+        CombineDescription.Text = counts.OnlyHere == 1
+            ? "The 1 task that is only on this computer is added to your Personal Cloud and your other computers."
+            : $"The {counts.OnlyHere} tasks that are only on this computer are added to your Personal Cloud and your other computers.";
+        SuggestedTag.IsVisible = counts.SuggestCloudCopy;
+        if (preselect && counts.SuggestCloudCopy) UseCloudChoice.IsChecked = true;
+        UpdateChoiceState();
+    }
+
+    internal static string Facts(int tasks, DateTimeOffset? lastChanged, DateTimeOffset now)
+    {
+        var count = tasks == 1 ? "1 task" : $"{tasks} tasks";
+        if (lastChanged is not { } changed) return count;
+        var local = changed.ToLocalTime();
+        var day = (now.Date - local.Date).Days;
+        var when = day switch
+        {
+            0 => "today",
+            1 => "yesterday",
+            _ when local.Year == now.Year => local.ToString("d MMMM", CultureInfo.CurrentCulture),
+            _ => local.ToString("d MMMM yyyy", CultureInfo.CurrentCulture),
+        };
+        return $"{count}, last changed {when}";
+    }
+
+    private void OnUseCloudOptionPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!_applyingChoice) UseCloudChoice.IsChecked = true;
+    }
+
+    private void OnCombineOptionPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!_applyingChoice) CombineChoice.IsChecked = true;
+    }
+
+    private void OnPairingChoiceChanged(object? sender, RoutedEventArgs e) => UpdateChoiceState();
+
+    private void UpdateChoiceState()
+    {
+        UseCloudOption.Classes.Set("selected", UseCloudChoice.IsChecked == true);
+        CombineOption.Classes.Set("selected", CombineChoice.IsChecked == true);
+        ChoiceContinueButton.IsEnabled = !_applyingChoice && (UseCloudChoice.IsChecked == true || CombineChoice.IsChecked == true);
+    }
+
+    private void SetChoiceBusy(bool busy, string? message)
+    {
+        _applyingChoice = busy;
+        ChoiceCancelButton.IsEnabled = !busy;
+        ExportBackupButton.IsEnabled = !busy;
+        UseCloudChoice.IsEnabled = !busy;
+        CombineChoice.IsEnabled = !busy;
+        if (this.TryFindResource(busy ? "OpenzaTextSecondaryBrush" : "OpenzaDangerBrush", ActualThemeVariant, out var brush) && brush is Avalonia.Media.IBrush foreground)
+            ChoiceMessage.Foreground = foreground;
+        ChoiceMessage.Text = message ?? string.Empty;
+        ChoiceMessage.IsVisible = message is not null;
+        UpdateChoiceState();
+    }
+
+    private async void OnChoiceContinueClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_applyingChoice || _choiceCounts is not { } shown) return;
+        var choice = UseCloudChoice.IsChecked == true ? PersonalCloudPairingChoice.UseCloud : PersonalCloudPairingChoice.Combine;
+        SetChoiceBusy(true, "Saving a copy of the tasks on this computer, then applying your choice…");
+        var result = await _viewModel.ApplyPairingChoiceAsync(choice, shown);
+        switch (result.Outcome)
+        {
+            case PairingChoiceOutcome.Applied:
+                _applyingChoice = false;
+                Close();
+                return;
+            case PairingChoiceOutcome.CountsChanged when result.Counts is { } counts:
+                SetChoiceBusy(false, null);
+                UseCloudChoice.IsChecked = false;
+                CombineChoice.IsChecked = false;
+                ShowChoiceCounts(counts, preselect: false);
+                ChoiceMessage.Text = "Your tasks changed while this window was open. Check the new numbers and choose again.";
+                ChoiceMessage.IsVisible = true;
+                return;
+            default:
+                SetChoiceBusy(false, result.Message ?? "Openza could not apply your choice. Nothing was changed. Try again.");
+                return;
+        }
+    }
+
+    private async void OnChoiceCancelClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_applyingChoice) return;
+        SetChoiceBusy(true, "Unpairing this computer…");
+        var error = await _viewModel.CancelPairingAsync();
+        if (error is null) { _applyingChoice = false; Close(); return; }
+        SetChoiceBusy(false, error);
+    }
+
+    private async void OnExportBackupClicked(object? sender, RoutedEventArgs e)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export Openza Tasks backup",
+            SuggestedFileName = $"openza-tasks-backup-{DateTime.Now:yyyy-MM-dd}.db",
+            DefaultExtension = "db",
+            FileTypeChoices = [new FilePickerFileType("SQLite database") { Patterns = ["*.db"] }],
+        });
+        var path = file?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path)) await _viewModel.ExportDatabaseAsync(path);
     }
 }

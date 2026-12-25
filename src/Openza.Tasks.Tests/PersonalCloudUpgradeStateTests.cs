@@ -48,6 +48,8 @@ public sealed partial class PersonalCloudLifecycleIntegrationTests
     {
         using var f = await Fixture.CreateAsync();
         var before = f.Service.CurrentConnection!;
+        // A first sync that has not compared this computer's tasks yet holds edits; this test is about later edits.
+        await f.Tasks.SetPersonalCloudInitialSyncPhaseAsync(before.InstanceId, before.DeviceId, PersonalCloudInitialSyncPhase.Complete);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         f.Deployment.BeforeComplete = async () => { started.SetResult(); await release.Task; };

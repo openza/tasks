@@ -1070,12 +1070,23 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             await ViewModel.ResolvePersonalCloudTaskConflictAsync(conflict.TaskId, false, conflict.RevisionToken);
     }
 
+    private async void OnChoosePairingClicked(object? sender, RoutedEventArgs e)
+    {
+        if (await ViewModel.GetWaitingPairingChoiceAsync() is { } waiting)
+            await new PersonalCloudSetupWindow(ViewModel, waitingChoice: waiting).ShowDialog(this);
+    }
+
     private async void OnConnectPersonalCloudClicked(object? sender, RoutedEventArgs e)
     {
         if (!ViewModel.CanConnectPersonalCloud) return;
         if (_preferencesStore.Load().WindowsCloudRecoveryRequired)
         {
             await new PersonalCloudSetupWindow(ViewModel, pairExisting: true).ShowDialog(this);
+            return;
+        }
+        if (ViewModel.IsPersonalCloudConnected && await ViewModel.GetWaitingPairingChoiceAsync() is { } waiting)
+        {
+            await new PersonalCloudSetupWindow(ViewModel, waitingChoice: waiting).ShowDialog(this);
             return;
         }
         if (ViewModel.IsPersonalCloudConnected)

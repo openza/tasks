@@ -36,9 +36,16 @@ Tasks that the old computer added from Todoist or Microsoft To Do stay tied to t
 
 ### If the new computer already has tasks
 
-Pairing adds the tasks on this computer to your Personal Cloud and to your other computers. Tasks that exist in both places can then appear twice, and tasks you finished or deleted elsewhere can come back.
+Before anything is uploaded, the app compares the tasks on this computer with your Personal Cloud. If every task here is already in your Personal Cloud, the first sync just goes on. Otherwise it stops and asks what happens to them:
 
-Before pairing, the app saves a restore point of the tasks on this computer, marked **Before pairing** under **Settings → Data and recovery → Restore**. It is kept until you delete it. To go back to those tasks, disconnect Personal Cloud and restore it. If the copy can't be saved, for example because the disk is full, pairing stops and nothing changes. A restore point stays inside the app, so for a copy you can keep elsewhere, use **Settings → Data and recovery → Export backup file** first. There is no button yet that replaces the tasks on this computer with your Personal Cloud tasks.
+- **Use my Personal Cloud tasks** replaces the tasks on this computer with your Personal Cloud tasks. Nothing changes on your other computers.
+- **Combine both** adds the tasks that are only on this computer to your Personal Cloud and your other computers. A task that came from the same Todoist or Microsoft To Do item in both places is kept once. Tasks with only the same title are kept apart; the window shows how many look alike.
+
+The window shows how many tasks each side has, when each last changed and how many look the same. When this computer is clearly older, "Use my Personal Cloud tasks" is marked **Suggested** and selected; otherwise you pick one. **Cancel** unpairs this computer and leaves its tasks as they are. If you close the window, the app waits: open **Settings** and choose **Choose what to do with the tasks on this computer**. Until you choose, nothing is uploaded. Changes you make here in the meantime go to your Personal Cloud with "Combine both"; with "Use my Personal Cloud tasks" they are kept only in the restore point.
+
+Before pairing, and again before your choice is applied, the app saves a restore point of the tasks on this computer, marked **Before pairing** under **Settings → Data and recovery → Restore**. They are kept until you delete them. To go back to those tasks, disconnect Personal Cloud and restore one. If a copy can't be saved, for example because the disk is full, nothing changes. A restore point stays inside the app, so for a copy you can keep elsewhere, choose **Export backup file** in the window, or in **Settings → Data and recovery**.
+
+With an older Personal Cloud that can't send its tasks in parts, the app can't compare first: pairing adds the tasks on this computer to your Personal Cloud, and the same task can then appear twice.
 
 ## Without Personal Cloud
 

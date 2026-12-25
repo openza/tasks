@@ -94,6 +94,7 @@ internal static class PersonalCloudBackupDetachment
         "personal_cloud_checkpoints",
         "personal_cloud_initial_sync",
         "personal_cloud_pairing_comparison",
+        "personal_cloud_pairing_base",
         "personal_cloud_device_state",
         "personal_cloud_provider_sources",
         "personal_cloud_provider_commands",

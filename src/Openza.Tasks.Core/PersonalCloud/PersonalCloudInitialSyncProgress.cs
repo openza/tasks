@@ -13,6 +13,8 @@ public sealed record PersonalCloudInitialSyncProgress(
         PersonalCloudInitialSyncPhase.Uploading => $"Your existing tasks are syncing · {Counts}. Spaces, projects and labels may still be arriving.",
         PersonalCloudInitialSyncPhase.Downloading => $"{Counts}. Downloading cloud changes…",
         PersonalCloudInitialSyncPhase.Complete => $"Initial sync complete · {Counts}.",
+        PersonalCloudInitialSyncPhase.Blocked when ErrorCode == PersonalCloudSetupService.PairingChoiceRequiredCode
+            => "This computer already has tasks. Nothing is uploaded until you choose what happens to them.",
         PersonalCloudInitialSyncPhase.Blocked when ErrorCode == PersonalCloudSyncResult.LabelSpacesUpgradeCode
             => $"{PersonalCloudSyncResult.LabelSpacesUpgradeMessage} · {Counts}.",
         PersonalCloudInitialSyncPhase.Blocked when ErrorCode is "local_budget_exceeded" or "local_operation_budget_exceeded" or "daily_quota_exceeded" or "cloud_retry_backoff" or "fanout_bound_exceeded" or "catchup_status_unavailable"
