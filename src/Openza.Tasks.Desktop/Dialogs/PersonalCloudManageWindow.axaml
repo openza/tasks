@@ -47,6 +47,16 @@
       </Border>
 
       <Border Padding="18" Classes="settings-card">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
+          <StackPanel Spacing="4">
+            <TextBlock FontWeight="SemiBold" Text="Replace this computer's tasks"/>
+            <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Make the tasks here match your Personal Cloud. Tasks only on this computer are removed, after a copy is saved." TextWrapping="Wrap"/>
+          </StackPanel>
+          <Button x:Name="ReplaceTasksButton" Grid.Column="1" Click="OnReplaceTasksClicked" Content="Replace…"/>
+        </Grid>
+      </Border>
+
+      <Border Padding="18" Classes="settings-card">
         <StackPanel Spacing="12">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
             <StackPanel Spacing="4">

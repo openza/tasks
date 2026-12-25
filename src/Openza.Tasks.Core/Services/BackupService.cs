@@ -76,10 +76,17 @@ public sealed class BackupService(
     public Task<string?> CreatePrePairingChoiceBackupAsync(CancellationToken cancellationToken = default) =>
         CreatePrePairingBackupAsync("Tasks on this computer before choosing what to do with them after pairing", cancellationToken);
 
-    private async Task<string?> CreatePrePairingBackupAsync(string note, CancellationToken cancellationToken)
+    /// <summary>
+    /// Saves this computer's tasks just before "Replace this computer's tasks" replaces them with the Personal
+    /// Cloud's. Kept until the user deletes it, like the copy made before pairing.
+    /// </summary>
+    public Task<string?> CreatePreReplaceBackupAsync(CancellationToken cancellationToken = default) =>
+        CreatePrePairingBackupAsync("Tasks on this computer before they were replaced with the Personal Cloud's", cancellationToken, BackupReasons.PreReplace);
+
+    private async Task<string?> CreatePrePairingBackupAsync(string note, CancellationToken cancellationToken, string reason = BackupReasons.PrePairing)
     {
         if (await IsCurrentDatabaseFreshAsync(cancellationToken).ConfigureAwait(false)) return null;
-        var path = await CreateBackupAsync(BackupReasons.PrePairing, cancellationToken, note).ConfigureAwait(false);
+        var path = await CreateBackupAsync(reason, cancellationToken, note).ConfigureAwait(false);
         if (ReadMetadata(path)?.IntegrityStatus != BackupIntegrityStatuses.Valid)
         {
             await DeleteBackupAsync(path, CancellationToken.None).ConfigureAwait(false);
@@ -853,7 +860,8 @@ public sealed class BackupService(
     }
 
     private static bool IsPrePairingBackup(BackupInfo backup) =>
-        string.Equals(backup.Reason, BackupReasons.PrePairing, StringComparison.OrdinalIgnoreCase);
+        string.Equals(backup.Reason, BackupReasons.PrePairing, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(backup.Reason, BackupReasons.PreReplace, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsDailyBackup(BackupInfo backup) =>
         string.Equals(backup.Reason, BackupReasons.Daily, StringComparison.OrdinalIgnoreCase);
@@ -1117,6 +1125,8 @@ public static class BackupReasons
     public const string PreCompaction = "pre-compaction";
     /// <summary>This computer's tasks just before it paired with a Personal Cloud. Kept until the user deletes it.</summary>
     public const string PrePairing = "pre-pairing";
+    /// <summary>This computer's tasks just before they were replaced with the Personal Cloud's. Kept until the user deletes it.</summary>
+    public const string PreReplace = "pre-replace";
     public const string Legacy = "legacy";
 }
 
@@ -1194,6 +1204,8 @@ public sealed class BackupInfo
         BackupReasons.PreImport => "Before import",
         BackupReasons.PreMigration => "Before migration",
         BackupReasons.PreCompaction => "Before database compaction",
+        BackupReasons.PrePairing => "Before pairing",
+        BackupReasons.PreReplace => "Before replacing tasks",
         BackupReasons.Legacy => "Legacy",
         _ => "Backup",
     };

@@ -36,6 +36,8 @@ openza personal-cloud status
 openza personal-cloud sync --yes
 openza personal-cloud conflicts list
 openza personal-cloud conflicts resolve TASK_ID --choice keep-desktop --revision REVISION_TOKEN
+openza personal-cloud replace-tasks --dry-run
+openza personal-cloud replace-tasks --yes
 openza cloud-budget status
 openza cloud-budget allow-once --mutation-id MUTATION_ID --sha256 EXACT_SHA256 --yes
 ```
@@ -118,6 +120,7 @@ The current v1 columns are:
 | `personal-cloud sync` | `success`, `provider_count`, `cloud_pushed`, `cloud_pulled`, `checkpoint`, `bridge_confirmed`, `bridge_rejected`, `bridge_uncertain`, `bridge_pending`, `error` |
 | `personal-cloud conflicts list` | `task_id`, `title`, `field_count`, `revision_token` |
 | `personal-cloud conflicts resolve` | `task_id`, `choice`, `resolved` |
+| `personal-cloud replace-tasks` | `replaced`, `tasks_here`, `tasks_in_cloud`, `removed`, `added`, `kept` |
 
 For example, `task show --format tsv` begins with:
 
@@ -568,6 +571,20 @@ returns unresolved task conflicts with revision tokens. Resolve one with
 `personal-cloud conflicts resolve TASK_ID --choice keep-desktop|keep-cloud
 --revision REVISION_TOKEN`; the revision token prevents resolving a card that
 changed after it was listed. Connect and disconnect remain desktop-only.
+
+`personal-cloud replace-tasks` replaces the tasks on this computer with the
+Personal Cloud's, like Settings → Manage Personal Cloud → Replace this
+computer's tasks. It downloads the cloud's tasks and prints how many tasks only
+here will be removed, how many will be added and how many are in both places.
+`--dry-run` stops there and changes nothing; without `--yes` it also stops,
+with exit code `5`. With `--yes` it saves a restore point that is kept until
+you delete it, then replaces the tasks. Nothing is uploaded and other computers
+don't change. It is refused, with exit code `6`, until the first sync has
+finished, and while a conflict is open or changes wait to be sent to Personal
+Cloud, Todoist or Microsoft To Do (`first_sync_not_finished`,
+`conflicts_open`, `changes_waiting`, `provider_changes_waiting`). If the tasks
+change between the check and the replacement, nothing is replaced and it
+exits with `counts_changed` (code `4`).
 
 When only the CLI is used, task edits are local immediately. Queued Todoist
 completions, reopens, title edits, and date updates reach Todoist on explicit

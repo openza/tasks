@@ -80,6 +80,51 @@ public sealed class PersonalCloudWorkspacePagingTests : IDisposable
         Assert.Equal(0, await StagedCountAsync(store));
     }
 
+    [Fact]
+    public async Task Replace_this_computers_tasks_downloads_into_staging_and_replaces_only_when_applied()
+    {
+        var (store, client, handler) = await CreateAsync();
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, PersonalCloudWorkspaceTests.Page(1,
+            [PersonalCloudWorkspaceTests.Space()], [PersonalCloudWorkspaceTests.Project()], [PersonalCloudWorkspaceTests.TaskRecord()]));
+        await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            var hydrate = connection.CreateCommand(); hydrate.CommandText = "UPDATE personal_cloud_workspace_capabilities SET hydrated=1";
+            await hydrate.ExecuteNonQueryAsync();
+        }
+        await store.UpsertTaskAsync(new TaskItem { Id = "task_only_here", Title = "Only here", SpaceId = "space_test" });
+        var pages = new[]
+        {
+            Baseline(9, "replace_projects", "spaces", PersonalCloudWorkspaceTests.Space()),
+            Baseline(9, "replace_tasks", "projects", PersonalCloudWorkspaceTests.Project()),
+            Baseline(9, null, "tasks", PersonalCloudWorkspaceTests.TaskRecord(), PersonalCloudWorkspaceTests.TaskRecord("task_cloud_new")),
+        };
+        handler.Bootstrap = (request, index) =>
+        {
+            Assert.Contains("workspace=1&paged=1", request.RequestUri!.Query);
+            return Task.FromResult(Json(pages[index % pages.Length]));
+        };
+
+        var preview = await client.StageWorkspaceBaselineAsync(CancellationToken.None) is var transfer
+            ? await store.PreviewPersonalCloudReplaceAsync(Instance, Device, transfer) : null;
+        Assert.Equal(new PersonalCloudReplacePreview(2, 2, 1, 1, 1), preview);
+        Assert.NotNull(await store.GetTaskAsync("task_only_here"));
+        Assert.Null(await store.GetTaskAsync("task_cloud_new"));
+        await store.DiscardPersonalCloudWorkspaceBootstrapAsync(transfer);
+        Assert.Equal(0, await StagedCountAsync(store));
+
+        transfer = await client.StageWorkspaceBaselineAsync(CancellationToken.None);
+        var result = await store.ReplacePersonalCloudTasksAsync(Instance, Device, transfer, preview!);
+
+        Assert.False(result.CountsChanged);
+        Assert.Null(await store.GetTaskAsync("task_only_here"));
+        Assert.NotNull(await store.GetTaskAsync("task_cloud_new"));
+        Assert.Equal(9, await store.GetPersonalCloudCheckpointAsync(Instance, Device));
+        Assert.Equal(6, handler.BootstrapRequests); Assert.Equal(0, handler.Acknowledgements);
+        Assert.Equal(0, await StagedCountAsync(store));
+    }
+
     [Theory]
     [InlineData("network")]
     [InlineData("cancel")]
