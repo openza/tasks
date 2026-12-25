@@ -723,8 +723,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public string PageTitle
     {
         get => _pageTitle;
-        private set => SetProperty(ref _pageTitle, value);
+        private set
+        {
+            if (SetProperty(ref _pageTitle, value)) OnPropertyChanged(nameof(PageDateText));
+        }
     }
+
+    /// <summary>The day beside the Today title, such as "Fri 25 December"; empty on other lists.</summary>
+    public string PageDateText => SelectedProject is null && SelectedNavigation?.Kind == TaskListKind.Today
+        ? DateTime.Today.ToString("ddd d MMMM", System.Globalization.CultureInfo.CurrentCulture)
+        : string.Empty;
 
     public string PageSubtitle
     {

@@ -75,6 +75,40 @@ public sealed class TaskListItemViewModel
     }.Where(value => !string.IsNullOrWhiteSpace(value)));
     public bool HasRowDetails => RowDetailsText.Length > 0;
 
+    // The same details as RowDetailsText, each with its small icon, as the row draws them. A deadline
+    // that is today or past reads in the alert colour.
+    public IReadOnlyList<RowDetailPart> RowDetailParts
+    {
+        get
+        {
+            var parts = new List<RowDetailPart>();
+            void Add(FluentIcons.Common.Icon icon, string text, bool alert = false)
+            {
+                if (!string.IsNullOrWhiteSpace(text)) parts.Add(new RowDetailPart(icon, text, alert));
+            }
+
+            var planned = Task.PlannedOn ?? (Task.PlannedAt is { } plannedAt ? DateOnly.FromDateTime(plannedAt.LocalDateTime) : (DateOnly?)null);
+            var deadline = Task.DeadlineOn ?? (Task.DeadlineAt is { } deadlineAt ? DateOnly.FromDateTime(deadlineAt.LocalDateTime) : (DateOnly?)null);
+            var today = DateOnly.FromDateTime(DateTime.Now);
+            var plannedText = ViewKind == TaskListKind.Today && planned == today ? string.Empty : FormatDateValue(planned);
+            Add(FluentIcons.Common.Icon.CalendarClock, ScheduledTimeText);
+            if (Task.EffectiveRecurrenceRule is not null)
+                Add(FluentIcons.Common.Icon.ArrowRepeatAll, plannedText.Length > 0 ? plannedText : "Repeats");
+            else
+                Add(FluentIcons.Common.Icon.Calendar, plannedText);
+            if (deadline is { } due)
+            {
+                var dueText = FormatDateValue(due);
+                Add(FluentIcons.Common.Icon.Flag, dueText is "Today" or "Tomorrow" ? $"Due {dueText.ToLowerInvariant()}" : $"Due {dueText}", due <= today);
+            }
+            if ((Task.SourceIntegrationId ?? Task.IntegrationId) != IntegrationIds.Local) Add(FluentIcons.Common.Icon.Cloud, SourceText);
+            Add(FluentIcons.Common.Icon.Tag, LabelSummaryText);
+            Add(FluentIcons.Common.Icon.TextBulletList, SubtaskProgressText.Replace(" subtasks", string.Empty, StringComparison.Ordinal));
+            Add(FluentIcons.Common.Icon.Search, MatchingSubtaskText);
+            return parts;
+        }
+    }
+
     private string RowDateText
     {
         get
@@ -175,3 +209,6 @@ public sealed class TaskListItemViewModel
         return date.Value.ToString(date.Value.Year == today.Year ? "ddd, d MMM" : "ddd, d MMM yyyy");
     }
 }
+
+/// <summary>One detail at the right of a task row: a small icon and its text.</summary>
+public sealed record RowDetailPart(FluentIcons.Common.Icon Icon, string Text, bool IsAlert);

@@ -41,6 +41,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     private bool _narrowProjectsOpen;
     private bool _automaticSyncRunning;
     private bool _taskCompletionInProgress;
+    private bool _listSearchOpen;
     private bool _changingListFilters;
     private bool _applyingListOptions;
     private bool _pendingListOptionsApply;
@@ -498,7 +499,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         TaskList.Classes.Set("hide-row-actions", listWidth < 480);
         UpdateTaskFilterLayout(listWidth < 1000);
         Grid.SetRow(TaskHeaderCommands, narrowProjectWidth > 0 ? 2 : 0);
-        Grid.SetRowSpan(TaskHeaderCommands, narrowProjectWidth > 0 ? 1 : 2);
+        Grid.SetRowSpan(TaskHeaderCommands, 1);
         Grid.SetColumn(TaskHeaderCommands, narrowProjectWidth > 0 ? 0 : 1);
         Grid.SetColumnSpan(TaskHeaderCommands, narrowProjectWidth > 0 ? 2 : 1);
 
@@ -620,12 +621,33 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private void UpdateTaskFilterLayout(bool compact)
     {
-        // The search box shares its row with the one sort, group and filter button.
-        SearchBox.Width = compact ? double.NaN : 460;
-        SearchBox.MaxWidth = compact ? double.PositiveInfinity : 480;
-        SearchBox.HorizontalAlignment = compact ? Avalonia.Layout.HorizontalAlignment.Stretch : Avalonia.Layout.HorizontalAlignment.Left;
-        Grid.SetColumnSpan(SearchBox, compact ? 2 : 1);
-        Grid.SetColumn(TaskFilterCommands, compact ? 2 : 1);
+        // Search opens in the header, beside its icon; a narrow list gives it less room.
+        SearchBox.Width = compact ? 180 : 240;
+    }
+
+    /// <summary>Opens the list's search box in the header and puts the cursor in it.</summary>
+    public void OpenListSearch()
+    {
+        _listSearchOpen = true;
+        UpdateListSearchVisibility();
+        SearchBox.Focus();
+        SearchBox.SelectAll();
+    }
+
+    // The header shows a search icon; the box takes its place while it is open or holds text.
+    private void UpdateListSearchVisibility()
+    {
+        var open = _listSearchOpen || !string.IsNullOrEmpty(SearchBox.Text);
+        SearchBox.IsVisible = open;
+        SearchToggleButton.IsVisible = !open;
+    }
+
+    private void OnSearchToggleClicked(object? sender, RoutedEventArgs e) => OpenListSearch();
+
+    private void OnSearchLostFocus(object? sender, RoutedEventArgs e)
+    {
+        _listSearchOpen = false;
+        UpdateListSearchVisibility();
     }
 
     private void UpdateConnectedPaneForCurrentView(bool autoOpen)
@@ -1260,6 +1282,13 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private async void OnSearchKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && !string.IsNullOrEmpty(SearchBox.Text))
+        {
+            e.Handled = true;
+            SearchBox.Text = string.Empty;
+            return;
+        }
+
         if (e.Key != Key.Enter)
         {
             return;
@@ -1273,12 +1302,14 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private void OnTaskSearchTextChanged(object? sender, TextChangedEventArgs e)
     {
+        if (!SearchBox.IsFocused) UpdateListSearchVisibility();
         if (!_initialized || _changingListFilters)
         {
             return;
         }
 
         ViewModel.SearchText = SearchBox.Text ?? string.Empty;
+        UpdateListSearchVisibility();
         _taskSearchTimer.Stop();
         _taskSearchTimer.Start();
     }
@@ -2085,8 +2116,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         {
             if (TaskWorkspace.IsVisible)
             {
-                SearchBox.Focus();
-                SearchBox.SelectAll();
+                OpenListSearch();
             }
             e.Handled = true;
             return;
@@ -2158,7 +2188,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     {
         // The compact command matches WinUI; detailed filters remain keyboard-accessible
         // through the existing persisted list options while the flyout is implemented.
-        SearchBox.Focus();
+        OpenListSearch();
     }
 
     private void OnCloseConnectedTasksClicked(object? sender, RoutedEventArgs e)
