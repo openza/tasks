@@ -25,6 +25,17 @@ public sealed partial class MainWindow
         AddHandler(KeyUpEvent, (_, e) => _heldShortcutKeys.Remove(e.Key), RoutingStrategies.Tunnel, handledEventsToo: true);
         // A dialog opened by a key takes its key-up, so forget held keys whenever the window steps back.
         Deactivated += (_, _) => _heldShortcutKeys.Clear();
+        // Keys read from the catalogue, so a tooltip never shows a key that does something else.
+        ToolTip.SetTip(SyncNavigationButton, ShortcutCatalog.Tooltip("Sync now", ShortcutCatalog.SyncNow));
+        ToolTip.SetTip(SettingsNavigationButton, ShortcutCatalog.Tooltip("Settings", ShortcutCatalog.OpenSettings));
+    }
+
+    private async Task ShowShortcutsAsync()
+    {
+        var focused = FocusManager?.GetFocusedElement() as InputElement;
+        await new ShortcutsWindow(number => number <= ViewModel.NavigationItems.Count
+            ? ViewModel.NavigationItems[number - 1].Title : null).ShowDialog(this);
+        focused?.Focus();
     }
 
     private ShortcutCommand? MatchShortcut(KeyEventArgs e) =>
@@ -71,6 +82,9 @@ public sealed partial class MainWindow
                 break;
             case ShortcutCatalog.SyncNow:
                 await ViewModel.RunTodoistSyncAsync();
+                break;
+            case ShortcutCatalog.ShowShortcuts:
+                await ShowShortcutsAsync();
                 break;
             case ShortcutCatalog.OpenSettings:
                 await OpenSettingsAsync();

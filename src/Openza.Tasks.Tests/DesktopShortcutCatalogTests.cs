@@ -109,4 +109,37 @@ public sealed class DesktopShortcutKeyMapCatalogTests
         Assert.DoesNotContain(gestures, gesture => gesture.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift &&
             (gesture.Key is >= Key.A and <= Key.Z || gesture.Key is >= Key.D0 and <= Key.D9));
     }
+
+    [Theory]
+    [InlineData(Key.D1, KeyModifiers.Control | KeyModifiers.Shift, "Ctrl+Shift+1", "Control Shift 1")]
+    [InlineData(Key.OemComma, KeyModifiers.Control, "Ctrl+,", "Control Comma")]
+    [InlineData(Key.Left, KeyModifiers.Alt, "Alt+Left", "Alt Left arrow")]
+    [InlineData(Key.F5, KeyModifiers.None, "F5", "F5")]
+    public void Keys_are_shown_and_spoken_plainly(Key key, KeyModifiers modifiers, string shown, string spoken)
+    {
+        Assert.Equal(shown, ShortcutCatalog.Describe(new KeyGesture(key, modifiers)));
+        Assert.Equal(spoken, ShortcutCatalog.Speak(new KeyGesture(key, modifiers)));
+    }
+}
+
+public sealed class DesktopShortcutDocsTests
+{
+    [Fact]
+    public void Written_list_matches_the_catalogue()
+    {
+        var path = Path.Combine(RepoRoot(), "docs", "keyboard-shortcuts.md");
+        var expected = ShortcutCatalog.ToMarkdown();
+        if (Environment.GetEnvironmentVariable("OPENZA_UPDATE_SHORTCUT_DOCS") == "1")
+            File.WriteAllText(path, expected);
+        Assert.True(File.Exists(path), "docs/keyboard-shortcuts.md is missing; run with OPENZA_UPDATE_SHORTCUT_DOCS=1.");
+        Assert.Equal(expected, File.ReadAllText(path).ReplaceLineEndings("\n"));
+    }
+
+    private static string RepoRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Openza.Tasks.slnx")))
+            directory = directory.Parent;
+        return directory?.FullName ?? throw new InvalidOperationException("Repository root not found.");
+    }
 }
