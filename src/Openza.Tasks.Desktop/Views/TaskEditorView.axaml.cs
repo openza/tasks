@@ -48,6 +48,44 @@ public sealed partial class TaskEditorView : UserControl
             new("Reminder", "Alert", DetailReminderLine, vm => vm.DetailReminder is not null, () => DetailReminderButton.Flyout?.ShowAt(DetailReminderButton)),
         ];
         DataContextChanged += (_, _) => { if (VisualRoot is not null) WatchViewModel(); };
+        DetailNotesBox.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == TextBox.TextProperty || e.Property == IsFocusedProperty || e.Property == IsKeyboardFocusWithinProperty)
+                UpdateNotesReader();
+        };
+    }
+
+    // Notes are stored exactly as typed. Away from the box they read formatted; in it, they show as typed.
+    private void UpdateNotesReader()
+    {
+        var reading = !DetailNotesBox.IsKeyboardFocusWithin && !string.IsNullOrWhiteSpace(DetailNotesBox.Text);
+        if (reading) DetailNotesView.Markdown = DetailNotesBox.Text;
+        DetailNotesReader.IsVisible = reading;
+        // The box stays in the tab order (and focusable) while it folds away under the formatted notes:
+        // focusing it by Tab or from code opens the notes for editing.
+        DetailNotesBox.Opacity = reading ? 0 : 1;
+        DetailNotesBox.IsHitTestVisible = !reading;
+        DetailNotesBox.MinHeight = reading ? 0 : 32;
+        DetailNotesBox.MaxHeight = reading ? 0 : 320;
+    }
+
+    private void StartEditingNotes(int caret)
+    {
+        DetailNotesBox.Focus(NavigationMethod.Pointer);
+        DetailNotesBox.CaretIndex = Math.Clamp(caret, 0, DetailNotesBox.Text?.Length ?? 0);
+        DetailNotesBox.ClearSelection();
+    }
+
+    private void OnNotesReaderPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (e.Handled || e.InitialPressMouseButton != MouseButton.Left) return;
+        StartEditingNotes(DetailNotesView.SourceIndexAt(e.GetPosition(DetailNotesView)));
+        e.Handled = true;
+    }
+
+    private async void OnNotesLinkPressed(object? sender, Uri uri)
+    {
+        if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher) await launcher.LaunchUriAsync(uri);
     }
 
     // Details that are not set hide behind Add detail. A detail that has

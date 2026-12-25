@@ -203,15 +203,23 @@
             <StackPanel Margin="0,0,0,20" Spacing="18">
                 <Border x:Name="DetailRail" Margin="31,0,8,0" Padding="12,2,0,6" BorderBrush="{DynamicResource OpenzaPanelRailBrush}" BorderThickness="2,0,0,0">
                     <StackPanel Spacing="14">
-                        <TextBox x:Name="DetailNotesBox"
-                            Padding="10,6"
-                            AutomationProperties.Name="Task notes"
-                            MinHeight="32" MaxHeight="320"
-                            PlaceholderText="Notes" AcceptsReturn="True"
-                            VerticalContentAlignment="Top"
-                            ScrollViewer.VerticalScrollBarVisibility="Auto"
-                            Text="{Binding DetailNotes, Mode=TwoWay}" TextWrapping="Wrap"
-                            LostFocus="OnDetailEditorLostFocus"/>
+                        <!-- Notes read formatted; pressing them (or Tab) shows the Markdown as typed for editing. -->
+                        <Panel x:Name="DetailNotesHost">
+                            <TextBox x:Name="DetailNotesBox"
+                                Padding="10,6"
+                                AutomationProperties.Name="Task notes"
+                                MinHeight="32" MaxHeight="320" VerticalAlignment="Top"
+                                PlaceholderText="Notes" AcceptsReturn="True"
+                                VerticalContentAlignment="Top"
+                                ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                Text="{Binding DetailNotes, Mode=TwoWay}" TextWrapping="Wrap"
+                                LostFocus="OnDetailEditorLostFocus"/>
+                            <Border x:Name="DetailNotesReader" Classes="notes-reader" IsVisible="False" Padding="10,6"
+                                    Background="Transparent" Cursor="Ibeam"
+                                    PointerReleased="OnNotesReaderPointerReleased">
+                                <views:MarkdownView x:Name="DetailNotesView" LinkPressed="OnNotesLinkPressed" />
+                            </Border>
+                        </Panel>
                         <views:TaskChecklistView x:Name="DetailChecklist" />
                         <StackPanel x:Name="DetailLines" Spacing="2">
                             <!-- Status: one line like the others; pressing it opens the five choices. -->

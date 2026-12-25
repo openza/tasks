@@ -3036,4 +3036,44 @@ public sealed partial class DesktopControlBehaviorTests
         await context.Vm.SelectTaskAsync(context.Vm.Tasks.First(item => item.Task.Id != task.Id));
         await Until(() => context.Vm.Tasks.All(item => item.Task.Id != task.Id));
     });
+
+    [Fact]
+    public Task Notes_read_formatted_and_show_the_markdown_as_typed_while_editing() => Run(async context =>
+    {
+        const string notes = "## Context\nThe grant closes on **31 January**.\n\n- [x] Land agreement\n- [ ] Budget\n\n" +
+            "Form: [grant page](https://example.org/grant), <https://example.org/plain>, [script](javascript:alert(1)) and [file](file:///etc/passwd)";
+        var task = (await context.Store.GetTaskAsync("task-0"))!;
+        await context.Store.UpsertTaskAsync(task with { Notes = notes });
+        await context.Vm.ApplySearchAsync();
+        context.Window.FindControl<ListBox>("TaskList")!.SelectedItem = context.Vm.TaskEntries.Single(item => item.Task?.Task.Id == "task-0");
+        await Until(() => context.Vm.SelectedTask?.Task.Id == "task-0" && !context.Vm.IsBusy && !context.Vm.IsUpdatingDetails);
+        context.Window.UpdateLayout();
+        var editor = context.Window.FindControl<TaskEditorView>("TaskEditor")!;
+        T Find<T>(string name) where T : Control => editor.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
+        var box = Find<TextBox>("DetailNotesBox");
+        var reader = Find<Border>("DetailNotesReader");
+        var view = Find<MarkdownView>("DetailNotesView");
+
+        Assert.True(reader.IsVisible);
+        Assert.Equal(0, box.Opacity);
+        var heading = view.GetVisualDescendants().OfType<TextBlock>().First();
+        Assert.Contains("markdown-heading", heading.Classes);
+        Assert.Equal("Context", heading.Inlines!.Text);
+        Assert.DoesNotContain(view.GetVisualDescendants().OfType<TextBlock>(), text => (text.Inlines?.Text ?? text.Text ?? "").Contains("**"));
+        // Only web and mail links open.
+        Assert.Equal(["https://example.org/grant", "https://example.org/plain"], view.Links.Select(uri => uri.AbsoluteUri));
+
+        // Focusing the notes (Tab or code) shows the Markdown exactly as typed.
+        Assert.True(box.Focus());
+        context.Window.UpdateLayout();
+        Assert.False(reader.IsVisible);
+        Assert.Equal(1, box.Opacity);
+        Assert.Equal(notes, box.Text);
+
+        // Leaving the notes reads them formatted again, and the stored text is unchanged.
+        Assert.True(editor.GetVisualDescendants().OfType<TextBox>().Single(text => AutomationProperties.GetName(text) == "Task title").Focus());
+        context.Window.UpdateLayout();
+        Assert.True(reader.IsVisible);
+        Assert.Equal(notes, (await context.Store.GetTaskAsync("task-0"))!.Notes);
+    });
 }
