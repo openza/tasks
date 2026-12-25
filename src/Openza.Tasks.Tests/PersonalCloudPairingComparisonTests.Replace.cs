@@ -131,6 +131,47 @@ public sealed partial class PersonalCloudPairingComparisonTests
     }
 
     [Fact]
+    public async Task A_task_in_Recently_deleted_whose_cloud_copy_can_no_longer_be_restored_is_counted()
+    {
+        var store = await PairedAndSyncedAsync();
+        await ExecuteAsync(store, "INSERT INTO recently_deleted_tasks(task_id,root_id,deleted_at) VALUES('task_test','task_test',1)");
+        const string deletedAt = "2026-11-01T00:00:00.000Z";
+        var transfer = await StageAsync(store, 12, [PersonalCloudWorkspaceTests.TaskRecord("task_cloud_new")],
+            [new { entityKind = "task", entityId = "task_test", entityVersion = 3L, deletedAt, purgeAfter = (string?)null, restorable = false }]);
+
+        var preview = await store.PreviewPersonalCloudReplaceAsync(Instance, Device, transfer);
+
+        Assert.Equal(1, preview.RemovedFromRecentlyDeleted);
+        await store.ReplacePersonalCloudTasksAsync(Instance, Device, transfer, preview);
+        Assert.Equal(0L, await ScalarAsync(store, "SELECT COUNT(*) FROM tasks WHERE id='task_test'"));
+    }
+
+    [Fact]
+    public async Task An_empty_download_never_empties_Recently_deleted_here_either()
+    {
+        var store = await PairedAndSyncedAsync();
+        await ExecuteAsync(store, """
+            INSERT INTO recently_deleted_tasks(task_id,root_id,deleted_at) VALUES('task_test','task_test',1);
+            INSERT INTO recently_deleted_tasks(task_id,root_id,deleted_at) VALUES('task_only_here','task_only_here',1);
+            """);
+        var transfer = await StageAsync(store, 12, []);
+
+        var refused = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => store.PreviewPersonalCloudReplaceAsync(Instance, Device, transfer));
+
+        Assert.Equal(PersonalCloudReplaceBlocker.CloudEmpty, refused.Code);
+    }
+
+    [Fact]
+    public async Task A_write_waiting_for_Todoist_on_a_mirrored_task_refuses_so_the_copy_stays_restorable()
+    {
+        var store = await PairedAndSyncedAsync();
+        await ExecuteAsync(store, "INSERT INTO pending_completions(id,task_id,provider,provider_task_id,created_at) VALUES('pending_mirrored','task_mirrored_from_todoist','todoist','synthetic',1)");
+
+        Assert.Equal(new PersonalCloudReplaceBlocker(PersonalCloudReplaceBlocker.ProviderChangesWaiting, "Todoist"),
+            await store.GetPersonalCloudReplaceBlockerAsync(Instance, Device));
+    }
+
+    [Fact]
     public async Task A_task_in_Recently_deleted_in_both_places_keeps_what_exists_only_here()
     {
         var store = await PairedAndSyncedAsync();

@@ -91,6 +91,10 @@ public sealed partial class SqliteTaskStore
         var pages = await ReadStagedWorkspacePageCountAsync(connection, transferId, instanceId, deviceId, cancellationToken).ConfigureAwait(false);
         var cloudLive = new HashSet<string>(StringComparer.Ordinal);
         var cloudKnown = new HashSet<string>(StringComparer.Ordinal);
+        // What the download brings back: live tasks, and deleted ones whose tombstone can still be restored.
+        var incoming = new HashSet<string>(StringComparer.Ordinal);
+        var records = new HashSet<string>(StringComparer.Ordinal);
+        var restorable = new HashSet<string>(StringComparer.Ordinal);
         foreach (var snapshot in ReadStagedWorkspaceSnapshots(connection, transferId, pages, cancellationToken))
         {
             foreach (var task in snapshot.GetProperty("tasks").EnumerateArray())
@@ -98,14 +102,29 @@ public sealed partial class SqliteTaskStore
                 if (task.TryGetProperty("id", out var id) && id.GetString() is { } taskId)
                 {
                     cloudKnown.Add(taskId);
-                    if (!task.TryGetProperty("deletedAt", out var deleted) || deleted.ValueKind == System.Text.Json.JsonValueKind.Null) cloudLive.Add(taskId);
+                    records.Add(taskId);
+                    if (!task.TryGetProperty("deletedAt", out var deleted) || deleted.ValueKind == System.Text.Json.JsonValueKind.Null) { cloudLive.Add(taskId); incoming.Add(taskId); }
                 }
             }
             foreach (var tombstone in snapshot.GetProperty("tombstones").EnumerateArray())
                 if (tombstone.TryGetProperty("entityKind", out var kind) && kind.GetString() == "task" &&
                     tombstone.TryGetProperty("entityId", out var entity) && entity.GetString() is { } entityId)
+                {
                     cloudKnown.Add(entityId);
+                    if (tombstone.TryGetProperty("restorable", out var canRestore) && canRestore.ValueKind == System.Text.Json.JsonValueKind.True)
+                        restorable.Add(entityId);
+                }
         }
+        incoming.UnionWith(records.Where(restorable.Contains));
+        // Applying the download removes every task this computer got from the cloud that it doesn't bring back.
+        var replica = new HashSet<string>(StringComparer.Ordinal);
+        var replicaRead = connection.CreateCommand();
+        replicaRead.CommandText = "SELECT entity_id FROM personal_cloud_replica_entities WHERE instance_id=@i AND product='tasks'";
+        replicaRead.Parameters.AddWithValue("@i", instanceId);
+        await using (var reader = await replicaRead.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                replica.Add(reader.GetString(0));
+        bool Remains(string id) => incoming.Contains(id) || (cloudKnown.Contains(id) && !replica.Contains(id));
         cloudLive.ExceptWith(TombstonedIds(connection, transferId, pages, cancellationToken));
         var live = new HashSet<string>(StringComparer.Ordinal);
         var trashed = new HashSet<string>(StringComparer.Ordinal);
@@ -117,9 +136,10 @@ public sealed partial class SqliteTaskStore
                 (reader.GetBoolean(1) ? trashed : live).Add(reader.GetString(0));
         var kept = live.Count(cloudLive.Contains);
         var preview = new PersonalCloudReplacePreview(live.Count, cloudLive.Count, kept, live.Count - kept, cloudLive.Count(id => !live.Contains(id)),
-            trashed.Count(id => !cloudKnown.Contains(id)));
-        // A first sync has finished, so every task here was uploaded: an empty download is a fault, not a wish.
-        if (preview.TasksInCloud == 0 && preview.TasksHere > 0) throw new PersonalCloudReplaceBlocker(PersonalCloudReplaceBlocker.CloudEmpty).ToException();
+            trashed.Count(id => !Remains(id)));
+        // A first sync has finished, so every task here was uploaded: an empty download is a fault, not a wish,
+        // also when only tasks in Recently deleted would go.
+        if (preview.TasksInCloud == 0 && preview.Removed + preview.RemovedFromRecentlyDeleted > 0) throw new PersonalCloudReplaceBlocker(PersonalCloudReplaceBlocker.CloudEmpty).ToException();
         return (preview, cloudKnown);
     }
 
@@ -174,7 +194,11 @@ public sealed partial class SqliteTaskStore
         {
             if (!await SqliteReadValues.TableExistsAsync(connection, table, cancellationToken).ConfigureAwait(false)) continue;
             var command = connection.CreateCommand();
-            command.CommandText = $"SELECT p.provider FROM {table} p JOIN tasks t ON t.id=p.task_id WHERE t.integration_id=@local LIMIT 1";
+            // Writes still waiting count on any task, mirrored ones included: restore refuses a copy that holds one,
+            // and the copy saved before replacing must stay restorable. A failed write counts on Openza tasks only.
+            command.CommandText = table == "failed_provider_writes"
+                ? $"SELECT p.provider FROM {table} p JOIN tasks t ON t.id=p.task_id WHERE t.integration_id=@local LIMIT 1"
+                : $"SELECT p.provider FROM {table} p LIMIT 1";
             command.Parameters.AddWithValue("@local", IntegrationIds.Local);
             if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is string provider)
                 return new(PersonalCloudReplaceBlocker.ProviderChangesWaiting, IntegrationIds.DisplayName(provider));
