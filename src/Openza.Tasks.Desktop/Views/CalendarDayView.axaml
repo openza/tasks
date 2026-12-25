@@ -38,8 +38,9 @@
         <Style Selector="Border.calendar-block-accent">
             <Setter Property="Background" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
         </Style>
+        <!-- The time now: a thin red line, as calendars usually draw it. -->
         <Style Selector="Border.calendar-now-rule">
-            <Setter Property="Background" Value="{DynamicResource OpenzaAccentBrush}" />
+            <Setter Property="Background" Value="{DynamicResource OpenzaDangerBrush}" />
         </Style>
         <Style Selector="TextBlock.calendar-block-title">
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -54,8 +55,12 @@
             <Setter Property="FontSize" Value="11" />
             <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
         </Style>
+        <!-- The resize handle shows only under the pointer, so blocks don't carry a dark underline. -->
         <Style Selector="Border.calendar-block-resize-handle">
             <Setter Property="Background" Value="{DynamicResource OpenzaAccentBrush}" />
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector=":pointerover > Grid > Border.calendar-block-resize-handle">
             <Setter Property="Opacity" Value="0.55" />
         </Style>
         <Style Selector="Border.calendar-today-panel">
@@ -63,8 +68,7 @@
             <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSeparatorBrush}" />
         </Style>
         <Style Selector="Border.calendar-today-row">
-            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSeparatorBrush}" />
-            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="BorderThickness" Value="0" />
         </Style>
         <Style Selector="Button.calendar-week-day-header">
             <Setter Property="Background" Value="Transparent" />
@@ -74,8 +78,13 @@
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="CornerRadius" Value="6" />
         </Style>
+        <!-- Today's column reads darker and bolder, with no filled box. -->
+        <Style Selector="Button.calendar-week-day-header">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
+        </Style>
         <Style Selector="Button.calendar-week-day-header.is-today">
-            <Setter Property="Background" Value="{DynamicResource OpenzaChipBackgroundBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaDangerBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
         <Style Selector="Button.calendar-allday-chip">
             <Setter Property="Background" Value="{DynamicResource OpenzaSurfaceAltBrush}" />
@@ -91,25 +100,24 @@
 
     <Grid x:Name="RootGrid" ColumnDefinitions="*,Auto">
         <Grid Grid.Column="0" RowDefinitions="Auto,*">
-            <Border Grid.Row="0" Padding="0,8,8,12" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,0,0,1">
-                <Grid RowDefinitions="Auto,Auto" RowSpacing="6">
-                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                        <TextBlock x:Name="CalendarHeaderDateText" FontSize="16" FontWeight="SemiBold" Text="{Binding HeaderDateText}" />
-                        <Border Padding="8,3" Background="{DynamicResource OpenzaChipBackgroundBrush}" CornerRadius="5" IsVisible="{Binding IsCurrentPeriodToday}">
-                            <TextBlock FontSize="12" Text="Today" />
-                        </Border>
+            <!-- One quiet line: the day (or week), arrows to move, Today to come back, and + to add a block. -->
+            <Border Grid.Row="0" Padding="0,4,8,10" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10">
+                    <TextBlock x:Name="CalendarHeaderDateText" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold" Text="{Binding HeaderDateText}" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button Classes="header-icon" Width="30" Height="30" Padding="0" AutomationProperties.Name="{Binding PreviousPeriodAccessibleName}" ToolTip.Tip="{Binding PreviousPeriodAccessibleName}" Click="OnPreviousPeriodClicked">
+                            <ic:FluentIcon Icon="ChevronLeft" FontSize="16" />
+                        </Button>
+                        <Button Classes="header-icon" Width="30" Height="30" Padding="0" AutomationProperties.Name="{Binding NextPeriodAccessibleName}" ToolTip.Tip="{Binding NextPeriodAccessibleName}" Click="OnNextPeriodClicked">
+                            <ic:FluentIcon Icon="ChevronRight" FontSize="16" />
+                        </Button>
+                        <Button Classes="task-project-link" Margin="4,0,0,0" AutomationProperties.Name="Go to today" ToolTip.Tip="Go to today" Content="Today"
+                                IsVisible="{Binding !IsCurrentPeriodToday}" Click="OnGoToTodayClicked" />
                     </StackPanel>
-                    <WrapPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <TextBlock Margin="0,0,8,4" Padding="8,4" Background="{DynamicResource OpenzaChipBackgroundBrush}" FontSize="12" VerticalAlignment="Center" Text="{Binding NowText}" IsVisible="{Binding IsCurrentPeriodToday}" />
-                        <Button x:Name="CalendarAddBlockButton" Margin="0,0,6,4" AutomationProperties.Name="Add a time block" Content="Add block" Click="OnAddBlockClicked" />
-                        <Button Margin="0,0,6,4" AutomationProperties.Name="Go to today" Content="Go to today" ToolTip.Tip="Go to today" Click="OnGoToTodayClicked" />
-                        <Button Width="36" Margin="0,0,6,4" Padding="0" AutomationProperties.Name="{Binding PreviousPeriodAccessibleName}" Click="OnPreviousPeriodClicked">
-                            <ic:FluentIcon Icon="ChevronLeft" FontSize="18" />
-                        </Button>
-                        <Button Width="36" Margin="0,0,0,4" Padding="0" AutomationProperties.Name="{Binding NextPeriodAccessibleName}" Click="OnNextPeriodClicked">
-                            <ic:FluentIcon Icon="ChevronRight" FontSize="18" />
-                        </Button>
-                    </WrapPanel>
+                    <Button x:Name="CalendarAddBlockButton" Grid.Column="3" Classes="header-icon" Width="32" Height="32" Padding="0" VerticalAlignment="Center"
+                            AutomationProperties.Name="Add a time block" ToolTip.Tip="Add a time block" Click="OnAddBlockClicked">
+                        <ic:FluentIcon Icon="Add" FontSize="18" />
+                    </Button>
                 </Grid>
             </Border>
 
@@ -152,18 +160,18 @@
 
         <Border x:Name="CalendarTodayPanel" Grid.Column="1" Width="340" Classes="calendar-today-panel" BorderThickness="1,0,0,0" IsVisible="{Binding IsTodayPanelOpen}">
             <Grid RowDefinitions="Auto,Auto,*">
-                <Border Padding="20,18" BorderBrush="{DynamicResource OpenzaSeparatorBrush}" BorderThickness="0,0,0,1">
+                <Border Padding="20,14,14,6">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <StackPanel Spacing="4">
-                            <TextBlock FontSize="20" FontWeight="SemiBold" Text="Today's tasks" />
+                            <TextBlock FontSize="16" FontWeight="SemiBold" Text="Today's tasks" />
                             <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding TodaySummaryText}" />
                         </StackPanel>
-                        <Button Grid.Column="1" Width="34" Height="34" Padding="0" AutomationProperties.Name="Close today's tasks" Click="OnCloseTodayPanelClicked">
+                        <Button Grid.Column="1" Classes="header-icon" Width="32" Height="32" Padding="0" AutomationProperties.Name="Close today's tasks" ToolTip.Tip="Close" Click="OnCloseTodayPanelClicked">
                             <ic:FluentIcon Icon="Dismiss" FontSize="18" />
                         </Button>
                     </Grid>
                 </Border>
-                <TextBox Grid.Row="1" Margin="16,16,16,8" Height="38" AutomationProperties.Name="Search today's tasks" PlaceholderText="Search this list" Text="{Binding TodaySearchText, Mode=TwoWay}" />
+                <TextBox Grid.Row="1" Classes="header-search" Margin="16,6,16,8" Height="32" AutomationProperties.Name="Search today's tasks" PlaceholderText="Search this list" Text="{Binding TodaySearchText, Mode=TwoWay}" />
                 <Grid Grid.Row="2" Margin="16,0,16,12">
                     <ScrollViewer x:Name="TodayScrollViewer" VerticalScrollBarVisibility="Auto">
                         <views:TaskListBox x:Name="TodayTaskList" ItemsSource="{Binding FilteredTodayTasks}"
@@ -174,13 +182,13 @@
                             </ListBox.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Classes="calendar-today-row" MinHeight="78" Padding="8,12" ContextRequested="OnTodayTaskContextRequested">
+                                    <Border Classes="calendar-today-row" Padding="4,6" ContextRequested="OnTodayTaskContextRequested">
                                         <Grid ColumnDefinitions="28,*,24" ColumnSpacing="8">
-                                            <views:StatusRing Width="24" Height="32" VerticalAlignment="Center" AutomationProperties.Name="{Binding CalendarPanelCompletionName}" Status="{Binding Task.WorkflowStatus}" IsChecked="{Binding IsCompleted, Mode=OneWay}" Click="OnTodayTaskCompletionClicked" />
+                                            <views:StatusRing Width="24" Height="32" VerticalAlignment="Top" AutomationProperties.Name="{Binding CalendarPanelCompletionName}" Status="{Binding Task.WorkflowStatus}" IsChecked="{Binding IsCompleted, Mode=OneWay}" Click="OnTodayTaskCompletionClicked" />
                                             <StackPanel Grid.Column="1" Spacing="3">
-                                                <Button Classes="task-selection-activator" MinHeight="42" Padding="4,2" Background="Transparent" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" AutomationProperties.Name="{Binding CalendarPanelAccessibleName}" ToolTip.Tip="Click to open details, or drag onto the timeline to schedule" Click="OnTodayTaskClicked">
-                                                    <StackPanel Spacing="5">
-                                                        <TextBlock FontSize="14" FontWeight="SemiBold" MaxLines="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                <Button Classes="task-selection-activator" MinHeight="32" Padding="4,2" Background="Transparent" BorderThickness="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" AutomationProperties.Name="{Binding CalendarPanelAccessibleName}" ToolTip.Tip="Click to open details, or drag onto the timeline to schedule" Click="OnTodayTaskClicked">
+                                                    <StackPanel Spacing="2">
+                                                        <TextBlock FontSize="14" MaxLines="3" Text="{Binding Title}" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
                                                         <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding CalendarPanelRowMetadataText}" TextWrapping="Wrap" />
                                                     </StackPanel>
                                                 </Button>

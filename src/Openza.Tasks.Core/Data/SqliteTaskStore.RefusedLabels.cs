@@ -35,6 +35,8 @@ public sealed partial class SqliteTaskStore
     {
         if (refused.Operation == "label.put")
             return code is "version_conflict" or "invalid_request" or "entity_not_found" or "entity_exists" or "parent_not_found" or "invalid_transition";
+        // A new task refused because its project or Space is gone elsewhere: the download shows which, then it is moved on.
+        if (refused.Operation == "task.createRich" && code == "parent_not_found") return true;
         if (refused.Operation is not ("task.createRich" or "task.addLabel") || code != "version_conflict") return false;
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         foreach (var label in EmbeddedLabels(JsonNode.Parse(refused.CanonicalJson)!.AsObject()))
