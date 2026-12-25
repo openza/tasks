@@ -36,6 +36,205 @@
                 <Setter Property="Opacity" Value="0.6" />
             </Style>
         </ControlTheme>
+        <!-- The date picker's calendar matches Openza's menus: the menu colour and edge, plain days
+             with round marks, today in red, the chosen day filled. The stock one drew a boxed grid. -->
+        <ControlTheme x:Key="{x:Type Calendar}" TargetType="Calendar">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+            <Setter Property="Background" Value="{DynamicResource OpenzaMenuBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaMenuBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="FontSize" Value="{DynamicResource OpenzaBodySize}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <StackPanel Name="PART_Root" HorizontalAlignment="Center" ClipToBounds="True">
+                        <CalendarItem Name="PART_CalendarItem"
+                                      Background="{TemplateBinding Background}"
+                                      BorderBrush="{TemplateBinding BorderBrush}"
+                                      BorderThickness="{TemplateBinding BorderThickness}"
+                                      CornerRadius="{TemplateBinding CornerRadius}"
+                                      HeaderBackground="{TemplateBinding HeaderBackground}" />
+                    </StackPanel>
+                </ControlTemplate>
+            </Setter>
+        </ControlTheme>
+        <ControlTheme x:Key="OpenzaCalendarHeaderButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="CornerRadius" Value="{StaticResource OpenzaControlCornerRadius}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ContentPresenter Name="PART_ContentPresenter" Background="{TemplateBinding Background}"
+                                      CornerRadius="{TemplateBinding CornerRadius}"
+                                      Content="{TemplateBinding Content}" Padding="{TemplateBinding Padding}"
+                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource OpenzaMenuBorderBrush}" />
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="0.4" />
+            </Style>
+            <Style Selector="^:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="BorderBrush" Value="{DynamicResource OpenzaPanelFocusBrush}" />
+                <Setter Property="BorderThickness" Value="2" />
+            </Style>
+        </ControlTheme>
+        <ControlTheme x:Key="{x:Type CalendarItem}" TargetType="CalendarItem">
+            <Setter Property="DayTitleTemplate">
+                <Template x:DataType="x:String">
+                    <TextBlock Text="{Binding}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               FontSize="11" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" />
+                </Template>
+            </Setter>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border BorderThickness="{TemplateBinding BorderThickness}" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="8,6,8,8">
+                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="36,*" Grid.IsSharedSizeScope="True">
+                            <Grid ColumnDefinitions="*,32,32" Grid.ColumnSpan="2" Margin="0,0,0,2">
+                                <Button Name="PART_HeaderButton" Theme="{StaticResource OpenzaCalendarHeaderButton}"
+                                        FontWeight="SemiBold" Padding="8,0" HorizontalContentAlignment="Left" />
+                                <Button Name="PART_PreviousButton" Grid.Column="1" Theme="{StaticResource OpenzaCalendarHeaderButton}"
+                                        HorizontalContentAlignment="Center" AutomationProperties.Name="Previous">
+                                    <Path Stroke="{DynamicResource OpenzaTextSecondaryBrush}" StrokeThickness="1.5"
+                                          Data="M 0,5 L 5,0 L 10,5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Button>
+                                <Button Name="PART_NextButton" Grid.Column="2" Theme="{StaticResource OpenzaCalendarHeaderButton}"
+                                        HorizontalContentAlignment="Center" AutomationProperties.Name="Next">
+                                    <Path Stroke="{DynamicResource OpenzaTextSecondaryBrush}" StrokeThickness="1.5"
+                                          Data="M 0,0 L 5,5 L 10,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Button>
+                            </Grid>
+                            <!-- CalendarItem expects this layer to exist; it stays clear so the days sit on the menu colour. -->
+                            <Border Name="BackgroundLayer" Background="Transparent" Grid.Row="1" Grid.Column="1"
+                                    IsVisible="{Binding #PART_MonthView.IsVisible}" />
+                            <Grid Name="PART_ElementWeekNumberLabels" Grid.Row="1" Grid.Column="0" MinWidth="32" IsVisible="False">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="28" />
+                                    <RowDefinition Height="Auto" SharedSizeGroup="CalendarMonthViewWeekRow" />
+                                    <RowDefinition Height="Auto" SharedSizeGroup="CalendarMonthViewWeekRow" />
+                                    <RowDefinition Height="Auto" SharedSizeGroup="CalendarMonthViewWeekRow" />
+                                    <RowDefinition Height="Auto" SharedSizeGroup="CalendarMonthViewWeekRow" />
+                                    <RowDefinition Height="Auto" SharedSizeGroup="CalendarMonthViewWeekRow" />
+                                    <RowDefinition Height="Auto" SharedSizeGroup="CalendarMonthViewWeekRow" />
+                                </Grid.RowDefinitions>
+                                <ContentControl Name="WeekNumberHeader" Grid.Row="0" FontSize="11"
+                                                Content="{DynamicResource StringCalendarWeekNumberHeader}"
+                                                VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
+                            </Grid>
+                            <Grid Name="PART_MonthView" Grid.Column="1" Grid.Row="1" IsVisible="False">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="28" />
+                                    <RowDefinition Height="Auto" SharedSizeGroup="CalendarMonthViewWeekRow" />
+                                    <RowDefinition Height="Auto" SharedSizeGroup="CalendarMonthViewWeekRow" />
+                                    <RowDefinition Height="Auto" SharedSizeGroup="CalendarMonthViewWeekRow" />
+                                    <RowDefinition Height="Auto" SharedSizeGroup="CalendarMonthViewWeekRow" />
+                                    <RowDefinition Height="Auto" SharedSizeGroup="CalendarMonthViewWeekRow" />
+                                    <RowDefinition Height="Auto" SharedSizeGroup="CalendarMonthViewWeekRow" />
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                            </Grid>
+                            <Grid Name="PART_YearView" Grid.Row="1" Grid.ColumnSpan="2" IsVisible="False" Background="Transparent">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                            </Grid>
+                        </Grid>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^ /template/ Button:pointerover > Path">
+                <Setter Property="Stroke" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+            </Style>
+        </ControlTheme>
+        <ControlTheme x:Key="OpenzaCalendarCell" TargetType="Button">
+            <Setter Property="ClickMode" Value="Release" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+            <Setter Property="FontSize" Value="{DynamicResource OpenzaBodySize}" />
+            <Setter Property="Margin" Value="1" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="Root" Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}"
+                            BorderBrush="Transparent" BorderThickness="2">
+                        <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          Margin="{TemplateBinding Padding}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#Root">
+                <Setter Property="Background" Value="{DynamicResource OpenzaMenuBorderBrush}" />
+            </Style>
+            <Style Selector="^:focus-visible /template/ Border#Root">
+                <Setter Property="BorderBrush" Value="{DynamicResource OpenzaPanelFocusBrush}" />
+            </Style>
+            <Style Selector="^:inactive /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="Foreground" Value="{DynamicResource OpenzaTextTertiaryBrush}" />
+                <Setter Property="Opacity" Value="0.65" />
+            </Style>
+            <Style Selector="^:blackout /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="Opacity" Value="0.35" />
+            </Style>
+            <Style Selector="^:disabled /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="Opacity" Value="0.35" />
+            </Style>
+            <Style Selector="^:today /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="Foreground" Value="{DynamicResource OpenzaDangerBrush}" />
+                <Setter Property="FontWeight" Value="Bold" />
+            </Style>
+            <Style Selector="^:selected /template/ Border#Root">
+                <Setter Property="Background" Value="{DynamicResource OpenzaAccentBrush}" />
+            </Style>
+            <Style Selector="^:selected:pointerover /template/ Border#Root">
+                <Setter Property="Background" Value="{DynamicResource OpenzaAccentHoverBrush}" />
+            </Style>
+            <Style Selector="^:selected /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="Foreground" Value="{DynamicResource OpenzaOnAccentBrush}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Opacity" Value="1" />
+            </Style>
+        </ControlTheme>
+        <ControlTheme x:Key="{x:Type CalendarDayButton}" TargetType="CalendarDayButton" BasedOn="{StaticResource OpenzaCalendarCell}">
+            <Setter Property="MinWidth" Value="34" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="CornerRadius" Value="17" />
+        </ControlTheme>
+        <ControlTheme x:Key="{x:Type CalendarButton}" TargetType="CalendarButton" BasedOn="{StaticResource OpenzaCalendarCell}">
+            <Setter Property="MinWidth" Value="56" />
+            <Setter Property="MinHeight" Value="48" />
+            <Setter Property="CornerRadius" Value="{StaticResource OpenzaControlCornerRadius}" />
+        </ControlTheme>
     </Styles.Resources>
     <!-- Keep Fluent templates, focus adorners and automation peers. These are
          shared visual roles, not replacement control implementations. -->
@@ -109,6 +308,8 @@
         <Setter Property="Focusable" Value="False" />
     </Style>
     <Style Selector="CalendarDatePicker">
+        <!-- Avalonia leaves today unmarked in a date picker's calendar unless asked. -->
+        <Setter Property="IsTodayHighlighted" Value="True" />
         <Setter Property="PlaceholderForeground" Value="{DynamicResource OpenzaTextTertiaryBrush}" />
         <Setter Property="Padding" Value="10,5" />
         <Setter Property="BorderThickness" Value="1" />
