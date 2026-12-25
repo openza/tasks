@@ -115,7 +115,7 @@
             <Setter Property="Background" Value="{DynamicResource OpenzaRowHoverBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
         </Style>
-        <Style Selector="ListBox.narrow-rows Panel.row-project">
+        <Style Selector="ListBox.narrow-rows Panel.row-project, ListBox.grouped-by-project Panel.row-project">
             <Setter Property="IsVisible" Value="False" />
         </Style>
         <Style Selector="StackPanel.row-detail">

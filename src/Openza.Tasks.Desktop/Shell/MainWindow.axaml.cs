@@ -532,6 +532,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             WorkbenchGrid.ColumnDefinitions[2].Width = new GridLength(0);
             WorkbenchGrid.ColumnDefinitions[3].Width = new GridLength(0);
             ProjectsPane.IsVisible = showProjects && _narrowProjectsOpen;
+            if (ProjectsPane.IsVisible) UpdateProjectOptionsNotice();
             TaskListPane.IsVisible = true;
             DetailsPane.IsVisible = false;
             ConnectedPane.IsVisible = false;
@@ -549,6 +550,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             ? new GridLength(secondaryWidth)
             : new GridLength(0);
         ProjectsPane.IsVisible = projectWidth > 0;
+        if (ProjectsPane.IsVisible) UpdateProjectOptionsNotice();
         TaskListPane.IsVisible = true;
         DetailsPane.IsVisible = showDetails;
         ConnectedPane.IsVisible = _connectedPaneOpen;
@@ -804,14 +806,83 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             _ => settings,
         };
         await ViewModel.SetProjectSortAsync(settings);
+        UpdateProjectOptionsNotice();
     }
 
     private async void OnProjectSearchChanged(object? sender, TextChangedEventArgs e)
     {
+        if (!ProjectSearchBox.IsFocused) UpdateProjectSearchVisibility();
         if (_initialized)
         {
             await ViewModel.ApplyProjectFilterAsync();
         }
+    }
+
+    // Like the list's search: an icon until it is opened or holds text.
+    private bool _projectSearchOpen;
+
+    private void UpdateProjectSearchVisibility()
+    {
+        var open = _projectSearchOpen || !string.IsNullOrEmpty(ProjectSearchBox.Text);
+        ProjectSearchBox.IsVisible = open;
+        ProjectSearchToggleButton.IsVisible = !open;
+    }
+
+    private void OnProjectSearchToggleClicked(object? sender, RoutedEventArgs e)
+    {
+        _projectSearchOpen = true;
+        UpdateProjectSearchVisibility();
+        ProjectSearchBox.Focus();
+    }
+
+    private void OnProjectSearchLostFocus(object? sender, RoutedEventArgs e)
+    {
+        _projectSearchOpen = false;
+        UpdateProjectSearchVisibility();
+    }
+
+    private async void OnProjectShowClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: string tag } || !int.TryParse(tag, out var index)) return;
+        ViewModel.ProjectFilterIndex = index;
+        UpdateProjectOptionsNotice();
+        if (_initialized) await ViewModel.ApplyProjectFilterAsync();
+    }
+
+    private void OnProjectOptionsMenuOpening(object? sender, EventArgs e)
+    {
+        foreach (var item in ProjectShowMenu.Items.OfType<MenuItem>())
+            item.IsChecked = item.Tag is string tag && tag == ViewModel.ProjectFilterIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        foreach (var item in ProjectSortMenu.Items.OfType<MenuItem>())
+        {
+            if (item.Tag is not string tag) continue;
+            item.ToggleType = tag == "Favorites" ? MenuItemToggleType.CheckBox : MenuItemToggleType.Radio;
+            item.IsChecked = tag switch
+            {
+                "Ascending" => ViewModel.ProjectSort.HasDirection && !ViewModel.ProjectSort.Descending,
+                "Descending" => ViewModel.ProjectSort.HasDirection && ViewModel.ProjectSort.Descending,
+                "Favorites" => ViewModel.ProjectSort.FavoritesFirst,
+                _ => ViewModel.ProjectSort.Mode.ToString() == tag,
+            };
+        }
+    }
+
+    // Active projects in the usual order need no words; anything else is said under the title.
+    private void UpdateProjectOptionsNotice()
+    {
+        var parts = new List<string>();
+        var show = ViewModel.ProjectFilterIndex switch { 1 => "All projects", 2 => "Completed projects", 3 => "Archived projects", _ => null };
+        if (show is not null) parts.Add(show);
+        if (ViewModel.ProjectSort.HasDirection)
+            parts.Add($"Sorted by {ViewModel.ProjectSort.Mode switch
+            {
+                ProjectSortMode.Name => "name",
+                ProjectSortMode.Created => "created date",
+                ProjectSortMode.Updated => "updated date",
+                _ => "open tasks",
+            }}{(ViewModel.ProjectSort.Descending ? ", descending" : string.Empty)}");
+        ProjectOptionsNotice.Text = string.Join(" · ", parts);
+        ProjectOptionsNotice.IsVisible = parts.Count > 0;
     }
 
     private async void OnProjectFilterChanged(object? sender, SelectionChangedEventArgs e)
