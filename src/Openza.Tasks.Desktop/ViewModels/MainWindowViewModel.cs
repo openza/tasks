@@ -4027,10 +4027,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     // The window wraps row updates so a half-reconciled selection is not acted on.
     internal Action<Action> PublishTaskRows { get; set; } = update => update();
 
-    private void ReplaceRows(IReadOnlyList<TaskListItemViewModel> rows, IReadOnlyList<ProjectItem> projects) => PublishTaskRows(() =>
+    // The window clears the row selection first: the rows it keeps are about to show other tasks.
+    internal Action<Action> ReplaceTaskRows { get; set; } = update => update();
+
+    private void ReplaceRows(IReadOnlyList<TaskListItemViewModel> rows, IReadOnlyList<ProjectItem> projects) => ReplaceTaskRows(() =>
     {
         _taskRows.ReplaceAll(rows);
-        _entryRows.ReplaceAll(EnumerateTaskEntries(projects).ToArray());
+        _entryRows.Rebind(EnumerateTaskEntries(projects).ToArray(), (row, next) => row.Become(next));
     });
 
     private void BuildTaskEntries(IReadOnlyList<ProjectItem> projects) => PublishTaskRows(() =>
