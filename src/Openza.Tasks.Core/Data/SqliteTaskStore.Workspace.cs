@@ -32,6 +32,22 @@ public sealed partial class SqliteTaskStore
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
     }
 
+    public async Task<bool> IsPersonalCloudChecklistOrderHydratedAsync(string instanceId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var command = connection.CreateCommand();
+        command.CommandText = "SELECT checklist_order_hydrated FROM personal_cloud_workspace_capabilities WHERE instance_id=@i";
+        command.Parameters.AddWithValue("@i", instanceId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) == 1;
+    }
+
+    public async Task MarkPersonalCloudChecklistOrderHydratedAsync(string instanceId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await WorkspaceExecuteAsync(connection, "UPDATE personal_cloud_workspace_capabilities SET checklist_order_hydrated=1 WHERE instance_id=@i",
+            cancellationToken, ("@i", instanceId)).ConfigureAwait(false);
+    }
+
     // Metadata received from the cloud is a safe descriptor; metadata written by this desktop is not.
     private static K0SafeSourceDescriptor? StoredSourceDescriptor(string? metadata)
     {
@@ -306,6 +322,10 @@ public sealed partial class SqliteTaskStore
                 SourceDeadlineAt = source?.DeadlineAt is null ? null : ParseProtocolTimestamp(source.DeadlineAt),
                 SourceMetadataJson = source is null ? null : PersonalCloudK0Codec.Serialize(source),
             };
+            // Only a reader that asked for checklist order receives it; without the key the local order stays.
+            var cloudChecklistOrder = item.TryGetProperty("checklistOrder", out var orderValue);
+            if (cloudChecklistOrder)
+                task = task with { ChecklistOrder = orderValue.ValueKind == JsonValueKind.Null ? null : orderValue.GetInt64() };
             var labels = item.GetProperty("labels").EnumerateArray().Select(l => new LabelItem
             {
                 Id = WText(l, "id")!, Name = WText(l, "name")!, IntegrationId = IntegrationIds.Local,
@@ -335,6 +355,9 @@ public sealed partial class SqliteTaskStore
                 }) == prior &&
                 labels.Select(l => (l.Id, l.Name)).ToHashSet().SetEquals(prior.Labels.Select(l => (l.Id, l.Name)));
             await UpsertTaskCoreAsync(connection, task, cancellationToken, preserveRevision: preserveRevision).ConfigureAwait(false);
+            if (cloudChecklistOrder && prior is not null && prior.ChecklistOrder != task.ChecklistOrder)
+                await WorkspaceExecuteAsync(connection, "UPDATE tasks SET checklist_order=@o WHERE id=@id", cancellationToken,
+                    ("@id", id), ("@o", task.ChecklistOrder is { } order ? order : DBNull.Value)).ConfigureAwait(false);
             await SetTaskLabelsCoreAsync(connection, id, labels, cancellationToken).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "INSERT OR IGNORE INTO personal_cloud_replica_entities(instance_id,product,entity_id) VALUES(@i,'tasks',@e)", cancellationToken, ("@i", instanceId), ("@e", id)).ConfigureAwait(false);
             if (cloudSource is not null) await SaveBridgeSourceAsync(connection, instanceId, id, cloudSource, cancellationToken).ConfigureAwait(false);

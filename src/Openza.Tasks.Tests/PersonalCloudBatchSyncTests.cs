@@ -924,6 +924,8 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
         public List<int> BatchSizes { get; } = [];
         public List<int> BatchBytes { get; } = [];
         public List<string> Envelopes { get; } = [];
+        public List<string> ChangeQueries { get; } = [];
+        public List<string> BootstrapQueries { get; } = [];
         private readonly Dictionary<string, object> _receipts = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -952,11 +954,13 @@ public sealed partial class PersonalCloudBatchSyncTests : IDisposable
             }
             if (path == "/sync/changes")
             {
+                ChangeQueries.Add(request.RequestUri.Query);
                 ChangeRequests++; if (OnChanges is not null) await OnChanges();
                 if (ChangePageJson is { } page) { ChangePageJson = null; return Json(HttpStatusCode.OK, page); }
                 return Json(HttpStatusCode.OK, $$"""{"protocolVersion":1,"product":"tasks","changes":[],"nextCheckpoint":{{CurrentCheckpoint}}}""");
             }
             if (path == "/sync/checkpoints") { CheckpointRequests++; return Json(HttpStatusCode.OK, $$"""{"protocolVersion":1,"product":"tasks","deviceId":"{{Device}}","acknowledgedCheckpoint":{{CurrentCheckpoint}}}"""); }
+            if (path == "/sync/bootstrap") BootstrapQueries.Add(request.RequestUri.Query);
             if (path == "/sync/bootstrap" && WorkspaceBootstrapJson is { } bootstrap) return Json(HttpStatusCode.OK, bootstrap);
             if (path is not ("/v1/tasks/mutations/batch" or "/v1/tasks/mutations")) throw new InvalidOperationException(path);
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);

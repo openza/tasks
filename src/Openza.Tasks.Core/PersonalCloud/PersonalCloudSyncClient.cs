@@ -76,7 +76,7 @@ public sealed partial class PersonalCloudSyncClient(
         _catchupReportRejected = false;
         await DiscoverCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
         var (pending, labelsDeferred) = await store.PreparePersonalCloudLabelQueueAsync(connection.InstanceId, connection.DeviceId,
-            _supportsLabelSpaces, _supportsProjectMove, cancellationToken, _supportsTaskTrash, _supportsBulkTaskEdits, _supportsSourceUnlink).ConfigureAwait(false);
+            _supportsLabelSpaces, _supportsProjectMove, cancellationToken, _supportsTaskTrash, _supportsBulkTaskEdits, _supportsSourceUnlink, _supportsChecklistOrder).ConfigureAwait(false);
         var prefix = await SelectBudgetPrefixAsync(pending, cancellationToken).ConfigureAwait(false);
         var access = await identity.IssueAccessTokenAsync(connection.ServiceOrigin, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(access.InstanceId, connection.InstanceId, StringComparison.Ordinal) ||
@@ -115,6 +115,20 @@ public sealed partial class PersonalCloudSyncClient(
         {
             await ReplaceWorkspaceBaselineAsync(access.AccessToken, ReserveBootstrapAttempt, cancellationToken).ConfigureAwait(false);
         }
+        // Changes read before the cloud kept checklist order carried none, so the first pass that can read it
+        // downloads the whole cloud copy once. It waits until nothing local is unsent or undecided, because the
+        // download replaces the local copy of cloud data.
+        else if (_supportsWorkspace && _supportsChecklistOrder && !labelsDeferred && blockedCode is null &&
+            !await store.IsPersonalCloudChecklistOrderHydratedAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) &&
+            await store.HasPersonalCloudWorkspaceBaselineAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) &&
+            (await store.GetPendingPersonalCloudOutboxAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)).Count == 0 &&
+            (await store.GetPersonalCloudTaskConflictsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false)).Count == 0 &&
+            await store.GetDeferredPersonalCloudChangeCountAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) == 0 &&
+            !await store.HasDeferredProviderCommandCancellationsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) &&
+            !await store.HasDeferredHistoricalCompletionImportsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false))
+        {
+            await ReplaceWorkspaceBaselineAsync(access.AccessToken, ReserveBootstrapAttempt, cancellationToken).ConfigureAwait(false);
+        }
         var checkpoint = await store.GetPersonalCloudCheckpointAsync(
             connection.InstanceId,
             connection.DeviceId,
@@ -129,6 +143,7 @@ public sealed partial class PersonalCloudSyncClient(
             if (_supportsLabelSpaces) path += "&labelSpaces=1";
             if (_supportsProjectMove) path += "&projectMove=1";
             if (_supportsTaskTrash) path += "&taskTrash=1";
+            if (_supportsChecklistOrder) path += "&checklistOrder=1";
             using var request = CreateAuthorizedRequest(HttpMethod.Get, path, access.AccessToken);
             string pageJson;
             try { pageJson = await SendForJsonAsync(request, cancellationToken).ConfigureAwait(false); }
@@ -210,6 +225,8 @@ public sealed partial class PersonalCloudSyncClient(
                 : !_supportsSourceUnlink && await store.HasDeferredSourceUnlinksAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
                 ? "upgrade_required"
                 : !_supportsTaskTrash && await store.HasDeferredTaskTrashAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
+                ? "upgrade_required"
+                : !_supportsChecklistOrder && await store.HasDeferredChecklistOrdersAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
                 ? "upgrade_required"
                 : !_supportsProjectMove && await store.HasDeferredProjectMovesAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)
                     ? PersonalCloudSyncResult.ProjectMoveUpgradeCode : PersonalCloudSyncResult.LabelSpacesUpgradeCode;
