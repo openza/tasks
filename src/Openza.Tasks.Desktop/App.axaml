@@ -199,5 +199,130 @@
             <Setter Property="Background" Value="{DynamicResource OpenzaNavSelectedBrush}" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
+
+        <!-- Charcoal sidebar. These come last so they win over the page styles in Controls.axaml.
+             Popups opened from the sidebar keep the ordinary page colours. -->
+        <Style Selector="Border.sidebar Button.nav-command">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+            <Setter Property="FocusAdorner">
+                <FocusAdornerTemplate>
+                    <Border BorderThickness="2" BorderBrush="{DynamicResource OpenzaSidebarFocusBrush}" CornerRadius="6" />
+                </FocusAdornerTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Border.sidebar Button.quiet">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+            <Setter Property="FocusAdorner">
+                <FocusAdornerTemplate>
+                    <Border BorderThickness="2" BorderBrush="{DynamicResource OpenzaSidebarFocusBrush}" CornerRadius="6" />
+                </FocusAdornerTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Border.sidebar Button.nav-command /template/ ContentPresenter#PART_ContentPresenter, Border.sidebar Button.quiet /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar Button.nav-command:pointerover /template/ ContentPresenter#PART_ContentPresenter, Border.sidebar Button.quiet:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar Button.nav-command:pressed /template/ ContentPresenter#PART_ContentPresenter, Border.sidebar Button.quiet:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarSelectedBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarSelectedTextBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar Button.nav-command.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarSelectedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarSelectedBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarSelectedTextBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+            <Setter Property="FocusAdorner">
+                <FocusAdornerTemplate>
+                    <Border BorderThickness="2" BorderBrush="{DynamicResource OpenzaSidebarFocusBrush}" CornerRadius="6" />
+                </FocusAdornerTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem:selected">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarSelectedTextBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarSelectedBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarSelectedTextBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarSelectedHoverBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList.navigation-inactive ListBoxItem:selected">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+            <Setter Property="FontWeight" Value="Normal" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList.navigation-inactive ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem TextBlock.nav-count">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarCountBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ListBox#NavigationList ListBoxItem:selected TextBlock.nav-count">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarSelectedTextBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar Border.navigation-row, Border.sidebar Border.navigation-row:pointerover">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <!-- The space list opens over the page, so its rows keep the page colours. -->
+        <Style Selector="Border.sidebar ComboBox.space-picker ComboBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ComboBox.space-picker ComboBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ComboBox.space-picker ComboBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaRowHoverBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ComboBox.space-picker ComboBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource OpenzaRowSelectedBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaTextPrimaryBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ComboBox.space-picker">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarSeparatorBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+            <Setter Property="FocusAdorner">
+                <FocusAdornerTemplate>
+                    <Border BorderThickness="2" BorderBrush="{DynamicResource OpenzaSidebarFocusBrush}" CornerRadius="6" />
+                </FocusAdornerTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Border.sidebar ComboBox.space-picker /template/ Border#Background">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarSeparatorBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ComboBox.space-picker:pointerover /template/ Border#Background">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarSeparatorBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ComboBox.space-picker:focus-visible /template/ Border#Background, Border.sidebar ComboBox.space-picker:pressed /template/ Border#Background, Border.sidebar ComboBox.space-picker:dropdownopen /template/ Border#Background">
+            <Setter Property="Background" Value="{DynamicResource OpenzaSidebarHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaSidebarSeparatorBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ComboBox.space-picker /template/ ContentControl#ContentPresenter">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+        </Style>
+        <Style Selector="Border.sidebar ComboBox.space-picker /template/ PathIcon#DropDownGlyph">
+            <Setter Property="Foreground" Value="{DynamicResource OpenzaSidebarTextBrush}" />
+        </Style>
     </Application.Styles>
 </Application>

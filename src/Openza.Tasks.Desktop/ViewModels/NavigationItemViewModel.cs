@@ -1,5 +1,6 @@
 using Openza.Tasks.Core.Data;
 using FluentIcons.Common;
+using Openza.Tasks.Core.Models;
 
 namespace Openza.Tasks.Desktop.ViewModels;
 
@@ -11,6 +12,20 @@ public sealed class NavigationItemViewModel(string title, TaskListKind kind, Ico
     public string PageTitle => Kind == TaskListKind.Open ? "All tasks" : Title;
     public TaskListKind Kind { get; } = kind;
     public Icon Icon { get; } = icon;
+
+    /// <summary>The Ring mark for lists that are one status, so the sidebar teaches what the rings mean.</summary>
+    public TaskItemStatus? StatusMark { get; } = kind switch
+    {
+        TaskListKind.Inbox => TaskItemStatus.Inbox,
+        TaskListKind.NextActions => TaskItemStatus.Next,
+        TaskListKind.Waiting => TaskItemStatus.Waiting,
+        TaskListKind.Someday => TaskItemStatus.Someday,
+        _ => null,
+    };
+
+    public bool HasStatusMark => StatusMark is not null;
+    public bool HasIcon => StatusMark is null;
+    public TaskItemStatus StatusMarkValue => StatusMark ?? TaskItemStatus.None;
     public int Count
     {
         get => _count;
