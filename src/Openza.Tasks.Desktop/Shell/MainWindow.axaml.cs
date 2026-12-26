@@ -186,6 +186,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         AutomaticSyncToggle.IsChecked = ViewModel.AutomaticSyncEnabled;
         _initialized = true;
         StartQuickAdd();
+        await StartRemindersAsync();
+        if (!_initialized) return;
         // A click made during startup moved a highlight and nothing else.
         ShowWantedInControls();
         if (File.Exists(ViewModel.DatabasePath))
@@ -201,6 +203,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         if (recoveryError is not null)
         {
             ViewModel.ReportError(recoveryError);
+            await HandleWaitingReminderActionsAsync();
             await InitializeWhatsNewAsync();
             return;
         }
@@ -213,6 +216,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             if (!SettingsWorkspace.IsVisible) OnSettingsClicked(this, new RoutedEventArgs());
         }
         else if (ViewModel.StartupView == "Sync") OnSyncNavigationClicked(this, new RoutedEventArgs());
+        await HandleWaitingReminderActionsAsync();
         await InitializeWhatsNewAsync();
         if (ViewModel.AutomaticSyncEnabled) OnAutomaticSyncTick(this, EventArgs.Empty);
         else await ViewModel.UploadCloudBackupsAsync(createNew: false);
@@ -300,6 +304,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         try
         {
             await ViewModel.RefreshExternalTaskChangesAsync();
+            await RefreshRemindersAsync();
             if (SettingsWorkspace.IsVisible || SyncWorkspace.IsVisible)
             {
                 // Conflicts first: an emptied queue alone would read as "Connected".
@@ -351,6 +356,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         {
             return;
         }
+        // Windows keeps the schedule while Openza is closed, so it must match what was just saved.
+        await RefreshRemindersAsync();
 
         // With quick add on, closing the window keeps Openza by the clock; Quit on its icon closes it.
         if (e.CloseReason == WindowCloseReason.WindowClosing && KeepsRunningByTheClock)

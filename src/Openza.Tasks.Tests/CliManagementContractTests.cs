@@ -348,6 +348,8 @@ public sealed partial class CliContractTests
         command.CommandText = """
             DROP TABLE personal_cloud_tombstones;
             DROP TABLE personal_cloud_workspace_records;
+            DROP TRIGGER tasks_past_reminder_insert;
+            DROP TRIGGER tasks_past_reminder_update;
             ALTER TABLE tasks DROP COLUMN reminder_at;
             PRAGMA user_version = 6;
             """;

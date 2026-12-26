@@ -63,6 +63,8 @@ public sealed partial class TaskApplicationService
             ExpectedRevision = expectedRevision ?? task.Revision,
             PlannedOn = next.PlannedOn == task.PlannedOn && task.PlannedAt is null ? default : OptionalValue<DateOnly?>.Set(next.PlannedOn),
             DeadlineOn = next.DeadlineOn == task.DeadlineOn && task.DeadlineAt is null ? default : OptionalValue<DateOnly?>.Set(next.DeadlineOn),
+            ReminderAt = MoveReminder(task.ReminderAt, AnchorDay(task), next.PlannedOn ?? next.DeadlineOn) is { } moved && moved != task.ReminderAt
+                ? OptionalValue<DateTimeOffset?>.Set(moved) : default,
             RecurrenceRule = rule.Count is null ? default : OptionalValue<string?>.Set(rule.ForNextRound().ToString()),
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -75,6 +77,23 @@ public sealed partial class TaskApplicationService
             ExpectedRevision = expectedRevision,
             RecurrenceRule = OptionalValue<string?>.Set(null),
         }, cancellationToken);
+
+    private static DateOnly? AnchorDay(TaskItem task) =>
+        task.PlannedOn ?? LocalDay(task.PlannedAt) ?? task.DeadlineOn ?? LocalDay(task.DeadlineAt);
+
+    /// <summary>
+    /// A repeating task's reminder on its new day: the same time of day, and as many days before or
+    /// after the date as before.
+    /// </summary>
+    internal static DateTimeOffset? MoveReminder(DateTimeOffset? reminderAt, DateOnly? from, DateOnly? to, TimeZoneInfo? zone = null)
+    {
+        if (reminderAt is not { } at || from is not { } old || to is not { } day) return null;
+        zone ??= TimeZoneInfo.Local;
+        var local = DateTime.SpecifyKind(TimeZoneInfo.ConvertTime(at, zone).DateTime.AddDays(day.DayNumber - old.DayNumber), DateTimeKind.Unspecified);
+        // A time the clocks skip that night moves on by the hour that is missing.
+        if (zone.IsInvalidTime(local)) local = local.AddHours(1);
+        return ReminderValues.Validate(new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, zone), TimeSpan.Zero));
+    }
 
     /// <summary>
     /// Checks a repeat being set or changed, and gives a task without a date the first matching day.
@@ -305,6 +324,7 @@ public sealed partial class TaskApplicationService
             CompletionState = TaskCompletionState.Open,
             PlannedOn = dates.Value.PlannedOn,
             DeadlineOn = dates.Value.DeadlineOn,
+            ReminderAt = MoveReminder(round.ReminderAt, AnchorDay(round), dates.Value.PlannedOn ?? dates.Value.DeadlineOn),
             DurationMinutes = round.DurationMinutes,
             RecurrenceRule = rule.ForNextRound().ToString(),
             Labels = round.Labels,
@@ -316,7 +336,7 @@ public sealed partial class TaskApplicationService
         next.ParentId == expected.ParentId && next.SpaceId == expected.SpaceId && next.Priority == expected.Priority &&
         next.WorkflowStatus == expected.WorkflowStatus && next.PlannedOn == expected.PlannedOn && next.PlannedAt is null &&
         next.DeadlineOn == expected.DeadlineOn && next.DeadlineAt is null && next.DurationMinutes == expected.DurationMinutes &&
-        next.RecurrenceRule == expected.RecurrenceRule && next.ReminderAt is null &&
+        next.RecurrenceRule == expected.RecurrenceRule && next.ReminderAt == expected.ReminderAt &&
         next.ScheduledStart is null && next.ScheduledEnd is null &&
         next.Labels.Select(label => label.Id).ToHashSet(StringComparer.Ordinal)
             .SetEquals(expected.Labels.Select(label => label.Id));
