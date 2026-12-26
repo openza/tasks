@@ -30,6 +30,8 @@ if (-not $makeappx) {
     throw 'MakeAppx was not found. Set -MakeAppxPath or install the Windows 10 SDK.'
 }
 Write-Output "Using MakeAppx: $makeappx"
+$makepri = Join-Path (Split-Path $makeappx -Parent) 'makepri.exe'
+if (-not (Test-Path -LiteralPath $makepri)) { throw 'MakePri was not found next to MakeAppx. Install the Windows 10 SDK.' }
 $signtool = $null
 if ($CertificatePath) {
     $CertificatePath = (Resolve-Path -LiteralPath $CertificatePath).Path
@@ -76,6 +78,38 @@ try {
     }
     Copy-Item (Join-Path $repo "packaging/windows/Package.$Channel.appxmanifest") (Join-Path $layout 'AppxManifest.xml')
     Copy-Item (Join-Path $repo 'src/Openza.Tasks/Assets') (Join-Path $layout 'Assets') -Recurse
+    # Without a resource index Windows only finds the plain logo file and draws it on a square in
+    # the accent colour on the taskbar. The index makes it find the unplated (no square) images.
+    # The light taskbar asks for its own "lightunplated" names; the same transparent art suits both.
+    $assets = Join-Path $layout 'Assets'
+    foreach ($image in @(Get-ChildItem -LiteralPath $assets -Filter '*_altform-unplated.png')) {
+        Copy-Item $image.FullName (Join-Path $assets ($image.Name -replace '_altform-unplated', '_altform-lightunplated'))
+    }
+    $resourceIndex = Join-Path $layout 'resources.pri'
+    if (Test-Path -LiteralPath $resourceIndex) { throw 'The publish output already has a resources.pri; merge it instead of replacing it.' }
+    # Index only the manifest's images, not the libraries published beside them.
+    $priRoot = Join-Path $build 'pri'
+    New-Item -ItemType Directory -Path $priRoot | Out-Null
+    Copy-Item $assets (Join-Path $priRoot 'Assets') -Recurse
+    Copy-Item (Join-Path $layout 'AppxManifest.xml') $priRoot
+    $priConfig = Join-Path $build 'priconfig.xml'
+    & $makepri createconfig /cf $priConfig /dq en-US /o
+    if ($LASTEXITCODE -ne 0) { throw "MakePri configuration failed ($LASTEXITCODE)." }
+    [xml]$config = Get-Content $priConfig -Raw
+    # One index file: the default configuration splits scales and languages into extra ones.
+    $split = $config.resources.SelectSingleNode('packaging')
+    if ($split) { [void]$config.resources.RemoveChild($split) }
+    $config.Save($priConfig)
+    & $makepri new /pr $priRoot /cf $priConfig /mn (Join-Path $priRoot 'AppxManifest.xml') /of $resourceIndex /o
+    if ($LASTEXITCODE -ne 0) { throw "MakePri indexing failed ($LASTEXITCODE)." }
+    $priDump = Join-Path $build 'resources.pri.xml'
+    & $makepri dump /if $resourceIndex /of $priDump /o
+    if ($LASTEXITCODE -ne 0) { throw "MakePri dump failed ($LASTEXITCODE)." }
+    $indexed = Get-Content $priDump -Raw
+    foreach ($form in @('UNPLATED', 'LIGHTUNPLATED')) {
+        if ($indexed -notmatch "ALTFORM-$form\b") { throw "resources.pri is missing the $form taskbar icons." }
+    }
+
     foreach ($file in @('Openza.Tasks.Desktop.exe', 'coreclr.dll', 'Microsoft.WindowsAppRuntime.dll')) {
         if (-not (Test-Path (Join-Path $layout $file))) { throw "Self-contained publish is missing $file." }
     }
