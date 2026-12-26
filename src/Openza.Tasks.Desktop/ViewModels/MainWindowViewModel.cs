@@ -2186,7 +2186,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 await RefreshSyncChangeNoticesAsync();
             });
             var resultMessages = summaries.Select(summary => summary.Success
-                ? $"{IntegrationIds.DisplayName(summary.Provider)} synced · {summary.TasksAdded} new, {summary.TasksUpdated} updated, {summary.CompletionsSynced} completions, {summary.DateUpdatesSynced} date changes, {summary.TitleUpdatesSynced} title changes" + MissingTasksText(summary)
+                ? $"{IntegrationIds.DisplayName(summary.Provider)} synced · {summary.TasksAdded} new, {summary.TasksUpdated} checked, {summary.CompletionsSynced} completions, {summary.DateUpdatesSynced} date changes, {summary.TitleUpdatesSynced} title changes" + MissingTasksText(summary)
                 : $"{IntegrationIds.DisplayName(summary.Provider)} didn't finish syncing.").ToList();
             if (personalCloud is not null)
                 resultMessages.Add(CloudSyncSummary(personalCloud, $"Personal Cloud synced · {personalCloud.PushedMutations} uploaded, {personalCloud.PulledChanges} downloaded"));
