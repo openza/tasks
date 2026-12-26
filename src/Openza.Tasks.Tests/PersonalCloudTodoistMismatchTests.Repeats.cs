@@ -174,3 +174,55 @@ public sealed partial class PersonalCloudTodoistMismatchTests
         await AssertRoundsAsync(task.Id, "leave", completed: 1, open: 1);
     }
 }
+
+public sealed partial class PersonalCloudTodoistMismatchTests
+{
+    [LocalWorkerTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Delete_of_a_linked_task_removes_it_everywhere_in_Openza_and_leaves_the_app_alone(bool syncedFirst)
+    {
+        var name = $"remove-{syncedFirst}";
+        var source = new ProviderSourceItem
+        {
+            Id = name, ExternalId = name, IntegrationId = IntegrationIds.MicrosoftToDo,
+            ProviderConnectionId = "mstodo_default", Title = "Synthetic " + name, SnapshotJson = "{}",
+        };
+        await _linked.Store.UpsertProviderSourceItemAsync(source);
+        var task = (await _linked.Store.AdoptProviderSourceItemAsync(source.Id))!;
+        await _linked.Store.StageUnpublishedTasksForPersonalCloudAsync(_linked.Profile.InstanceId, _linked.Profile.DeviceId);
+        var there = source with { AdoptionState = ProviderSourceAdoptionStates.Adopted, AdoptedTaskId = task.Id };
+        if (syncedFirst)
+        {
+            await _linked.SyncAsync();
+            await _other.SyncAsync();
+            await _other.Store.UpsertProviderSourceItemAsync(there);
+        }
+
+        await _linked.Service.DeleteTaskFromSnapshotAsync((await _linked.Store.GetTaskAsync(task.Id))!);
+        await _linked.SyncAsync();
+        await _linked.SyncAsync();
+        await _other.SyncAsync();
+        if (syncedFirst) await _other.Store.UpsertProviderSourceItemAsync(there with { AdoptionState = ProviderSourceAdoptionStates.NotAdopted, AdoptedTaskId = null });
+        await _other.SyncAsync();
+        // The app still lists the item; it is not added again.
+        await _linked.Store.UpsertProviderSourceItemAsync(source);
+        await _linked.SyncAsync();
+
+        foreach (var desktop in new[] { _linked, _other })
+        {
+            Assert.DoesNotContain(await desktop.Store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }), item => item.Title == source.Title);
+            Assert.Empty(await desktop.Store.GetPersonalCloudTaskConflictsAsync(desktop.Profile.InstanceId));
+        }
+        Assert.DoesNotContain((await _web.GetFromJsonAsync<JsonElement>("/v1/tasks")).GetProperty("tasks").EnumerateArray(),
+            item => item.GetProperty("title").GetString() == source.Title && item.GetProperty("deletedAt").ValueKind == JsonValueKind.Null);
+
+        await _linked.Service.RestoreRecentlyDeletedTaskAsync(task.Id);
+        await _linked.SyncAsync();
+        await _other.SyncAsync();
+        var restored = (await _other.Store.GetTaskAsync(task.Id))!;
+        Assert.Null(restored.SourceIntegrationId);
+        Assert.Empty(await _linked.Store.GetPersonalCloudTaskConflictsAsync(_linked.Profile.InstanceId));
+    }
+}

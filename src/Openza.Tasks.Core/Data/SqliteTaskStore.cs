@@ -594,9 +594,9 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await UpsertProviderSourceItemCoreAsync(connection, source, cancellationToken).ConfigureAwait(false);
         }
         else if (source.AdoptionState == ProviderSourceAdoptionStates.Adopted && !string.IsNullOrWhiteSpace(source.AdoptedTaskId) &&
-            await WasRepeatTakenOverAsync(connection, source.AdoptedTaskId, cancellationToken).ConfigureAwait(false))
+            await WasUnlinkedTaskAsync(connection, source.AdoptedTaskId, cancellationToken).ConfigureAwait(false))
         {
-            // Another computer left the app and this task repeats in Openza now: it must not be linked again.
+            // Another computer unlinked this task, to repeat it in Openza or to delete it: it must not be linked again.
             source = source with { AdoptionState = ProviderSourceAdoptionStates.Ignored, AdoptedTaskId = null };
             await UpsertProviderSourceItemCoreAsync(connection, source, cancellationToken).ConfigureAwait(false);
         }
@@ -629,11 +629,12 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    // Only unlinking leaves a task from an app without its link; an Openza repeat on it means Openza runs it.
-    private static async Task<bool> WasRepeatTakenOverAsync(SqliteConnection connection, string taskId, CancellationToken cancellationToken)
+    // Only unlinking leaves a task from an app without its link: then it repeats in Openza or was deleted.
+    private static async Task<bool> WasUnlinkedTaskAsync(SqliteConnection connection, string taskId, CancellationToken cancellationToken)
     {
         var command = connection.CreateCommand();
-        command.CommandText = "SELECT 1 FROM tasks WHERE id=@id AND source_integration_id IS NULL AND recurrence_rule LIKE 'openza-repeat/%'";
+        command.CommandText = "SELECT 1 FROM tasks WHERE id=@id AND source_integration_id IS NULL " +
+            "AND (recurrence_rule LIKE 'openza-repeat/%' OR EXISTS(SELECT 1 FROM recently_deleted_tasks r WHERE r.task_id=tasks.id))";
         command.Parameters.AddWithValue("@id", taskId);
         return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
     }

@@ -706,6 +706,29 @@ public sealed partial class TaskApplicationService(
     {
         using var connectionLease = AcquirePersonalCloudAuthoringLease();
         var plan = await PrepareTaskSubtreeDeletionAsync(id, expectedRevision, cancellationToken).ConfigureAwait(false);
+        var linked = plan.Tasks.Where(IsRemovableFromConnectedApp).ToArray();
+        if (linked.Length == 0 || Store is not SqliteTaskStore linkedStore)
+            return await DeletePreparedSubtreeAsync(id, plan, permanently, cancellationToken).ConfigureAwait(false);
+        // The connected app keeps its task: unlinked here first, then deleted in Openza, both or neither.
+        return await linkedStore.ExecuteInTransactionAsync(async () =>
+        {
+            foreach (var task in linked)
+                await linkedStore.UnlinkFromConnectedAppAsync(task.Id, PersonalCloudTarget()?.InstanceId, cancellationToken).ConfigureAwait(false);
+            if (PersonalCloudTarget() is { } cloud)
+                await linkedStore.PrepareSourceUnlinksAsync(cloud.InstanceId, cloud.DeviceId, artifactVersion: null, cancellationToken).ConfigureAwait(false);
+            var unlinked = await PrepareTaskSubtreeDeletionAsync(id, expectedRevision: null, cancellationToken).ConfigureAwait(false);
+            return await DeletePreparedSubtreeAsync(id, unlinked, permanently, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken, immediate: true).ConfigureAwait(false);
+    }
+
+    /// <summary>A task from Microsoft To Do or Todoist, which Delete removes from Openza only.</summary>
+    private static bool IsRemovableFromConnectedApp(TaskItem task) =>
+        task.IntegrationId == IntegrationIds.Local &&
+        task.SourceIntegrationId is IntegrationIds.MicrosoftToDo or IntegrationIds.Todoist;
+
+    private async Task<TaskDeletionPreview> DeletePreparedSubtreeAsync(string id, TaskSubtreeDeletionPlan plan, bool permanently,
+        CancellationToken cancellationToken)
+    {
         if (PersonalCloudTarget() is { } target && Store is SqliteTaskStore sqliteStore &&
             !await sqliteStore.IsPersonalCloudTaskRecoveryCopyAsync(target.InstanceId, id, cancellationToken).ConfigureAwait(false))
         {
@@ -807,6 +830,7 @@ public sealed partial class TaskApplicationService(
 
     private async Task ValidateTaskDeletionAllowedAsync(TaskItem task, CancellationToken cancellationToken)
     {
+        if (IsRemovableFromConnectedApp(task)) return;
         if (PersonalCloudTarget() is { } cloud && Store is SqliteTaskStore sqliteStore &&
             !await sqliteStore.IsPersonalCloudTaskRecoveryCopyAsync(cloud.InstanceId, task.Id, cancellationToken).ConfigureAwait(false))
         {
