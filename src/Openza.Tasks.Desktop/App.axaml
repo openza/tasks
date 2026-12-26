@@ -3,6 +3,7 @@
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:views="using:Openza.Tasks.Desktop.Views"
+    xmlns:fluent="using:Avalonia.Themes.Fluent2"
     RequestedThemeVariant="Default">
     <Application.Resources>
         <ResourceDictionary>
@@ -12,12 +13,12 @@
         </ResourceDictionary>
     </Application.Resources>
     <Application.Styles>
-        <FluentTheme DensityStyle="Normal">
-            <FluentTheme.Palettes>
-                <ColorPaletteResources x:Key="Light" Accent="#1E293B" />
-                <ColorPaletteResources x:Key="Dark" Accent="#CBD5E1" />
-            </FluentTheme.Palettes>
-        </FluentTheme>
+        <Fluent2Theme DensityStyle="Normal">
+            <Fluent2Theme.Palettes>
+                <fluent:ColorPaletteResources x:Key="Light" Accent="#1E293B" />
+                <fluent:ColorPaletteResources x:Key="Dark" Accent="#CBD5E1" />
+            </Fluent2Theme.Palettes>
+        </Fluent2Theme>
         <StyleInclude Source="avares://Openza.Tasks.Desktop/Styles/Controls.axaml" />
         <Style Selector="Button.accent">
             <Setter Property="Background" Value="{DynamicResource OpenzaAccentBrush}" />

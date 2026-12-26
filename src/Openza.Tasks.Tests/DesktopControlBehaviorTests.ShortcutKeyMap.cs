@@ -180,7 +180,8 @@ public sealed partial class DesktopControlBehaviorTests
         picker.IsDropDownOpen = true;
         var popup = picker.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.Popup>().First();
         await Until(() => popup.IsOpen);
-        var calendar = Assert.IsType<Calendar>(popup.Child);
+        // The theme puts a border around the calendar in its pop-up.
+        var calendar = Assert.Single(popup.Child!.GetSelfAndVisualDescendants().OfType<Calendar>());
         Assert.Same(picker, MainWindow.OpenDatePickerOf(calendar));
         calendar.Focus();
         window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);

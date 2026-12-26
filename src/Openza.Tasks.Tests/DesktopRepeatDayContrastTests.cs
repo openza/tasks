@@ -36,6 +36,10 @@ public sealed class DesktopRepeatDayContrastTests(EditorTestSession fixture)
                     .Single(button => Avalonia.Automation.AutomationProperties.GetName(button) == "Repeat on Saturday");
                 saturday.IsVisible = true;
                 foreach (var ancestor in saturday.GetVisualAncestors().OfType<Control>()) ancestor.IsVisible = true;
+                window.UpdateLayout();
+                // The theme fades the background to its new colour; drop the fade to read the colour it ends on.
+                saturday.GetVisualDescendants().OfType<ContentPresenter>()
+                    .Single(item => item.Name == "PART_ContentPresenter").Transitions = null;
                 saturday.IsChecked = true;
                 window.UpdateLayout();
                 Dispatcher.UIThread.RunJobs();
