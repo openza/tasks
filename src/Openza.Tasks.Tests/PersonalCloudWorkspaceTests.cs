@@ -753,6 +753,37 @@ public sealed class PersonalCloudWorkspaceTests : IDisposable
         Assert.Equal("Second", (await store.GetTaskAsync("task_test"))!.Notes);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Link_added_in_the_cloud_is_kept_behind_newer_local_edits_so_a_completion_reaches_the_app(bool editsWereSent)
+    {
+        var store = Store(); await store.InitializeAsync(); await store.SavePersonalCloudWorkspaceCapabilitiesAsync(Instance, true, true);
+        var source = PersonalCloudK0Mapper.CreateSafeSourceDescriptor(new TaskItem { Id = "task_test", Title = "Example",
+            SourceIntegrationId = IntegrationIds.MicrosoftToDo, SourceExternalId = "source_private_example" })!;
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(1, [Space()], [Project()], [TaskRecord()]));
+        var before = (await store.GetTaskAsync("task_test"))!;
+        var patch = await store.PatchTaskWithPersonalCloudIntentAsync(before.Id, new Dictionary<string, object?> { ["notes"] = "Newer" }, before.Revision, Instance, Device);
+        if (editsWereSent) await AckAsync(store, patch);
+
+        // The download that first carries the link is older than this computer's own edit, as when a task is ticked right after it is added.
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, Page(2, tasks: [With(TaskRecord(), ("source", source), ("sourceOwnerDeviceId", Device))]));
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, PersonalCloudK0Codec.Serialize(new
+        {
+            protocolVersion = 1, product = "tasks", nextCheckpoint = 3,
+            changes = new[] { new PersonalCloudTaskCompletedChange
+            {
+                ProtocolVersion = 1, Product = "tasks", ChangeSeq = 3, MutationId = "mutation_complete",
+                Operation = "task.completed", EntityKind = "task", EntityId = "task_test", EntityVersion = 3, ServerAcceptedAt = Stamp,
+                Payload = new() { Task = new() { Id = "task_test", CompletionState = "completed", CompletedAt = Stamp } },
+            } },
+        }));
+
+        Assert.Single(await store.GetPersonalCloudProviderSourcesAsync(Instance));
+        // A change that waits behind unsent edits records its request when it is applied later.
+        if (editsWereSent) Assert.Equal("complete", Assert.Single(await store.GetPendingPersonalCloudProviderCommandsAsync(Instance)).Command);
+    }
+
     [Fact]
     public async Task Project_delete_predicts_task_and_detached_child_versions_across_restart_and_ack_without_echo()
     {
