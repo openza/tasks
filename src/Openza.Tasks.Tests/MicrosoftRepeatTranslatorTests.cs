@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.Sync;
 
 namespace Openza.Tasks.Tests;
@@ -36,6 +37,14 @@ public sealed class MicrosoftRepeatTranslatorTests
             Parse("""{"pattern":{"type":"daily","interval":1},"range":{"type":"endDate","endDate":"2027-06-30"}}"""), out var rule));
         Assert.Equal(new DateOnly(2027, 6, 30), rule.Until);
     }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("openza-repeat/1;FREQ=DAILY", "Every day")]
+    [InlineData("absoluteYearly", "Repeats in Microsoft To Do")]
+    [InlineData("every monday", "every monday")]
+    public void A_connected_repeat_reads_in_words(string? stored, string? shown) =>
+        Assert.Equal(shown, RepeatRule.DescribeSource(stored));
 
     private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement.Clone();
 }
