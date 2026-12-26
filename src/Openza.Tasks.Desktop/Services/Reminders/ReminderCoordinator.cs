@@ -3,8 +3,8 @@ using Openza.Tasks.Core.Data;
 namespace Openza.Tasks.Desktop.Services.Reminders;
 
 /// <summary>
-/// Keeps notifications in step with the reminders in the database. A reminder is shown once, at its
-/// time; one that passed while Openza could not show it waits as one quiet line in the app.
+/// Keeps notifications in step with the reminders in the database. A reminder is notified once, at its
+/// time; only one that never gave a notification waits as one quiet line in the app.
 /// </summary>
 public sealed class ReminderCoordinator(SqliteTaskStore store, IReminderNotifier notifier, Func<bool> enabled,
     Func<DateTimeOffset>? clock = null)
@@ -14,7 +14,6 @@ public sealed class ReminderCoordinator(SqliteTaskStore store, IReminderNotifier
     private const int ScheduleLimit = 500;
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private readonly DateTimeOffset _started = (clock ?? (() => DateTimeOffset.UtcNow))();
-    private readonly HashSet<(string, DateTimeOffset)> _notified = [];
     private readonly HashSet<(string, DateTimeOffset)> _upcoming = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -33,20 +32,18 @@ public sealed class ReminderCoordinator(SqliteTaskStore store, IReminderNotifier
             var earlier = new List<PendingReminder>();
             foreach (var reminder in waiting.Where(item => item.At <= now))
             {
+                if (reminder.Shown) continue;
                 var key = (reminder.TaskId, reminder.At);
-                if (_notified.Contains(key)) continue;
+                var shown = await notifier.WasShownAsync(reminder).ConfigureAwait(false);
                 // Due while Openza was watching: either it was waiting for this time, or it fell due
                 // since Openza started, and the computer did not sleep past it.
-                if (now - reminder.At <= OnTime && (_upcoming.Contains(key) || reminder.At > _started))
+                if (!shown && now - reminder.At <= OnTime && (_upcoming.Contains(key) || reminder.At > _started))
                 {
-                    if (notifier.ShowsWhenClosed || await notifier.ShowAsync(reminder).ConfigureAwait(false)) _notified.Add(key);
-                    else
-                    {
-                        // Not delivered: the next refresh tries again.
-                        _upcoming.Add(key);
-                        earlier.Add(reminder);
-                    }
+                    shown = await notifier.ShowAsync(reminder).ConfigureAwait(false);
+                    // Not delivered: the next refresh tries again.
+                    if (!shown) _upcoming.Add(key);
                 }
+                if (shown) await store.MarkReminderShownAsync(reminder.TaskId, reminder.At).ConfigureAwait(false);
                 else earlier.Add(reminder);
             }
             var upcoming = waiting.Where(item => item.At > now).Take(ScheduleLimit).ToArray();

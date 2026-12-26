@@ -52,7 +52,36 @@ public sealed class WindowsReminderNotifier : IReminderNotifier
         return Task.CompletedTask;
     }
 
-    public Task<bool> ShowAsync(PendingReminder due) => Task.FromResult(true);
+    // Windows shows it from its schedule. It does not when notifications are turned off for Openza.
+    public Task<bool> ShowAsync(PendingReminder due)
+    {
+        try
+        {
+            return Task.FromResult(ToastNotificationManager.CreateToastNotifier().Setting == NotificationSetting.Enabled);
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Trace.TraceWarning("Could not read the notification setting: {0}", exception.Message);
+            return Task.FromResult(false);
+        }
+    }
+
+    // Windows lists a delivered notification until the person clears it; a cleared one cannot be told
+    // apart from one Windows never showed.
+    public Task<bool> WasShownAsync(PendingReminder reminder)
+    {
+        try
+        {
+            var launch = ReminderNotificationContent.Arguments(ReminderActionKind.Open, reminder.TaskId, reminder.At);
+            return Task.FromResult(ToastNotificationManager.History.GetHistory().Any(shown =>
+                shown.Group == Group && shown.Content.DocumentElement.GetAttribute("launch") == launch));
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Trace.TraceWarning("Could not read shown notifications: {0}", exception.Message);
+            return Task.FromResult(false);
+        }
+    }
 
     public Task KeepOnlyAsync(IReadOnlyList<PendingReminder> waiting)
     {
