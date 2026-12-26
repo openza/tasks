@@ -41,6 +41,35 @@
                  the menu colours, so the calendar does not sit on a second colour. -->
             <SolidColorBrush x:Key="AcrylicBackgroundFillColorDefaultBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="SurfaceStrokeColorFlyout" Color="#E2E8F0" />
+            <!-- The theme fills ticks, switches and links with a darker shade of the accent, which reads
+                 as black here. These names keep them Openza's colour. -->
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#1E293B" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="#1E293B" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminate" Color="#1E293B" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeIndeterminate" Color="#1E293B" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#1E293B" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#1E293B" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedFill" Color="#1E293B" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedStroke" Color="#1E293B" />
+            <SolidColorBrush x:Key="HyperlinkButtonForeground" Color="#1E293B" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#334155" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" Color="#334155" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" Color="#334155" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePointerOver" Color="#334155" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#334155" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#334155" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedFillPointerOver" Color="#334155" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedStrokePointerOver" Color="#334155" />
+            <SolidColorBrush x:Key="HyperlinkButtonForegroundPointerOver" Color="#334155" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="#0F172A" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" Color="#0F172A" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminatePressed" Color="#0F172A" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePressed" Color="#0F172A" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#0F172A" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#0F172A" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedFillPressed" Color="#0F172A" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedStrokePressed" Color="#0F172A" />
+            <SolidColorBrush x:Key="HyperlinkButtonForegroundPressed" Color="#0F172A" />
             <!-- Quiet ring on a project that has nothing in Next, Waiting For or planned. -->
             <SolidColorBrush x:Key="OpenzaNoNextActionBrush" Color="#D97706" />
 
@@ -95,6 +124,33 @@
             <SolidColorBrush x:Key="OpenzaMenuBorderBrush" Color="#33425A" />
             <SolidColorBrush x:Key="AcrylicBackgroundFillColorDefaultBrush" Color="#1F2A3C" />
             <SolidColorBrush x:Key="SurfaceStrokeColorFlyout" Color="#33425A" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#CBD5E1" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="#CBD5E1" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminate" Color="#CBD5E1" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeIndeterminate" Color="#CBD5E1" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#CBD5E1" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOn" Color="#CBD5E1" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedFill" Color="#CBD5E1" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedStroke" Color="#CBD5E1" />
+            <SolidColorBrush x:Key="HyperlinkButtonForeground" Color="#CBD5E1" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#E2E8F0" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" Color="#E2E8F0" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminatePointerOver" Color="#E2E8F0" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePointerOver" Color="#E2E8F0" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver" Color="#E2E8F0" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOnPointerOver" Color="#E2E8F0" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedFillPointerOver" Color="#E2E8F0" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedStrokePointerOver" Color="#E2E8F0" />
+            <SolidColorBrush x:Key="HyperlinkButtonForegroundPointerOver" Color="#E2E8F0" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPressed" Color="#94A3B8" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" Color="#94A3B8" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillIndeterminatePressed" Color="#94A3B8" />
+            <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeIndeterminatePressed" Color="#94A3B8" />
+            <SolidColorBrush x:Key="ToggleSwitchFillOnPressed" Color="#94A3B8" />
+            <SolidColorBrush x:Key="ToggleSwitchStrokeOnPressed" Color="#94A3B8" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedFillPressed" Color="#94A3B8" />
+            <SolidColorBrush x:Key="RadioButtonOuterEllipseCheckedStrokePressed" Color="#94A3B8" />
+            <SolidColorBrush x:Key="HyperlinkButtonForegroundPressed" Color="#94A3B8" />
             <SolidColorBrush x:Key="OpenzaNoNextActionBrush" Color="#FBBF24" />
 
             <!-- The charcoal sidebar keeps its own colours, so nothing meant for the light page lands on it. -->

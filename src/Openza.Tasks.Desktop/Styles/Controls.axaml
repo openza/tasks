@@ -36,6 +36,70 @@
                 <Setter Property="Opacity" Value="0.6" />
             </Style>
         </ControlTheme>
+        <!-- Openza's lists keep their own shape on the new theme: rows fill the width, so counts and
+             shortcut keys stay at the right edge, with no extra gap and no mark beside the chosen row.
+             This is the row from Avalonia's earlier Fluent theme (MIT). -->
+        <ControlTheme x:Key="{x:Type ListBoxItem}" TargetType="ListBoxItem">
+          <Setter Property="Background" Value="Transparent" />
+          <Setter Property="Padding" Value="12,9,12,12" />
+          <Setter Property="Template">
+            <ControlTemplate>
+              <ContentPresenter Name="PART_ContentPresenter"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                Content="{TemplateBinding Content}"
+                                Padding="{TemplateBinding Padding}"
+                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" />
+            </ControlTemplate>
+          </Setter>
+
+          <Style Selector="^:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="{DynamicResource SystemControlDisabledBaseMediumLowBrush}" />
+          </Style>
+
+          <!--  PointerOver State  -->
+          <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListLowBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource SystemControlHighlightAltBaseHighBrush}" />
+          </Style>
+
+          <!--  Pressed State  -->
+          <Style Selector="^:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListMediumBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource SystemControlHighlightAltBaseHighBrush}" />
+          </Style>
+
+          <!--  Selected State  -->
+          <Style Selector="^:selected">
+
+            <Style Selector="^ /template/ ContentPresenter#PART_ContentPresenter">
+              <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentLowBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource SystemControlHighlightAltBaseHighBrush}" />
+            </Style>
+
+            <!--  Selected Unfocused State  -->
+            <Style Selector="^:not(:focus) /template/ ContentPresenter#PART_ContentPresenter">
+              <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentLowBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource SystemControlHighlightAltBaseHighBrush}" />
+            </Style>
+
+            <!--  Selected PointerOver State  -->
+            <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+              <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentMediumBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource SystemControlHighlightAltBaseHighBrush}" />
+            </Style>
+
+            <!--  Selected Pressed State  -->
+            <Style Selector="^:pressed /template/ ContentPresenter#PART_ContentPresenter">
+              <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentHighBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource SystemControlHighlightAltBaseHighBrush}" />
+            </Style>
+          </Style>
+        </ControlTheme>
         <!-- The date picker's calendar matches Openza's menus: the menu colour and edge, plain days
              with round marks, today in red, the chosen day filled. The stock one drew a boxed grid. -->
         <ControlTheme x:Key="{x:Type Calendar}" TargetType="Calendar">
@@ -304,6 +368,10 @@
          the box closed and reopened its list in the middle of the press, refilling it, so the
          row under the pointer was reused for another suggestion and the wrong one was picked.
          Arrow keys still move through the list, because the box passes them on. -->
+    <!-- A link stays underlined, so it does not read as plain text. -->
+    <Style Selector="HyperlinkButton">
+        <Setter Property="TextBlock.TextDecorations" Value="Underline" />
+    </Style>
     <Style Selector="AutoCompleteBox /template/ ListBox, AutoCompleteBox /template/ ListBox ListBoxItem">
         <Setter Property="Focusable" Value="False" />
     </Style>

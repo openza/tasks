@@ -183,6 +183,8 @@ public sealed class DesktopThemeController : IDisposable
             "SystemControlHighlightListAccentLowBrush", "SystemControlHighlightListAccentMediumBrush",
             "SystemControlHighlightListAccentHighBrush", "SystemControlFocusVisualSecondaryBrush");
         Brushes(colors.DisabledText, "SystemControlDisabledBaseMediumLowBrush", "SystemControlDisabledBaseLowBrush");
+        // The theme marks a focused text box with its bottom line only; keep the whole edge.
+        resources["TextControlThemeBorderThicknessFocused"] = new Thickness(2);
         resources["SystemAccentColor"] = colors.Highlight;
         return resources;
     }
