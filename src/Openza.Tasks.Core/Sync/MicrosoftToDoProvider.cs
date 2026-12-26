@@ -266,6 +266,9 @@ public sealed class MicrosoftToDoProvider(HttpClient httpClient, string accessTo
             return null;
         }
 
+        // A repeat Openza can also run is kept whole, so the task can show it in words and keep it later.
+        if (MicrosoftRepeatTranslator.TryTranslate(recurrence, out var rule)) return rule.ToString();
+
         if (recurrence.TryGetProperty("pattern", out var pattern) &&
             pattern.TryGetProperty("type", out var type) &&
             type.ValueKind == JsonValueKind.String)

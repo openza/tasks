@@ -265,6 +265,15 @@ public sealed record RepeatRule
     }
 
     /// <summary>A short everyday description, such as "Every weekday" or "Every month on the 31st".</summary>
+    /// <summary>A connected app's repeat in words, or null when the task has none.</summary>
+    public static string? DescribeSource(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null
+        : TryParse(value, out var rule) ? rule.Describe()
+        // Microsoft To Do pattern names that Openza cannot run; other apps already send words.
+        : value is "daily" or "weekly" or "absoluteMonthly" or "relativeMonthly" or "absoluteYearly" or "relativeYearly"
+            ? "Repeats in Microsoft To Do"
+            : value;
+
     public string Describe()
     {
         var text = Mode == RepeatMode.AfterCompletion ? DescribeAfterCompletion() : DescribeSchedule();

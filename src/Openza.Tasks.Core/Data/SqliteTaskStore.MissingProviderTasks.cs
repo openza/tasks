@@ -48,4 +48,20 @@ public sealed partial class SqliteTaskStore
             await QueueProviderObservationAsync(connection, taskId, ProviderObservations.Unlink, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
             return true;
         }, cancellationToken, immediate: true);
+
+    /// <summary>
+    /// Unlinks a task the user takes over from a connected app that still has it. Its item is left
+    /// skipped, so connecting the app again neither links the task again nor adds it twice.
+    /// </summary>
+    public Task<bool> UnlinkTakenOverTaskAsync(string sourceItemId, string taskId, CancellationToken cancellationToken) =>
+        ExecuteInTransactionAsync(async () =>
+        {
+            await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await DetachProviderSourceItemAsync(sourceItemId, cancellationToken).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, "UPDATE provider_source_items SET adoption_state=@ignored,adopted_task_id=NULL WHERE id=@id",
+                cancellationToken, ("@ignored", ProviderSourceAdoptionStates.Ignored), ("@id", sourceItemId)).ConfigureAwait(false);
+            await ClearPendingProviderWritesForDeletedTaskAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
+            await QueueProviderObservationAsync(connection, taskId, ProviderObservations.Unlink, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken, immediate: true);
 }

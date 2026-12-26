@@ -593,6 +593,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             };
             await UpsertProviderSourceItemCoreAsync(connection, source, cancellationToken).ConfigureAwait(false);
         }
+        else if (source.AdoptionState == ProviderSourceAdoptionStates.Adopted && !string.IsNullOrWhiteSpace(source.AdoptedTaskId) &&
+            await WasRepeatTakenOverAsync(connection, source.AdoptedTaskId, cancellationToken).ConfigureAwait(false))
+        {
+            // Another computer left the app and this task repeats in Openza now: it must not be linked again.
+            source = source with { AdoptionState = ProviderSourceAdoptionStates.Ignored, AdoptedTaskId = null };
+            await UpsertProviderSourceItemCoreAsync(connection, source, cancellationToken).ConfigureAwait(false);
+        }
         else if (source.AdoptionState == ProviderSourceAdoptionStates.Adopted && !string.IsNullOrWhiteSpace(source.AdoptedTaskId))
         {
             await RefreshAdoptedTaskFromSourceAsync(
@@ -620,6 +627,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await ApplyMicrosoftReminderAsync(connection, source, taskId, cancellationToken).ConfigureAwait(false);
         }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // Only unlinking leaves a task from an app without its link; an Openza repeat on it means Openza runs it.
+    private static async Task<bool> WasRepeatTakenOverAsync(SqliteConnection connection, string taskId, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM tasks WHERE id=@id AND source_integration_id IS NULL AND recurrence_rule LIKE 'openza-repeat/%'";
+        command.Parameters.AddWithValue("@id", taskId);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
     }
 
     public async Task DetachProviderSourceItemAsync(string sourceItemId, CancellationToken cancellationToken = default)

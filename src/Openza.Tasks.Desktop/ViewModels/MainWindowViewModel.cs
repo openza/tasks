@@ -514,9 +514,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ? FormatPriority(TaskPriorities.FromSource(SelectedTask.Task.SourceIntegrationId, priority))
         : "No priority";
     public string SourceTaskCreated => SelectedTask?.Task is { } task ? FormatTaskDate(task.CreatedAt) : string.Empty;
-    public string SourceTaskRecurrence => string.IsNullOrWhiteSpace(SelectedTask?.Task.SourceRecurrenceRule)
-        ? "Not recurring"
-        : SelectedTask.Task.SourceRecurrenceRule;
+    public string SourceTaskRecurrence => RepeatRule.DescribeSource(SelectedTask?.Task.SourceRecurrenceRule) ?? "Not recurring";
     public string LocalTaskCreated => SelectedTask?.Task is { } localTask ? FormatTaskDateTime(localTask.CreatedAt) : string.Empty;
     public string LocalTaskUpdated => SelectedTask?.Task.UpdatedAt is { } updatedAt ? FormatTaskDateTime(updatedAt) : "Not modified";
     public bool HasSourceDateMismatch => BuildSourceDateMismatch() is not null;
