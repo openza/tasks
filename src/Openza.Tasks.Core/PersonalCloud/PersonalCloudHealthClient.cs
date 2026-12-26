@@ -83,6 +83,7 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
             var providerObservedCompletion = ParseSimpleCapability(body.Capabilities, "providerObservedCompletion", "completion seen in a connected app");
             var sourceUnlink = ParseSimpleCapability(body.Capabilities, "sourceUnlink", "source unlink");
             var sourceTakeover = ParseSourceTakeover(body.Capabilities);
+            var sourceClaim = ParseSimpleCapability(body.Capabilities, "sourceClaim", "source claim");
             var providerCommandCancellation = ParseProviderCommandCancellation(body.Capabilities);
             var historicalCompletionImport = ParseHistoricalCompletionImport(body.Capabilities);
             if ((providerCommandCancellation || historicalCompletionImport) && body.SchemaVersion < 27)
@@ -104,6 +105,7 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
                 SupportsProviderObservedCompletion = providerObservedCompletion,
                 SupportsSourceUnlink = sourceUnlink,
                 SupportsSourceTakeover = sourceTakeover,
+                SupportsSourceClaim = sourceClaim,
                 SupportsProviderCommandCancellation = providerCommandCancellation,
                 SupportsHistoricalCompletionImport = historicalCompletionImport,
             };
@@ -271,6 +273,7 @@ public sealed record PersonalCloudHealth(string ArtifactVersion, int SchemaVersi
     public bool SupportsProviderObservedCompletion { get; init; }
     public bool SupportsSourceUnlink { get; init; }
     public bool SupportsSourceTakeover { get; init; }
+    public bool SupportsSourceClaim { get; init; }
     public bool SupportsProviderCommandCancellation { get; init; }
     public bool SupportsHistoricalCompletionImport { get; init; }
 }

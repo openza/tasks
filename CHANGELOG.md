@@ -25,6 +25,7 @@ All notable changes to Openza Tasks will be documented in this file.
 - The details from Todoist or Microsoft To Do show the priority the way Openza shows it on the task: an ordinary task reads "Normal", not "High" or "Low".
 - The sync result for Microsoft To Do and Todoist says how many tasks were "checked" instead of "updated", because unchanged tasks are counted too.
 - The Windows taskbar shows the Openza icon by itself, without a blue square behind it.
+- After a Personal Cloud update, adding a Todoist or Microsoft To Do task no longer fails because another of your computers only listed it. A task that was held back for that reason is sent again, with what you did to it since.
 - A task you added and then deleted, which Personal Cloud had refused, no longer asks you to decide anything, and it stays deleted. Before, "Use cloud version" brought it back.
 - When two copies of a Todoist or Microsoft To Do task differ only because one still has an old date or priority from that app, Openza uses the current one without asking.
 - With Personal Cloud, completing a task soon after adding it from Microsoft To Do or Todoist, before the next sync, now completes it in that app too.

@@ -208,7 +208,7 @@ public sealed partial class PersonalCloudSyncClient(
             }
         }
 
-        await store.AutoResolvePersonalCloudTaskConflictsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
+        await store.AutoResolvePersonalCloudTaskConflictsAsync(connection.InstanceId, cancellationToken, _supportsSourceClaim).ConfigureAwait(false);
         var conflicts = await store.GetPersonalCloudTaskConflictsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
         if (conflicts.Any(conflict => conflict.IsProjectMove))
         {
