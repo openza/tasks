@@ -126,8 +126,6 @@ else
     -p:OpenzaPackagingProfile=Production \
     -p:Version="$version" \
     -p:InformationalVersion="$version" \
-    -p:PublishSingleFile=true \
-    -p:IncludeNativeLibrariesForSelfExtract=true \
     -p:DebugType=None \
     -p:DebugSymbols=false
 
@@ -139,19 +137,30 @@ else
     -p:OpenzaPackagingProfile=Production \
     -p:Version="$version" \
     -p:InformationalVersion="$version" \
-    -p:PublishSingleFile=true \
-    -p:IncludeNativeLibrariesForSelfExtract=true \
     -p:DebugType=None \
     -p:DebugSymbols=false
 
   if [[ -n "$stage_only_dir" ]]; then
     stage_dir="$stage_only_dir"
   fi
-  mkdir -p "$stage_dir/opt/openza-tasks/desktop" "$stage_dir/opt/openza-tasks/cli"
-  install -m 0755 "$desktop_out/Openza.Tasks.Desktop" "$stage_dir/opt/openza-tasks/desktop/Openza.Tasks.Desktop"
-  install -m 0644 "$desktop_out/.openza-channel" "$stage_dir/opt/openza-tasks/desktop/.openza-channel"
-  install -m 0755 "$cli_out/openza" "$stage_dir/opt/openza-tasks/cli/openza"
-  install -m 0644 "$cli_out/.openza-channel" "$stage_dir/opt/openza-tasks/cli/.openza-channel"
+  # One folder for the app and the command line, so the runtime is installed once.
+  app_dir="$stage_dir/opt/openza-tasks/app"
+  mkdir -p "$app_dir"
+  cp -R "$desktop_out/." "$app_dir/"
+  while IFS= read -r -d '' file; do
+    target="$app_dir/${file#"$cli_out/"}"
+    if [[ ! -e "$target" ]]; then
+      install -D -m 0644 "$file" "$target"
+    elif ! cmp -s "$file" "$target"; then
+      echo "The app and the command line publish different copies of ${file#"$cli_out/"}." >&2
+      exit 1
+    fi
+  done < <(find "$cli_out" -type f -print0)
+  find "$app_dir" -type d -exec chmod 0755 {} +
+  find "$app_dir" -type f -exec chmod 0644 {} +
+  for executable in Openza.Tasks.Desktop openza createdump; do
+    chmod 0755 "$app_dir/$executable"
+  done
   if [[ -n "$stage_only_dir" ]]; then
     echo "Staged Linux binaries in $stage_dir (version $version)."
     exit 0

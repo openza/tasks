@@ -115,8 +115,9 @@ jobs:
 
       - name: Restore executable permissions on staged binaries
         run: |
-          chmod 0755 "$RUNNER_TEMP/openza-stage/opt/openza-tasks/desktop/Openza.Tasks.Desktop"
-          chmod 0755 "$RUNNER_TEMP/openza-stage/opt/openza-tasks/cli/openza"
+          for executable in Openza.Tasks.Desktop openza createdump; do
+            chmod 0755 "$RUNNER_TEMP/openza-stage/opt/openza-tasks/app/$executable"
+          done
 
       - name: Verify required secrets
         env:

@@ -71,17 +71,16 @@ verify_common_tree() {
   local root="$1"
   local label="$2"
 
-  test -x "$root/opt/openza-tasks/desktop/Openza.Tasks.Desktop"
-  test -x "$root/opt/openza-tasks/cli/openza"
+  test -x "$root/opt/openza-tasks/app/Openza.Tasks.Desktop"
+  test -x "$root/opt/openza-tasks/app/openza"
   test -x "$root/usr/bin/openza-tasks"
   test -x "$root/usr/bin/openza"
   test -f "$root/usr/share/applications/openza-tasks.desktop"
   test -f "$root/usr/share/icons/hicolor/512x512/apps/openza-tasks.png"
   test -f "$root/usr/share/metainfo/com.openza.Tasks.metainfo.xml"
-  test ! -e "$root/opt/openza-tasks/desktop/PersonalCloudArtifact"
+  test ! -e "$root/opt/openza-tasks/app/PersonalCloudArtifact"
 
-  test "$(tr -d '\r\n' < "$root/opt/openza-tasks/desktop/.openza-channel")" = "$expected_channel"
-  test "$(tr -d '\r\n' < "$root/opt/openza-tasks/cli/.openza-channel")" = "$expected_channel"
+  test "$(tr -d '\r\n' < "$root/opt/openza-tasks/app/.openza-channel")" = "$expected_channel"
 
   if find "$root" -type f \( \
     -iname '*.db' -o \

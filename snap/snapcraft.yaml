@@ -70,13 +70,15 @@ parts:
       _IsPublishing: 'true'
       Version: '2.0.0'
       InformationalVersion: '2.0.0'
-      PublishSingleFile: 'true'
-      IncludeNativeLibrariesForSelfExtract: 'true'
       DebugType: None
       DebugSymbols: 'false'
-    organize:
-      'Openza.Tasks.Desktop': opt/openza-tasks/desktop/Openza.Tasks.Desktop
-      '.openza-channel': opt/openza-tasks/desktop/.openza-channel
+    # The app and the command line share one folder, so the runtime ships once.
+    # Snapcraft refuses the build if their copies of a file differ.
+    override-build: |
+      craftctl default
+      mv "$CRAFT_PART_INSTALL" "$CRAFT_PART_INSTALL.publish"
+      mkdir -p "$CRAFT_PART_INSTALL/opt/openza-tasks"
+      mv "$CRAFT_PART_INSTALL.publish" "$CRAFT_PART_INSTALL/opt/openza-tasks/app"
 
   cli:
     after: [runtime-dependencies]
@@ -91,13 +93,15 @@ parts:
       _IsPublishing: 'true'
       Version: '2.0.0'
       InformationalVersion: '2.0.0'
-      PublishSingleFile: 'true'
-      IncludeNativeLibrariesForSelfExtract: 'true'
       DebugType: None
       DebugSymbols: 'false'
-    organize:
-      'openza': opt/openza-tasks/cli/openza
-      '.openza-channel': opt/openza-tasks/cli/.openza-channel
+    # The app and the command line share one folder, so the runtime ships once.
+    # Snapcraft refuses the build if their copies of a file differ.
+    override-build: |
+      craftctl default
+      mv "$CRAFT_PART_INSTALL" "$CRAFT_PART_INSTALL.publish"
+      mkdir -p "$CRAFT_PART_INSTALL/opt/openza-tasks"
+      mv "$CRAFT_PART_INSTALL.publish" "$CRAFT_PART_INSTALL/opt/openza-tasks/app"
 
   snap-metadata:
     plugin: nil

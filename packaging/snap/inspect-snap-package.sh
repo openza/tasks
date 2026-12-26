@@ -42,19 +42,18 @@ test -x "$root/snap/command-chain/gpu-2404-wrapper"
 
 test -x "$root/bin/openza-tasks-launch"
 test -x "$root/bin/openza-cli-launch"
-test -x "$root/opt/openza-tasks/desktop/Openza.Tasks.Desktop"
-test -x "$root/opt/openza-tasks/cli/openza"
+test -x "$root/opt/openza-tasks/app/Openza.Tasks.Desktop"
+test -x "$root/opt/openza-tasks/app/openza"
 test -x "$root/usr/bin/secret-tool"
 # Personal Cloud is installed from signed cloud releases, never bundled.
-test ! -e "$root/opt/openza-tasks/desktop/PersonalCloudArtifact"
+test ! -e "$root/opt/openza-tasks/app/PersonalCloudArtifact"
 grep -Fq 'network-bind' "$metadata"
 grep -Fq 'password-manager-service' "$metadata"
 test -f "$root/meta/gui/openza-tasks.desktop"
 test -f "$root/meta/gui/icon.png"
 test -f "$root/usr/share/metainfo/com.openza.Tasks.metainfo.xml"
 
-test "$(tr -d '\r\n' < "$root/opt/openza-tasks/desktop/.openza-channel")" = "$expected_channel"
-test "$(tr -d '\r\n' < "$root/opt/openza-tasks/cli/.openza-channel")" = "$expected_channel"
+test "$(tr -d '\r\n' < "$root/opt/openza-tasks/app/.openza-channel")" = "$expected_channel"
 
 if find "$root" -type f \( \
   -iname '*.db' -o \
