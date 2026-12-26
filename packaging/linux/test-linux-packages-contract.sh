@@ -13,6 +13,7 @@ sh -n "$script_dir/scripts/postinstall-deb.sh"
 sh -n "$script_dir/scripts/postremove-deb.sh"
 sh -n "$script_dir/scripts/postinstall-rpm.sh"
 sh -n "$script_dir/scripts/postremove-rpm.sh"
+sh -n "$script_dir/scripts/posttrans-rpm.sh"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
   desktop-file-validate "$script_dir/openza-tasks.desktop"

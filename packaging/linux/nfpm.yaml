@@ -69,3 +69,8 @@ overrides:
     scripts:
       postinstall: "${OPENZA_REPO_ROOT}/packaging/linux/scripts/postinstall-rpm.sh"
       postremove: "${OPENZA_REPO_ROOT}/packaging/linux/scripts/postremove-rpm.sh"
+
+# Runs after the replaced version's files are gone.
+rpm:
+  scripts:
+    posttrans: "${OPENZA_REPO_ROOT}/packaging/linux/scripts/posttrans-rpm.sh"
