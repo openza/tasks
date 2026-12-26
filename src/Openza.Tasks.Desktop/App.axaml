@@ -244,8 +244,8 @@
             <Setter Property="FontSize" Value="13" />
             <Setter Property="Foreground" Value="{DynamicResource OpenzaTextSecondaryBrush}" />
         </Style>
-        <!-- Ring rows: 42 high, no lines between rows, titles always wrap. Date and More replace the details
-             while the row is pointed at or focused. -->
+        <!-- Ring rows: 42 high, no lines between rows, titles always wrap. Date and More have their own place
+             at the end of the row, so pointing at a row moves nothing. -->
         <Style Selector="Border.task-row">
             <Setter Property="MinHeight" Value="42" />
             <Setter Property="Padding" Value="10,5" />
@@ -269,6 +269,10 @@
             <Setter Property="MaxWidth" Value="220" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         </Style>
+        <!-- Two 32 px buttons and the gap between them, kept free while they are hidden. -->
+        <Style Selector="Border.task-row Panel.row-actions-place">
+            <Setter Property="MinWidth" Value="66" />
+        </Style>
         <Style Selector="Border.task-row StackPanel.quick-actions">
             <Setter Property="IsVisible" Value="False" />
         </Style>
@@ -276,14 +280,12 @@
         <Style Selector="Border.task-row:pointerover StackPanel.quick-actions, ListBox.keyboard-focus ListBoxItem:focus-within Border.task-row StackPanel.quick-actions, Border.task-row StackPanel.quick-actions:focus-within">
             <Setter Property="IsVisible" Value="True" />
         </Style>
-        <Style Selector="Border.task-row:pointerover StackPanel.row-details, ListBox.keyboard-focus ListBoxItem:focus-within Border.task-row StackPanel.row-details">
-            <Setter Property="IsVisible" Value="False" />
-        </Style>
         <Style Selector="ListBox.hide-row-actions Border.task-row StackPanel.quick-actions">
             <Setter Property="IsVisible" Value="False" />
         </Style>
-        <Style Selector="ListBox.hide-row-actions Border.task-row StackPanel.row-details">
-            <Setter Property="IsVisible" Value="True" />
+        <!-- A narrow list has no room for them; the row's menu has the same actions. -->
+        <Style Selector="ListBox.hide-row-actions Border.task-row Panel.row-actions-place">
+            <Setter Property="MinWidth" Value="0" />
         </Style>
         <Style Selector="Button.group-heading">
             <Setter Property="Margin" Value="0,18,0,4" />

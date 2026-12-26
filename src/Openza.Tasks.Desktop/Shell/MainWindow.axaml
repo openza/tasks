@@ -616,7 +616,7 @@
                                                             <Button Content="Restore" Click="OnRestoreDeletedTaskClicked" />
                                                             <Button Content="Delete permanently" Click="OnPurgeDeletedTaskClicked" />
                                                         </StackPanel>
-                                                        <Panel IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}"><StackPanel Classes="quick-actions" Orientation="Horizontal" Spacing="2" /></Panel>
+                                                        <Panel Classes="row-actions-place" IsVisible="{Binding !$parent[Window].DataContext.IsRecentlyDeletedView}"><StackPanel Classes="quick-actions" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="2" /></Panel>
                                                     </Grid>
                                                     <views:TaskSelectionCheckBox Grid.Column="4" Classes="task-selection" Width="24" VerticalAlignment="Center" AutomationProperties.Name="{Binding Task.Title, StringFormat='Select {0}'}" IsChecked="{Binding $parent[ListBoxItem].IsSelected, Mode=OneWay}" />
                                                 </Grid>
