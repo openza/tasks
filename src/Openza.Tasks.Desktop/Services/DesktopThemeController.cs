@@ -175,6 +175,7 @@ public sealed class DesktopThemeController : IDisposable
         Brushes(colors.Foreground, "ComboBoxDropDownBorderBrush", "FlyoutBorderThemeBrush", "MenuFlyoutPresenterBorderBrush",
             "ToolTipBorderBrush", "ToolTipForeground", "ToggleSwitchContentForeground", "MenuFlyoutItemKeyboardAcceleratorTextForeground");
         Brushes(colors.Highlight, "TextControlSelectionHighlightColor");
+        Brushes(colors.Highlight, "HyperlinkButtonForeground", "HyperlinkButtonForegroundPointerOver", "HyperlinkButtonForegroundPressed");
         Brushes(colors.HighlightText, "OpenzaTextSelectionForegroundBrush");
         Brushes(colors.Foreground, "SystemControlForegroundBaseHighBrush", "SystemControlForegroundBaseMediumBrush",
             "SystemControlForegroundBaseMediumHighBrush", "SystemControlHighlightAltBaseHighBrush",
