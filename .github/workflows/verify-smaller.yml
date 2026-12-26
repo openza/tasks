@@ -1,0 +1,77 @@
+# Throwaway checks for PR 343; this branch is not meant to be merged.
+name: Verify smaller packages
+
+on:
+  push:
+    branches: [claude/verify-smaller]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-smaller
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build .deb and .rpm, fetch the released 1.7.2 ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update >/dev/null
+          sudo apt-get install --yes xvfb jq desktop-file-utils >/dev/null
+          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_x86_64.tar.gz -o /tmp/nfpm.tar.gz
+          echo "2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7  /tmp/nfpm.tar.gz" | sha256sum --check -
+          sudo tar -xzf /tmp/nfpm.tar.gz -C /usr/local/bin nfpm
+          bash packaging/linux/build-linux-packages.sh --output-dir "$PWD/pk/new"
+          gh release download v1.7.2 --repo openza/tasks --pattern '*.deb' --pattern '*.rpm' --dir "$PWD/pk/old"
+          ls -l pk/*
+      - name: .deb on Ubuntu
+        run: bash tools/verify/linux-packages.sh deb
+      - name: .rpm on Fedora
+        if: ${{ !cancelled() }}
+        run: docker run --rm -v "$PWD:/w:ro" -w /w fedora:latest bash tools/verify/linux-packages.sh rpm
+
+  snap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: snapcraft
+        uses: snapcore/action-build@3bdaa03e1ba6bf59a65f84a751d943d549a54e79 # v1
+      - name: Built Snap, fresh and over the Store one
+        env:
+          SNAP_ARTIFACT: ${{ steps.snapcraft.outputs.snap }}
+        run: bash tools/verify/snap.sh "$SNAP_ARTIFACT"
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: main
+          ref: main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: store
+          ref: fc101628bf7ddf534f06017c25f7de048b902618
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the Store release, main and this change
+        shell: pwsh
+        run: ./candidate/tools/verify/windows-build.ps1 -Work '${{ runner.temp }}\verify'
+      - name: Command line, one window, sign-in, reminders
+        shell: powershell
+        run: ./candidate/tools/verify/windows-run.ps1 -Work '${{ runner.temp }}\verify'
