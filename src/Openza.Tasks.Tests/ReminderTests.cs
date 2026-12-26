@@ -113,6 +113,65 @@ public sealed class ReminderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_notified_reminder_does_not_come_back_as_a_line_after_a_restart()
+    {
+        var (store, service) = await CreateAsync();
+        var (first, _) = Coordinator(store);
+        var at = _now.AddHours(1);
+        await RemindAsync(store, service, at);
+        await first.RefreshAsync();
+        _now = at.AddSeconds(5);
+        await first.RefreshAsync();
+
+        _now = at.AddHours(2);
+        var (second, notifier) = Coordinator(store);
+        await second.RefreshAsync();
+
+        Assert.Empty(second.Earlier);
+        Assert.Empty(notifier.Shown);
+        Assert.Single(await store.ListPendingRemindersAsync());
+    }
+
+    [Fact]
+    public async Task A_reminder_the_system_showed_while_closed_is_not_listed()
+    {
+        var (store, service) = await CreateAsync();
+        var task = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Call Sam" });
+        var at = _now.AddHours(1);
+        await service.UpdateTaskAsync(new UpdateTaskRequest { TaskId = task.Id, ReminderAt = OptionalValue<DateTimeOffset?>.Set(at) });
+        _now = at.AddHours(3);
+        var (coordinator, notifier) = Coordinator(store);
+        notifier.ShownBySystem.Add(task.Id);
+
+        await coordinator.RefreshAsync();
+
+        Assert.Empty(coordinator.Earlier);
+        Assert.True(Assert.Single(await store.ListPendingRemindersAsync()).Shown);
+    }
+
+    [Fact]
+    public async Task A_marker_that_cannot_be_saved_does_not_notify_twice()
+    {
+        var (store, service) = await CreateAsync();
+        var (coordinator, notifier) = Coordinator(store);
+        var at = _now.AddHours(1);
+        await RemindAsync(store, service, at);
+        await coordinator.RefreshAsync();
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = "CREATE TRIGGER no_marker BEFORE UPDATE OF reminder_shown_at ON tasks BEGIN SELECT RAISE(ABORT, 'no'); END";
+            await command.ExecuteNonQueryAsync();
+        }
+        _now = at.AddSeconds(5);
+        await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(coordinator.RefreshAsync);
+        await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(coordinator.RefreshAsync);
+
+        Assert.Single(notifier.Shown);
+    }
+
+    [Fact]
     public async Task Finishing_and_deleting_cancel_and_taking_it_back_arms_it_again()
     {
         var (store, service) = await CreateAsync();
@@ -269,7 +328,10 @@ public sealed class ReminderTests : IDisposable
         public event Action<ReminderAction>? Acted { add { } remove { } }
         public Task ScheduleAsync(IReadOnlyList<PendingReminder> upcoming) { Scheduled = upcoming; return Task.CompletedTask; }
         public bool Fails { get; set; }
-        public Task<bool> ShowAsync(PendingReminder due) { if (!Fails) Shown.Add(due); return Task.FromResult(!Fails); }
+        public HashSet<string> ShownBySystem { get; } = [];
+        public Task<bool> WasShownAsync(PendingReminder reminder) => Task.FromResult(ShownBySystem.Contains(reminder.TaskId));
+        public Task<bool> ShowAsync(PendingReminder due) { // A notifier with a system schedule only confirms; the system does the showing.
+            if (!Fails && !ShowsWhenClosed) Shown.Add(due); return Task.FromResult(!Fails); }
         public Task KeepOnlyAsync(IReadOnlyList<PendingReminder> waiting) { Waiting = waiting; return Task.CompletedTask; }
         public void Dispose() { }
     }

@@ -269,6 +269,14 @@ Step 'Check settings'
 $settingsAfter = Get-Content $settingsPath -Raw | ConvertFrom-Json
 Copy-Item $settingsPath (Join-Path $OutputDirectory 'settings-candidate.json')
 foreach ($property in $settingsBefore.PSObject.Properties) {
+    if ($property.Name -ceq 'WindowsContinuityNotices') {
+        # The candidate replaces the saved sentences with what is still left to do. Here automatic
+        # sync is off on a paired computer and nothing else needs the person.
+        $expected = if (@($property.Value) -cmatch '^(Windows transition:|moved:sync$)') { 'moved:sync' } else { '' }
+        $actual = @($settingsAfter.WindowsContinuityNotices) -join ', '
+        if ($actual -cne $expected) { Fail "Expected the Windows move notes '$expected' after the update, found '$actual'." }
+        continue
+    }
     $after = $settingsAfter.PSObject.Properties[$property.Name]
     if (-not $after) { Fail "Setting $($property.Name) disappeared after the update."; continue }
     $beforeJson = $property.Value | ConvertTo-Json -Depth 10 -Compress

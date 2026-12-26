@@ -11,7 +11,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore(string databasePath, bool readOnly = false, TimeProvider? timeProvider = null) : ITaskStore
 {
-    public const int CurrentSchemaVersion = 28;
+    public const int CurrentSchemaVersion = 29;
     public const int MinimumReadOnlySchemaVersion = 5;
 
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
@@ -811,6 +811,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             IntegrationId = IntegrationIds.Local,
             Title = source.Title,
             SourceDescription = source.Description,
+            Notes = NotesCopiedOnAdoption(source),
             ProjectId = parent?.ProjectId,
             ParentId = parent?.Id,
             Priority = (source.IntegrationId, source.Priority) switch
@@ -838,6 +839,17 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             CompletedAt = source.CompletionState == TaskCompletionState.Completed ? now : null,
         };
     }
+
+    // Microsoft To Do notes become the task's own notes, once, so they outlive the link. They are
+    // never written back or refreshed. Longer notes than Personal Cloud accepts stay with the source.
+    private static string? NotesCopiedOnAdoption(ProviderSourceItem source) =>
+        source.IntegrationId == IntegrationIds.MicrosoftToDo &&
+        source.Description?.Trim() is { Length: > 0 } notes &&
+        FitsInNotes(notes)
+            ? notes
+            : null;
+
+    private static bool FitsInNotes(string notes) => System.Text.Encoding.UTF8.GetByteCount(notes) <= 4096;
 
     private static TaskWorkflowStatus InitialWorkflowStatusFor(ProviderSourceItem source)
     {
@@ -5847,6 +5859,15 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0028_reminder_handled.sql")
                 ?? throw new InvalidOperationException("The handled reminder migration script is missing.");
+            using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (!(await GetColumnNamesAsync(connection, "tasks", cancellationToken).ConfigureAwait(false)).Contains("reminder_shown_at"))
+        {
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0029_reminder_shown.sql")
+                ?? throw new InvalidOperationException("The shown reminder migration script is missing.");
             using var reader = new StreamReader(source);
             await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
