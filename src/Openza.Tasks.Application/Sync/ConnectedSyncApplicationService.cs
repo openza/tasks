@@ -90,7 +90,7 @@ public sealed class ConnectedSyncApplicationService(
                 : results.Any(value => !value.Success && value.ErrorCode != "sync_busy") ? ConnectedSyncPhaseOutcome.Failed : ConnectedSyncPhaseOutcome.Succeeded)
             {
                 Detail = string.Join("; ", results.Where(value => value.Success).Select(value =>
-                    $"{IntegrationIds.DisplayName(value.Provider)}: {value.TasksAdded} new, {value.TasksUpdated} updated, {value.CompletionsSynced} completions")),
+                    $"{IntegrationIds.DisplayName(value.Provider)}: {value.TasksAdded} new, {value.TasksUpdated} checked, {value.CompletionsSynced} completions")),
                 Error = results.Any(value => !value.Success && value.ErrorCode != "sync_busy") ? string.Join("; ", results.Where(value => !value.Success && value.ErrorCode != "sync_busy")
                     .Select(value => $"{IntegrationIds.DisplayName(value.Provider)}: {value.Error}")) : null,
             });
