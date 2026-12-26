@@ -15,6 +15,8 @@ public sealed class ReminderCoordinator(SqliteTaskStore store, IReminderNotifier
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private readonly DateTimeOffset _started = (clock ?? (() => DateTimeOffset.UtcNow))();
     private readonly HashSet<(string, DateTimeOffset)> _upcoming = [];
+    // Kept as well as the database marker, so a failed write does not notify a second time.
+    private readonly HashSet<(string, DateTimeOffset)> _notified = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <summary>Reminders that passed without a notification and have not been opened or dismissed.</summary>
@@ -34,7 +36,7 @@ public sealed class ReminderCoordinator(SqliteTaskStore store, IReminderNotifier
             {
                 if (reminder.Shown) continue;
                 var key = (reminder.TaskId, reminder.At);
-                var shown = await notifier.WasShownAsync(reminder).ConfigureAwait(false);
+                var shown = _notified.Contains(key) || await notifier.WasShownAsync(reminder).ConfigureAwait(false);
                 // Due while Openza was watching: either it was waiting for this time, or it fell due
                 // since Openza started, and the computer did not sleep past it.
                 if (!shown && now - reminder.At <= OnTime && (_upcoming.Contains(key) || reminder.At > _started))
@@ -43,7 +45,11 @@ public sealed class ReminderCoordinator(SqliteTaskStore store, IReminderNotifier
                     // Not delivered: the next refresh tries again.
                     if (!shown) _upcoming.Add(key);
                 }
-                if (shown) await store.MarkReminderShownAsync(reminder.TaskId, reminder.At).ConfigureAwait(false);
+                if (shown)
+                {
+                    _notified.Add(key);
+                    await store.MarkReminderShownAsync(reminder.TaskId, reminder.At).ConfigureAwait(false);
+                }
                 else earlier.Add(reminder);
             }
             var upcoming = waiting.Where(item => item.At > now).Take(ScheduleLimit).ToArray();

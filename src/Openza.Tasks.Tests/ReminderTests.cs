@@ -150,6 +150,28 @@ public sealed class ReminderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_marker_that_cannot_be_saved_does_not_notify_twice()
+    {
+        var (store, service) = await CreateAsync();
+        var (coordinator, notifier) = Coordinator(store);
+        var at = _now.AddHours(1);
+        await RemindAsync(store, service, at);
+        await coordinator.RefreshAsync();
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = "CREATE TRIGGER no_marker BEFORE UPDATE OF reminder_shown_at ON tasks BEGIN SELECT RAISE(ABORT, 'no'); END";
+            await command.ExecuteNonQueryAsync();
+        }
+        _now = at.AddSeconds(5);
+        await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(coordinator.RefreshAsync);
+        await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(coordinator.RefreshAsync);
+
+        Assert.Single(notifier.Shown);
+    }
+
+    [Fact]
     public async Task Finishing_and_deleting_cancel_and_taking_it_back_arms_it_again()
     {
         var (store, service) = await CreateAsync();
