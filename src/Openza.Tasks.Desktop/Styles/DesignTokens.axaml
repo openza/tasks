@@ -37,6 +37,10 @@
             <SolidColorBrush x:Key="OpenzaPanelFocusBrush" Color="#64748B" />
             <SolidColorBrush x:Key="OpenzaMenuBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="OpenzaMenuBorderBrush" Color="#E2E8F0" />
+            <!-- The theme draws its own box around the date pop-up, from these two names. It takes
+                 the menu colours, so the calendar does not sit on a second colour. -->
+            <SolidColorBrush x:Key="AcrylicBackgroundFillColorDefaultBrush" Color="#FFFFFF" />
+            <SolidColorBrush x:Key="SurfaceStrokeColorFlyout" Color="#E2E8F0" />
             <!-- Quiet ring on a project that has nothing in Next, Waiting For or planned. -->
             <SolidColorBrush x:Key="OpenzaNoNextActionBrush" Color="#D97706" />
 
@@ -89,6 +93,8 @@
             <SolidColorBrush x:Key="OpenzaPanelFocusBrush" Color="#94A3B8" />
             <SolidColorBrush x:Key="OpenzaMenuBrush" Color="#1F2A3C" />
             <SolidColorBrush x:Key="OpenzaMenuBorderBrush" Color="#33425A" />
+            <SolidColorBrush x:Key="AcrylicBackgroundFillColorDefaultBrush" Color="#1F2A3C" />
+            <SolidColorBrush x:Key="SurfaceStrokeColorFlyout" Color="#33425A" />
             <SolidColorBrush x:Key="OpenzaNoNextActionBrush" Color="#FBBF24" />
 
             <!-- The charcoal sidebar keeps its own colours, so nothing meant for the light page lands on it. -->

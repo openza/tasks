@@ -307,12 +307,6 @@
     <Style Selector="AutoCompleteBox /template/ ListBox, AutoCompleteBox /template/ ListBox ListBoxItem">
         <Setter Property="Focusable" Value="False" />
     </Style>
-    <!-- The theme puts its own box around the calendar in the pop-up. It takes the colours of
-         Openza's menus, high contrast included, so the calendar does not sit on a second colour. -->
-    <Style Selector="CalendarDatePicker /template/ Border#PopupBorder">
-        <Setter Property="Background" Value="{DynamicResource OpenzaMenuBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource OpenzaMenuBorderBrush}" />
-    </Style>
     <Style Selector="CalendarDatePicker">
         <!-- Avalonia leaves today unmarked in a date picker's calendar unless asked. -->
         <Setter Property="IsTodayHighlighted" Value="True" />
