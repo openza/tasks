@@ -22,6 +22,8 @@ public sealed record TaskItem
     public string? SourceUrl { get; init; }
     public string? SourceTitle { get; init; }
     public string? SourceDescription { get; init; }
+    /// <summary>The task was added from Microsoft To Do and a sync no longer found it there.</summary>
+    public bool LostMicrosoftToDoLink { get; init; }
     public string? SourceProjectName { get; init; }
     public int? SourcePriority { get; init; }
     public DateOnly? SourcePlannedOn { get; init; }

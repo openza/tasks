@@ -144,7 +144,9 @@ internal static class SqliteTaskReadQueries
                    t.deadline_on, t.deadline_at, t.scheduled_start, t.scheduled_end, t.duration_minutes, t.recurrence_rule,
                    t.notes, t.provider_metadata, t.source_metadata, t.local_metadata,
                    t.created_at, t.updated_at, t.completed_at, t.provider_connection_id, psi.title, psi.source_project_name,
-                   psi.priority, psi.planned_on, psi.planned_at, psi.deadline_on, psi.deadline_at, @revision_projection, @reminder_projection, @checklist_order_projection
+                   psi.priority, psi.planned_on, psi.planned_at, psi.deadline_on, psi.deadline_at, @revision_projection, @reminder_projection, @checklist_order_projection,
+                   EXISTS (SELECT 1 FROM provider_source_items gone
+                           WHERE gone.adopted_task_id = t.id AND gone.integration_id = 'msToDo' AND gone.adoption_state = 'missing')
             FROM tasks t
             LEFT JOIN provider_source_items psi
               ON psi.provider_connection_id = t.source_connection_id
@@ -232,6 +234,7 @@ internal static class SqliteTaskReadQueries
                 ReminderAt = ReadDate(reader, 41),
                 ChecklistOrder = reader.IsDBNull(42) ? null : reader.GetInt64(42),
                 Labels = labelsByTask.GetValueOrDefault(id, []),
+                LostMicrosoftToDoLink = reader.GetBoolean(43),
             });
         }
 

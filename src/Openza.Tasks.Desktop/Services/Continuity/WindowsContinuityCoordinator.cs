@@ -13,7 +13,9 @@ namespace Openza.Tasks.Desktop.Services.Continuity;
 /// <summary>Package-local, channel-gated preparation before the store or main window opens.</summary>
 public sealed class WindowsContinuityCoordinator
 {
-    public const string CloudRecoveryNotice = "Personal Cloud sync is paused. Open Sync or Settings to recover the saved pairing or export/restore a safety copy. Local tasks and pending operations remain; legacy identity will not be re-imported.";
+    public const string CloudRecoveryNotice = "Personal Cloud sync is paused. Your tasks and unsent changes are safe on this computer. Open Sync to reconnect.";
+    /// <summary>What 2.0.0 and earlier saved in settings for the same thing.</summary>
+    public const string EarlierCloudRecoveryNotice = "Personal Cloud sync is paused. Open Sync or Settings to recover the saved pairing or export/restore a safety copy. Local tasks and pending operations remain; legacy identity will not be re-imported.";
     private const string ArchiveName = WindowsPackageContinuityReadiness.ArchiveName;
     private const string DatabaseName = AppDataPaths.DatabaseFileName;
     private const string DatabaseWalName = DatabaseName + "-wal";
@@ -86,14 +88,14 @@ public sealed class WindowsContinuityCoordinator
                 await preferencesStore.UpdateAsync(value => value with
                 {
                     WindowsCloudRecoveryRequired = true, AutomaticSyncEnabled = false,
-                    WindowsContinuityNotices = value.WindowsContinuityNotices.Append(CloudRecoveryNotice).Distinct(StringComparer.Ordinal).ToArray(),
+                    WindowsContinuityNotices = value.WindowsContinuityNotices.Where(notice => notice != EarlierCloudRecoveryNotice).Append(CloudRecoveryNotice).Distinct(StringComparer.Ordinal).ToArray(),
                 }).ConfigureAwait(false);
             }
             else if (currentPreferences.WindowsCloudRecoveryRequired)
                 await preferencesStore.UpdateAsync(value => value with
                 {
                     WindowsCloudRecoveryRequired = false,
-                    WindowsContinuityNotices = value.WindowsContinuityNotices.Where(notice => notice != CloudRecoveryNotice).ToArray(),
+                    WindowsContinuityNotices = value.WindowsContinuityNotices.Where(notice => notice is not (CloudRecoveryNotice or EarlierCloudRecoveryNotice)).ToArray(),
                 }).ConfigureAwait(false);
             session.CompletePreparation();
             return;
@@ -104,12 +106,17 @@ public sealed class WindowsContinuityCoordinator
         checkpoint?.Invoke("archive-ready");
         var sourceSettings = plan.Inputs["settings.json"] is null ? "{}" : Encoding.UTF8.GetString(await ReadAsync(Path.Combine(archive, "settings.json"), cancellationToken).ConfigureAwait(false));
         var conversion = WinUiSettingsConverter.Convert(sourceSettings.TrimStart('\uFEFF'));
-        var notices = new List<string>
+        // A first install has nothing to move, so there is nothing to say about it.
+        var moved = plan.Inputs["settings.json"] is not null || plan.Inputs[DatabaseName] is not null;
+        var notices = new List<string>();
+        if (moved)
         {
-            "Windows transition: automatic sync and OneDrive upload start disabled. Review connections before enabling them.",
-            "Legacy provider tokens have no channel ownership proof. Reconnect Todoist, GitHub or backup as needed; original credentials were not read or removed.",
-        };
-        if (conversion.RetainedFields.Count > 0) notices.Add("Some Windows settings remain in the retained original; review the transition archive for unsupported preferences.");
+            if (conversion.Preferences.AutomaticSyncEnabled) notices.Add(WindowsMoveNotice.Sync);
+            if (conversion.Preferences.OneDriveEnabled) notices.Add(WindowsMoveNotice.Backup);
+            // Whether either was in use is read from the tasks when the note is shown.
+            notices.Add(WindowsMoveNotice.Todoist);
+            notices.Add(WindowsMoveNotice.GitHub);
+        }
         var protectedCache = plan.Inputs["msal-cache.bin"] is null ? null : await ReadAsync(Path.Combine(archive, "msal-cache.bin"), cancellationToken).ConfigureAwait(false);
         notices.AddRange(await WindowsCredentialContinuity.TransferMicrosoftAsync(protectedCache, conversion.Preferences, clientId, tenantId,
             platform.UnprotectMicrosoftCache, session.Credentials, cancellationToken).ConfigureAwait(false));
@@ -118,6 +125,7 @@ public sealed class WindowsContinuityCoordinator
         checkpoint?.Invoke("credentials-ready");
         var preferences = conversion.Preferences with { AutomaticSyncEnabled = false, OneDriveEnabled = false, WindowsContinuityNotices = notices };
         var converted = JsonSerializer.SerializeToUtf8Bytes(preferences, Json);
+        converted = await KeepEarlierWordingAsync(Path.Combine(archive, "converted-settings.json"), converted, cancellationToken).ConfigureAwait(false);
         await WriteImmutableAsync(Path.Combine(archive, "converted-settings.json"), converted, cancellationToken).ConfigureAwait(false);
         if (!Same(plan.Inputs, await FingerprintAsync(root, cancellationToken).ConfigureAwait(false)))
             throw Stop("The Windows source changed during preparation. No source files were replaced.");
@@ -126,6 +134,27 @@ public sealed class WindowsContinuityCoordinator
         await WriteImmutableAsync(completed, JsonSerializer.SerializeToUtf8Bytes(new Completion(1, Hash(converted)), Json), cancellationToken).ConfigureAwait(false);
         checkpoint?.Invoke("complete");
         session.CompletePreparation();
+    }
+
+    /// <summary>
+    /// A move that stopped halfway may have written these settings with an earlier version's notes.
+    /// When only the notes differ, the written copy stands, so the move can finish after an update.
+    /// </summary>
+    private static async Task<byte[]> KeepEarlierWordingAsync(string path, byte[] converted, CancellationToken cancellationToken)
+    {
+        RejectLink(path);
+        if (!File.Exists(path)) return converted;
+        var earlier = await ReadAsync(path, cancellationToken).ConfigureAwait(false);
+        static string? WithoutNotes(byte[] bytes)
+        {
+            try
+            {
+                var settings = System.Text.Json.Nodes.JsonNode.Parse(bytes) as System.Text.Json.Nodes.JsonObject;
+                return settings?.Remove(nameof(DesktopPreferences.WindowsContinuityNotices)) == true ? settings.ToJsonString() : null;
+            }
+            catch (JsonException) { return null; }
+        }
+        return WithoutNotes(earlier) is { } written && written == WithoutNotes(converted) ? earlier : converted;
     }
 
     private static async Task CreateArchiveAsync(WindowsContinuitySession session, string archive, CancellationToken cancellationToken)

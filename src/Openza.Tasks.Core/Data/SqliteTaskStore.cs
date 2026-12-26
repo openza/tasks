@@ -811,6 +811,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             IntegrationId = IntegrationIds.Local,
             Title = source.Title,
             SourceDescription = source.Description,
+            Notes = NotesCopiedOnAdoption(source),
             ProjectId = parent?.ProjectId,
             ParentId = parent?.Id,
             Priority = (source.IntegrationId, source.Priority) switch
@@ -838,6 +839,17 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             CompletedAt = source.CompletionState == TaskCompletionState.Completed ? now : null,
         };
     }
+
+    // Microsoft To Do notes become the task's own notes, once, so they outlive the link. They are
+    // never written back or refreshed. Longer notes than Personal Cloud accepts stay with the source.
+    private static string? NotesCopiedOnAdoption(ProviderSourceItem source) =>
+        source.IntegrationId == IntegrationIds.MicrosoftToDo &&
+        source.Description?.Trim() is { Length: > 0 } notes &&
+        FitsInNotes(notes)
+            ? notes
+            : null;
+
+    private static bool FitsInNotes(string notes) => System.Text.Encoding.UTF8.GetByteCount(notes) <= 4096;
 
     private static TaskWorkflowStatus InitialWorkflowStatusFor(ProviderSourceItem source)
     {

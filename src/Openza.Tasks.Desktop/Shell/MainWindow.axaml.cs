@@ -207,8 +207,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             await InitializeWhatsNewAsync();
             return;
         }
-        var continuityNotices = _preferencesStore.Load().WindowsContinuityNotices;
-        if (continuityNotices.Count > 0) ViewModel.ReportError(string.Join(" ", continuityNotices));
+        await ViewModel.ShowWindowsMoveNoticeAsync();
         if (ViewModel.SessionCloudNotice is { } sessionNotice) ViewModel.ReportError(sessionNotice);
         if (ViewModel.StartupView == "Settings")
         {
@@ -426,6 +425,11 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
             nameof(MainWindowViewModel.MicrosoftConnectionText) or nameof(MainWindowViewModel.GitHubConnectionText) or
             nameof(MainWindowViewModel.OneDriveEnabled))
             _ = ViewModel.RefreshSetupChecklistAsync();
+        // The note about the Windows move loses a line as each thing is turned back on.
+        if (e.PropertyName is nameof(MainWindowViewModel.AutomaticSyncEnabled) or nameof(MainWindowViewModel.TodoistConnectionText) or
+            nameof(MainWindowViewModel.MicrosoftConnectionText) or nameof(MainWindowViewModel.GitHubConnectionText) or
+            nameof(MainWindowViewModel.OneDriveEnabled))
+            _ = ViewModel.ShowWindowsMoveNoticeAsync(onlyUpdate: true);
         if (e.PropertyName is nameof(MainWindowViewModel.SyncNotice) or nameof(MainWindowViewModel.IsSyncPhaseRunning))
         {
             SyncNoticeRow.IsVisible = !string.IsNullOrWhiteSpace(ViewModel.SyncNotice);
@@ -2035,6 +2039,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
 
     private void OnDismissStatusClicked(object? sender, RoutedEventArgs e)
     {
+        _ = ViewModel.ForgetWindowsMoveNoticeAsync();
         ViewModel.DismissStatusMessage();
         TaskStatusRow.IsVisible = false;
         UpdateStatusOverlay();
