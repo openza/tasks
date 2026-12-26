@@ -253,6 +253,14 @@ public sealed partial class TaskEditorView : UserControl
 
     private void OnDetailEditorLostFocus(object? sender, RoutedEventArgs e) => Host?.OnDetailEditorLostFocus(sender, e);
 
+    // A title is one paragraph, so Enter means done: save as leaving the box does.
+    private void OnDetailTitleKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None) return;
+        e.Handled = true;
+        Host?.OnDetailEditorLostFocus(sender, e);
+    }
+
     private void OnDetailProjectPickerClicked(object? sender, RoutedEventArgs e) => Host?.OnDetailProjectPickerClicked(sender, e);
 
     private void OnDetailGoToProjectClicked(object? sender, RoutedEventArgs e) => Host?.OnDetailGoToProjectClicked(sender, e);

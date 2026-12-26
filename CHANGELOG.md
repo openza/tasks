@@ -18,6 +18,8 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ### Fixed
 - Finished tasks that stayed "waiting for Todoist" through Personal Cloud are now confirmed, when Todoist completed them more than about three months ago. Nothing is sent to Todoist for them.
+- A date or time from Todoist or Microsoft To Do no longer shows a day early in the task's source details.
+- Pressing Enter after editing a task's title saves it.
 - The details from Todoist or Microsoft To Do show the priority the way Openza shows it on the task: an ordinary task reads "Normal", not "High" or "Low".
 - The sync result for Microsoft To Do and Todoist says how many tasks were "checked" instead of "updated", because unchanged tasks are counted too.
 - The Windows taskbar shows the Openza icon by itself, without a blue square behind it.
