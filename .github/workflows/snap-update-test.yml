@@ -47,7 +47,9 @@ jobs:
           snap list openza-tasks | grep -E ' 1\.7\.0 '
 
           cli project --help
-          cli project create "Home" --format json || cli project add "Home" --format json
+          cli space list --format json
+          space=$(cli space list --format json | jq -r '.data[0].id')
+          cli project create "Home" --space "$space" --format json
           cli task add "Buy groceries" --status next --priority high --project "Home" --date 2026-12-27 --label errands
           cli task add "Call the plumber" --status waiting --project "Home" --notes "Ask about the kitchen tap"
           cli task add "Plan the summer trip" --status someday
