@@ -134,6 +134,15 @@ public sealed class SyncProviderTests
     }
 
     [Theory]
+    [InlineData("msToDo", 1, 2)]
+    [InlineData("msToDo", 2, 3)]
+    [InlineData("msToDo", 4, 4)]
+    [InlineData("todoist", 4, 3)]
+    [InlineData("todoist", 2, 2)]
+    public void A_connected_priority_reads_on_Openzas_scale(string app, int stored, int shown) =>
+        Assert.Equal(shown, TaskPriorities.FromSource(app, stored));
+
+    [Theory]
     [InlineData(4, 1, 1)]
     [InlineData(3, 2, 2)]
     [InlineData(2, 3, 3)]
