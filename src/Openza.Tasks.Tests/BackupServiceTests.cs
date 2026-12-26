@@ -910,7 +910,7 @@ public sealed class BackupServiceTests : IDisposable
         Assert.Equal(BackupReasons.PrePairing, copy.Reason);
         Assert.Equal(BackupIntegrityStatuses.Valid, copy.IntegrityStatus);
         Assert.Equal(1, copy.TaskCount);
-        Assert.Equal("Before pairing", RestoreBackupRow.From(copy, "1.0.0", DateTimeOffset.Now).Reason);
+        Assert.Equal("Before connecting", RestoreBackupRow.From(copy, "1.0.0", DateTimeOffset.Now).Reason);
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:Openza.Tasks.Desktop.Views"
         x:Class="Openza.Tasks.Desktop.Dialogs.PersonalCloudManageWindow"
         Title="Manage Personal Cloud" Width="720" Height="660"
         MinWidth="620" MinHeight="440" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
@@ -29,7 +30,7 @@
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
           <StackPanel Spacing="4">
             <TextBlock FontWeight="SemiBold" Text="Download backup"/>
-            <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Authorize Cloudflare temporarily and download a complete D1 SQL backup." TextWrapping="Wrap"/>
+            <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Sign in to Cloudflare for a moment and download a full backup." TextWrapping="Wrap"/>
           </StackPanel>
           <Button x:Name="ExportButton" Grid.Column="1" Classes="accent" Click="OnExportClicked" Content="Download backup"/>
         </Grid>
@@ -39,7 +40,7 @@
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
           <StackPanel Spacing="4">
             <TextBlock FontWeight="SemiBold" Text="Update Personal Cloud"/>
-            <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Install the newest signed Personal Cloud release. Existing tasks remain in D1." TextWrapping="Wrap"/>
+            <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Install the newest signed Personal Cloud release. Your tasks stay where they are." TextWrapping="Wrap"/>
             <TextBlock x:Name="ReleaseText" Text="{ReflectionBinding PersonalCloudReleaseText}" TextWrapping="Wrap"/>
           </StackPanel>
           <Button x:Name="UpdateButton" Grid.Column="1" Classes="accent" Click="OnUpdateClicked" Content="Update"/>
@@ -76,7 +77,7 @@
       <Border Padding="18" BorderBrush="{DynamicResource OpenzaDangerBrush}" BorderThickness="1" CornerRadius="8">
         <StackPanel Spacing="10">
           <TextBlock FontWeight="SemiBold" Foreground="{DynamicResource OpenzaDangerBrush}" Text="Remove Personal Cloud permanently"/>
-          <TextBlock Text="This deletes the Openza Worker and D1 database from Cloudflare. Your local tasks remain on this computer. Download a backup first." TextWrapping="Wrap"/>
+          <TextBlock Text="This deletes your web app and the online copy of your tasks from Cloudflare. The tasks on this computer stay. Download a backup first." TextWrapping="Wrap"/>
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
             <TextBox AutomationProperties.Name="Removal confirmation" x:Name="RemoveConfirmationText" PlaceholderText="Type REMOVE" TextChanged="OnRemoveConfirmationChanged"/>
             <Button x:Name="RemoveButton" Grid.Column="1" IsEnabled="False" Click="OnRemoveClicked" Content="Remove permanently"/>
@@ -85,6 +86,7 @@
       </Border>
 
       <TextBlock x:Name="ResultText" Text="{ReflectionBinding PersonalCloudSummaryText}" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" TextWrapping="Wrap"/>
+      <views:TechnicalDetails Details="{ReflectionBinding PersonalCloudSummaryDetail}"/>
       <Button x:Name="CancelBackupButton" IsVisible="False" HorizontalAlignment="Right" Click="OnCancelBackupClicked" Content="Cancel backup"/>
       <Button HorizontalAlignment="Right" Click="OnCloseClicked" Content="Close"/>
     </StackPanel>

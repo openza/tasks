@@ -14,6 +14,7 @@ All notable changes to Openza Tasks will be documented in this file.
 - Notes too long to copy (over about 4,000 characters) stay readable on your computer under "Notes from Microsoft To Do" after the task is removed there.
 - `openza project list --format json` now includes each project's `status`, so completed projects can be told apart from active ones.
 - The note after moving from the old Windows app is in plain words and says only what still needs you. Each part leaves once you have done it, closing the note keeps it closed, and a first install no longer shows it.
+- Error and sync messages are in plain words. The technical text waits behind "Show details", and "this desktop" and "provider" wording is gone from the Personal Cloud screens.
 
 ## [2.0.0] - 2026-12-25
 

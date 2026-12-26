@@ -55,7 +55,7 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(PersonalCloudStatusText));
         if (conflicts.Count > 0) PersonalCloudSummaryText = CurrentTaskConflictSummary(conflicts.Count);
         else if (hadConflicts && IsPersonalCloudConnected)
-            PersonalCloudSummaryText = "This desktop is paired. Sync can continue.";
+            PersonalCloudSummaryText = "This computer is connected. Sync can continue.";
         // A pause keeps its own explanation, with the conflicts after it.
         if (onlyIfChanged && IsPersonalCloudPaused) ShowDispatchPause(_cloudDispatchStatus!);
         await RefreshHeldForConnectedAppsAsync();
@@ -119,7 +119,7 @@ public sealed partial class MainWindowViewModel
                 PersonalCloudSummaryText = exception.Message;
                 return;
             }
-            catch (Exception exception) { PersonalCloudSummaryText = exception.Message; return; }
+            catch (Exception exception) { ShowCloudProblem(exception, "Couldn't save that choice."); return; }
             finally { _syncGate.Release(); }
             await RunTodoistSyncAsync();
         }
@@ -142,15 +142,42 @@ public sealed partial class MainWindowViewModel
             OnPropertyChanged(nameof(PersonalCloudPairTitle));
         }
     }
-    public string PersonalCloudPairActionText => IsConnectingPersonalCloud ? IsPairingInitialSync ? "Syncing…" : "Pairing…" : "Pair desktop";
-    public string PersonalCloudPairTitle => IsPairingInitialSync ? "This desktop is paired" : "Pair this desktop";
+    public string PersonalCloudPairActionText => IsConnectingPersonalCloud ? IsPairingInitialSync ? "Syncing…" : "Connecting…" : "Connect this computer";
+    public string PersonalCloudPairTitle => IsPairingInitialSync ? "This computer is connected" : "Connect this computer";
     public PersonalCloudInitialSyncProgress? InitialSyncProgress => _initialSyncProgress;
-    public string InitialSyncSummary => _cloudDispatchStatus is { IsPaused: true } pause ? pause.Summary : _initialSyncProgress?.Summary ?? string.Empty;
+    public string InitialSyncSummary => _cloudDispatchStatus is { IsPaused: true } pause ? DescribePause(pause) : _initialSyncProgress?.Summary ?? string.Empty;
     public bool HasInitialSyncProgress => IsPersonalCloudConnected && _initialSyncProgress is not null;
     public bool HasActiveInitialSyncProgress => HasInitialSyncProgress && _initialSyncProgress is { IsComplete: false };
     private PersonalCloudDispatchStatus? _cloudDispatchStatus;
     public bool IsPersonalCloudPaused => IsPersonalCloudConnected && _cloudDispatchStatus is { IsPaused: true };
     public bool CanRetryInitialSync => HasInitialSyncProgress && !HasWaitingPairingChoice && _initialSyncProgress is { IsComplete: false } && !IsSyncing && !IsConnectingPersonalCloud && _cloudDispatchStatus is not { BlocksReads: true };
+
+    internal static string DescribePause(PersonalCloudDispatchStatus pause, DateTimeOffset? now = null)
+    {
+        if (!pause.IsDurable) return "Openza couldn't save its sync progress, so Personal Cloud sync is paused. It tries again shortly. Your changes are safe.";
+        if (pause.Code == "local_operation_budget_exceeded")
+            return "One change is too big for a day's Personal Cloud limit, so sending is paused. Your changes are safe.";
+        var when = "shortly";
+        if ((pause.CloudResetAt ?? pause.ResumeAt) is { } resume)
+        {
+            var local = resume.ToLocalTime();
+            var days = (local.Date - (now ?? DateTimeOffset.Now).ToLocalTime().Date).Days;
+            when = days <= 0 ? $"at {local:t}" : days == 1 ? $"tomorrow at {local:t}" : $"on {local:d MMMM} at {local:t}";
+        }
+        return pause.Code is "daily_quota_exceeded" or "local_budget_exceeded"
+            ? $"Personal Cloud has reached today's limit. It carries on by itself {when}. Your changes are safe."
+            : $"Personal Cloud couldn't be reached. Openza tries again {when}. Your changes are safe.";
+    }
+
+    private void ShowCloudProblem(Exception exception, string fallback)
+    {
+        var error = PlainError.From(exception, fallback);
+        PersonalCloudSummaryText = error.Text;
+        PersonalCloudSummaryDetail = error.Detail;
+    }
+
+    private string? _personalCloudSummaryDetail;
+    public string? PersonalCloudSummaryDetail { get => _personalCloudSummaryDetail; private set => SetProperty(ref _personalCloudSummaryDetail, value); }
 
     private void ShowDispatchPause(PersonalCloudDispatchStatus pause)
     {
@@ -159,9 +186,10 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(CanRetryInitialSync));
         OnPropertyChanged(nameof(InitialSyncSummary));
         PersonalCloudStatusText = pause.BlocksReads ? "Paused" : "Uploads paused";
-        PersonalCloudSummaryText = pause.Summary + (pause.CatchupTelemetryUnknown
-            ? " Current catch-up status is unknown; large web changes remain deferred until it is saved and confirmed." : "") +
+        PersonalCloudSummaryText = DescribePause(pause) + (pause.CatchupTelemetryUnknown
+            ? " Large changes from the web wait until Openza can confirm them." : "") +
             (HasPersonalCloudTaskConflicts ? " " + TaskConflictSummary(PersonalCloudTaskConflicts.Count, false) : "");
+        PersonalCloudSummaryDetail = pause.Summary;
     }
 
     private void ApplyInitialSyncProgress(PersonalCloudInitialSyncProgress progress)
@@ -192,7 +220,7 @@ public sealed partial class MainWindowViewModel
             PersonalCloudInitialSyncPhase.Blocked when progress.ErrorCode == PersonalCloudSetupService.TaskConflictsOpenCode => "Conflicts to settle",
             PersonalCloudInitialSyncPhase.Blocked => "Sync blocked",
             PersonalCloudInitialSyncPhase.Interrupted => "Sync interrupted",
-            _ => "Initial sync",
+            _ => "First sync",
         };
     }
 
@@ -231,13 +259,13 @@ public sealed partial class MainWindowViewModel
             // The pause was the reason; after it ends the next step is an ordinary Sync.
             if (_personalCloudBlockedCode == pauseCode) _personalCloudBlockedCode = null;
             PersonalCloudStatusText = "Connected";
-            PersonalCloudSummaryText = "This desktop is paired. Sync can continue.";
+            PersonalCloudSummaryText = "This computer is connected. Sync can continue.";
         }
         if (_personalCloudSetup is IPersonalCloudInitialSyncProgressService service)
         {
             if (await Task.Run(() => service.GetInitialSyncProgressAsync()) is { } progress) ApplyInitialSyncProgress(progress);
             else if (IsPersonalCloudConnected)
-                PersonalCloudSummaryText = "This desktop is paired. Initial sync progress is unavailable for this connection.";
+                PersonalCloudSummaryText = "This computer is connected. Initial sync progress is unavailable for this connection.";
         }
         if (_cloudDispatchStatus is { CatchupTelemetryUnknown: true })
             PersonalCloudSummaryText = "Current catch-up status could not be saved or confirmed. Backlog uploads are held; downloads and local work remain available within cloud limits. Retry Sync after restoring local storage or connectivity.";
@@ -290,7 +318,7 @@ public sealed partial class MainWindowViewModel
         {
             PersonalCloudStatusText = "Connected";
             if (writesWereDeferred && !HasPersonalCloudTaskConflicts && _initialSyncProgress is not { IsComplete: false })
-                PersonalCloudSummaryText = "This desktop is paired. Sync can continue.";
+                PersonalCloudSummaryText = "This computer is connected. Sync can continue.";
         }
     }
     public System.Collections.ObjectModel.ObservableCollection<Openza.Tasks.Core.Data.PersonalCloudProviderRequestStatus> ProviderRequests { get; } = [];
@@ -314,7 +342,7 @@ public sealed partial class MainWindowViewModel
             await RefreshFailedProviderWritesAsync();
             StatusMessage = "Change discarded.";
         }
-        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
+        catch (Exception exception) { ReportProblem(exception, "That didn't work. Try again."); }
         finally { IsSyncing = false; _syncGate.Release(); }
     }
 
@@ -348,7 +376,7 @@ public sealed partial class MainWindowViewModel
             await Task.Run(() => store.DismissSyncNoticeAsync(id));
             await RefreshSyncChangeNoticesAsync();
         }
-        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
+        catch (Exception exception) { ReportProblem(exception, "That didn't work. Try again."); }
     }
 
     internal static string KeptMissingTaskMessage(KeptMissingTask kept)
@@ -386,7 +414,7 @@ public sealed partial class MainWindowViewModel
             await RunBusyAsync(() => RefreshAsyncCore(delete && SelectedTask?.Task.Id == taskId ? null : SelectedTask?.Task.Id,
                 preserveEditor: true), showBusy: false);
         }
-        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
+        catch (Exception exception) { ReportProblem(exception, "That didn't work. Try again."); }
         finally { IsSyncing = false; _syncGate.Release(); }
     }
 
@@ -405,7 +433,7 @@ public sealed partial class MainWindowViewModel
                 return;
             }
         }
-        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); return; }
+        catch (Exception exception) { ReportProblem(exception, "That didn't work. Try again."); return; }
         finally { IsSyncing = false; _syncGate.Release(); }
         await RefreshFailedProviderWritesAsync();
         await RunTodoistSyncAsync();
@@ -463,14 +491,14 @@ public sealed partial class MainWindowViewModel
             // The next Sync delivers the retry, so a long queue must not use up the day's budget here.
             await SyncPersonalCloudWithProgressAsync(limit: new(FirstPassOnly: true));
             await RefreshProviderRequestStatusAsync();
-            StatusMessage = "Provider retry requested. Sync to deliver it through the connected account.";
+            StatusMessage = "Press Sync to send it again.";
         }
         catch (PersonalCloudK0ContractException exception) when (exception.DispatchStatus is { })
         {
             ShowDispatchPause(exception.DispatchStatus);
-            SetPersistentStatusMessage(exception.Message);
+            ReportProblem(exception, "That didn't work. Try again.");
         }
-        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
+        catch (Exception exception) { ReportProblem(exception, "That didn't work. Try again."); }
         finally { IsSyncing = false; _syncGate.Release(); }
     }
 
@@ -484,7 +512,7 @@ public sealed partial class MainWindowViewModel
             await RefreshProviderRequestStatusAsync();
             StatusMessage = "Request dismissed. The task stays as it is in Openza.";
         }
-        catch (Exception exception) { SetPersistentStatusMessage(exception.Message); }
+        catch (Exception exception) { ReportProblem(exception, "That didn't work. Try again."); }
         finally { IsSyncing = false; _syncGate.Release(); }
     }
 
@@ -500,7 +528,11 @@ public sealed partial class MainWindowViewModel
     public string PersonalCloudSummaryText
     {
         get => _personalCloudSummaryText;
-        private set => SetProperty(ref _personalCloudSummaryText, value);
+        private set
+        {
+            PersonalCloudSummaryDetail = null;
+            SetProperty(ref _personalCloudSummaryText, value);
+        }
     }
 
     public string PersonalCloudActionText
@@ -570,7 +602,7 @@ public sealed partial class MainWindowViewModel
             {
                 PersonalCloudStatusText = sync.BlockedCode is null ? "Connected" : "Sync blocked";
                 if (sync.InitialSyncProgress is { } progressState) ApplyInitialSyncProgress(progressState);
-                PersonalCloudSummaryText = CloudSyncSummary(sync, $"This desktop is paired with {result.ServiceOrigin.Host}.");
+                PersonalCloudSummaryText = CloudSyncSummary(sync, $"This computer is connected with {result.ServiceOrigin.Host}.");
             }
             PersonalCloudActionText = "Manage Personal Cloud";
             NotifyPersonalCloudConnectionChanged();
@@ -683,7 +715,7 @@ public sealed partial class MainWindowViewModel
                 });
             IsPairingInitialSync = true;
             PersonalCloudStatusText = "Initial sync";
-            PersonalCloudSummaryText = "This desktop is paired. Your existing tasks are now syncing.";
+            PersonalCloudSummaryText = "This computer is connected. Your existing tasks are now syncing.";
             PersonalCloudActionText = "Manage Personal Cloud";
             NotifyPersonalCloudConnectionChanged();
             var sync = await SyncPersonalCloudWithProgressAsync(cancellationToken);
@@ -691,7 +723,7 @@ public sealed partial class MainWindowViewModel
             {
                 PersonalCloudStatusText = sync.BlockedCode is null ? "Connected" : "Sync blocked";
                 if (sync.InitialSyncProgress is { } progressState) ApplyInitialSyncProgress(progressState);
-                PersonalCloudSummaryText = CloudSyncSummary(sync, $"This desktop is paired with {connection.ServiceOrigin.Host}.");
+                PersonalCloudSummaryText = CloudSyncSummary(sync, $"This computer is connected with {connection.ServiceOrigin.Host}.");
             }
             PersonalCloudActionText = "Manage Personal Cloud";
             NotifyPersonalCloudConnectionChanged();
@@ -701,7 +733,7 @@ public sealed partial class MainWindowViewModel
         {
             if (pairedConnection is not null) return ReportPairedSyncIncomplete(pairedConnection);
             PersonalCloudStatusText = "Not connected";
-            PersonalCloudSummaryText = "Pairing was cancelled. The one-time code can be retried until it expires.";
+            PersonalCloudSummaryText = "Connecting was cancelled. You can use the same code until it expires.";
             return null;
         }
         catch (PersonalCloudK0ContractException exception)
@@ -712,10 +744,10 @@ public sealed partial class MainWindowViewModel
             PersonalCloudStatusText = "Needs attention";
             PersonalCloudSummaryText = exception.Code switch
             {
-                "health_mismatch" => "This Personal Cloud must be updated before this desktop can pair.",
+                "health_mismatch" => "Update your Personal Cloud before connecting this computer.",
                 "desktop_update_required" => exception.Message,
-                "pending_intents" => "Pending edits or deferred cloud changes must be synced or explicitly resolved before replacing this connection. Your edits have been preserved.",
-                _ => "The Personal Cloud address or one-time pairing code was rejected.",
+                "pending_intents" => "Some changes haven't synced yet. Sync them or settle them first. Nothing was lost.",
+                _ => "The address or one-time pairing code didn't work.",
             };
             return null;
         }
@@ -739,13 +771,14 @@ public sealed partial class MainWindowViewModel
         if (_cloudDispatchStatus is { IsPaused: true } pause)
         {
             PersonalCloudStatusText = "Paused";
-            PersonalCloudSummaryText = pause.Summary;
+            PersonalCloudSummaryText = DescribePause(pause);
+            PersonalCloudSummaryDetail = pause.Summary;
             PersonalCloudActionText = "Manage Personal Cloud";
             NotifyPersonalCloudConnectionChanged();
             return connection;
         }
         PersonalCloudStatusText = "Needs attention";
-        PersonalCloudSummaryText = "This desktop is paired, but its first sync did not finish. Retry Sync; no new pairing code is needed.";
+        PersonalCloudSummaryText = "This computer is connected, but its first sync didn't finish. Press Sync. You don't need a new code.";
         PersonalCloudActionText = "Manage Personal Cloud";
         NotifyPersonalCloudConnectionChanged();
         if (_initialSyncProgress is { } progress) ApplyInitialSyncProgress(progress);
@@ -800,7 +833,7 @@ public sealed partial class MainWindowViewModel
             PersonalCloudReleaseText = status switch
             {
                 { UpdateAvailable: true, AvailableVersion: { } available } => $"Update available: {available} (installed {installed ?? "unknown"}).",
-                { NewerVersionNeedingDesktop: { } newer, RequiredDesktopVersion: { } desktop } => $"Up to date for this Desktop. Personal Cloud {newer} needs Openza Desktop {desktop} or newer.",
+                { NewerVersionNeedingDesktop: { } newer, RequiredDesktopVersion: { } desktop } => $"Up to date for this computer. Personal Cloud {newer} needs Openza Desktop {desktop} or newer.",
                 { AvailableVersion: { } } => $"Up to date ({installed}).",
                 _ => "No signed Personal Cloud release is available yet.",
             };
@@ -838,11 +871,11 @@ public sealed partial class MainWindowViewModel
         if (_personalCloudSetup is null) return false;
         return await RunManagementAsync(
             "Disconnecting",
-            "Revoking this desktop without deleting local tasks or the Personal Cloud.",
+            "Disconnecting this computer. Your tasks and Personal Cloud stay.",
             async () =>
             {
                 await _personalCloudSetup.DisconnectAsync(cancellationToken);
-                SetDisconnected("This desktop is disconnected. Your local tasks and Personal Cloud remain available.");
+                SetDisconnected("This computer is disconnected. Your tasks here and in Personal Cloud stay.");
                 await EndSetupChecklistAsync();
             });
     }
@@ -885,7 +918,7 @@ public sealed partial class MainWindowViewModel
             PersonalCloudStatusText = "Needs attention";
             PersonalCloudSummaryText = exception.Code switch
             {
-                "pending_intents" => "Pending edits or deferred cloud changes must be synced or explicitly resolved before changing this connection. Your edits have been preserved.",
+                "pending_intents" => "Some changes haven't synced yet. Sync them or settle them first. Nothing was lost.",
                 "oauth_denied" => "Cloudflare authorization was cancelled. No cloud resource was changed.",
                 "oauth_timeout" => "Cloudflare authorization expired. Open Manage Personal Cloud and try Download backup again.",
                 "resource_not_found" => "The Personal Cloud resources were not found in the authorized Cloudflare account.",

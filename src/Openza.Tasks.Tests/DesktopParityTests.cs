@@ -178,7 +178,7 @@ public sealed class DesktopParityTests : IDisposable
         await vm.ConnectMicrosoftAsync("todo", _ => Task.CompletedTask, CancellationToken.None);
         await vm.RunTodoistSyncAsync();
         Assert.Equal(1, todoist.FetchCount); Assert.Equal(1, microsoft.FetchCount);
-        Assert.Contains("sync failed", vm.LastSyncResult); Assert.Contains("Microsoft To Do synced", vm.LastSyncResult);
+        Assert.Contains("Todoist didn't finish syncing", vm.LastSyncResult); Assert.Contains("Microsoft To Do synced", vm.LastSyncResult);
         var result = vm.LastSyncResult;
         await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
         await vm.SelectTaskAsync(Assert.Single(vm.Tasks));

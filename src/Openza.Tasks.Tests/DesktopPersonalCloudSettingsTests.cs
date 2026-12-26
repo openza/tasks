@@ -57,7 +57,7 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
                 Assert.False(vm.IsStatusMessagePersistent);
                 var problem = Assert.Single(vm.SyncProblems);
                 Assert.Equal("Personal Cloud didn't finish syncing.", problem.Title);
-                Assert.Contains("Synthetic sync failure.", problem.Detail);
+                Assert.Equal("Synthetic sync failure.", problem.Technical);
                 Assert.False(vm.ShowNeedsYouLine);
 
                 if (taskConflict)
@@ -604,7 +604,7 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
 
                 Assert.False(vm.HasPersonalCloudTaskConflicts);
                 Assert.DoesNotContain("conflicting edits", vm.PersonalCloudSummaryText);
-                Assert.Contains("paired", vm.PersonalCloudSummaryText);
+                Assert.Contains("connected", vm.PersonalCloudSummaryText);
                 await vm.RunTodoistSyncAsync();
                 Assert.DoesNotContain("conflicting edits", vm.PersonalCloudSummaryText);
             }
@@ -661,11 +661,11 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
                     using var frame = window.CaptureRenderedFrame(); Assert.NotNull(frame);
                     frame.Save(screenshot, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
                 }
-                var button = settings.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, keepDesktop ? "Keep this desktop's version" : "Use cloud version"));
+                var button = settings.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, keepDesktop ? "Keep this computer's version" : "Use cloud version"));
                 Assert.Contains("Desktop title", Avalonia.Automation.AutomationProperties.GetName(button));
                 if (!keepDesktop)
                 {
-                    var keep = settings.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Keep this desktop's version"));
+                    var keep = settings.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Keep this computer's version"));
                     Assert.False(keep.IsEnabled);
                     Assert.Contains(texts, text => text is not null && text.Contains("Complete task") && text.Contains("discards all parked desktop changes"));
                 }
@@ -745,7 +745,7 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
                 Assert.True(vm.CanRetryInitialSync);
                 Assert.Equal(10, vm.InitialSyncProgress!.Acknowledged);
                 Assert.False(vm.InitialSyncProgress.IsComplete);
-                if (code == "local_operation_budget_exceeded") Assert.Contains("allow-once", vm.PersonalCloudSummaryText);
+                if (code == "local_operation_budget_exceeded") Assert.Contains("allow-once", vm.PersonalCloudSummaryDetail);
                 await vm.RunTodoistSyncAsync();
                 Assert.Equal(1, service.SyncCalls);
                 Assert.True(vm.CanRetryInitialSync);
@@ -782,8 +782,9 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
                 await vm.RunDeferredStartupAsync();
                 Assert.Equal("Paused", vm.PersonalCloudStatusText);
                 Assert.True(vm.IsPersonalCloudPaused);
-                Assert.Contains("2026-10-20 00:00:00 UTC", vm.PersonalCloudSummaryText);
-                Assert.Contains("9000 changes remain pending", vm.PersonalCloudSummaryText);
+                Assert.Contains("reached today's limit", vm.PersonalCloudSummaryText);
+                Assert.Contains("2026-10-20 00:00:00 UTC", vm.PersonalCloudSummaryDetail);
+                Assert.Contains("9000 changes remain pending", vm.PersonalCloudSummaryDetail);
                 Assert.False(vm.CanRetryInitialSync);
                 await vm.RunAutomaticTodoistSyncAsync();
                 Assert.Equal(automaticSync ? 1 : 0, service.SyncCalls);
@@ -794,7 +795,7 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
                 else await vm.RunTodoistSyncAsync();
                 Assert.False(vm.IsPersonalCloudPaused);
                 Assert.Equal("Connected", vm.PersonalCloudStatusText);
-                Assert.DoesNotContain("daily cloud quota", vm.PersonalCloudSummaryText);
+                Assert.DoesNotContain("today's limit", vm.PersonalCloudSummaryText);
                 Assert.Equal(automaticSync, vm.AutomaticSyncEnabled);
                 Assert.Equal(automaticSync, preferences.Load().AutomaticSyncEnabled);
                 Assert.Equal(automaticSync ? 2 : 1, service.SyncCalls);
@@ -833,7 +834,7 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
                 vm.ProviderRequests.Add(new("local-uncertain-ui", "Synthetic uncertain task", "Outcome uncertain. Stop and revoke the old desktop, check provider state, then reconcile in Personal Cloud. Automatic retry is blocked.", false));
                 window.UpdateLayout();
                 Button? retry = null;
-                while ((retry = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(button => Avalonia.Automation.AutomationProperties.GetName(button) == "Retry provider request")) is null)
+                while ((retry = window.GetVisualDescendants().OfType<Button>().FirstOrDefault(button => Avalonia.Automation.AutomationProperties.GetName(button) == "Try again")) is null)
                     await Task.Delay(10, deadline.Token);
                 Assert.True(retry.IsVisible); Assert.True(retry.IsEnabled);
                 if (Environment.GetEnvironmentVariable("OPENZA_BRIDGE_UI_SCREENSHOT_PATH") is { Length: > 0 } screenshot)
@@ -847,7 +848,7 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
                 Assert.Equal("local-rejected-ui", service.RetriedTaskId); Assert.True(vm.IsSyncing); Assert.False(retry.IsEnabled);
                 service.CompleteRetry();
                 while (vm.IsSyncing) await Task.Delay(10, deadline.Token);
-                Assert.Equal(1, service.SyncCalls); Assert.Contains("retry requested", vm.StatusMessage);
+                Assert.Equal(1, service.SyncCalls); Assert.Contains("send it again", vm.StatusMessage);
             }
             finally { service.CompleteRetry(); window.Close(); await Task.Delay(100); TestDirectory.Delete(directory); }
             return true;
@@ -1162,8 +1163,8 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
         Assert.True(vm.IsPersonalCloudConnected);
         Assert.False(vm.IsConnectingPersonalCloud);
         Assert.Equal("Manage Personal Cloud", vm.PersonalCloudActionText);
-        Assert.Contains("desktop is paired", vm.PersonalCloudSummaryText);
-        Assert.Contains("Retry Sync", vm.PersonalCloudSummaryText);
+        Assert.Contains("computer is connected", vm.PersonalCloudSummaryText);
+        Assert.Contains("Press Sync", vm.PersonalCloudSummaryText);
         Assert.DoesNotContain("rejected", vm.PersonalCloudSummaryText);
         Assert.DoesNotContain("private details", vm.PersonalCloudSummaryText);
         Assert.Equal(1, service.PairCalls);

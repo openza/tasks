@@ -49,7 +49,7 @@ public sealed class WindowsContinuitySession : IDisposable
     public ICredentialStore AppCredentials { get; }
     private bool _prepared;
     public bool CloudAccessInhibited { get; private set; }
-    public const string CloudAccessNotice = "Credential access is temporarily unavailable. Local tasks remain available; cloud operations are paused for this session. Restore credential access and restart Openza to retry.";
+    public const string CloudAccessNotice = "Openza can't open your saved sign-ins right now. Your tasks are fine. Sync is off until you restart Openza.";
     public string SettingsPath => Path.Combine(Data.Runtime.DataDirectory, "settings.avalonia.json");
 
     public WindowsContinuitySession(IWindowsContinuityPlatform platform, OpenzaChannel channel = OpenzaChannel.Dev)

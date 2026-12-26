@@ -13,7 +13,7 @@ public sealed record PersonalCloudProviderBridgeResult(int Confirmed, int Reject
 {
     /// <summary>Requests dropped because the connected app no longer has the task.</summary>
     public int Cancelled { get; init; }
-    public string Summary => $"Provider requests: {Confirmed} confirmed, {Rejected} rejected, {Uncertain} uncertain, {Pending} pending." +
+    public string Summary => $"Changes for connected apps: {Confirmed} done, {Rejected} not accepted, {Uncertain} unclear, {Pending} waiting." +
         (Cancelled == 0 ? "" : $" {Cancelled} cancelled because the task is no longer in the connected app.");
 }
 

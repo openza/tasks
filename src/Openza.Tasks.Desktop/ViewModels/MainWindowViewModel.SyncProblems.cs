@@ -11,6 +11,8 @@ public sealed record SyncProblem(string Title, string Detail, bool NeedsYou)
 {
     /// <summary>The fix lives in Settings: signing in, updating or choosing a version.</summary>
     public bool OpensSettings { get; init; }
+    /// <summary>The technical text, shown only when asked for.</summary>
+    public string? Technical { get; init; }
 }
 
 /// <summary>
@@ -92,7 +94,7 @@ public sealed partial class MainWindowViewModel
         _oneDriveProblem = failure is null ? null : IsSignInRequired(failure)
             ? new SyncProblem("OneDrive backup needs you to sign in again.",
                 "Backups to OneDrive are paused until you sign in. Your tasks are safe on this computer.", true) { OpensSettings = true }
-            : new SyncProblem("OneDrive backup didn't finish.", $"{failure.Message} It tries again with the next backup.", false);
+            : new SyncProblem("OneDrive backup didn't finish.", "It tries again with the next backup. Your tasks are safe on this computer.", false) { Technical = failure.Message };
         RebuildSyncProblems();
     }
 
@@ -144,7 +146,7 @@ public sealed partial class MainWindowViewModel
         return summary.ErrorCode == SyncSummary.AuthenticationRequiredCode
             ? new SyncProblem($"{app} needs you to connect it again.",
                 $"Openza can't reach your {app} account, so its tasks aren't syncing. Reconnect it in Settings.", true) { OpensSettings = true }
-            : new SyncProblem($"{app} didn't finish syncing.", $"{summary.Error} It tries again with the next sync.", false);
+            : new SyncProblem($"{app} didn't finish syncing.", "It tries again with the next sync.", false) { Technical = summary.Error };
     }
 
     private static SyncProblem DecisionsProblem(int decisions) =>
@@ -162,14 +164,14 @@ public sealed partial class MainWindowViewModel
         var cloudDetail = cloudError ?? failedPhase?.Error;
         if (cloudCode is "unauthorized")
             problems.Add(new SyncProblem("Personal Cloud no longer accepts this computer.",
-                "It may have been removed from your Personal Cloud. Pair it again in Settings. Your tasks here are kept.", true) { OpensSettings = true });
+                "It may have been removed from your Personal Cloud. Connect it again in Settings. Your tasks here are kept.", true) { OpensSettings = true });
         else if (cloudCode is "desktop_update_required")
-            problems.Add(new SyncProblem("Update Openza to keep syncing.", cloudDetail ?? "Your Personal Cloud needs a newer Openza on this computer.", true));
+            problems.Add(new SyncProblem("Update Openza to keep syncing.", "Your Personal Cloud needs a newer Openza on this computer.", true) { Technical = cloudDetail });
         else if (cloudCode is PersonalCloudSyncResult.LabelSpacesUpgradeCode or PersonalCloudSyncResult.ProjectMoveUpgradeCode or PersonalCloudSyncResult.BulkTaskEditsUpgradeCode)
-            problems.Add(new SyncProblem("Update your Personal Cloud to sync some changes.", cloudDetail ?? "Some changes wait until your Personal Cloud is updated in Settings.", true) { OpensSettings = true });
+            problems.Add(new SyncProblem("Update your Personal Cloud to sync some changes.", "Some changes wait until your Personal Cloud is updated in Settings.", true) { OpensSettings = true, Technical = cloudDetail });
         else if (cloudDetail is not null && _cloudDispatchStatus is not { IsPaused: true } && (failedPhase is not null
             || !result.Phases.Any(phase => phase.Phase != ConnectedSyncPhase.Providers && phase.Outcome == ConnectedSyncPhaseOutcome.TimedOut)))
-            problems.Add(new SyncProblem("Personal Cloud didn't finish syncing.", $"{cloudDetail} Your changes are kept and go with the next sync.", false));
+            problems.Add(new SyncProblem("Personal Cloud didn't finish syncing.", "Your changes are kept and go with the next sync.", false) { Technical = cloudDetail });
         return problems;
     }
 }

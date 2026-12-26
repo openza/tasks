@@ -206,7 +206,7 @@ public sealed partial class TaskApplicationService(
         using var connectionLease = AcquirePersonalCloudAuthoringLease();
         var original = await RequireTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false);
         if (request.ParentId.IsSpecified && TaskFieldCapabilities.IsProviderLinked(original))
-            throw new OperationRestrictedException("Parent changes are not supported for provider-linked tasks; the provider may overwrite local parent changes on the next sync.");
+            throw new OperationRestrictedException("This task is linked to another app, so it can't be moved under a different task here. The other app would undo it.");
         if (request.DeadlineOn.IsSpecified && !TaskFieldCapabilities.CanEdit(original, "deadlineOn"))
         {
             if (request.DeadlineOn.Value != original.DeadlineOn)
@@ -441,7 +441,7 @@ public sealed partial class TaskApplicationService(
                     var current = await RequireTaskAsync(original.Id, cancellationToken).ConfigureAwait(false);
                     var titleUpdated = current with { Title = title!, UpdatedAt = now };
                     var providerTitleIntent = ProviderWriteBackPlanner.CreateTitleUpdate(original, titleUpdated, now)
-                        ?? throw new OperationRestrictedException("Provider title changes require a writable provider task identity.");
+                        ?? throw new OperationRestrictedException("This task's title can only be changed in the app it came from.");
                     if (!await sqliteStore.TryUpsertTaskWithPendingUpdatesAsync(
                         titleUpdated, current.Revision, null, null, providerTitleIntent, cancellationToken).ConfigureAwait(false))
                         throw new TaskConflictException(original.Id);
@@ -630,7 +630,7 @@ public sealed partial class TaskApplicationService(
     private static void EnsureProviderSubtaskCanMoveToSpace(TaskItem task, string targetSpaceId)
     {
         if (task.ParentId is not null && task.SpaceId != targetSpaceId && TaskFieldCapabilities.IsProviderLinked(task))
-            throw new OperationRestrictedException("Provider-linked subtasks cannot be moved to another space on their own; move the parent and its subtasks together.");
+            throw new OperationRestrictedException("A linked subtask can't move to another space on its own. Move the main task, and its subtasks go with it.");
     }
 
     public async Task<TaskItem> SetCompletedAsync(string id, bool completed, long? expectedRevision = null, CancellationToken cancellationToken = default)

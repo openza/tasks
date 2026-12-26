@@ -236,7 +236,7 @@ public sealed partial class TaskApplicationService
         name = RequireName(name, "label");
         var label = await RequireLabelByIdAsync(labelId, cancellationToken).ConfigureAwait(false);
         if (label.IntegrationId != IntegrationIds.Local)
-            throw new OperationRestrictedException("Provider-owned labels cannot be renamed locally.");
+            throw new OperationRestrictedException("This label comes from another app. Rename it there.");
         if (PersonalCloudTarget() is not null)
             throw new OperationRestrictedException("Label rename is not synchronized to Personal Cloud yet; disconnect Personal Cloud before renaming labels.");
         if (string.Equals(label.Name, name, StringComparison.Ordinal)) return label;
@@ -254,7 +254,7 @@ public sealed partial class TaskApplicationService
         using var lease = AcquirePersonalCloudAuthoringLease();
         var label = await RequireLabelByIdAsync(labelId, cancellationToken).ConfigureAwait(false);
         if (label.IntegrationId != IntegrationIds.Local)
-            throw new OperationRestrictedException("Provider-owned labels cannot be deleted locally.");
+            throw new OperationRestrictedException("This label comes from another app. Delete it there.");
         if (PersonalCloudTarget() is not null)
             throw new OperationRestrictedException("Label deletion is not synchronized to Personal Cloud yet; disconnect Personal Cloud before deleting labels.");
         await Store.DeleteLabelAsync(labelId, cancellationToken).ConfigureAwait(false);
