@@ -21,6 +21,7 @@ public sealed partial class PersonalCloudSyncClient
     private bool _supportsProviderObservedCompletion;
     private bool _supportsSourceUnlink;
     private bool _supportsSourceTakeover;
+    private bool _supportsSourceClaim;
     private bool _supportsProviderCommandCancellation;
     private bool _supportsHistoricalCompletionImport;
     private string? _cloudArtifactVersion;
@@ -288,6 +289,7 @@ public sealed partial class PersonalCloudSyncClient
         _supportsProviderObservedCompletion = false;
         _supportsSourceUnlink = false;
         _supportsSourceTakeover = false;
+        _supportsSourceClaim = false;
         _supportsProviderCommandCancellation = false;
         _supportsHistoricalCompletionImport = false;
         _cloudArtifactVersion = null;
@@ -313,6 +315,7 @@ public sealed partial class PersonalCloudSyncClient
             _supportsProviderObservedCompletion = health.SupportsProviderObservedCompletion;
             _supportsSourceUnlink = health.SupportsSourceUnlink;
             _supportsSourceTakeover = health.SupportsSourceTakeover;
+            _supportsSourceClaim = health.SupportsSourceClaim;
             _supportsProviderCommandCancellation = health.SupportsProviderCommandCancellation;
             _supportsHistoricalCompletionImport = health.SupportsHistoricalCompletionImport;
             _cloudArtifactVersion = health.ArtifactVersion;

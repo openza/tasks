@@ -485,7 +485,8 @@ public sealed partial class SqliteTaskStore
         _ => "Other change",
     };
 
-    public async Task<int> AutoResolvePersonalCloudTaskConflictsAsync(string instanceId, CancellationToken cancellationToken = default)
+    public async Task<int> AutoResolvePersonalCloudTaskConflictsAsync(string instanceId, CancellationToken cancellationToken = default,
+        bool cloudClaimsListedSources = false)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -496,6 +497,11 @@ public sealed partial class SqliteTaskStore
                 await PlanRefusedCopyJoinAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false) is { Differing.Count: 0 } join)
             {
                 await JoinRefusedCopyAsync(connection, instanceId, conflict, join, keepDesktop: false, cancellationToken).ConfigureAwait(false); resolved++;
+                continue;
+            }
+            if (cloudClaimsListedSources && await ResendTaskForListedSourceAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false))
+            {
+                resolved++;
                 continue;
             }
             // The item belongs to another computer that has not added it: ask that computer to add it, then join its copy.
