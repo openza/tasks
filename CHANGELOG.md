@@ -6,7 +6,7 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ### Added
 
-- Quiet reminders: one notification at the time you set, with snooze. On Windows it also appears while Openza is closed; on Linux it appears while Openza is running. Turn notifications off in Settings. A reminder you missed shows as one line in the app. Repeating tasks keep their reminder time on the next round.
+- Quiet reminders: one notification at the time you set, with snooze. On Windows it also appears while Openza is closed; on Linux it appears while Openza is running. Turn notifications off in Settings. A reminder you missed shows as one line in the app. Repeating tasks keep their reminder time on the next round. With an updated Personal Cloud, reminders follow you to your other computers.
 
 ## [2.0.0] - 2026-12-25
 

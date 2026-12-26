@@ -48,6 +48,7 @@ public sealed partial class PersonalCloudSyncClient(
     private const int LabelRefusalLimit = 20;
     private (PersonalCloudK1OutboxEntry Entry, string Code)? _refusedLabel;
     private int _earlierPushed, _earlierPulled;
+    private int _queuedReminders;
 
     public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default) => SyncAsync(null, cancellationToken);
 
@@ -65,12 +66,19 @@ public sealed partial class PersonalCloudSyncClient(
             var next = await SyncOnceAsync(cancellationToken).ConfigureAwait(false);
             result = next with { PushedMutations = _earlierPushed + next.PushedMutations, PulledChanges = _earlierPulled + next.PulledChanges };
         }
+        if (_queuedReminders > 0 && result.BlockedCode is null && mayStartPass?.Invoke() != false)
+        {
+            (_earlierPushed, _earlierPulled) = (result.PushedMutations, result.PulledChanges);
+            var next = await SyncOnceAsync(cancellationToken).ConfigureAwait(false);
+            result = next with { PushedMutations = _earlierPushed + next.PushedMutations, PulledChanges = _earlierPulled + next.PulledChanges };
+        }
         return result;
     }
 
     private async Task<PersonalCloudSyncResult> SyncOnceAsync(CancellationToken cancellationToken)
     {
         _refusedLabel = null;
+        _queuedReminders = 0;
         // Negotiation is scoped to this pass, including retries on the same client.
         _batchCapabilityKnown = false;
         _catchupReportRejected = false;
@@ -119,8 +127,9 @@ public sealed partial class PersonalCloudSyncClient(
         // Changes read before the cloud kept checklist order carried none, so the first pass that can read it
         // downloads the whole cloud copy once. It waits until nothing local is unsent or undecided, because the
         // download replaces the local copy of cloud data.
-        else if (_supportsWorkspace && _supportsChecklistOrder && !labelsDeferred && blockedCode is null &&
-            !await store.IsPersonalCloudChecklistOrderHydratedAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) &&
+        else if (_supportsWorkspace && (_supportsChecklistOrder || _supportsReminders) && !labelsDeferred && blockedCode is null &&
+            (_supportsChecklistOrder && !await store.IsPersonalCloudChecklistOrderHydratedAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) ||
+                _supportsReminders && !await store.IsPersonalCloudRemindersHydratedAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false)) &&
             await store.HasPersonalCloudWorkspaceBaselineAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) &&
             (await store.GetPendingPersonalCloudOutboxAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false)).Count == 0 &&
             (await store.GetPersonalCloudTaskConflictsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false)).Count == 0 &&
@@ -145,6 +154,7 @@ public sealed partial class PersonalCloudSyncClient(
             if (_supportsProjectMove) path += "&projectMove=1";
             if (_supportsTaskTrash) path += "&taskTrash=1";
             if (_supportsChecklistOrder) path += "&checklistOrder=1";
+            if (_supportsReminders) path += "&reminders=1";
             using var request = CreateAuthorizedRequest(HttpMethod.Get, path, access.AccessToken);
             string pageJson;
             try { pageJson = await SendForJsonAsync(request, cancellationToken).ConfigureAwait(false); }
@@ -187,6 +197,11 @@ public sealed partial class PersonalCloudSyncClient(
                 "sync_incomplete",
                 "Personal Cloud returned too many change pages for one sync pass.");
         }
+
+        // With the cloud copy read, send the reminders that differ from it. They go in one more pass.
+        if (_supportsReminders && blockedCode is null && !labelsDeferred &&
+            await store.IsPersonalCloudRemindersHydratedAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false))
+            _queuedReminders = await store.QueuePersonalCloudRemindersAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);
 
         var acknowledgement = PersonalCloudK4Codec.CreateCheckpointAcknowledgement(
             connection.InstanceId,
