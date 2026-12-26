@@ -325,7 +325,9 @@ public sealed partial class SqliteTaskStore
                 RevisionToken = c.RevisionToken,
                 CanKeepDesktop = reason is null,
                 IsProjectMove = c.IsProjectMove,
-                ResolutionNotice = (c.IsProjectMove
+                ResolutionNotice = (IsRefusedThenDeleted(c) && await IsDeletedHereAsync(connection, c.Id, cancellationToken).ConfigureAwait(false)
+                    ? "You deleted this task here, and Personal Cloud never accepted it. Use cloud version clears this card and the task stays deleted."
+                    : c.IsProjectMove
                     ? "Uploads are paused until you choose Use cloud version. To retry, open Move to space… and review the new preview."
                     : c.RetainsRecoveryCopy
                     ? "Personal Cloud never accepted this new task, so your other computers and the web app don't have it. " +
@@ -498,6 +500,13 @@ public sealed partial class SqliteTaskStore
             }
             // The item belongs to another computer that has not added it: ask that computer to add it, then join its copy.
             if (await AskOwnerToAddRefusedCopyAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false)) continue;
+            // Added here, refused by the cloud and then deleted here: there is nothing left to choose.
+            if (IsRefusedThenDeleted(conflict) && await IsDeletedHereAsync(connection, conflict.Id, cancellationToken).ConfigureAwait(false) &&
+                !await HasConflictUploadsAsync(connection, instanceId, conflict.TaskIds, cancellationToken).ConfigureAwait(false))
+            {
+                await ResolveTaskConflictAsync(connection, instanceId, conflict, false, cancellationToken).ConfigureAwait(false); resolved++;
+                continue;
+            }
             if (IsDuplicateRepeatFinish(conflict) && !await HasConflictUploadsAsync(connection, instanceId, conflict.TaskIds, cancellationToken).ConfigureAwait(false))
             {
                 await ResolveTaskConflictAsync(connection, instanceId, conflict, false, cancellationToken).ConfigureAwait(false); resolved++;
@@ -545,6 +554,20 @@ public sealed partial class SqliteTaskStore
     /// finished round, or the next round with the same derived ID, and this computer's copy of
     /// that change was refused. Nothing of this computer's would be lost, so the cloud copy is kept.
     /// </summary>
+    /// <summary>A new task the cloud refused that was later deleted here. It never reached the cloud.</summary>
+    private static bool IsRefusedThenDeleted(ConflictState conflict) =>
+        conflict.RetainsRecoveryCopy && !conflict.IsProjectEdit && !conflict.IsProjectMove &&
+        conflict.Dependents.Count == 0 && conflict.TaskIds.Count == 1 &&
+        // "Already exists" means the cloud has it and the record has only not arrived yet.
+        conflict.RejectionCode is not (null or "entity_exists") &&
+        conflict.Operations.Any(operation => operation is "task.delete" or "task.purge");
+
+    /// <summary>In Recently deleted, or gone altogether: a task restored since is neither.</summary>
+    private static async Task<bool> IsDeletedHereAsync(SqliteConnection connection, string taskId, CancellationToken cancellationToken) =>
+        await ScalarTextAsync(connection, """
+            SELECT id FROM tasks WHERE id=@id AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=@id)
+            """, cancellationToken, ("@id", taskId)).ConfigureAwait(false) is null;
+
     private static bool IsDuplicateRepeatFinish(ConflictState conflict)
     {
         if (conflict.Cloud is not { } cloud || cloud["deletedAt"] is not null || conflict.Dependents.Count > 0 || conflict.Fields.Count > 0 ||
@@ -694,6 +717,12 @@ public sealed partial class SqliteTaskStore
                     ("@now", ToDbDate(DateTimeOffset.UtcNow))).ConfigureAwait(false);
             }
         }
+        // A new task the cloud never accepted, deleted here, stays in Recently deleted: there is no cloud copy to bring it back from.
+        var staysDeleted = new List<string>();
+        if (!keepDesktop)
+            foreach (var recovery in conflict.Dependents.Prepend(conflict).Where(c => c.RetainsRecoveryCopy))
+                if (await IsDeletedHereAsync(connection, recovery.Id, cancellationToken).ConfigureAwait(false))
+                    staysDeleted.Add(recovery.Id);
         var records = new List<JsonObject>();
         foreach (var id in conflict.TaskIds.Where(id => id != conflict.Id))
         {
@@ -763,8 +792,9 @@ public sealed partial class SqliteTaskStore
             }
             await WorkspaceExecuteAsync(connection, """
                 DELETE FROM recently_deleted_tasks WHERE task_id IN(SELECT value FROM json_each(@ids))
+                  AND task_id NOT IN(SELECT value FROM json_each(@kept))
                   AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE instance_id=@i AND entity_id=task_id)
-                """, cancellationToken, ("@i", instanceId), ("@ids", ids)).ConfigureAwait(false);
+                """, cancellationToken, ("@i", instanceId), ("@ids", ids), ("@kept", JsonSerializer.Serialize(staysDeleted))).ConfigureAwait(false);
         }
         foreach (var cloudTask in records)
             if (cloudTask["id"]?.GetValue<string>() is { } taskId && providerOwnedTitles.TryGetValue(taskId, out var providerTitle))
