@@ -32,7 +32,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="System.CommandLine" Version="3.0.0" />
+    <PackageReference Include="System.CommandLine" Version="3.0.1" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.0.20" Condition="'$(OpenzaWindowsContinuity)' == 'Dev' or '$(OpenzaWindowsContinuity)' == 'Production'" />
     <ProjectReference Include="..\Openza.Tasks.Application\Openza.Tasks.Application.csproj" />
     <ProjectReference Include="..\Openza.Tasks.Core\Openza.Tasks.Core.csproj" />
