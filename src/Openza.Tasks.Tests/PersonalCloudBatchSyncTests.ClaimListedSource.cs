@@ -19,6 +19,9 @@ public sealed partial class PersonalCloudBatchSyncTests
 
         await (await CreateClientAsync(store, handler)).SyncAsync();
         Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        // Changed again while held: this takes a sequence number that an earlier parked change had.
+        await PatchAsync(store, "task_refused_copy", "notes", "Added while held");
+        await (await CreateClientAsync(store, handler)).SyncAsync();
 
         // The cloud is updated.
         handler.CapabilityOverride = ClaimCapabilities(handler);
@@ -28,8 +31,8 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
         var queued = (await store.GetPendingPersonalCloudOutboxAsync(Instance, Device))
             .Where(entry => entry.EntityId == "task_refused_copy").OrderBy(entry => entry.DeviceSequence).ToArray();
-        Assert.Equal(["task.createRich", "task.complete"], queued.Select(entry => entry.Operation));
-        Assert.Equal(queued[0].DeviceSequence + 1, queued[1].DeviceSequence);
+        Assert.Equal(["task.createRich", "task.complete", "task.patch"], queued.Select(entry => entry.Operation));
+        Assert.Equal([queued[0].DeviceSequence, queued[0].DeviceSequence + 1, queued[0].DeviceSequence + 2], queued.Select(entry => entry.DeviceSequence));
 
         await (await CreateClientAsync(store, handler)).SyncAsync();
 

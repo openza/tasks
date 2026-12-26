@@ -45,9 +45,10 @@ public sealed partial class SqliteTaskStore
             ("@k", ClaimResendRecordKind), ("@id", conflict.Id)).ConfigureAwait(false);
         if (listed is null) return false;
 
+        // In the order they were parked: parking frees sequence numbers, so a later change can hold a lower one.
         var parked = new List<string>();
         var read = connection.CreateCommand();
-        read.CommandText = "SELECT canonical_json FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id=@id ORDER BY device_sequence";
+        read.CommandText = "SELECT canonical_json FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id=@id ORDER BY rowid";
         read.Parameters.AddWithValue("@i", instanceId); read.Parameters.AddWithValue("@id", conflict.Id);
         await using (var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) parked.Add(reader.GetString(0));
