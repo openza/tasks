@@ -46,7 +46,10 @@ jobs:
           snap list openza-tasks
           snap list openza-tasks | grep -E ' 1\.7\.0 '
 
-          cli project --help
+          # The app creates the database on its first start, as it does for a real user.
+          open_app first
+          close_app
+
           cli space list --format json
           space=$(cli space list --format json | jq -r '.data[0].id')
           cli project create "Home" --space "$space" --format json
