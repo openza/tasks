@@ -4,6 +4,32 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-26
+
+### What's new
+
+**Reminders**
+- Set a reminder on a task and get one notification at that time, with snooze.
+- On Windows it appears even when Openza is closed. On Linux it appears while Openza is open.
+- Missed reminders are shown in the app, and repeating tasks keep their reminder.
+- You can turn notifications off in Settings.
+
+**Microsoft To Do and Todoist**
+- Choose which To Do lists to bring in.
+- Delete a task in Openza that came from To Do or Todoist. It stays in that app.
+- Your To Do repeating tasks keep repeating after you disconnect To Do.
+- Your notes from To Do stay with the task.
+- Dates from To Do and Todoist no longer show a day early.
+
+**Smaller and faster**
+- Openza is much smaller to download, takes far less space and starts faster.
+
+**Easier to use**
+- Menus, text boxes and tick boxes have the Windows 11 look.
+- A finished task folds away smoothly, and rows stay still under your mouse.
+- Error and sync messages are in plain words. "Show details" has the technical text.
+- Pressing Enter saves a task's title.
+
 ### Changed
 
 - Openza Tasks is much smaller to download and takes far less space once installed, and it starts faster.
