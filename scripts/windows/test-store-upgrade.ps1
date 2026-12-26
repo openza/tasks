@@ -98,6 +98,15 @@ function Save-Screenshot([string]$name) {
     Write-Host "SCREENSHOT-BEGIN $name"
     Write-Host ([Convert]::ToBase64String($stream.ToArray()))
     Write-Host "SCREENSHOT-END $name"
+    # The taskbar again at full size, to check how Windows draws the app's icon there.
+    $strip = $bitmap.Clone([System.Drawing.Rectangle]::new(0, $bounds.Height - 48, $bounds.Width, 48), $bitmap.PixelFormat)
+    $strip.Save((Join-Path $OutputDirectory "$name-taskbar.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    $stripStream = [IO.MemoryStream]::new()
+    $strip.Save($stripStream, [System.Drawing.Imaging.ImageFormat]::Png)
+    Write-Host "SCREENSHOT-BEGIN $name-taskbar"
+    Write-Host ([Convert]::ToBase64String($stripStream.ToArray()))
+    Write-Host "SCREENSHOT-END $name-taskbar"
+    $stripStream.Dispose(); $strip.Dispose()
     $stream.Dispose(); $small.Dispose(); $graphics.Dispose(); $bitmap.Dispose()
 }
 
@@ -260,6 +269,14 @@ Step 'Check settings'
 $settingsAfter = Get-Content $settingsPath -Raw | ConvertFrom-Json
 Copy-Item $settingsPath (Join-Path $OutputDirectory 'settings-candidate.json')
 foreach ($property in $settingsBefore.PSObject.Properties) {
+    if ($property.Name -ceq 'WindowsContinuityNotices') {
+        # The candidate replaces the saved sentences with what is still left to do. Here automatic
+        # sync is off on a paired computer and nothing else needs the person.
+        $expected = if (@($property.Value) -cmatch '^(Windows transition:|moved:sync$)') { 'moved:sync' } else { '' }
+        $actual = @($settingsAfter.WindowsContinuityNotices) -join ', '
+        if ($actual -cne $expected) { Fail "Expected the Windows move notes '$expected' after the update, found '$actual'." }
+        continue
+    }
     $after = $settingsAfter.PSObject.Properties[$property.Name]
     if (-not $after) { Fail "Setting $($property.Name) disappeared after the update."; continue }
     $beforeJson = $property.Value | ConvertTo-Json -Depth 10 -Compress

@@ -14,6 +14,8 @@ namespace Openza.Tasks.Desktop.Services.Reminders;
 public sealed class WindowsReminderNotifier : IReminderNotifier
 {
     private const string Group = "reminders";
+    // What this run has seen in Windows' schedule and not taken back, by launch text (task and time).
+    private readonly HashSet<string> _scheduled = new(StringComparer.Ordinal);
 
     public WindowsReminderNotifier() => ReminderActivations.Received += OnReceived;
 
@@ -34,8 +36,15 @@ public sealed class WindowsReminderNotifier : IReminderNotifier
                 // Unchanged ones stay; anything finished, deleted, moved or renamed is taken back.
                 if (wanted.TryGetValue(scheduled.Tag, out var item) && ReminderCoordinator.SameSecond(scheduled.DeliveryTime, item.Reminder.At) &&
                     scheduled.Content.GetXml() == Load(item.Xml).GetXml())
+                {
                     wanted.Remove(scheduled.Tag);
-                else notifier.RemoveFromSchedule(scheduled);
+                    _scheduled.Add(Launch(item.Reminder));
+                }
+                else
+                {
+                    _scheduled.Remove(scheduled.Content.DocumentElement.GetAttribute("launch"));
+                    notifier.RemoveFromSchedule(scheduled);
+                }
             }
             foreach (var (tag, item) in wanted)
             {
@@ -43,6 +52,7 @@ public sealed class WindowsReminderNotifier : IReminderNotifier
                 var soonest = DateTimeOffset.UtcNow.AddSeconds(1);
                 notifier.AddToSchedule(new ScheduledToastNotification(Load(item.Xml),
                     item.Reminder.At > soonest ? item.Reminder.At : soonest) { Tag = tag, Group = Group });
+                _scheduled.Add(Launch(item.Reminder));
             }
         }
         catch (Exception exception)
@@ -52,14 +62,45 @@ public sealed class WindowsReminderNotifier : IReminderNotifier
         return Task.CompletedTask;
     }
 
-    public Task<bool> ShowAsync(PendingReminder due) => Task.FromResult(true);
+    // Windows shows it from its schedule: only one that was in the schedule counts, and only while
+    // notifications are allowed for Openza.
+    public Task<bool> ShowAsync(PendingReminder due)
+    {
+        try
+        {
+            return Task.FromResult(_scheduled.Contains(Launch(due)) &&
+                ToastNotificationManager.CreateToastNotifier().Setting == NotificationSetting.Enabled);
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Trace.TraceWarning("Could not read the notification setting: {0}", exception.Message);
+            return Task.FromResult(false);
+        }
+    }
+
+    // Windows lists a delivered notification until the person clears it; a cleared one cannot be told
+    // apart from one Windows never showed.
+    public Task<bool> WasShownAsync(PendingReminder reminder)
+    {
+        try
+        {
+            var launch = Launch(reminder);
+            return Task.FromResult(ToastNotificationManager.History.GetHistory().Any(shown =>
+                shown.Group == Group && shown.Content.DocumentElement.GetAttribute("launch") == launch));
+        }
+        catch (Exception exception)
+        {
+            System.Diagnostics.Trace.TraceWarning("Could not read shown notifications: {0}", exception.Message);
+            return Task.FromResult(false);
+        }
+    }
 
     public Task KeepOnlyAsync(IReadOnlyList<PendingReminder> waiting)
     {
         try
         {
             // The launch text names the task and the time, so a moved reminder's old notification goes too.
-            var keep = waiting.Select(item => ReminderNotificationContent.Arguments(ReminderActionKind.Open, item.TaskId, item.At))
+            var keep = waiting.Select(Launch)
                 .ToHashSet(StringComparer.Ordinal);
             var history = ToastNotificationManager.History;
             foreach (var shown in history.GetHistory())
@@ -72,6 +113,9 @@ public sealed class WindowsReminderNotifier : IReminderNotifier
         }
         return Task.CompletedTask;
     }
+
+    private static string Launch(PendingReminder reminder) =>
+        ReminderNotificationContent.Arguments(ReminderActionKind.Open, reminder.TaskId, reminder.At);
 
     private static XmlDocument Load(string xml)
     {

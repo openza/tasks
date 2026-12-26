@@ -47,6 +47,15 @@
             <Setter Property="Background" Value="{DynamicResource OpenzaPanelHoverBrush}" />
             <Setter Property="BorderThickness" Value="0" />
         </Style>
+        <!-- In the reminder box the day and time need an outline to read as fields. -->
+        <Style Selector="CalendarDatePicker.boxed /template/ Border#Background">
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaBorderBrush}" />
+        </Style>
+        <Style Selector="TimePicker.boxed /template/ Button#PART_FlyoutButton">
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OpenzaBorderBrush}" />
+        </Style>
         <Style Selector="CalendarDatePicker /template/ TextBox#PART_TextBox /template/ Border#PART_BorderElement">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
@@ -354,8 +363,8 @@
                                                     <Separator Margin="0,6"/>
                                                     <TextBlock Margin="10,0,0,4" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Or choose a day and time"/>
                                                     <Grid ColumnDefinitions="*,110" ColumnSpacing="8" Margin="6,0,6,4">
-                                                        <CalendarDatePicker x:Name="DetailReminderPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Task reminder date" PlaceholderText="Day" SelectedDate="{Binding DetailReminderDate, Mode=TwoWay}" SelectedDateChanged="OnReminderDateChanged"/>
-                                                        <TimePicker x:Name="DetailReminderTimePicker" Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" ClockIdentifier="24HourClock" AutomationProperties.Name="Task reminder time" SelectedTime="{Binding DetailReminderTime, Mode=TwoWay}" SelectedTimeChanged="OnReminderTimeChanged"/>
+                                                        <CalendarDatePicker x:Name="DetailReminderPicker" Classes="boxed" HorizontalAlignment="Stretch" AutomationProperties.Name="Task reminder date" PlaceholderText="Day" SelectedDate="{Binding DetailReminderDate, Mode=TwoWay}" SelectedDateChanged="OnReminderDateChanged"/>
+                                                        <TimePicker x:Name="DetailReminderTimePicker" Classes="boxed" Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" ClockIdentifier="24HourClock" AutomationProperties.Name="Task reminder time" SelectedTime="{Binding DetailReminderTime, Mode=TwoWay}" SelectedTimeChanged="OnReminderTimeChanged"/>
                                                     </Grid>
                                                     <Button Classes="quiet" HorizontalAlignment="Left" AutomationProperties.Name="Clear reminder" Content="Remove reminder" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" Click="OnClearReminderClicked" />
                                                 </StackPanel>
@@ -397,6 +406,12 @@
                                 <StackPanel Grid.Row="2" Grid.Column="1" Spacing="3"><TextBlock Classes="field-label" Text="Created"/><TextBlock Text="{Binding SourceTaskCreated}" TextWrapping="Wrap"/></StackPanel>
                                 <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Spacing="3"><TextBlock Classes="field-label" Text="Recurring"/><TextBlock Text="{Binding SourceTaskRecurrence}" TextWrapping="Wrap"/></StackPanel>
                             </Grid>
+                        </StackPanel>
+                    </Expander>
+                    <Expander x:Name="KeptToDoNotesSection" Header="Notes from Microsoft To Do" HorizontalAlignment="Stretch" IsVisible="{Binding HasKeptToDoNotes}">
+                        <StackPanel Spacing="6">
+                            <SelectableTextBlock Text="{Binding SourceTaskDescription}" TextWrapping="Wrap" />
+                            <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Too long to copy into the task's notes. Read only, on this computer." TextWrapping="Wrap" />
                         </StackPanel>
                     </Expander>
                     <Expander x:Name="TaskInformationSection" Header="Task information" HorizontalAlignment="Stretch" IsVisible="{Binding HasLocalTaskMetadata}">
