@@ -12,6 +12,10 @@ All notable changes to Openza Tasks will be documented in this file.
 
 - Quiet reminders: one notification at the time you set, with snooze. On Windows it also appears while Openza is closed; on Linux it appears while Openza is running. Turn notifications off in Settings. A reminder you missed shows as one line in the app. Repeating tasks keep their reminder time on the next round.
 
+### Changed
+
+- Text boxes, menus, check boxes and arrows follow the Windows 11 style (Avalonia's Fluent 2 theme). Lists, the status rings, the sidebar and colours stay as they were.
+
 ### Fixed
 - The Windows taskbar shows the Openza icon by itself, without a blue square behind it.
 - Notes on a Microsoft To Do task you add are now copied into the task's notes, so they stay even if the task is later removed in Microsoft To Do.

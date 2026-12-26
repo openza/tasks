@@ -116,8 +116,8 @@ public sealed class DesktopThemeController : IDisposable
         Brushes(colors.Background, "OpenzaOnDangerBrush");
         Brushes(colors.Background, "OpenzaPanelSurfaceBrush", "OpenzaPanelHoverBrush", "OpenzaPanelFieldBrush");
         Brushes(colors.Foreground, "OpenzaPanelRailBrush", "OpenzaPanelFocusBrush");
-        Brushes(colors.Background, "OpenzaMenuBrush");
-        Brushes(colors.Foreground, "OpenzaMenuBorderBrush", "OpenzaNoNextActionBrush");
+        Brushes(colors.Background, "OpenzaMenuBrush", "AcrylicBackgroundFillColorDefaultBrush");
+        Brushes(colors.Foreground, "OpenzaMenuBorderBrush", "SurfaceStrokeColorFlyout", "OpenzaNoNextActionBrush");
 
         // The sidebar uses the ordinary system colours: page colours, and the highlight for the chosen list.
         Brushes(colors.Background, "OpenzaSidebarBackgroundBrush", "OpenzaSidebarHoverBrush");
@@ -175,6 +175,7 @@ public sealed class DesktopThemeController : IDisposable
         Brushes(colors.Foreground, "ComboBoxDropDownBorderBrush", "FlyoutBorderThemeBrush", "MenuFlyoutPresenterBorderBrush",
             "ToolTipBorderBrush", "ToolTipForeground", "ToggleSwitchContentForeground", "MenuFlyoutItemKeyboardAcceleratorTextForeground");
         Brushes(colors.Highlight, "TextControlSelectionHighlightColor");
+        Brushes(colors.Highlight, "HyperlinkButtonForeground", "HyperlinkButtonForegroundPointerOver", "HyperlinkButtonForegroundPressed");
         Brushes(colors.HighlightText, "OpenzaTextSelectionForegroundBrush");
         Brushes(colors.Foreground, "SystemControlForegroundBaseHighBrush", "SystemControlForegroundBaseMediumBrush",
             "SystemControlForegroundBaseMediumHighBrush", "SystemControlHighlightAltBaseHighBrush",
@@ -183,6 +184,8 @@ public sealed class DesktopThemeController : IDisposable
             "SystemControlHighlightListAccentLowBrush", "SystemControlHighlightListAccentMediumBrush",
             "SystemControlHighlightListAccentHighBrush", "SystemControlFocusVisualSecondaryBrush");
         Brushes(colors.DisabledText, "SystemControlDisabledBaseMediumLowBrush", "SystemControlDisabledBaseLowBrush");
+        // The theme marks a focused text box with its bottom line only; keep the whole edge.
+        resources["TextControlThemeBorderThicknessFocused"] = new Thickness(2);
         resources["SystemAccentColor"] = colors.Highlight;
         return resources;
     }

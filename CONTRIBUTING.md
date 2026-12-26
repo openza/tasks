@@ -58,7 +58,7 @@ Source launches always use the Dev channel; never point them at Production data.
 ## Style
 
 - C#: nullable enabled, implicit usings enabled, concise records/models where useful.
-- UI: Avalonia built-in controls and `FluentTheme`; no WinUI-specific APIs and no additional theme library.
+- UI: Avalonia built-in controls and `Fluent2Theme`; no WinUI-specific APIs and no additional theme library.
 - Keep Core, Application and Desktop code cross-platform and Windows-compatible; put OS-specific behavior behind platform services.
 - Sync: keep provider adapters separate from sync orchestration and local data writes.
 
