@@ -15,7 +15,7 @@ function Get-App { @(Get-Process Openza.Tasks.Desktop -ErrorAction SilentlyConti
 function Get-AppWindows { @(Get-App | Where-Object { $_.MainWindowHandle -ne 0 }) }
 function Stop-App { Get-Process Openza.Tasks.Desktop, openza -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
 function Wait-Window([int]$seconds = 60) { $end = (Get-Date).AddSeconds($seconds); while ((Get-Date) -lt $end) { $w = Get-AppWindows; if ($w.Count) { Start-Sleep 6; return $w[0] }; Start-Sleep 1 }; $null }
-function Open-App { Start-Process "shell:AppsFolder\$aumid"; Wait-Window }
+function Open-App { (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1; Start-Process "shell:AppsFolder\$aumid"; Wait-Window }
 function Save-Screenshot([string]$name) {
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
@@ -119,9 +119,17 @@ function Test-Reminder([string]$label) {
     $toast = $null; $end = (Get-Date).AddSeconds(20)
     while (-not $toast -and (Get-Date) -lt $end) { $toast = Find-Element ([Windows.Automation.AutomationElement]::RootElement) 'name' $title; Start-Sleep -Milliseconds 500 }
     Save-Screenshot "$label-toast"
+    if (-not $toast) {
+        # The runner has Do not disturb on, which sends notifications straight to the notification centre.
+        Add-Type -Namespace V -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, int f, int e);'
+        [V.K]::keybd_event(0x5B, 0, 0, 0); [V.K]::keybd_event(0x4E, 0, 0, 0); [V.K]::keybd_event(0x4E, 0, 2, 0); [V.K]::keybd_event(0x5B, 0, 2, 0)
+        Start-Sleep 4
+        $toast = Find-Element ([Windows.Automation.AutomationElement]::RootElement) 'name' $title
+        Save-Screenshot "$label-notification-centre"
+    }
     try { Write-Host "RESULT INFO $label reminder: $(@([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($aumid)).Count) in the notification history" } catch { Write-Host "RESULT INFO $label history: $_" }
-    if (-not $toast) { Fail "$label reminder: no notification seen on screen with the app closed"; return }
-    Pass "$label reminder: notification shown with the app closed"
+    if (-not $toast) { Fail "$label reminder: no notification seen on screen or in the notification centre with the app closed"; return }
+    Pass "$label reminder: notification delivered with the app closed"
     $rect = $toast.Current.BoundingRectangle
     Add-Type -Namespace V -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);' -ErrorAction SilentlyContinue
     [V.M]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2)) | Out-Null
