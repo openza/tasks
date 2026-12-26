@@ -1,0 +1,90 @@
+# Throwaway test, never merged: update the Snap from stable 1.7.0 to edge 2.0.0 with made-up data.
+name: Snap update test
+
+on:
+  push:
+    branches: [test/snap-update-2.0.0]
+
+permissions:
+  contents: read
+
+jobs:
+  snap-update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb imagemagick xdotool jq dbus-x11
+      - name: Install stable, add made-up tasks, update to edge, compare
+        run: |
+          cat > "$RUNNER_TEMP/test.sh" <<'SCRIPT'
+          set -euo pipefail
+          cli() { openza-tasks.openza "$@"; }
+          shot() {
+            import -window root "$RUNNER_TEMP/$1.png"
+            convert "$RUNNER_TEMP/$1.png" -quality 70 "$RUNNER_TEMP/$1.jpg"
+            echo "SCREENSHOT-BEGIN $1"; base64 -w 200 "$RUNNER_TEMP/$1.jpg"; echo "SCREENSHOT-END $1"
+          }
+          open_app() {
+            openza-tasks > "$RUNNER_TEMP/gui-$1.log" 2>&1 &
+            sleep 30
+            pgrep -f Openza.Tasks.Desktop >/dev/null || { echo "$1: app is not running"; cat "$RUNNER_TEMP/gui-$1.log"; exit 1; }
+          }
+          close_app() {
+            pkill -f Openza.Tasks.Desktop || true
+            for i in $(seq 30); do pgrep -f Openza.Tasks.Desktop >/dev/null || return 0; sleep 1; done
+            echo "app did not close"; exit 1
+          }
+          snapshot() {
+            cli task list --view all --include-subtasks --format json |
+              jq -S '[.data[] | {id,title,notes,status,completed,priority,projectId,plannedOn,deadlineOn,labels,parentId}] | sort_by(.id)'
+          }
+
+          sudo snap install openza-tasks
+          snap list openza-tasks
+          snap list openza-tasks | grep -E ' 1\.7\.0 '
+
+          cli project --help
+          cli project create "Home" --format json || cli project add "Home" --format json
+          cli task add "Buy groceries" --status next --priority high --project "Home" --date 2026-12-27 --label errands
+          cli task add "Call the plumber" --status waiting --project "Home" --notes "Ask about the kitchen tap"
+          cli task add "Plan the summer trip" --status someday
+          cli task add "Renew the library card" --deadline 2027-01-15
+          cli task add "Read the manual"
+          done_id=$(cli task add "Water the plants" --status next --format json | jq -r .data.id)
+          cli task complete "$done_id"
+
+          open_app before
+          shot 1-stable-1.7.0
+          close_app
+          snapshot > "$RUNNER_TEMP/before.json"
+          echo "Tasks before: $(jq length "$RUNNER_TEMP/before.json")"; cat "$RUNNER_TEMP/before.json"
+
+          sudo snap refresh openza-tasks --edge
+          snap list openza-tasks
+          snap list openza-tasks | grep -E ' 2\.0\.0 +12 '
+          snap connections openza-tasks
+
+          open_app after
+          shot 2-edge-2.0.0-first-open
+          window=$(xdotool search --name "Openza" | tail -1); xdotool windowfocus "$window" || true
+          xdotool key Escape; sleep 2
+          xdotool key ctrl+2; sleep 3
+          shot 3-edge-2.0.0-next-actions
+          xdotool key ctrl+1; sleep 3
+          shot 4-edge-2.0.0-inbox
+          close_app
+          snapshot > "$RUNNER_TEMP/after.json"
+          echo "Tasks after: $(jq length "$RUNNER_TEMP/after.json")"
+          cli --version
+          echo "Differences (before vs after):"
+          if diff "$RUNNER_TEMP/before.json" "$RUNNER_TEMP/after.json"; then echo "NONE"; else exit 1; fi
+          echo "App messages after update:"; head -50 "$RUNNER_TEMP/gui-after.log"
+          echo "SNAP UPDATE TEST PASSED"
+          SCRIPT
+          Xvfb :99 -screen 0 1440x900x24 -ac >/dev/null 2>&1 &
+          sleep 2
+          sudo install -d -m 700 -o "$USER" "/run/user/$(id -u)"
+          DISPLAY=:99 XDG_RUNTIME_DIR="/run/user/$(id -u)" dbus-run-session -- bash "$RUNNER_TEMP/test.sh"
