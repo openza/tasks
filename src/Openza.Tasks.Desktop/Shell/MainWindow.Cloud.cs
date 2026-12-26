@@ -55,7 +55,7 @@ public sealed partial class MainWindow
 
     private async Task OnMicrosoftToDoDisconnectConfirmedAsync()
     {
-        if (await new ConfirmWindow("Disconnect Microsoft To Do?", "Existing tasks remain in Openza.", "Disconnect", true).ShowDialog<bool>(this))
+        if (await new ConfirmWindow("Disconnect Microsoft To Do?", "Existing tasks remain in Openza. Repeating tasks keep repeating here and are no longer linked to To Do.", "Disconnect", true).ShowDialog<bool>(this))
             await ViewModel.DisconnectMicrosoftAsync();
     }
     private async void OnConnectOneDriveClicked(object? sender, RoutedEventArgs e)

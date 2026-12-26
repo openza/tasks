@@ -20,6 +20,48 @@ public sealed partial class TaskApplicationService
         RepeatRule.TryParse(task.RecurrenceRule, out _);
 
     /// <summary>
+    /// For leaving Microsoft To Do: each open task whose repeat Openza can run is unlinked from To Do
+    /// and repeats in Openza from then on. The others stay as they are. Returns how many were taken over.
+    /// </summary>
+    public async Task<int> TakeOverMicrosoftToDoRepeatsAsync(CancellationToken cancellationToken = default)
+    {
+        if (Store is not SqliteTaskStore sqlite) return 0;
+        using var lease = AcquirePersonalCloudAuthoringLease();
+        var items = await sqlite.GetProviderSourceItemsAsync(IntegrationIds.MicrosoftToDo, includeAdopted: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var taken = 0;
+        foreach (var item in items)
+        {
+            if (item.AdoptionState != ProviderSourceAdoptionStates.Adopted || item.AdoptedTaskId is not { } taskId ||
+                !RepeatRule.TryParse(item.RecurrenceRule, out var rule)) continue;
+            if (await Store.GetTaskAsync(taskId, cancellationToken).ConfigureAwait(false) is not { IsOpen: true } task ||
+                task.SourceIntegrationId != IntegrationIds.MicrosoftToDo) continue;
+            try
+            {
+                // Both or neither: a task must not lose its link without getting its repeat.
+                await sqlite.ExecuteInTransactionAsync(async () =>
+                {
+                    await sqlite.UnlinkTakenOverTaskAsync(item.Id, taskId, cancellationToken).ConfigureAwait(false);
+                    if (PersonalCloudTarget() is { } cloud)
+                        await sqlite.PrepareSourceUnlinksAsync(cloud.InstanceId, cloud.DeviceId, artifactVersion: null, cancellationToken).ConfigureAwait(false);
+                    var unlinked = await RequireTaskAsync(taskId, cancellationToken).ConfigureAwait(false);
+                    return await UpdateTaskAsync(new UpdateTaskRequest
+                    {
+                        TaskId = taskId,
+                        ExpectedRevision = unlinked.Revision,
+                        RecurrenceRule = OptionalValue<string?>.Set(rule.ToString()),
+                    }, cancellationToken).ConfigureAwait(false);
+                }, cancellationToken, immediate: true).ConfigureAwait(false);
+                taken++;
+            }
+            catch (Exception error) when (error is OperationRestrictedException or TaskConflictException or ArgumentException)
+            {
+                // It stays linked, as before. For example, an older Personal Cloud cannot keep a repeat.
+            }
+        }
+        return taken;
+    }
+
+    /// <summary>
     /// The ID of the round after <paramref name="roundId"/>. It is worked out from the round, so a
     /// round finished twice, or on two computers, points at the same next round.
     /// </summary>

@@ -131,3 +131,46 @@ public sealed partial class PersonalCloudTodoistMismatchTests
         Assert.DoesNotContain(await _linked.Store.GetPersonalCloudProviderRequestStatusAsync(_linked.Profile.InstanceId), request => request.TaskId == taskId);
     }
 }
+
+public sealed partial class PersonalCloudTodoistMismatchTests
+{
+    [LocalWorkerFact]
+    [Trait("Category", "LocalWorkerAcceptance")]
+    public async Task Leaving_Microsoft_To_Do_unlinks_a_repeating_task_and_every_computer_keeps_the_repeat()
+    {
+        var source = new ProviderSourceItem
+        {
+            Id = "mstodo_leave", ExternalId = "mstodo_leave", IntegrationId = IntegrationIds.MicrosoftToDo,
+            ProviderConnectionId = "mstodo_default", Title = "Synthetic leave", RecurrenceRule = Daily,
+            DeadlineOn = Today, SnapshotJson = "{}",
+        };
+        await _linked.Store.UpsertProviderSourceItemAsync(source);
+        var task = (await _linked.Store.AdoptProviderSourceItemAsync(source.Id))!;
+        await _linked.Store.StageUnpublishedTasksForPersonalCloudAsync(_linked.Profile.InstanceId, _linked.Profile.DeviceId);
+        await _linked.SyncAsync();
+        await _other.SyncAsync();
+        Assert.Equal(IntegrationIds.MicrosoftToDo, (await _other.Store.GetTaskAsync(task.Id))!.SourceIntegrationId);
+        // The other computer also has To Do connected and knows the item as this task.
+        var there = source with { AdoptionState = ProviderSourceAdoptionStates.Adopted, AdoptedTaskId = task.Id };
+        await _other.Store.UpsertProviderSourceItemAsync(there);
+
+        Assert.Equal(1, await _linked.Service.TakeOverMicrosoftToDoRepeatsAsync());
+        await _linked.SyncAsync();
+        await _other.SyncAsync();
+
+        var web = await WebTaskAsync(task.Id);
+        Assert.Equal((JsonValueKind.Null, Daily), (web.GetProperty("source").ValueKind, web.GetProperty("recurrenceRule").GetString()));
+        var other = (await _other.Store.GetTaskAsync(task.Id))!;
+        Assert.Equal((Daily, (string?)null), (other.RecurrenceRule, other.SourceIntegrationId));
+        Assert.True(TaskApplicationService.HasOpenzaRepeat(other));
+        // Its next To Do sync must not link the task again.
+        await _other.Store.UpsertProviderSourceItemAsync(there with { AdoptionState = ProviderSourceAdoptionStates.NotAdopted, AdoptedTaskId = null });
+        await _other.SyncAsync();
+        Assert.Null((await _other.Store.GetTaskAsync(task.Id))!.SourceIntegrationId);
+
+        await _linked.Service.SetCompletedAsync(task.Id, true);
+        await _linked.SyncAsync();
+        await _linked.SyncAsync();
+        await AssertRoundsAsync(task.Id, "leave", completed: 1, open: 1);
+    }
+}
