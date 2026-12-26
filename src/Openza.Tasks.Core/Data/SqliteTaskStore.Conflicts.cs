@@ -13,7 +13,8 @@ public sealed record PersonalCloudConflictField(string Name, string DesktopValue
         "title" => "Title", "notes" => "Notes", "workflowStatus" => "Workflow status", "priority" => "Priority",
         "plannedOn" => "Planned date", "plannedAt" => "Planned time", "deadlineOn" => "Deadline date",
         "deadlineAt" => "Deadline time", "scheduledStart" => "Scheduled start", "scheduledEnd" => "Scheduled end",
-        "durationMinutes" => "Duration (minutes)", "recurrenceRule" => "Recurrence", "projectId" => "Project", "checklistOrder" => "Checklist position", _ => Name,
+        "durationMinutes" => "Duration (minutes)", "recurrenceRule" => "Recurrence", "projectId" => "Project", "checklistOrder" => "Checklist position",
+        "reminderAt" => "Reminder", "reminderHandledAt" => "Reminder dealt with", _ => Name,
     };
 }
 public sealed record PersonalCloudTaskConflict(string TaskId, string Title, IReadOnlyList<PersonalCloudConflictField> Fields)

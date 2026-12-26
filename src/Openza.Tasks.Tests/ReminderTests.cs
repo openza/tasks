@@ -150,6 +150,20 @@ public sealed class ReminderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_downloaded_reminder_nobody_answered_stays_waiting_after_its_time()
+    {
+        var (store, service) = await CreateAsync();
+        var task = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Call Sam" });
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath};Pooling=False");
+        await connection.OpenAsync();
+        using var record = System.Text.Json.JsonDocument.Parse("""{"reminderAt":"2020-01-01T09:00:00.000Z","reminderHandledAt":null}""");
+
+        await SqliteTaskStore.ApplyCloudReminderAsync(connection, "instance_test", task.Id, record.RootElement, CancellationToken.None);
+
+        Assert.Single(await store.ListPendingRemindersAsync());
+    }
+
+    [Fact]
     public async Task Finishing_and_deleting_cancel_and_taking_it_back_arms_it_again()
     {
         var (store, service) = await CreateAsync();

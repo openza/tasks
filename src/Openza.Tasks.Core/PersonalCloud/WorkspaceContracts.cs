@@ -135,6 +135,13 @@ public static class PersonalCloudWorkspaceCodec
         };
         if (kind is "catalog" or "routes" && item.TryGetProperty("scopeId", out _)) keys += " scopeId";
         if (kind == "tasks" && item.TryGetProperty("updatedAt", out _)) keys += " updatedAt";
+        foreach (var reminderKey in new[] { "reminderAt", "reminderHandledAt" })
+            if (kind == "tasks" && item.TryGetProperty(reminderKey, out var reminderValue))
+            {
+                keys += " " + reminderKey;
+                if (reminderValue.ValueKind != JsonValueKind.Null &&
+                    (reminderValue.ValueKind != JsonValueKind.String || !DateTimeOffset.TryParse(reminderValue.GetString(), out _))) throw Invalid();
+            }
         if (kind == "tasks" && item.TryGetProperty("checklistOrder", out var checklistOrder))
         {
             keys += " checklistOrder";
