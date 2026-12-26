@@ -76,6 +76,10 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
             var checklistOrder = body.Capabilities is { ValueKind: JsonValueKind.Object } orderFeatures && orderFeatures.TryGetProperty("checklistOrder", out order);
             if (checklistOrder && (!workspace || body.SchemaVersion < 32 || !ExactCapability(order, "protocolVersion") || !Integer(order, "protocolVersion", 1)))
                 throw new PersonalCloudK0ContractException("health_mismatch", "Invalid checklist order capability.");
+            JsonElement shared = default;
+            var reminders = body.Capabilities is { ValueKind: JsonValueKind.Object } reminderFeatures && reminderFeatures.TryGetProperty("reminders", out shared);
+            if (reminders && (!workspace || body.SchemaVersion < 33 || !ExactCapability(shared, "protocolVersion") || !Integer(shared, "protocolVersion", 1)))
+                throw new PersonalCloudK0ContractException("health_mismatch", "Invalid reminders capability.");
             var catalogProtocol = ParseProviderCatalog(body.Capabilities);
             var catalog = catalogProtocol > 0;
             var paging = ParseWorkspacePaging(body.Capabilities);
@@ -98,6 +102,7 @@ public sealed class PersonalCloudHealthClient(HttpClient http)
                 SupportsTaskTrash = taskTrash,
                 SupportsBulkTaskEdits = bulkTaskEdits,
                 SupportsChecklistOrder = checklistOrder,
+                SupportsReminders = reminders,
                 SupportsFanoutBudget = ParseFanoutBudget(body.Capabilities),
                 SupportsCatchupStatus = ParseCatchupStatus(body.Capabilities),
                 SupportsProviderObservedReopen = providerObservedReopen,
@@ -261,6 +266,7 @@ public sealed record PersonalCloudHealth(string ArtifactVersion, int SchemaVersi
     public bool SupportsProjectMove { get; init; }
     public bool SupportsTaskTrash { get; init; }
     public bool SupportsChecklistOrder { get; init; }
+    public bool SupportsReminders { get; init; }
     public bool SupportsBulkTaskEdits { get; init; }
     public bool SupportsProviderCatalog { get; init; }
     public int ProviderCatalogProtocolVersion { get; init; }

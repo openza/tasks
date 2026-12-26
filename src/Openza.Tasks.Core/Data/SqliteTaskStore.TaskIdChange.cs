@@ -67,6 +67,7 @@ public sealed partial class SqliteTaskStore
         ("personal_cloud_provider_observed_reopens", "task_id"),
         ("personal_cloud_provider_intent_actions", "adopted_task_id"),
         ("personal_cloud_source_observations", "task_id"),
+        ("personal_cloud_reminders", "task_id"),
     ];
 
     /// <summary>

@@ -358,6 +358,7 @@ public sealed partial class SqliteTaskStore
             if (cloudChecklistOrder && prior is not null && prior.ChecklistOrder != task.ChecklistOrder)
                 await WorkspaceExecuteAsync(connection, "UPDATE tasks SET checklist_order=@o WHERE id=@id", cancellationToken,
                     ("@id", id), ("@o", task.ChecklistOrder is { } order ? order : DBNull.Value)).ConfigureAwait(false);
+            await ApplyCloudReminderAsync(connection, instanceId, id, item, cancellationToken).ConfigureAwait(false);
             await SetTaskLabelsCoreAsync(connection, id, labels, cancellationToken).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "INSERT OR IGNORE INTO personal_cloud_replica_entities(instance_id,product,entity_id) VALUES(@i,'tasks',@e)", cancellationToken, ("@i", instanceId), ("@e", id)).ConfigureAwait(false);
             if (cloudSource is not null) await SaveBridgeSourceAsync(connection, instanceId, id, cloudSource, cancellationToken).ConfigureAwait(false);

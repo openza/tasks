@@ -11,7 +11,7 @@ namespace Openza.Tasks.Core.Data;
 
 public sealed partial class SqliteTaskStore(string databasePath, bool readOnly = false, TimeProvider? timeProvider = null) : ITaskStore
 {
-    public const int CurrentSchemaVersion = 29;
+    public const int CurrentSchemaVersion = 30;
     public const int MinimumReadOnlySchemaVersion = 5;
 
     private sealed record ParentTaskContext(string Id, string SpaceId, string? ProjectId, TaskWorkflowStatus WorkflowStatus);
@@ -5872,6 +5872,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
+        {
+            using var source = typeof(SqliteTaskStore).Assembly.GetManifestResourceStream("Openza.Tasks.Core.Data.Migrations.0030_reminder_sync.sql")
+                ?? throw new InvalidOperationException("The reminder sync migration script is missing.");
+            using var reader = new StreamReader(source);
+            await ExecuteNonQueryAsync(connection, await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        }
+        await AddColumnIfMissingAsync(connection, "personal_cloud_workspace_capabilities", "reminders_hydrated", "INTEGER NOT NULL DEFAULT 0", cancellationToken).ConfigureAwait(false);
         // 1 once this computer has downloaded the whole cloud copy again with checklist order: changes it read
         // before the cloud kept the order carried none.
         await AddColumnIfMissingAsync(connection, "personal_cloud_workspace_capabilities", "checklist_order_hydrated", "INTEGER NOT NULL DEFAULT 0", cancellationToken).ConfigureAwait(false);
