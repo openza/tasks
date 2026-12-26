@@ -264,10 +264,18 @@ public sealed partial class SqliteTaskStore
         foreach (var item in payload.GetProperty("tasks").EnumerateArray())
         {
             var id = WText(item, "id")!;
-            // Changes arrive in order, so a removed link counts even when this computer's own newer edits keep the rest of the record out.
-            // A link left here would turn a later completion into a request to the connected app.
-            if (!applyStoredTask && WText(item, "deletedAt") is null && item.GetProperty("source").ValueKind == JsonValueKind.Null)
-                await RemoveBridgeSourceAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false);
+            // Changes arrive in order, so the link counts even when this computer's own newer edits keep the rest of the record out.
+            // A removed link left here would turn a later completion into a request to the connected app. A new link skipped here,
+            // as when a task is added and ticked before the next sync, would lose that completion's request.
+            if (!applyStoredTask && WText(item, "deletedAt") is null)
+            {
+                var link = item.GetProperty("source");
+                if (link.ValueKind == JsonValueKind.Null)
+                    await RemoveBridgeSourceAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false);
+                else if (!await HasProviderObservationAsync(connection, instanceId, id, ProviderObservations.Unlink, cancellationToken).ConfigureAwait(false))
+                    await SaveBridgeSourceAsync(connection, instanceId, id,
+                        PersonalCloudK0Codec.Deserialize<K0SafeSourceDescriptor>(link.GetRawText()), cancellationToken).ConfigureAwait(false);
+            }
             if (!applyStoredTask && !await SaveWorkspaceRecordAsync(connection, instanceId, "tasks", item, cancellationToken).ConfigureAwait(false)) continue;
             var version = item.GetProperty("entityVersion").GetInt64();
             await UpsertPersonalCloudEntityVersionAsync(connection, instanceId, id, version, cancellationToken).ConfigureAwait(false);
