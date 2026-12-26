@@ -17,10 +17,12 @@ All notable changes to Openza Tasks will be documented in this file.
 - Text boxes, menus, check boxes and arrows follow the Windows 11 style (Avalonia's Fluent 2 theme). Lists, the status rings, the sidebar and colours stay as they were.
 
 ### Fixed
+- The sync result for Microsoft To Do and Todoist says how many tasks were "checked" instead of "updated", because unchanged tasks are counted too.
 - The Windows taskbar shows the Openza icon by itself, without a blue square behind it.
 - After a Personal Cloud update, adding a Todoist or Microsoft To Do task no longer fails because another of your computers only listed it. A task that was held back for that reason is sent again, with what you did to it since.
 - A task you added and then deleted, which Personal Cloud had refused, no longer asks you to decide anything, and it stays deleted. Before, "Use cloud version" brought it back.
 - When two copies of a Todoist or Microsoft To Do task differ only because one still has an old date or priority from that app, Openza uses the current one without asking.
+- With Personal Cloud, completing a task soon after adding it from Microsoft To Do or Todoist, before the next sync, now completes it in that app too.
 - Notes on a Microsoft To Do task you add are now copied into the task's notes, so they stay even if the task is later removed in Microsoft To Do.
 - Notes too long to copy (over about 4,000 characters) stay readable on your computer under "Notes from Microsoft To Do" after the task is removed there.
 - `openza project list --format json` now includes each project's `status`, so completed projects can be told apart from active ones.
