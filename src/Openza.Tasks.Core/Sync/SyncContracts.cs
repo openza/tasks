@@ -51,6 +51,16 @@ public interface ITaskLookupProvider : ISyncProvider
         CancellationToken cancellationToken = default);
 }
 
+/// <summary>Implemented by providers that can list tasks completed longer ago than their snapshot covers.</summary>
+public interface ICompletedHistoryProvider : ISyncProvider
+{
+    /// <summary>
+    /// Passes the id of each older completed task to <paramref name="read"/>, newest period first, until it returns false
+    /// or the searched history ends. Throws when the app cannot answer.
+    /// </summary>
+    Task ReadCompletedHistoryAsync(Func<string, bool> read, CancellationToken cancellationToken = default);
+}
+
 public sealed record ProviderSnapshot(
     IReadOnlyList<TaskItem> Tasks,
     IReadOnlyList<ProjectItem> Projects,

@@ -17,6 +17,7 @@ All notable changes to Openza Tasks will be documented in this file.
 - Text boxes, menus, check boxes and arrows follow the Windows 11 style (Avalonia's Fluent 2 theme). Lists, the status rings, the sidebar and colours stay as they were.
 
 ### Fixed
+- Finished tasks that stayed "waiting for Todoist" through Personal Cloud are now confirmed, when Todoist completed them more than about three months ago. Nothing is sent to Todoist for them.
 - A date or time from Todoist or Microsoft To Do no longer shows a day early in the task's source details.
 - Pressing Enter after editing a task's title saves it.
 - The details from Todoist or Microsoft To Do show the priority the way Openza shows it on the task: an ordinary task reads "Normal", not "High" or "Low".
