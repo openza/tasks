@@ -9,6 +9,7 @@ All notable changes to Openza Tasks will be documented in this file.
 - Quiet reminders: one notification at the time you set, with snooze. On Windows it also appears while Openza is closed; on Linux it appears while Openza is running. Turn notifications off in Settings. A reminder you missed shows as one line in the app. Repeating tasks keep their reminder time on the next round.
 
 ### Fixed
+- The Windows taskbar shows the Openza icon by itself, without a blue square behind it.
 - `openza project list --format json` now includes each project's `status`, so completed projects can be told apart from active ones.
 
 ## [2.0.0] - 2026-12-25
