@@ -18,8 +18,8 @@ public interface IReminderNotifier : IDisposable
     /// <summary>Replaces the system's schedule with exactly these. Only used when <see cref="ShowsWhenClosed"/>.</summary>
     Task ScheduleAsync(IReadOnlyList<PendingReminder> upcoming);
 
-    /// <summary>Shows one reminder now. Only used when the system holds no schedule.</summary>
-    Task ShowAsync(PendingReminder due);
+    /// <summary>Shows one reminder now; false when it could not. Only used when the system holds no schedule.</summary>
+    Task<bool> ShowAsync(PendingReminder due);
 
     /// <summary>Removes notifications still on screen for reminders that no longer wait.</summary>
     Task KeepOnlyAsync(IReadOnlyList<PendingReminder> waiting);

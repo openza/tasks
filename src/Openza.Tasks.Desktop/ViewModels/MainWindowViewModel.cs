@@ -447,10 +447,32 @@ public sealed partial class MainWindowViewModel : ObservableObject
     internal SqliteTaskStore? ReminderStore => _store as SqliteTaskStore;
 
     /// <summary>Shows a task in the All tasks or Completed list of its Space and opens it.</summary>
-    public async Task OpenTaskByIdAsync(string taskId)
+    /// <summary>Shows one task, such as a reminded one, even when the list's saved filters would hide it.</summary>
+    public async Task<bool> OpenTaskByIdAsync(string taskId)
     {
-        if (await _store.GetTaskAsync(taskId) is { } task)
-            await OpenGlobalSearchResultAsync(new GlobalSearchResult { Kind = GlobalSearchResultKind.Task, Id = task.Id, SpaceId = task.SpaceId });
+        await RunBusyAsync(async () =>
+        {
+            if (await _store.GetTaskAsync(taskId) is not { } task) return;
+            var spaceId = SpaceItems.FirstOrDefault(item => item.SpaceId == task.SpaceId && item.Space is not null)?.SpaceId ?? _currentSpaceId;
+            var navigation = NavigationItems.First(item => item.Kind == (task.IsCompleted ? TaskListKind.Completed : TaskListKind.Open));
+            var changesSpace = spaceId != _currentSpaceId;
+            // Bound selection events must not queue a save of these temporary filters.
+            _suppressTaskViewPreferenceSave = true;
+            try
+            {
+                if (!await ShowListAsync(new ListTarget(spaceId, navigation, null)
+                    {
+                        Adjust = view => view with { Priority = 0, Repeat = 0, LabelId = null, Search = string.Empty },
+                    }, task.Id)) return;
+            }
+            finally
+            {
+                _suppressTaskViewPreferenceSave = false;
+            }
+            if (changesSpace)
+                await SaveListPreferenceAsync(preferences => preferences with { SelectedSpaceId = spaceId, HasSelectedSpace = true });
+        });
+        return SelectedTask?.Task.Id == taskId;
     }
 
     public string DatabasePath => (_store as SqliteTaskStore)?.DatabasePath ?? "Custom data store";

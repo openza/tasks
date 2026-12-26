@@ -413,29 +413,34 @@ public sealed partial class TaskEditorView : UserControl
         await ViewModel.SaveSelectedAsync();
     }
 
-    private void OnReminderFlyoutOpened(object? sender, EventArgs e)
+    // The times as shown when the box opened, so a choice saves exactly what it says.
+    private readonly Dictionary<object, DateTimeOffset> _quickReminders = [];
+
+    private void OnReminderFlyoutOpened(object? sender, EventArgs e) => ShowQuickReminders();
+
+    private void ShowQuickReminders()
     {
-        var now = DateTimeOffset.Now;
-        var evening = now.Date + Evening;
-        ReminderInAnHourButtonTime.Text = QuickReminder(ReminderInAnHourButton)!.Value.ToLocalTime().ToString("HH:mm");
-        ReminderThisEveningButton.IsVisible = now.DateTime < evening;
-        ReminderThisEveningButtonTime.Text = evening.ToString("HH:mm");
-        ReminderTomorrowButtonTime.Text = QuickReminder(ReminderTomorrowButton)!.Value.ToLocalTime().ToString("ddd HH:mm");
+        var now = DateTimeOffset.UtcNow;
+        _quickReminders[ReminderInAnHourButton] = ReminderSnooze.Until(ReminderSnooze.Hour, now)!.Value;
+        _quickReminders[ReminderThisEveningButton] = ReminderSnooze.At(DateTime.Today + Evening, TimeZoneInfo.Local);
+        _quickReminders[ReminderTomorrowButton] = ReminderSnooze.Until(ReminderSnooze.Tomorrow, now)!.Value;
+        ReminderInAnHourButtonTime.Text = _quickReminders[ReminderInAnHourButton].ToLocalTime().ToString("HH:mm");
+        ReminderThisEveningButton.IsVisible = _quickReminders[ReminderThisEveningButton] > now;
+        ReminderThisEveningButtonTime.Text = _quickReminders[ReminderThisEveningButton].ToLocalTime().ToString("HH:mm");
+        ReminderTomorrowButtonTime.Text = _quickReminders[ReminderTomorrowButton].ToLocalTime().ToString("ddd HH:mm");
     }
 
     private static readonly TimeSpan Evening = TimeSpan.FromHours(18);
 
-    private DateTimeOffset? QuickReminder(object? button)
-    {
-        var now = DateTimeOffset.UtcNow;
-        if (ReferenceEquals(button, ReminderInAnHourButton)) return ReminderSnooze.Until(ReminderSnooze.Hour, now);
-        if (ReferenceEquals(button, ReminderTomorrowButton)) return ReminderSnooze.Until(ReminderSnooze.Tomorrow, now);
-        return ReminderSnooze.At(DateTime.Today + Evening, TimeZoneInfo.Local);
-    }
-
     private async void OnQuickReminderClicked(object? sender, RoutedEventArgs e)
     {
-        if (!CanSaveDetails || QuickReminder(sender) is not { } at) return;
+        if (!CanSaveDetails || sender is null || !_quickReminders.TryGetValue(sender, out var at)) return;
+        // The box stayed open past this time: show today's choices again instead.
+        if (at <= DateTimeOffset.UtcNow)
+        {
+            ShowQuickReminders();
+            return;
+        }
         DetailReminderButton.Flyout?.Hide();
         ViewModel!.DetailReminder = at;
         await ViewModel.SaveSelectedAsync();

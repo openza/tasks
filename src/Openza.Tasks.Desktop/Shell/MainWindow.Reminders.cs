@@ -30,14 +30,21 @@ public partial class MainWindow
         ViewModel.PropertyChanged += OnReminderTaskOpened;
         UpdateReminderSettings();
         await RefreshRemindersAsync();
-        // Answers that arrived before the window was ready, such as the one Openza was started with.
+        if (_initialized) _reminderTimer.Start();
+    }
+
+    /// <summary>
+    /// Answers that arrived before the window was ready, such as the one Openza was started with. Runs
+    /// after the last screen is restored, so an opened task stays in front.
+    /// </summary>
+    private async Task HandleWaitingReminderActionsAsync()
+    {
+        if (_reminders is null) return;
         while (ReminderActivations.TryTake() is { } waiting) await HandleReminderActionAsync(waiting);
         if (_quitAfterSnooze && !KeepsRunningByTheClock && !IsVisible)
         {
             QuitFromClock();
-            return;
         }
-        if (_initialized) _reminderTimer.Start();
     }
 
     private void DisposeReminders()
@@ -107,8 +114,8 @@ public partial class MainWindow
                 await _reminders.SnoozeAsync(action.TaskId, action.At, action.Snooze);
             else
             {
-                await _reminders.DismissAsync(action.TaskId, action.At);
-                await OpenReminderTaskAsync(action.TaskId);
+                if (await OpenReminderTaskAsync(action.TaskId))
+                    await _reminders.DismissAsync(action.TaskId, action.At);
             }
             UpdateEarlierReminderLine();
         }
@@ -118,14 +125,15 @@ public partial class MainWindow
         }
     }
 
-    private async Task OpenReminderTaskAsync(string taskId)
+    private async Task<bool> OpenReminderTaskAsync(string taskId)
     {
         ShowFromClock();
-        if (!await ViewModel.SaveSelectedAsync()) return;
+        if (!await ViewModel.SaveSelectedAsync()) return false;
         ShowTaskWorkspace();
-        await ViewModel.OpenTaskByIdAsync(taskId);
+        var opened = await ViewModel.OpenTaskByIdAsync(taskId);
         UpdateConnectedPaneForCurrentView(autoOpen: false);
         UpdateWorkbenchLayout();
+        return opened;
     }
 
     private async void OnOpenEarlierReminderClicked(object? sender, RoutedEventArgs e)
@@ -137,9 +145,16 @@ public partial class MainWindow
     private async void OnDismissEarlierRemindersClicked(object? sender, RoutedEventArgs e)
     {
         if (_reminders is null) return;
-        foreach (var reminder in EarlierReminders.ToArray())
-            await _reminders.DismissAsync(reminder.TaskId, reminder.At);
-        UpdateEarlierReminderLine();
+        try
+        {
+            foreach (var reminder in EarlierReminders.ToArray())
+                await _reminders.DismissAsync(reminder.TaskId, reminder.At);
+            UpdateEarlierReminderLine();
+        }
+        catch (Exception exception)
+        {
+            ViewModel.ReportError($"Could not dismiss the reminder: {exception.Message}");
+        }
     }
 
     private void UpdateReminderSettings()
@@ -160,7 +175,16 @@ public partial class MainWindow
     {
         if (_updatingReminderSettings || !_initialized) return;
         var enabled = RemindersToggle.IsChecked == true;
-        await _preferencesStore.UpdateAsync(preferences => preferences with { RemindersEnabled = enabled });
+        try
+        {
+            await _preferencesStore.UpdateAsync(preferences => preferences with { RemindersEnabled = enabled });
+        }
+        catch (Exception exception)
+        {
+            ViewModel.ReportError($"Could not save the reminder setting: {exception.Message}");
+            UpdateReminderSettings();
+            return;
+        }
         await RefreshRemindersAsync();
     }
 }

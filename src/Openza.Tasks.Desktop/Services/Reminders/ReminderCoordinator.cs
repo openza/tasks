@@ -39,13 +39,18 @@ public sealed class ReminderCoordinator(SqliteTaskStore store, IReminderNotifier
                 // since Openza started, and the computer did not sleep past it.
                 if (now - reminder.At <= OnTime && (_upcoming.Contains(key) || reminder.At > _started))
                 {
-                    _notified.Add(key);
-                    if (!notifier.ShowsWhenClosed) await notifier.ShowAsync(reminder).ConfigureAwait(false);
+                    if (notifier.ShowsWhenClosed || await notifier.ShowAsync(reminder).ConfigureAwait(false)) _notified.Add(key);
+                    else
+                    {
+                        // Not delivered: the next refresh tries again.
+                        _upcoming.Add(key);
+                        earlier.Add(reminder);
+                    }
                 }
                 else earlier.Add(reminder);
             }
             var upcoming = waiting.Where(item => item.At > now).Take(ScheduleLimit).ToArray();
-            _upcoming.Clear();
+            _upcoming.IntersectWith(earlier.Select(item => (item.TaskId, item.At)));
             _upcoming.UnionWith(upcoming.Select(item => (item.TaskId, item.At)));
             if (notifier.ShowsWhenClosed) await notifier.ScheduleAsync(upcoming).ConfigureAwait(false);
             await notifier.KeepOnlyAsync(waiting).ConfigureAwait(false);
@@ -75,11 +80,9 @@ public sealed class ReminderCoordinator(SqliteTaskStore store, IReminderNotifier
     public async Task SnoozeAsync(string taskId, DateTimeOffset at, string? choice)
     {
         if (ReminderSnooze.Until(choice, _clock()) is { } until &&
-            (await store.ListPendingRemindersAsync().ConfigureAwait(false)).Any(item => item.TaskId == taskId && SameSecond(item.At, at)))
-        {
-            var current = (await store.GetTaskAsync(taskId).ConfigureAwait(false))?.ReminderAt;
-            await store.TryReplaceTaskReminderAsync(taskId, current, until).ConfigureAwait(false);
-        }
+            (await store.ListPendingRemindersAsync().ConfigureAwait(false))
+                .FirstOrDefault(item => item.TaskId == taskId && SameSecond(item.At, at)) is { } waiting)
+            await store.TryReplaceTaskReminderAsync(taskId, waiting.At, until).ConfigureAwait(false);
         await RefreshAsync().ConfigureAwait(false);
     }
 

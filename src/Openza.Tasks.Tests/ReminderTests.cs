@@ -77,6 +77,42 @@ public sealed class ReminderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_notification_that_could_not_be_shown_is_tried_again()
+    {
+        var (store, service) = await CreateAsync();
+        var (coordinator, notifier) = Coordinator(store);
+        var at = _now.AddHours(1);
+        await RemindAsync(store, service, at);
+        await coordinator.RefreshAsync();
+        notifier.Fails = true;
+        _now = at.AddSeconds(5);
+        await coordinator.RefreshAsync();
+        Assert.Single(coordinator.Earlier);
+
+        notifier.Fails = false;
+        _now = at.AddSeconds(15);
+        await coordinator.RefreshAsync();
+
+        Assert.Single(notifier.Shown);
+        Assert.Empty(coordinator.Earlier);
+    }
+
+    [Fact]
+    public async Task A_past_time_saved_together_with_other_edits_is_not_announced()
+    {
+        var (store, service) = await CreateAsync();
+        var task = await service.CreateTaskAsync(new CreateTaskRequest { Title = "Call Sam" });
+
+        await service.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = task.Id, Notes = OptionalValue<string?>.Set("Today"),
+            ReminderAt = OptionalValue<DateTimeOffset?>.Set(_now.AddHours(-1)),
+        });
+
+        Assert.Empty(await store.ListPendingRemindersAsync());
+    }
+
+    [Fact]
     public async Task Finishing_and_deleting_cancel_and_taking_it_back_arms_it_again()
     {
         var (store, service) = await CreateAsync();
@@ -232,7 +268,8 @@ public sealed class ReminderTests : IDisposable
         public IReadOnlyList<PendingReminder> Waiting { get; private set; } = [];
         public event Action<ReminderAction>? Acted { add { } remove { } }
         public Task ScheduleAsync(IReadOnlyList<PendingReminder> upcoming) { Scheduled = upcoming; return Task.CompletedTask; }
-        public Task ShowAsync(PendingReminder due) { Shown.Add(due); return Task.CompletedTask; }
+        public bool Fails { get; set; }
+        public Task<bool> ShowAsync(PendingReminder due) { if (!Fails) Shown.Add(due); return Task.FromResult(!Fails); }
         public Task KeepOnlyAsync(IReadOnlyList<PendingReminder> waiting) { Waiting = waiting; return Task.CompletedTask; }
         public void Dispose() { }
     }

@@ -95,11 +95,6 @@ public sealed partial class TaskApplicationService
         return ReminderValues.Validate(new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, zone), TimeSpan.Zero));
     }
 
-    private static Task SettlePastReminderAsync(SqliteTaskStore sqlite, TaskItem task, CancellationToken cancellationToken) =>
-        task.ReminderAt is { } at && at <= DateTimeOffset.UtcNow
-            ? sqlite.MarkReminderHandledAsync(task.Id, at, cancellationToken)
-            : Task.CompletedTask;
-
     /// <summary>
     /// Checks a repeat being set or changed, and gives a task without a date the first matching day.
     /// </summary>
@@ -168,7 +163,6 @@ public sealed partial class TaskApplicationService
                     if (cloud is not null && !await sqlite.SupportsPersonalCloudWorkspaceAsync(cloud.InstanceId, cancellationToken).ConfigureAwait(false))
                         return;
                     await CreateRoundTaskAsync(sqlite, next, cancellationToken).ConfigureAwait(false);
-                    await SettlePastReminderAsync(sqlite, next, cancellationToken).ConfigureAwait(false);
                     await CopySubtasksAsync(sqlite, round.Id, next, cancellationToken).ConfigureAwait(false);
                     return;
                 default:
@@ -183,7 +177,6 @@ public sealed partial class TaskApplicationService
         var fallbackNow = DateTimeOffset.UtcNow;
         var fallback = expected with { Id = "task_" + Guid.NewGuid().ToString("N"), CreatedAt = fallbackNow, UpdatedAt = fallbackNow };
         await CreateRoundTaskAsync(sqlite, fallback, cancellationToken).ConfigureAwait(false);
-        await SettlePastReminderAsync(sqlite, fallback, cancellationToken).ConfigureAwait(false);
         await CopySubtasksAsync(sqlite, round.Id, fallback, cancellationToken).ConfigureAwait(false);
     }
 

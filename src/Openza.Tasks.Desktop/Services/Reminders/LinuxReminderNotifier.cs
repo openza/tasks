@@ -25,20 +25,22 @@ public sealed class LinuxReminderNotifier : IReminderNotifier
 
     public Task ScheduleAsync(IReadOnlyList<PendingReminder> upcoming) => Task.CompletedTask;
 
-    public async Task ShowAsync(PendingReminder due)
+    public async Task<bool> ShowAsync(PendingReminder due)
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (await ConnectAsync().ConfigureAwait(false) is not { } connection) return;
+            if (await ConnectAsync().ConfigureAwait(false) is not { } connection) return false;
             var id = await connection.CallMethodAsync(Notify(connection, due), static (Message message, object? _) =>
                 message.GetBodyReader().ReadUInt32()).ConfigureAwait(false);
             lock (_shown) _shown[id] = due;
+            return true;
         }
         catch (Exception exception)
         {
             System.Diagnostics.Trace.TraceWarning("Could not show a reminder notification: {0}", exception.Message);
             Disconnect();
+            return false;
         }
         finally { _gate.Release(); }
     }

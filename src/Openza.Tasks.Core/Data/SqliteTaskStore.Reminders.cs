@@ -8,13 +8,6 @@ public sealed record PendingReminder(string TaskId, string Title, DateTimeOffset
 
 public sealed partial class SqliteTaskStore
 {
-    // Setting a time that has already passed is not something to be told about.
-    private const string SettlePastSql =
-        "reminder_handled_at=CASE WHEN @r IS NOT NULL AND @r <= @now THEN @r ELSE reminder_handled_at END";
-
-    private static void AddNow(SqliteCommand command) =>
-        command.Parameters.AddWithValue("@now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-
     /// <summary>
     /// Every reminder still waiting, earliest first: the task is open, not in Recently deleted, and
     /// this reminder time has not been opened or dismissed.
@@ -62,7 +55,7 @@ public sealed partial class SqliteTaskStore
         command.CommandText = """
             UPDATE tasks SET reminder_handled_at=reminder_at
             WHERE reminder_at IS NOT NULL AND reminder_at <= @now AND reminder_handled_at IS NOT reminder_at
-                AND completion_state <> 'open'
+                AND (completion_state <> 'open' OR EXISTS (SELECT 1 FROM recently_deleted_tasks d WHERE d.task_id = tasks.id))
             """;
         command.Parameters.AddWithValue("@now", now.ToUnixTimeSeconds());
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

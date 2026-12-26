@@ -39,8 +39,10 @@ public sealed class WindowsReminderNotifier : IReminderNotifier
             }
             foreach (var (tag, item) in wanted)
             {
-                if (item.Reminder.At <= DateTimeOffset.UtcNow.AddSeconds(2)) continue;
-                notifier.AddToSchedule(new ScheduledToastNotification(Load(item.Xml), item.Reminder.At) { Tag = tag, Group = Group });
+                // Windows takes only a time ahead; one due this very moment goes a second later.
+                var soonest = DateTimeOffset.UtcNow.AddSeconds(1);
+                notifier.AddToSchedule(new ScheduledToastNotification(Load(item.Xml),
+                    item.Reminder.At > soonest ? item.Reminder.At : soonest) { Tag = tag, Group = Group });
             }
         }
         catch (Exception exception)
@@ -50,16 +52,18 @@ public sealed class WindowsReminderNotifier : IReminderNotifier
         return Task.CompletedTask;
     }
 
-    public Task ShowAsync(PendingReminder due) => Task.CompletedTask;
+    public Task<bool> ShowAsync(PendingReminder due) => Task.FromResult(true);
 
     public Task KeepOnlyAsync(IReadOnlyList<PendingReminder> waiting)
     {
         try
         {
-            var keep = waiting.Select(item => ReminderNotificationContent.Tag(item.TaskId)).ToHashSet(StringComparer.Ordinal);
+            // The launch text names the task and the time, so a moved reminder's old notification goes too.
+            var keep = waiting.Select(item => ReminderNotificationContent.Arguments(ReminderActionKind.Open, item.TaskId, item.At))
+                .ToHashSet(StringComparer.Ordinal);
             var history = ToastNotificationManager.History;
             foreach (var shown in history.GetHistory())
-                if (shown.Group == Group && !keep.Contains(shown.Tag))
+                if (shown.Group == Group && !keep.Contains(shown.Content.DocumentElement.GetAttribute("launch")))
                     history.Remove(shown.Tag, Group);
         }
         catch (Exception exception)

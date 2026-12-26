@@ -93,7 +93,6 @@ public sealed partial class TaskApplicationService(
             if (await sqliteStore.SupportsPersonalCloudWorkspaceAsync(target.InstanceId, cancellationToken).ConfigureAwait(false))
             {
                 await sqliteStore.CreateRichTaskWithPersonalCloudIntentAsync(task, target.InstanceId, target.DeviceId, cancellationToken: cancellationToken).ConfigureAwait(false);
-                await SettlePastReminderAsync(sqliteStore, task, cancellationToken).ConfigureAwait(false);
                 return await RequireTaskAsync(task.Id, cancellationToken).ConfigureAwait(false);
             }
             var cloudBaseTask = task with
@@ -143,7 +142,6 @@ public sealed partial class TaskApplicationService(
         else
         {
             await Store.UpsertTaskAsync(task, cancellationToken).ConfigureAwait(false);
-            if (Store is SqliteTaskStore local) await SettlePastReminderAsync(local, task, cancellationToken).ConfigureAwait(false);
         }
         return await Store.GetTaskAsync(task.Id, cancellationToken).ConfigureAwait(false) ?? task;
     }
