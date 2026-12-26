@@ -825,6 +825,17 @@ public sealed partial class PersonalCloudBatchSyncTests
         await insert.ExecuteNonQueryAsync();
         var second = await PatchAsync(store, "task_second", "title", "Second desktop title");
         await store.ParkPersonalCloudTaskConflictAsync(second);
+        // The refusal came because the cloud copy moved on, and a later download shows that it did, without touching the title:
+        // safe to send again. (On a record no newer than the refused edit's base, it waits instead; see
+        // A_refused_edit_is_not_settled_from_a_cloud_record_older_than_the_cloud_copy.)
+        var moved = connection.CreateCommand();
+        moved.CommandText = """
+            UPDATE personal_cloud_workspace_records SET entity_version=entity_version+1,
+              canonical_json=json_set(canonical_json,'$.entityVersion',entity_version+1)
+            WHERE instance_id=@i AND kind='tasks' AND entity_id='task_second'
+            """;
+        moved.Parameters.AddWithValue("@i", Instance);
+        Assert.Equal(1, await moved.ExecuteNonQueryAsync());
         Assert.Equal(1, await store.AutoResolvePersonalCloudTaskConflictsAsync(Instance));
         Assert.Equal("task_test", Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance)).TaskId);
         Assert.Contains(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), r => r.MutationId == first.MutationId && r.CanonicalJson == first.CanonicalJson);
@@ -953,6 +964,61 @@ public sealed partial class PersonalCloudBatchSyncTests
             Assert.Equal(1, (await client.SyncAsync()).PushedMutations);
         }
         Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+    }
+
+    [Fact]
+    public async Task A_card_shows_what_another_computer_wrote_in_the_older_one_field_form()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        handler.CurrentCheckpoint = 2;
+        handler.ChangePageJson = PersonalCloudK0Codec.Serialize(new
+        {
+            protocolVersion = 1, product = "tasks", nextCheckpoint = 2,
+            changes = new[] { new { protocolVersion = 1, product = "tasks", changeSeq = 2, mutationId = "mutation_other_notes",
+                operation = "task.updatedOpenzaFields", entityKind = "task", entityId = "task_test", entityVersion = 2,
+                payload = new { task = new { id = "task_test", notes = "Other computer's notes" } }, serverAcceptedAt = "2026-10-15T00:00:02.000Z" } },
+        });
+        var client = await CreateClientAsync(store, handler);
+        await client.SyncAsync();
+        Assert.Equal("Other computer's notes", (await store.GetTaskAsync("task_test"))!.Notes);
+
+        await PatchAsync(store, "task_test", "notes", "Desktop notes");
+        handler.ConflictEntity = "task_test";
+        handler.ChangePageJson = PersonalCloudK0Codec.Serialize(new { protocolVersion = 1, product = "tasks", nextCheckpoint = 2, changes = Array.Empty<object>() });
+        await client.SyncAsync();
+
+        var field = Assert.Single(Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance)).Fields);
+        Assert.Equal(("notes", "Desktop notes", "Other computer's notes"), (field.Name, field.DesktopValue, field.CloudValue));
+    }
+
+    [Fact]
+    public async Task A_refused_edit_is_not_settled_from_a_cloud_record_older_than_the_cloud_copy()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await PatchAsync(store, "task_test", "notes", "Desktop notes");
+        handler.ConflictEntity = "task_test"; handler.CurrentCheckpoint = 2;
+        // Another computer changed the title in the older one-field form: the version moves on, the record here does not.
+        handler.ChangePageJson = PersonalCloudK0Codec.Serialize(new
+        {
+            protocolVersion = 1, product = "tasks", nextCheckpoint = 2,
+            changes = new[] { new { protocolVersion = 1, product = "tasks", changeSeq = 2, mutationId = "mutation_other_title",
+                operation = "task.updatedOpenzaFields", entityKind = "task", entityId = "task_test", entityVersion = 2,
+                payload = new { task = new { id = "task_test", title = "Other computer's title" } }, serverAcceptedAt = "2026-10-15T00:00:02.000Z" } },
+        });
+
+        var result = await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        // Settling from the outdated record would send the edit again on the old version, to be refused again, with no card.
+        Assert.Equal(1, result.TaskConflictCount);
+        var card = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+
+        // Keeping this desktop's note sends it on the newest version, so the cloud takes it this time.
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, card.TaskId, keepDesktop: true);
+        var patch = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        using var sent = JsonDocument.Parse(patch.CanonicalJson);
+        Assert.Equal(2, sent.RootElement.GetProperty("baseEntityVersion").GetInt64());
+        Assert.Equal("Desktop notes", sent.RootElement.GetProperty("payload").GetProperty("fields").GetProperty("notes").GetString());
     }
 
     [Theory]

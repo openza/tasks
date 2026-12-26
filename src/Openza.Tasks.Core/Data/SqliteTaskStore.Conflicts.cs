@@ -504,12 +504,40 @@ public sealed partial class SqliteTaskStore
                 continue;
             }
             if (conflict.Cloud is null || await HasConflictUploadsAsync(connection, instanceId, conflict.TaskIds, cancellationToken).ConfigureAwait(false) ||
+                // The cloud copy changed since its record was downloaded, so the record can't tell whether nothing would be lost.
+                await CloudRecordIsOutdatedAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false) ||
                 await ConflictReplayRestrictionAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false) is not null ||
                 !conflict.Fields.All(f => JsonNode.DeepEquals(f.Value, conflict.Cloud[f.Key]) || conflict.Base is not null && JsonNode.DeepEquals(conflict.Base[f.Key], conflict.Cloud[f.Key]))) continue;
             await ResolveTaskConflictAsync(connection, instanceId, conflict, true, cancellationToken).ConfigureAwait(false); resolved++;
         }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return resolved;
+    }
+
+    /// <summary>
+    /// The saved cloud record is older than the cloud copy: an edit refused as out of date was based on this very record, or a
+    /// newer version of the task arrived here and waits.
+    /// </summary>
+    private static async Task<bool> CloudRecordIsOutdatedAsync(SqliteConnection connection, string instanceId, ConflictState conflict,
+        CancellationToken cancellationToken)
+    {
+        if (conflict.Cloud?["entityVersion"]?.GetValue<long>() is not { } recorded) return false;
+        // Only matters when something would be sent again: details that already match the record are dropped either way.
+        if (conflict.RejectionCode is null && conflict.Base?["entityVersion"]?.GetValue<long>() == recorded &&
+            conflict.Fields.Any(field => !JsonNode.DeepEquals(field.Value, conflict.Cloud[field.Key]))) return true;
+        return await NewestKnownTaskVersionAsync(connection, instanceId, conflict.Id, cancellationToken).ConfigureAwait(false) > recorded;
+    }
+
+    /// <summary>The newest version of a task known here: applied, or arrived and waiting behind this computer's edits.</summary>
+    private static async Task<long> NewestKnownTaskVersionAsync(SqliteConnection connection, string instanceId, string taskId, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT MAX(COALESCE((SELECT entity_version FROM personal_cloud_entity_versions WHERE instance_id=@i AND product='tasks' AND entity_id=@e),0),
+                COALESCE((SELECT MAX(json_extract(canonical_json,'$.entityVersion')) FROM personal_cloud_deferred_changes WHERE instance_id=@i AND entity_id=@e),0))
+            """;
+        command.Parameters.AddWithValue("@i", instanceId); command.Parameters.AddWithValue("@e", taskId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
     }
 
     /// <summary>
@@ -754,7 +782,10 @@ public sealed partial class SqliteTaskStore
         }
         await DetachPersonalCloudOrphansAsync(connection, instanceId, includeMissing: false, cancellationToken).ConfigureAwait(false);
         if (differing.Count > 0)
-            await AppendWorkspaceMutationAsync(connection, instanceId, conflict.DeviceId, "task.patch", conflict.Id, conflict.Cloud!["entityVersion"]!.GetValue<long>(), new { fields = differing }, cancellationToken).ConfigureAwait(false);
+            // Built on the newest version known here: one that arrived behind the parked edits is newer than the saved record.
+            await AppendWorkspaceMutationAsync(connection, instanceId, conflict.DeviceId, "task.patch", conflict.Id,
+                Math.Max(conflict.Cloud!["entityVersion"]!.GetValue<long>(), await NewestKnownTaskVersionAsync(connection, instanceId, conflict.Id, cancellationToken).ConfigureAwait(false)),
+                new { fields = differing }, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task ResolveProjectMoveConflictAsync(SqliteConnection connection, string instanceId, ConflictState conflict, CancellationToken cancellationToken)
