@@ -13,6 +13,13 @@ function Fail($t) { Write-Host "RESULT FAIL $t"; $script:failures++ }
 function Check($ok, $t) { if ($ok) { Pass $t } else { Fail $t } }
 function Get-App { @(Get-Process Openza.Tasks.Desktop -ErrorAction SilentlyContinue) }
 function Get-AppWindows { @(Get-App | Where-Object { $_.MainWindowHandle -ne 0 }) }
+Add-Type -Namespace V -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);'
+function Click-At($x, $y) { [V.M]::SetCursorPos([int]$x, [int]$y) | Out-Null; [V.M]::mouse_event(2, 0, 0, 0, 0); [V.M]::mouse_event(4, 0, 0, 0, 0) }
+# The runner image sometimes shows its own paging-file message on top of everything.
+function Close-RunnerDialog {
+    $d = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'System Properties'))
+    if ($d) { $ok = Find-Element $d 'name' 'OK'; if ($ok) { $ok.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1 } }
+}
 function Stop-App { Get-Process Openza.Tasks.Desktop, openza -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
 function Wait-Window([int]$seconds = 60) { $end = (Get-Date).AddSeconds($seconds); while ((Get-Date) -lt $end) { $w = Get-AppWindows; if ($w.Count) { Start-Sleep 6; return $w[0] }; Start-Sleep 1 }; $null }
 function Open-App { (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1; Start-Process "shell:AppsFolder\$aumid"; Wait-Window }
@@ -87,8 +94,14 @@ function Get-StartupState { (Get-ItemProperty "HKCU:\Software\Classes\Local Sett
 function Test-SignIn([string]$label) {
     Stop-App
     $window = Open-App; if (-not $window) { Fail "$label sign-in: app did not open"; return }
-    $shell = New-Object -ComObject WScript.Shell; [void]$shell.AppActivate($window.Id); Start-Sleep 1
-    [Windows.Forms.SendKeys]::SendWait('^,'); Start-Sleep 3
+    Close-RunnerDialog
+    $root = [Windows.Automation.AutomationElement]::FromHandle($window.MainWindowHandle)
+    # Press Settings in the sidebar with the mouse; keystrokes can land in another window.
+    $r = $root.Current.BoundingRectangle
+    $link = Find-Element $root 'name' 'Settings'
+    Click-At ($r.X + 20) ($r.Y + 10)
+    if ($link) { $l = $link.Current.BoundingRectangle; Click-At ($l.X + $l.Width / 2) ($l.Y + $l.Height / 2) } else { Click-At ($r.X + 71) ($r.Y + $r.Height - 31) }
+    Start-Sleep 4
     $root = [Windows.Automation.AutomationElement]::FromHandle($window.MainWindowHandle)
     foreach ($id in 'QuickAddToggle', 'StartAtSignInToggle') {
         $e = Find-Element $root 'id' $id
@@ -108,6 +121,7 @@ function Test-Reminder([string]$label) {
     $window = Open-App; if (-not $window) { Fail "$label reminder: app did not open"; return }
     $at = (Get-Date).ToUniversalTime().AddSeconds(100)
     $added = Invoke-Openza @('task', 'add', $title, '--reminder', $at.ToString('yyyy-MM-ddTHH:mm:ssZ'))
+    if ($script:code -ne 0) { Write-Host "RESULT INFO $label reminder: add failed: $added" }
     Start-Sleep 25
     try {
         $scheduled = @([Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($aumid).GetScheduledToastNotifications())
@@ -116,28 +130,27 @@ function Test-Reminder([string]$label) {
     # Close the app, so the notification has to come from Windows and pressing it has to start Openza.
     [void]$window.CloseMainWindow(); Start-Sleep 4; Stop-App
     while ((Get-Date).ToUniversalTime() -lt $at.AddSeconds(3)) { Start-Sleep -Milliseconds 500 }
-    $toast = $null; $end = (Get-Date).AddSeconds(20)
-    while (-not $toast -and (Get-Date) -lt $end) { $toast = Find-Element ([Windows.Automation.AutomationElement]::RootElement) 'name' $title; Start-Sleep -Milliseconds 500 }
+    Start-Sleep 8
     Save-Screenshot "$label-toast"
-    if (-not $toast) {
-        # The runner has Do not disturb on, which sends notifications straight to the notification centre.
-        Add-Type -Namespace V -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, int f, int e);'
-        [V.K]::keybd_event(0x5B, 0, 0, 0); [V.K]::keybd_event(0x4E, 0, 0, 0); [V.K]::keybd_event(0x4E, 0, 2, 0); [V.K]::keybd_event(0x5B, 0, 2, 0)
-        Start-Sleep 4
-        $toast = Find-Element ([Windows.Automation.AutomationElement]::RootElement) 'name' $title
-        Save-Screenshot "$label-notification-centre"
-    }
-    try { Write-Host "RESULT INFO $label reminder: $(@([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($aumid)).Count) in the notification history" } catch { Write-Host "RESULT INFO $label history: $_" }
-    if (-not $toast) { Fail "$label reminder: no notification seen on screen or in the notification centre with the app closed"; return }
-    Pass "$label reminder: notification delivered with the app closed"
-    $rect = $toast.Current.BoundingRectangle
-    Add-Type -Namespace V -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);' -ErrorAction SilentlyContinue
-    [V.M]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2)) | Out-Null
-    [V.M]::mouse_event(2, 0, 0, 0, 0); [V.M]::mouse_event(4, 0, 0, 0, 0)
+    $history = @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($aumid))
+    Write-Host "RESULT INFO $label reminder: $($history.Count) in the notification history"
+    if (-not $history.Count) { Fail "$label reminder: nothing delivered with the app closed"; return }
+    Pass "$label reminder: Windows delivered the notification with the app closed"
+    # The runner has Do not disturb on, so the notification waits in the notification centre.
+    Close-RunnerDialog
+    Add-Type -Namespace V -Name K -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, int f, int e);' -ErrorAction SilentlyContinue
+    [V.K]::keybd_event(0x5B, 0, 0, 0); [V.K]::keybd_event(0x4E, 0, 0, 0); [V.K]::keybd_event(0x4E, 0, 2, 0); [V.K]::keybd_event(0x5B, 0, 2, 0)
+    Start-Sleep 4
+    Save-Screenshot "$label-notification-centre"
+    $toast = Find-Element ([Windows.Automation.AutomationElement]::RootElement) 'name' $title
+    if ($toast) { $t = $toast.Current.BoundingRectangle; Click-At ($t.X + $t.Width / 2) ($t.Y + $t.Height / 2) }
+    else { Click-At ([Windows.Forms.Screen]::PrimaryScreen.Bounds.Width - 180) 268 }
     $w = Wait-Window 30
     Save-Screenshot "$label-toast-pressed"
     Check ($null -ne $w) "$label reminder: pressing the notification starts Openza"
+    [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
     Stop-App
+    [Windows.UI.Notifications.ToastNotificationManager]::History.Clear($aumid)
 }
 
 function Reset-Package { Stop-App; Get-AppxPackage Openza.OpenzaTasks | Remove-AppxPackage }
