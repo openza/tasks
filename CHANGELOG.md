@@ -18,6 +18,7 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ### Fixed
 - The Windows taskbar shows the Openza icon by itself, without a blue square behind it.
+- After a Personal Cloud update, adding a Todoist or Microsoft To Do task no longer fails because another of your computers only listed it. A task that was held back for that reason is sent again, with what you did to it since.
 - A task you added and then deleted, which Personal Cloud had refused, no longer asks you to decide anything, and it stays deleted. Before, "Use cloud version" brought it back.
 - When two copies of a Todoist or Microsoft To Do task differ only because one still has an old date or priority from that app, Openza uses the current one without asking.
 - Notes on a Microsoft To Do task you add are now copied into the task's notes, so they stay even if the task is later removed in Microsoft To Do.

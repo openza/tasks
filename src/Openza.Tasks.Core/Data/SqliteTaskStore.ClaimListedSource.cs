@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.PersonalCloud;
@@ -53,17 +54,29 @@ public sealed partial class SqliteTaskStore
         // Cleared first: a change queued while the card is open would be parked again.
         await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id=@id",
             cancellationToken, ("@i", instanceId), ("@id", conflict.Id)).ConfigureAwait(false);
-        foreach (var json in parked)
+        // Each change is queued as it was, under a new ID and the next sequence numbers. Nothing of it was accepted.
+        var sequence = long.Parse(await ScalarTextAsync(connection,
+            "SELECT CAST(next_device_sequence AS TEXT) FROM personal_cloud_device_state WHERE instance_id=@i AND device_id=@d",
+            cancellationToken, ("@i", instanceId), ("@d", conflict.DeviceId)).ConfigureAwait(false) ?? "1", CultureInfo.InvariantCulture);
+        foreach (var row in parked)
         {
-            var mutation = JsonNode.Parse(json)!;
-            var queued = await AppendWorkspaceMutationAsync(connection, instanceId, conflict.DeviceId, mutation["operation"]!.GetValue<string>(),
-                conflict.Id, mutation["baseEntityVersion"]?.GetValue<long>(), mutation["payload"]!, cancellationToken).ConfigureAwait(false);
-            var previous = mutation["mutationId"]!.GetValue<string>();
+            var mutation = JsonNode.Parse(row)!.AsObject();
+            var previous = mutation["mutationId"]!.GetValue<string>(); var id = $"mutation_{Guid.NewGuid():N}";
+            mutation["mutationId"] = id; mutation["deviceSequence"] = sequence;
+            var json = PersonalCloudK0Codec.Canonicalize(mutation.ToJsonString());
+            await WorkspaceExecuteAsync(connection, """
+                INSERT INTO personal_cloud_outbox(mutation_id,product,instance_id,device_id,device_sequence,operation,entity_id,canonical_json,canonical_hash,created_at)
+                VALUES(@m,'tasks',@i,@d,@q,@o,@e,@j,@h,@a)
+                """, cancellationToken, ("@m", id), ("@i", instanceId), ("@d", conflict.DeviceId), ("@q", sequence++),
+                ("@o", mutation["operation"]!.GetValue<string>()), ("@e", conflict.Id), ("@j", json), ("@h", PersonalCloudK0Codec.ComputeCanonicalHash(json)),
+                ("@a", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "UPDATE personal_cloud_workspace_indirect_versions SET mutation_id=@n WHERE mutation_id=@m",
-                cancellationToken, ("@n", queued.MutationId), ("@m", previous)).ConfigureAwait(false);
+                cancellationToken, ("@n", id), ("@m", previous)).ConfigureAwait(false);
             await WorkspaceExecuteAsync(connection, "UPDATE personal_cloud_provider_attempts SET result_mutation_id=@n WHERE result_mutation_id=@m",
-                cancellationToken, ("@n", queued.MutationId), ("@m", previous)).ConfigureAwait(false);
+                cancellationToken, ("@n", id), ("@m", previous)).ConfigureAwait(false);
         }
+        await WorkspaceExecuteAsync(connection, "UPDATE personal_cloud_device_state SET next_device_sequence=@q WHERE instance_id=@i AND device_id=@d",
+            cancellationToken, ("@q", sequence), ("@i", instanceId), ("@d", conflict.DeviceId)).ConfigureAwait(false);
         await WorkspaceExecuteAsync(connection, """
             INSERT INTO personal_cloud_workspace_records(instance_id,kind,entity_id,entity_version,canonical_json) VALUES(@i,@k,@id,0,'{}')
             """, cancellationToken, ("@i", instanceId), ("@k", ClaimResendRecordKind), ("@id", conflict.Id)).ConfigureAwait(false);

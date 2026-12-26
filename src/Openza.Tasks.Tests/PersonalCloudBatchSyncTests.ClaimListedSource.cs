@@ -7,7 +7,8 @@ namespace Openza.Tasks.Tests;
 /// <summary>A newer cloud accepts a task for an item another computer only listed, so a parked one is sent again.</summary>
 public sealed partial class PersonalCloudBatchSyncTests
 {
-    private static string ClaimCapabilities(Handler handler) => Workspace(handler.SchemaVersion) + ""","sourceClaim":{"protocolVersion":1}}""";
+    private static string ClaimCapabilities(Handler handler) =>
+        handler.CapabilityOverride![..^1] + ",\"sourceClaim\":{\"protocolVersion\":1}}";
 
     [Fact]
     public async Task A_task_refused_for_a_listed_item_is_sent_again_with_its_tick_once_the_cloud_can_take_it()
