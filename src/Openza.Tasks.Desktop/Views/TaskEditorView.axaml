@@ -408,6 +408,12 @@
                             </Grid>
                         </StackPanel>
                     </Expander>
+                    <Expander x:Name="KeptToDoNotesSection" Header="Notes from Microsoft To Do" HorizontalAlignment="Stretch" IsVisible="{Binding HasKeptToDoNotes}">
+                        <StackPanel Spacing="6">
+                            <SelectableTextBlock Text="{Binding SourceTaskDescription}" TextWrapping="Wrap" />
+                            <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Too long to copy into the task's notes. Read only, on this computer." TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Expander>
                     <Expander x:Name="TaskInformationSection" Header="Task information" HorizontalAlignment="Stretch" IsVisible="{Binding HasLocalTaskMetadata}">
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
                             <StackPanel Spacing="3"><TextBlock Classes="field-label" Text="Created"/><TextBlock Text="{Binding LocalTaskCreated}" TextWrapping="Wrap"/></StackPanel>

@@ -14,6 +14,18 @@ Import sets `msToDoStepsApplied` in the parent task's source metadata. Previousl
 
 To Do adoption and backfill write only local child rows and the applied marker. They never resolve a cloud target, take a Personal Cloud authoring lease, or queue cloud mutations. Normal Personal Cloud sync downloads capabilities and the workspace baseline first, then publishes unpublished children through existing task-create, parent-relationship and completion mutations, with consecutive per-entity versions in workspace and legacy modes. This also avoids seeding workspace metadata before an upgraded cloud's versions have downloaded. Cloud catalog adoption applies the same one-time mapping. No changes to Todoist source-label or task behavior are made.
 
+## Notes
+
+Adding a task copies its Microsoft To Do notes, trimmed, into the task's own Notes,
+so they stay after the link is gone (the task deleted in To Do or no longer
+returned by it). The copy is made once. Later To Do changes show under Source and
+do not change Notes; Openza edits are never sent to To Do. Tasks added before this
+behavior are not changed. Notes over 4,096 UTF-8 bytes, the Personal Cloud limit,
+are not copied. They show under Source while the task is linked. Once a sync no
+longer finds it in To Do, they show read-only, in full, under "Notes from
+Microsoft To Do" on the computer that added the task (this also covers long notes
+on tasks added earlier).
+
 ## Reminders
 
 Microsoft To Do reminders import once into an editable local Reminder field. Enabled

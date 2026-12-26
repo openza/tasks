@@ -63,8 +63,7 @@ public static class WindowsCredentialContinuity
                 var prepared = candidate is null ? null : await PrepareAccountCacheAsync(candidate, account, clientId, tenantId).ConfigureAwait(false);
                 if (prepared is null)
                 {
-                    notices.Add(feature == "todo" ? "Microsoft To Do cache was not imported. Sign in again if requested; its original cache and tasks were retained."
-                        : "OneDrive cache was not imported. Sign in again if requested; its original cache and backup settings were retained.");
+                    notices.Add(feature == "todo" ? WindowsMoveNotice.ToDo : WindowsMoveNotice.OneDrive);
                     if (existing is not null && candidate is not null) CryptographicOperations.ZeroMemory(candidate);
                     continue;
                 }
