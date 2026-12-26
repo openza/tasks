@@ -1,0 +1,31 @@
+# Throwaway check of pressing a reminder with Openza closed; this branch is not meant to be merged.
+name: Verify reminder press
+
+on:
+  push:
+    branches: [claude/verify-reminder-press]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: after
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: before
+          ref: main
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build main and the fix, with a trace
+        shell: pwsh
+        run: ./after/tools/verify/press-build.ps1 -Work '${{ runner.temp }}\verify'
+      - name: Press reminders with Openza closed
+        shell: powershell
+        run: ./after/tools/verify/press-run.ps1 -Work '${{ runner.temp }}\verify'
