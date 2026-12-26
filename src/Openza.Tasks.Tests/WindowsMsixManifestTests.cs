@@ -30,7 +30,8 @@ public sealed class WindowsMsixManifestTests
         var script = File.ReadAllText(Path.Combine(root, "scripts/windows/package-msix.ps1"));
         Assert.Contains("src/Openza.Tasks.Cli/Openza.Tasks.Cli.csproj", script);
         Assert.Contains("src/Openza.Tasks.Cli/Openza.Tasks.Cli.Package.csproj", script);
-        Assert.Contains("$cliLayout = Join-Path $layout 'cli'", script);
+        Assert.Contains("$cliLayout = Join-Path $build 'cli'", script);
+        Assert.Contains("publish different copies", script);
         Assert.Contains("CLI publish failed", script);
         foreach (var file in new[] { "openza.exe", "openza.dll", "openza.deps.json", "openza.runtimeconfig.json" })
             Assert.Contains($"'{file}'", script);
@@ -88,7 +89,7 @@ public sealed class WindowsMsixManifestTests
         XNamespace uap3 = "http://schemas.microsoft.com/appx/manifest/uap/windows10/3";
         var aliasExtension = app.Descendants(uap3 + "Extension").Single();
         Assert.Equal("windows.appExecutionAlias", (string?)aliasExtension.Attribute("Category"));
-        Assert.Equal(@"cli\openza.exe", (string?)aliasExtension.Attribute("Executable"));
+        Assert.Equal("openza.exe", (string?)aliasExtension.Attribute("Executable"));
         XNamespace desktopAlias = "http://schemas.microsoft.com/appx/manifest/desktop/windows10";
         Assert.Equal(channel == "Dev" ? "openza-dev.exe" : "openza.exe",
             (string?)aliasExtension.Descendants(desktopAlias + "ExecutionAlias").Single().Attribute("Alias"));

@@ -59,7 +59,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="('$(OpenzaWindowsContinuity)' == 'Dev' or '$(OpenzaWindowsContinuity)' == 'Production')">
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.0.1" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.0.20" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.7" />
   </ItemGroup>
 

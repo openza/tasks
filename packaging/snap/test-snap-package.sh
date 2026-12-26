@@ -29,16 +29,12 @@ grep -Fq 'extensions: [gnome]' "$manifest"
 test "$(grep -Fc "version: '2.0.0'" "$manifest")" -eq 1
 test "$(grep -Ec "^[[:space:]]+Version: '2.0.0'$" "$manifest")" -eq 2
 test "$(grep -Ec "^[[:space:]]+InformationalVersion: '2.0.0'$" "$manifest")" -eq 2
-test "$(grep -Fc "'.openza-channel': opt/openza-tasks/" "$manifest")" -eq 2
-grep -Fq "'Openza.Tasks.Desktop': opt/openza-tasks/desktop/Openza.Tasks.Desktop" "$manifest"
-grep -Fq "'openza': opt/openza-tasks/cli/openza" "$manifest"
+test "$(grep -Fc 'mv "$CRAFT_PART_INSTALL.publish" "$CRAFT_PART_INSTALL/opt/openza-tasks/app"' "$manifest")" -eq 2
 grep -Fq 'expected_channel="${2:-Production}"' "$repo_root/packaging/snap/build-local-snap.sh"
 grep -Fq 'OpenzaPackagingProfile: Preview' "$repo_root/packaging/snap/build-personal-cloud-preview-snap.sh"
 grep -Fq 'openza-tasks_pcdev' "$repo_root/docs/snap-release.md"
-grep -Fq 'SNAP_USER_COMMON/dotnet/desktop' "$repo_root/snap/local/openza-tasks-launch"
-grep -Fq 'SNAP_USER_COMMON/dotnet/cli' "$repo_root/snap/local/openza-cli-launch"
-grep -Fq 'opt/openza-tasks/desktop/Openza.Tasks.Desktop' "$repo_root/snap/local/openza-tasks-launch"
-grep -Fq 'opt/openza-tasks/cli/openza' "$repo_root/snap/local/openza-cli-launch"
+grep -Fq 'opt/openza-tasks/app/Openza.Tasks.Desktop' "$repo_root/snap/local/openza-tasks-launch"
+grep -Fq 'opt/openza-tasks/app/openza' "$repo_root/snap/local/openza-cli-launch"
 grep -Fqx 'Exec=openza-tasks' "$repo_root/snap/gui/openza-tasks.desktop"
 grep -Fqx 'Icon=${SNAP}/meta/gui/openza-tasks.png' "$repo_root/snap/gui/openza-tasks.desktop"
 grep -Fq '<launchable type="desktop-id">openza-tasks.desktop</launchable>' "$repo_root/snap/gui/com.openza.Tasks.metainfo.xml"
