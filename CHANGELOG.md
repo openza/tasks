@@ -7,6 +7,7 @@ All notable changes to Openza Tasks will be documented in this file.
 ### Fixed
 - Notes on a Microsoft To Do task you add are now copied into the task's notes, so they stay even if the task is later removed in Microsoft To Do.
 - Notes too long to copy (over about 4,000 characters) stay readable on your computer under "Notes from Microsoft To Do" after the task is removed there.
+- `openza project list --format json` now includes each project's `status`, so completed projects can be told apart from active ones.
 
 ## [2.0.0] - 2026-12-25
 

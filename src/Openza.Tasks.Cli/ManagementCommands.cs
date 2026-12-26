@@ -82,7 +82,7 @@ internal static partial class OpenzaCli
             var counts = await context.Service.ListProjectWorkflowCountsAsync(cancellationToken);
             var data = projects.Select(project => new
             {
-                project.Id, project.Name, Detail = project.SpaceId, project.Description,
+                project.Id, project.Name, Detail = project.SpaceId, project.Description, Status = project.EffectiveStatus,
                 OpenStatusCounts = counts.GetValueOrDefault(project.Id),
             });
             var rows = projects.Select(project => new[] { project.Id, project.Name, project.SpaceId });
