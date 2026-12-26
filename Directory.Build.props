@@ -16,6 +16,9 @@
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <NeutralLanguage>en-US</NeutralLanguage>
     <Deterministic>true</Deterministic>
+    <!-- Snap builds the app and the command line in separate folders and then stages them
+         together, so what they both compile must not depend on where it was built. -->
+    <PathMap Condition="'$(OpenzaPackagingProfile)' != ''">$(MSBuildThisFileDirectory)=/_/</PathMap>
     <!-- Release builds pass Version explicitly; this default keeps local and Dev
          builds on the current Desktop version for cloud release compatibility. -->
     <Version Condition="'$(Version)' == ''">2.0.0</Version>
