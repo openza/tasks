@@ -1322,7 +1322,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     }
 
     /// <param name="allowHeldForConnectedApps">For a cloud baseline: tasks held until this computer has access to connected
-    /// apps were never in the cloud, so the baseline leaves them alone.</param>
+    /// apps, or until a too-long note is shortened, wait here for their own reason, so the baseline leaves them alone.</param>
     private static async Task EnsureNoPendingPersonalCloudIntentsAsync(
         SqliteConnection connection, string? instanceId, CancellationToken cancellationToken, bool allowHeldForConnectedApps = false)
     {
@@ -1335,7 +1335,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         const string active = "(@i IS NULL OR instance_id=@i)";
         command.CommandText = $"SELECT (SELECT COUNT(*) FROM personal_cloud_outbox WHERE product='tasks' AND acknowledged_at IS NULL AND {active})" +
             (await TableExistsAsync(connection, "personal_cloud_task_conflicts", cancellationToken).ConfigureAwait(false) ? $" + (SELECT COUNT(*) FROM personal_cloud_task_conflicts WHERE {active}" +
-                (allowHeldForConnectedApps ? $" AND NOT EXISTS(SELECT 1 FROM personal_cloud_task_conflicts h WHERE h.instance_id=personal_cloud_task_conflicts.instance_id AND h.entity_id=personal_cloud_task_conflicts.entity_id AND h.rejection_code='{HeldForConnectedApps}'))" : ")") : "") +
+                (allowHeldForConnectedApps ? $" AND NOT EXISTS(SELECT 1 FROM personal_cloud_task_conflicts h WHERE h.instance_id=personal_cloud_task_conflicts.instance_id AND h.entity_id=personal_cloud_task_conflicts.entity_id AND h.rejection_code IN('{HeldForConnectedApps}','{HeldForLongNote}')))" : ")") : "") +
             (hasCatalogActions ? $" + (SELECT COUNT(*) FROM personal_cloud_provider_intent_actions WHERE phase!='settled' AND {active})" : "") +
             (hasDeferredTable ? $" + (SELECT COUNT(*) FROM personal_cloud_deferred_changes WHERE {active})" : "") +
             (hasBridgeTable ? $" + (SELECT COUNT(*) FROM personal_cloud_provider_attempts WHERE state NOT IN ('settled','cancelled') AND {active})" : "") +
