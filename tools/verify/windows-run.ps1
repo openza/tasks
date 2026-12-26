@@ -97,10 +97,8 @@ function Test-SignIn([string]$label) {
     Close-RunnerDialog
     $root = [Windows.Automation.AutomationElement]::FromHandle($window.MainWindowHandle)
     # Press Settings in the sidebar with the mouse; keystrokes can land in another window.
-    $r = $root.Current.BoundingRectangle
-    $link = Find-Element $root 'name' 'Settings'
-    Click-At ($r.X + 20) ($r.Y + 10)
-    if ($link) { $l = $link.Current.BoundingRectangle; Click-At ($l.X + $l.Width / 2) ($l.Y + $l.Height / 2) } else { Click-At ($r.X + 71) ($r.Y + $r.Height - 31) }
+    # The gear at the foot of the sidebar; the window is maximised on the runner.
+    Click-At 26 688
     Start-Sleep 4
     $root = [Windows.Automation.AutomationElement]::FromHandle($window.MainWindowHandle)
     foreach ($id in 'QuickAddToggle', 'StartAtSignInToggle') {
@@ -143,10 +141,12 @@ function Test-Reminder([string]$label) {
     Start-Sleep 4
     Save-Screenshot "$label-notification-centre"
     $toast = Find-Element ([Windows.Automation.AutomationElement]::RootElement) 'name' $title
+    if ($toast) { Write-Host "RESULT INFO $label reminder: notification text at $($toast.Current.BoundingRectangle) in $($toast.Current.ClassName)" }
     if ($toast) { $t = $toast.Current.BoundingRectangle; Click-At ($t.X + $t.Width / 2) ($t.Y + $t.Height / 2) }
     else { Click-At ([Windows.Forms.Screen]::PrimaryScreen.Bounds.Width - 180) 268 }
     $w = Wait-Window 30
     Save-Screenshot "$label-toast-pressed"
+    Write-Host "RESULT INFO $label reminder: after pressing, processes: $((Get-Process Openza* -ErrorAction SilentlyContinue | ForEach-Object { "$($_.ProcessName) window=$($_.MainWindowHandle)" }) -join '; ')"
     Check ($null -ne $w) "$label reminder: pressing the notification starts Openza"
     [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
     Stop-App
@@ -156,6 +156,14 @@ function Test-Reminder([string]$label) {
 function Reset-Package { Stop-App; Get-AppxPackage Openza.OpenzaTasks | Remove-AppxPackage }
 function Invoke-Section([string]$name, [scriptblock]$body) { Write-Host "::group::$name"; try { & $body } catch { Fail "$name`: $_ $($_.ScriptStackTrace)" }; Write-Host '::endgroup::' }
 
+Invoke-Section 'The same checks on main, for comparison' {
+    Reset-Package; Add-AppxPackage -Path "$Work\main.msix"
+    [void](Open-App); Stop-App
+    Test-OneWindow 'main'
+    Test-SignIn 'main'
+    Test-Reminder 'main'
+}
+Reset-Package
 Invoke-Section 'Update from the Store release' {
     Add-AppxPackage -Path "$Work\store.msix"
     [void](Open-App); Stop-App
@@ -180,13 +188,6 @@ Invoke-Section 'Fresh install of this change' {
     Test-OneWindow 'fresh'
     Test-SignIn 'fresh'
     Test-Reminder 'fresh'
-}
-Invoke-Section 'The same checks on main, for comparison' {
-    Reset-Package; Add-AppxPackage -Path "$Work\main.msix"
-    [void](Open-App); Stop-App
-    Test-OneWindow 'main'
-    Test-SignIn 'main'
-    Test-Reminder 'main'
 }
 Reset-Package
 Write-Host "RESULT DONE windows failures=$script:failures"

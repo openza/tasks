@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   linux:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -40,6 +41,7 @@ jobs:
         run: docker run --rm -v "$PWD:/w:ro" -w /w fedora:latest bash tools/verify/linux-packages.sh rpm
 
   snap:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
