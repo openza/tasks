@@ -140,6 +140,7 @@ public sealed partial class SqliteTaskStore
         // app's details, so whatever the copy here has that it lacks was set here.
         var askedFor = await AddedAtOurRequestAsync(connection, instanceId, cloudId, cancellationToken).ConfigureAwait(false);
 
+        var (app, appReadAt) = await ReadConnectedAppValuesAsync(connection, conflict.Id, cancellationToken).ConfigureAwait(false);
         var fill = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
         var differing = new Dictionary<string, (JsonNode? Here, JsonNode? There)>(StringComparer.Ordinal);
         foreach (var group in JoinedTaskFieldGroups)
@@ -151,6 +152,20 @@ public sealed partial class SqliteTaskStore
             var takeHere = group.All(name => IsUnset(name, cloud[name])) &&
                 changed.All(name => askedFor || edited.Contains(name) ||
                     JoinSourceFields.TryGetValue(name, out var sourceName) && !SameValue(name, mine[name], source[sourceName]));
+            // A detail the connected app holds needs no choice when one copy shows what the app says now and the other
+            // only still holds what the app said before, so nobody typed it.
+            if (!takeHere && app is not null && group.All(JoinSourceFields.ContainsKey))
+            {
+                bool Shows(JsonObject copy) => group.All(name => SameValue(name, copy[name], app[name]));
+                bool OldAppValue(JsonObject copy, JsonNode snapshot) =>
+                    group.All(name => SameValue(name, copy[name], snapshot[JoinSourceFields[name]]));
+                if (Shows(cloud) && !group.Any(edited.Contains) && OldAppValue(mine, source)) continue;
+                // Only when this computer read the app after the cloud copy's values were read: a failed refresh
+                // leaves older ones here.
+                takeHere = Shows(mine) && cloud["source"] is { } theirs && OldAppValue(cloud, theirs) &&
+                    JoinText(theirs["refreshedAt"]) is { } refreshed && DateTimeOffset.TryParse(refreshed, out var theirsAt) &&
+                    appReadAt >= theirsAt;
+            }
             foreach (var name in changed)
                 if (takeHere) fill[name] = mine[name]?.DeepClone();
                 else differing[name] = (mine[name]?.DeepClone(), cloud[name]?.DeepClone());
@@ -162,9 +177,33 @@ public sealed partial class SqliteTaskStore
         var token = PersonalCloudK0Codec.ComputeCanonicalHash(PersonalCloudK0Codec.Serialize(new
         {
             cloud = cloud.ToJsonString(), mine = mine.ToJsonString(), reminder = cloudLocal.ReminderAt?.ToUnixTimeMilliseconds(),
+            differing = differing.Keys.Order(StringComparer.Ordinal).ToArray(),
             labels = labels.Select(label => label.Id).ToArray(), completedAt = completedAt?.ToUnixTimeMilliseconds(),
         }));
         return new(cloudId, cloud["entityVersion"]!.GetValue<long>(), fill, differing, token) { Labels = labels, CompletedAt = completedAt };
+    }
+
+    /// <summary>What the connected app last told this computer about the task, or null when this computer doesn't see it.</summary>
+    private static async Task<(JsonObject? Values, DateTimeOffset? ReadAt)> ReadConnectedAppValuesAsync(SqliteConnection connection, string taskId,
+        CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT priority,planned_on,planned_at,deadline_on,deadline_at,recurrence_rule,last_seen_at FROM provider_source_items
+            WHERE adopted_task_id=@id AND missing_since IS NULL LIMIT 1
+            """;
+        command.Parameters.AddWithValue("@id", taskId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return (null, null);
+        string? Text(int column) => reader.IsDBNull(column) ? null : reader.GetString(column);
+        DateTimeOffset? Moment(int column) => reader.IsDBNull(column) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(column));
+        return (JsonSerializer.SerializeToNode(new
+        {
+            priority = reader.GetInt32(0),
+            plannedOn = reader.IsDBNull(2) ? Text(1) : null, plannedAt = MomentString(Moment(2)),
+            deadlineOn = reader.IsDBNull(4) ? Text(3) : null, deadlineAt = MomentString(Moment(4)),
+            recurrenceRule = Text(5),
+        })!.AsObject(), ReadDate(reader, 6));
     }
 
     /// <summary>

@@ -4069,7 +4069,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return "Tomorrow";
         }
 
-        return date.Value.ToString("MMM d, yyyy", System.Globalization.CultureInfo.CurrentCulture);
+        return localDate.ToString("MMM d, yyyy", System.Globalization.CultureInfo.CurrentCulture);
     }
 
     private static string FormatTaskDateTime(DateTimeOffset date) =>

@@ -164,4 +164,44 @@ public sealed class DesktopLabelSuggestionTests(EditorTestSession fixture)
             return true;
         }, CancellationToken.None);
     }
+
+    [Fact]
+    public async Task Enter_in_the_title_saves_it_without_leaving_the_box()
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var directory = Path.Combine(Path.GetTempPath(), $"openza-title-enter-{Guid.NewGuid():N}");
+            var store = new SqliteTaskStore(Path.Combine(directory, "tasks.db"));
+            await store.InitializeAsync();
+            await store.UpsertTaskAsync(new() { Id = "a", Title = "Synthetic task" });
+            var preferences = new DesktopPreferencesStore(Path.Combine(directory, "settings.json"));
+            await preferences.SaveAsync(new() { AutomaticSyncEnabled = false, AutomaticRestorePointsEnabled = false, ShowGetStarted = false });
+            var vm = new MainWindowViewModel(store, new InMemoryCredentialStore(), preferencesStore: preferences);
+            var window = new MainWindow(vm) { Width = 1440, Height = 900 };
+            try
+            {
+                window.Show();
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                while (vm.SelectedNavigation is null || vm.IsBusy) await Task.Delay(10, deadline.Token);
+                await vm.SelectNavigationAsync(vm.NavigationItems.Single(item => item.Kind == TaskListKind.Open));
+                await vm.SelectTaskAsync(vm.Tasks.Single(item => item.Task.Id == "a"));
+                window.UpdateLayout();
+                var box = window.FindEditorControl<TextBox>("DetailTitleBox")!;
+                box.Focus();
+                box.Text = "Renamed task";
+
+                window.KeyPressQwerty(Avalonia.Input.PhysicalKey.Enter, Avalonia.Input.RawInputModifiers.None);
+
+                while ((await store.GetTaskAsync("a"))!.Title != "Renamed task") await Task.Delay(10, deadline.Token);
+                Assert.Equal("Renamed task", box.Text);
+            }
+            finally
+            {
+                window.Close();
+                await Task.Delay(100);
+                TestDirectory.Delete(directory);
+            }
+            return true;
+        }, CancellationToken.None);
+    }
 }

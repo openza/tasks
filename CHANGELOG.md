@@ -19,9 +19,14 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ### Fixed
 - A repeating Microsoft To Do task shows its repeat in words, such as "Every day", instead of codes such as "absoluteYearly".
+- Finished tasks that stayed "waiting for Todoist" through Personal Cloud are now confirmed, when Todoist completed them more than about three months ago. Nothing is sent to Todoist for them.
+- A date or time from Todoist or Microsoft To Do no longer shows a day early in the task's source details.
+- Pressing Enter after editing a task's title saves it.
 - The details from Todoist or Microsoft To Do show the priority the way Openza shows it on the task: an ordinary task reads "Normal", not "High" or "Low".
 - The sync result for Microsoft To Do and Todoist says how many tasks were "checked" instead of "updated", because unchanged tasks are counted too.
 - The Windows taskbar shows the Openza icon by itself, without a blue square behind it.
+- A task you added and then deleted, which Personal Cloud had refused, no longer asks you to decide anything, and it stays deleted. Before, "Use cloud version" brought it back.
+- When two copies of a Todoist or Microsoft To Do task differ only because one still has an old date or priority from that app, Openza uses the current one without asking.
 - With Personal Cloud, completing a task soon after adding it from Microsoft To Do or Todoist, before the next sync, now completes it in that app too.
 - Notes on a Microsoft To Do task you add are now copied into the task's notes, so they stay even if the task is later removed in Microsoft To Do.
 - Notes too long to copy (over about 4,000 characters) stay readable on your computer under "Notes from Microsoft To Do" after the task is removed there.

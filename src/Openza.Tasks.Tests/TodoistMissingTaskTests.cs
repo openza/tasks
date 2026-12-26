@@ -154,6 +154,18 @@ public sealed class TodoistMissingTaskTests : IDisposable
     }
 
     [Fact]
+    public async Task Older_history_is_read_past_the_snapshot_period_and_stops_when_the_caller_has_enough()
+    {
+        _todoist.Add("old", "Old").CompletedAt = DateTimeOffset.UtcNow.AddDays(-300);
+        var read = new List<string>();
+
+        await _todoist.Provider.ReadCompletedHistoryAsync(id => { read.Add(id); return id != "old"; });
+
+        Assert.Equal(["old"], read);
+        Assert.InRange(_todoist.CompletedRequests, 3, 4);
+    }
+
+    [Fact]
     public async Task Task_last_seen_before_the_periods_that_were_searched_is_not_called_gone()
     {
         var states = await _todoist.Provider.LookUpTasksAsync([new("ancient", DateTimeOffset.UtcNow.AddYears(-12)), new("recent", DateTimeOffset.UtcNow)]);

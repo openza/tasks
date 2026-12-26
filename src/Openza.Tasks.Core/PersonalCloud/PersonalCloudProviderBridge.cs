@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -30,6 +31,10 @@ public interface IPersonalCloudProviderBridgeService
 public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, PersonalCloudProviderDeliveryClient delivery,
     PersonalCloudConnectionProfile connection)
 {
+    // Reading years of history takes many requests, and a task deleted in the app is never in it.
+    private static readonly TimeSpan HistorySearchInterval = TimeSpan.FromDays(1);
+    private static readonly ConcurrentDictionary<(string Database, string Account, string Hash), DateTimeOffset> SearchedHistory = new();
+
     public async Task<PersonalCloudProviderBridgeResult> RunAsync(IReadOnlyList<PersonalCloudConfiguredProvider> providers,
         CancellationToken cancellationToken = default, Action<string>? report = null)
     {
@@ -85,6 +90,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
         report?.Invoke($"{confirmed + rejected + uncertain + pending} provider requests checked");
         afterRequestedSequence = commands[^1].RequestedChangeSeq;
         var lookups = await LookUpAbsentSourcesAsync(commands, snapshots, providerSnapshots, cancellationToken).ConfigureAwait(false);
+        await FindOldCompletionsAsync(commands, snapshots, lookups, cancellationToken, report).ConfigureAwait(false);
         foreach (var request in commands)
         {
             if (knownSources.Count(item => item.Source.IntegrationKind == request.Source.IntegrationKind &&
@@ -255,7 +261,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
     }
 
     // The cloud knows only a hash of the app's task id. This desktop can ask the app only about tasks it has seen itself.
-    private async Task<IReadOnlyDictionary<string, (ProviderSourceItem Source, ProviderTaskState State)>> LookUpAbsentSourcesAsync(
+    private async Task<Dictionary<string, (ProviderSourceItem Source, ProviderTaskState State)>> LookUpAbsentSourcesAsync(
         IReadOnlyList<PersonalCloudProviderCommand> commands,
         IReadOnlyDictionary<string, (PersonalCloudConfiguredProvider Configuration, IReadOnlyList<ProviderSourceItem> Tasks, DateTimeOffset ObservedAt)> snapshots,
         IReadOnlyDictionary<string, ProviderSnapshot> providerSnapshots, CancellationToken cancellationToken)
@@ -289,6 +295,48 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
             }
         }
         return result;
+    }
+
+    // A request can be about a task that this computer never saw, completed before the period in the snapshot. Its id is
+    // then only in the app's older history. Only completions are matched: finding one confirms the request without
+    // changing anything in the app. A reopen is never sent on the strength of old history.
+    private async Task FindOldCompletionsAsync(IReadOnlyList<PersonalCloudProviderCommand> commands,
+        IReadOnlyDictionary<string, (PersonalCloudConfiguredProvider Configuration, IReadOnlyList<ProviderSourceItem> Tasks, DateTimeOffset ObservedAt)> snapshots,
+        Dictionary<string, (ProviderSourceItem Source, ProviderTaskState State)> lookups, CancellationToken cancellationToken, Action<string>? report)
+    {
+        foreach (var (integrationId, snapshot) in snapshots)
+        {
+            if (snapshot.Configuration.Provider is not ICompletedHistoryProvider provider) continue;
+            var now = DateTimeOffset.UtcNow;
+            var wanted = commands.Where(command => command.Command == "complete" && command.Source.IntegrationKind == integrationId &&
+                    !lookups.ContainsKey(command.TaskId) && FindSources(snapshot.Tasks, command.Source).Length == 0 &&
+                    !(SearchedHistory.TryGetValue((store.DatabasePath, snapshot.Configuration.AccountBinding, command.Source.ExternalIdHash), out var at) && now - at < HistorySearchInterval))
+                .GroupBy(command => command.Source.ExternalIdHash, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
+            if (wanted.Count == 0) continue;
+            report?.Invoke($"Looking through older {IntegrationIds.DisplayName(integrationId)} history");
+            try
+            {
+                await provider.ReadCompletedHistoryAsync(id =>
+                {
+                    var source = new ProviderSourceItem
+                    {
+                        Id = id, IntegrationId = integrationId, ProviderConnectionId = provider.ProviderConnectionId,
+                        ExternalId = id, ProviderTaskId = id, Title = string.Empty, CompletionState = TaskCompletionState.Completed,
+                    };
+                    if (wanted.Remove(SafeIdentity(source), out var found))
+                        foreach (var command in found) lookups[command.TaskId] = (source, ProviderTaskState.Completed);
+                    return wanted.Count > 0;
+                }, cancellationToken).ConfigureAwait(false);
+                // The whole history was read. What is still missing is not asked about again for a while.
+                foreach (var hash in wanted.Keys) SearchedHistory[(store.DatabasePath, snapshot.Configuration.AccountBinding, hash)] = now;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException ||
+                exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+            {
+                // What was found is kept. The next sync looks for the rest.
+            }
+        }
     }
 
     private static string SafeIdentity(ProviderSourceItem task) => Convert.ToHexString(SHA256.HashData(

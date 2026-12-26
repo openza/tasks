@@ -8,7 +8,7 @@ using Openza.Tasks.Core.Models;
 
 namespace Openza.Tasks.Core.Sync;
 
-public sealed class TodoistProvider(HttpClient httpClient, string accessToken, string providerConnectionId = "todoist_default") : ITaskDateUpdateProvider, ITaskTitleUpdateProvider, ITaskProjectMoveProvider, ITaskLookupProvider
+public sealed class TodoistProvider(HttpClient httpClient, string accessToken, string providerConnectionId = "todoist_default") : ITaskDateUpdateProvider, ITaskTitleUpdateProvider, ITaskProjectMoveProvider, ITaskLookupProvider, ICompletedHistoryProvider
 {
     private const string BaseUrl = "https://api.todoist.com/api/v1";
     private const int PageSize = 200;
@@ -107,6 +107,19 @@ public sealed class TodoistProvider(HttpClient httpClient, string accessToken, s
             // Tasks without an answer keep their link. The next sync asks again.
         }
         return states;
+    }
+
+    public async Task ReadCompletedHistoryAsync(Func<string, bool> read, CancellationToken cancellationToken = default)
+    {
+        // The snapshot already covers the latest period. Todoist accepts only a limited period in one request.
+        var until = DateTimeOffset.UtcNow.AddDays(1 - CompletedWindowDays);
+        for (var window = 0; window < MaxCompletedWindows; window++)
+        {
+            using var completed = await SendPagedJsonAsync(BuildCompletedTasksPath(until), cancellationToken).ConfigureAwait(false);
+            foreach (var item in completed.RootElement.EnumerateArray())
+                if ((GetString(item, "task_id") ?? GetString(item, "id")) is { } id && !read(id)) return;
+            until = until.AddDays(1 - CompletedWindowDays);
+        }
     }
 
     public async Task CompleteTaskAsync(PendingCompletion completion, CancellationToken cancellationToken = default)
