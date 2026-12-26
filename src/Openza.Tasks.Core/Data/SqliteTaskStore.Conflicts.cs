@@ -562,10 +562,11 @@ public sealed partial class SqliteTaskStore
         conflict.RejectionCode is not (null or "entity_exists") &&
         conflict.Operations.Any(operation => operation is "task.delete" or "task.purge");
 
-    /// <summary>In Recently deleted, or gone altogether: a task restored since is neither.</summary>
+    /// <summary>In Recently deleted, hidden by a delete from before that existed, or gone: a task restored since is none of these.</summary>
     private static async Task<bool> IsDeletedHereAsync(SqliteConnection connection, string taskId, CancellationToken cancellationToken) =>
         await ScalarTextAsync(connection, """
             SELECT id FROM tasks WHERE id=@id AND NOT EXISTS(SELECT 1 FROM recently_deleted_tasks WHERE task_id=@id)
+              AND NOT EXISTS(SELECT 1 FROM personal_cloud_tombstones WHERE product='tasks' AND entity_id=@id)
             """, cancellationToken, ("@id", taskId)).ConfigureAwait(false) is null;
 
     private static bool IsDuplicateRepeatFinish(ConflictState conflict)
@@ -739,7 +740,9 @@ public sealed partial class SqliteTaskStore
         await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks' AND entity_id IN(SELECT value FROM json_each(@ids))", cancellationToken, ("@i", instanceId),
             ("@ids", JsonSerializer.Serialize(records.Where(r => r["deletedAt"] is null).Select(r => r["id"]!.GetValue<string>())))).ConfigureAwait(false);
         var record = (conflict.Cloud ?? conflict.Base)?.DeepClone().AsObject();
-        if (record?["deletedAt"] is null)
+        // Without a Recently deleted entry, the tombstone is all that keeps a deleted task hidden.
+        if (record?["deletedAt"] is null && !(staysDeleted.Contains(conflict.Id) &&
+            await ScalarTextAsync(connection, "SELECT task_id FROM recently_deleted_tasks WHERE task_id=@id", cancellationToken, ("@id", conflict.Id)).ConfigureAwait(false) is null))
             await WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks' AND entity_id=@e", cancellationToken, ("@i", instanceId), ("@e", conflict.Id)).ConfigureAwait(false);
         var differing = new Dictionary<string, object?>();
         if (keepDesktop)

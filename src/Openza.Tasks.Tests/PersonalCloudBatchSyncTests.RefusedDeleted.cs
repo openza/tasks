@@ -46,6 +46,58 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Contains(await store.GetTasksAsync(new TaskQuery()), t => t.Id == task.Id);
     }
 
+    [Fact]
+    public async Task A_refused_task_deleted_before_Recently_deleted_existed_stays_deleted()
+    {
+        var (store, _) = await ConflictStoreAsync();
+        var task = new TaskItem { Id = "task_refused_old", Title = "Made up", SpaceId = "space_test" };
+        await store.CreateRichTaskWithPersonalCloudIntentAsync(task, Instance, Device, null);
+        var create = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.True(await store.ParkRejectedPersonalCloudTaskAsync(create, "invalid_transition", default));
+        // Version 1.8.1 kept the row and hid it with a tombstone.
+        await store.DeleteTaskWithPersonalCloudIntentAsync(task.Id, DateTimeOffset.UtcNow, 1, Instance, Device);
+        Assert.DoesNotContain(await store.GetTasksAsync(new TaskQuery()), t => t.Id == task.Id);
+
+        Assert.Equal(1, await store.AutoResolvePersonalCloudTaskConflictsAsync(Instance));
+
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.DoesNotContain(await store.GetTasksAsync(new TaskQuery()), t => t.Id == task.Id);
+        await store.StageUnpublishedTasksForPersonalCloudAsync(Instance, Device);
+        Assert.DoesNotContain(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), entry => entry.EntityId == task.Id);
+    }
+
+    // The connected app stopped listing the task, so it was unlinked and then deleted, while another computer's
+    // copy of the same item is in the cloud.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_deleted_refused_copy_clears_and_the_other_computers_copy_stays(bool completedThere)
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: null, notesInCloud: null, changeCloud: cloud =>
+        {
+            if (!completedThere) return;
+            cloud["completionState"] = "completed";
+            cloud["completedAt"] = "2026-10-20T10:00:00.000Z";
+        });
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            var unlink = connection.CreateCommand();
+            unlink.CommandText = "UPDATE tasks SET integration_id='openza_tasks',provider_connection_id=NULL,source_integration_id=NULL,source_external_id=NULL WHERE id='task_refused_copy'";
+            await unlink.ExecuteNonQueryAsync();
+        }
+        await store.DeleteTaskWithPersonalCloudIntentAsync("task_refused_copy", DateTimeOffset.UtcNow, 1, Instance, Device);
+
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        var tasks = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All });
+        Assert.DoesNotContain(tasks, t => t.Id == "task_refused_copy");
+        Assert.NotNull(await store.GetTaskAsync("task_cloud_copy"));
+        Assert.DoesNotContain(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), entry => entry.EntityId == "task_cloud_copy");
+    }
+
     private static async Task<TaskItem> RefusedThenDeletedAsync(SqliteTaskStore store, bool permanently)
     {
         var task = new TaskItem { Id = "task_refused_deleted", Title = "Made up", SpaceId = "space_test" };
