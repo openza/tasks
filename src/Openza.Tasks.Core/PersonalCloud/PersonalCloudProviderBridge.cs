@@ -33,7 +33,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
 {
     // Reading years of history takes many requests, and a task deleted in the app is never in it.
     private static readonly TimeSpan HistorySearchInterval = TimeSpan.FromDays(1);
-    private static readonly ConcurrentDictionary<(string Database, string Hash), DateTimeOffset> SearchedHistory = new();
+    private static readonly ConcurrentDictionary<(string Database, string Account, string Hash), DateTimeOffset> SearchedHistory = new();
 
     public async Task<PersonalCloudProviderBridgeResult> RunAsync(IReadOnlyList<PersonalCloudConfiguredProvider> providers,
         CancellationToken cancellationToken = default, Action<string>? report = null)
@@ -310,7 +310,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
             var now = DateTimeOffset.UtcNow;
             var wanted = commands.Where(command => command.Command == "complete" && command.Source.IntegrationKind == integrationId &&
                     !lookups.ContainsKey(command.TaskId) && FindSources(snapshot.Tasks, command.Source).Length == 0 &&
-                    !(SearchedHistory.TryGetValue((store.DatabasePath, command.Source.ExternalIdHash), out var at) && now - at < HistorySearchInterval))
+                    !(SearchedHistory.TryGetValue((store.DatabasePath, snapshot.Configuration.AccountBinding, command.Source.ExternalIdHash), out var at) && now - at < HistorySearchInterval))
                 .GroupBy(command => command.Source.ExternalIdHash, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
             if (wanted.Count == 0) continue;
@@ -329,7 +329,7 @@ public sealed partial class PersonalCloudProviderBridge(SqliteTaskStore store, P
                     return wanted.Count > 0;
                 }, cancellationToken).ConfigureAwait(false);
                 // The whole history was read. What is still missing is not asked about again for a while.
-                foreach (var hash in wanted.Keys) SearchedHistory[(store.DatabasePath, hash)] = now;
+                foreach (var hash in wanted.Keys) SearchedHistory[(store.DatabasePath, snapshot.Configuration.AccountBinding, hash)] = now;
             }
             catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException ||
                 exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)

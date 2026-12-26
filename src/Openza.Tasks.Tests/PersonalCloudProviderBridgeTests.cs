@@ -104,6 +104,18 @@ public sealed partial class PersonalCloudProviderBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task Another_account_has_its_history_read_at_once()
+    {
+        var store = await StoreAsync("history-account.db");
+        var provider = new FakeProvider { Tasks = [], History = ["another-id"] };
+        var bridge = await BridgeAsync(store, new DeliveryHandler());
+        Assert.Equal(1, (await bridge.RunAsync([new(provider, "first-account")])).Pending);
+        provider.History = ["private-id"];
+
+        Assert.Equal(1, (await bridge.RunAsync([new(provider, "second-account")])).Confirmed);
+    }
+
+    [Fact]
     public async Task History_that_could_not_be_read_is_read_again_by_the_next_run()
     {
         var store = await StoreAsync("history-failed.db");
