@@ -845,9 +845,11 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     private static string? NotesCopiedOnAdoption(ProviderSourceItem source) =>
         source.IntegrationId == IntegrationIds.MicrosoftToDo &&
         source.Description?.Trim() is { Length: > 0 } notes &&
-        System.Text.Encoding.UTF8.GetByteCount(notes) <= 4096
+        FitsInNotes(notes)
             ? notes
             : null;
+
+    private static bool FitsInNotes(string notes) => System.Text.Encoding.UTF8.GetByteCount(notes) <= 4096;
 
     private static TaskWorkflowStatus InitialWorkflowStatusFor(ProviderSourceItem source)
     {

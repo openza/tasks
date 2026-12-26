@@ -21,7 +21,10 @@ so they stay after the link is gone (the task deleted in To Do or no longer
 returned by it). The copy is made once. Later To Do changes show under Source and
 do not change Notes; Openza edits are never sent to To Do. Tasks added before this
 behavior are not changed. Notes over 4,096 UTF-8 bytes, the Personal Cloud limit,
-are not copied and remain under Source.
+are not copied. They show under Source while the task is linked. Once a sync no
+longer finds it in To Do, they show read-only, in full, under "Notes from
+Microsoft To Do" on the computer that added the task (this also covers long notes
+on tasks added earlier).
 
 ## Reminders
 

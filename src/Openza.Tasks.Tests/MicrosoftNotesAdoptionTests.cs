@@ -51,6 +51,25 @@ public sealed class MicrosoftNotesAdoptionTests : IDisposable
         Assert.Equal(2049, task.SourceDescription!.Length);
     }
 
+    [Theory]
+    [InlineData(IntegrationIds.MicrosoftToDo, true)]
+    [InlineData(IntegrationIds.Todoist, false)]
+    public async Task Only_a_task_that_lost_its_to_do_link_is_marked(string integration, bool marked)
+    {
+        var (store, task) = await Adopt(Source(new string('a', 5000), integration));
+        Assert.False(task.LostMicrosoftToDoLink);
+
+        await store.DetachProviderSourceItemAsync("source_notes");
+        task = (await store.GetTaskAsync(task.Id))!;
+        Assert.Equal(marked, task.LostMicrosoftToDoLink);
+        Assert.Equal(5000, task.SourceDescription!.Length);
+
+        await store.UpsertTaskAsync(task with { Title = "Renamed" });
+        task = (await store.GetTaskAsync(task.Id))!;
+        Assert.Equal(marked, task.LostMicrosoftToDoLink);
+        Assert.Equal(5000, task.SourceDescription!.Length);
+    }
+
     [Fact]
     public async Task Todoist_descriptions_are_not_copied() =>
         Assert.Null((await Adopt(Source("Synthetic", IntegrationIds.Todoist))).Task.Notes);

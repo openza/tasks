@@ -464,6 +464,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool HasSourceDescription => SelectedTask?.Task is { } task && !string.IsNullOrWhiteSpace(task.SourceDescription) &&
         !(task.SourceIntegrationId == IntegrationIds.MicrosoftToDo &&
             task.SourceDescription.ReplaceLineEndings("\n").Trim() == task.Notes?.ReplaceLineEndings("\n").Trim());
+    // Notes too long to copy when the task was added: still readable after To Do stops returning the task.
+    public bool HasKeptToDoNotes => SelectedTask?.Task is { LostMicrosoftToDoLink: true, HasProviderSource: false } task &&
+        task.SourceDescription?.Trim() is { Length: > 0 } notes &&
+        System.Text.Encoding.UTF8.GetByteCount(notes) > 4096;
     public bool HasLocalTaskMetadata => SelectedTask?.Task.IntegrationId == IntegrationIds.Local;
     public string SourceTaskName => IntegrationIds.DisplayName(
         SelectedTask?.Task.SourceIntegrationId ?? SelectedTask?.Task.IntegrationId ?? IntegrationIds.Local);
@@ -3974,6 +3978,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(CanEditDetailDeadline));
         OnPropertyChanged(nameof(HasSourceTask));
         OnPropertyChanged(nameof(HasSourceDescription));
+        OnPropertyChanged(nameof(HasKeptToDoNotes));
         OnPropertyChanged(nameof(HasLocalTaskMetadata));
         OnPropertyChanged(nameof(SourceTaskName));
         OnPropertyChanged(nameof(SourceTaskHeader));
