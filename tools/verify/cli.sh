@@ -4,8 +4,8 @@ step() { if eval "$2" >/tmp/step.out 2>&1; then :; else echo "RESULT FAIL $label
 cli_check() {
   label="$1"; bad=0; tag="check-$RANDOM$RANDOM"
   step "--version" '$CLI --version'
-  step "status -f json" '$CLI status -f json | jq -e ".schemaVersion == 2 and .data.channel == \"production\""'
   id="$($CLI task add "$tag" -f json | jq -r .data.id)"
+  step "status -f json" '$CLI status -f json | jq -e ".schemaVersion == 2 and .data.channel == \"production\""'
   step "add -f json" '[[ "$id" == task_* ]]'
   step "list -f json" '$CLI task list -f json | jq -e --arg id "$id" "any(.data[]; .id == \$id)"'
   step "list text" '$CLI task list | grep -q "$tag"'

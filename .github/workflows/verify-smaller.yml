@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
-      - name: Build .deb and .rpm, fetch the released 1.7.2 ones
+      - name: Build .deb and .rpm, fetch the released 2.0.0 ones
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -30,8 +30,8 @@ jobs:
           curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_x86_64.tar.gz -o /tmp/nfpm.tar.gz
           echo "2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7  /tmp/nfpm.tar.gz" | sha256sum --check -
           sudo tar -xzf /tmp/nfpm.tar.gz -C /usr/local/bin nfpm
-          bash packaging/linux/build-linux-packages.sh --output-dir "$PWD/pk/new"
-          gh release download v1.7.2 --repo openza/tasks --pattern '*.deb' --pattern '*.rpm' --dir "$PWD/pk/old"
+          bash packaging/linux/build-linux-packages.sh --version 2.0.1 --output-dir "$PWD/pk/new"
+          gh release download v2.0.0 --repo openza/tasks --pattern '*.deb' --pattern '*.rpm' --dir "$PWD/pk/old"
           ls -l pk/*
       - name: .deb on Ubuntu
         run: bash tools/verify/linux-packages.sh deb
