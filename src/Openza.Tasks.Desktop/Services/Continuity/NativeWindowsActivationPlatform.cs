@@ -49,6 +49,13 @@ public sealed class NativeWindowsActivationPlatform : IWindowsActivationPlatform
         void OnActivated(object? sender, AppActivationArguments args)
         {
             WindowsActivationDiagnostics.Write("Activated received");
+            // An answered reminder reaches the running app this way too. Snoozing must not raise the window.
+            if (args.Data is Microsoft.Windows.AppNotifications.AppNotificationActivatedEventArgs notification)
+            {
+                if (Reminders.ReminderActivations.Read(notification) is not { } action) return;
+                Reminders.ReminderActivations.Add(action);
+                if (action.Kind == Reminders.ReminderActionKind.Snooze) return;
+            }
             activated();
         }
         current.Activated += OnActivated;

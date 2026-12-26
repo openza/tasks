@@ -256,8 +256,8 @@ Reminders use `--reminder 2027-07-01T09:30:00-07:00` on `task add` or
 `task update`; `task update --clear-reminder` clears the value. The instant
 must include `Z` or an explicit UTC offset. JSON task output adds nullable
 `reminderAt`; text task details add `reminder_at`. TSV v1 columns are unchanged.
-Reminders stay on this device and do not send notifications or sync through
-Personal Cloud.
+Reminders stay on this device and do not sync through Personal Cloud. The CLI
+only stores the time; the desktop app shows the notification.
 
 `task checklist ID` lists a task's checklist items (its direct subtasks) in their
 shared order. `task move-item ID` moves one item among the items of its task with

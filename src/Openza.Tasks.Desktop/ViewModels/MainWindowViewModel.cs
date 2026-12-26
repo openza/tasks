@@ -443,6 +443,16 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _ => "Create a task to start filling this list.",
     };
     public string EmptyStateActionText => HasActiveListFilters ? "Clear filters" : "Add task";
+    /// <summary>Where reminders are read from; null when the data store has none.</summary>
+    internal SqliteTaskStore? ReminderStore => _store as SqliteTaskStore;
+
+    /// <summary>Shows a task in the All tasks or Completed list of its Space and opens it.</summary>
+    public async Task OpenTaskByIdAsync(string taskId)
+    {
+        if (await _store.GetTaskAsync(taskId) is { } task)
+            await OpenGlobalSearchResultAsync(new GlobalSearchResult { Kind = GlobalSearchResultKind.Task, Id = task.Id, SpaceId = task.SpaceId });
+    }
+
     public string DatabasePath => (_store as SqliteTaskStore)?.DatabasePath ?? "Custom data store";
     public bool HasNoConnectedTasks => FilteredConnectedTasks.Count == 0;
     public int ConnectedTaskCount => _allConnectedTasks.Count;

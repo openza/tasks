@@ -1,3 +1,4 @@
+using Openza.Tasks.Desktop.Services.Reminders;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
@@ -409,6 +410,34 @@ public sealed partial class TaskEditorView : UserControl
     {
         if (!CanSaveDetails) return;
         ViewModel!.DetailReminderTime = DetailReminderTimePicker.SelectedTime;
+        await ViewModel.SaveSelectedAsync();
+    }
+
+    private void OnReminderFlyoutOpened(object? sender, EventArgs e)
+    {
+        var now = DateTimeOffset.Now;
+        var evening = now.Date + Evening;
+        ReminderInAnHourButtonTime.Text = QuickReminder(ReminderInAnHourButton)!.Value.ToLocalTime().ToString("HH:mm");
+        ReminderThisEveningButton.IsVisible = now.DateTime < evening;
+        ReminderThisEveningButtonTime.Text = evening.ToString("HH:mm");
+        ReminderTomorrowButtonTime.Text = QuickReminder(ReminderTomorrowButton)!.Value.ToLocalTime().ToString("ddd HH:mm");
+    }
+
+    private static readonly TimeSpan Evening = TimeSpan.FromHours(18);
+
+    private DateTimeOffset? QuickReminder(object? button)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (ReferenceEquals(button, ReminderInAnHourButton)) return ReminderSnooze.Until(ReminderSnooze.Hour, now);
+        if (ReferenceEquals(button, ReminderTomorrowButton)) return ReminderSnooze.Until(ReminderSnooze.Tomorrow, now);
+        return ReminderSnooze.At(DateTime.Today + Evening, TimeZoneInfo.Local);
+    }
+
+    private async void OnQuickReminderClicked(object? sender, RoutedEventArgs e)
+    {
+        if (!CanSaveDetails || QuickReminder(sender) is not { } at) return;
+        DetailReminderButton.Flyout?.Hide();
+        ViewModel!.DetailReminder = at;
         await ViewModel.SaveSelectedAsync();
     }
 

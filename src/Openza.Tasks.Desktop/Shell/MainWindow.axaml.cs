@@ -186,6 +186,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         AutomaticSyncToggle.IsChecked = ViewModel.AutomaticSyncEnabled;
         _initialized = true;
         StartQuickAdd();
+        await StartRemindersAsync();
+        if (!_initialized) return;
         // A click made during startup moved a highlight and nothing else.
         ShowWantedInControls();
         if (File.Exists(ViewModel.DatabasePath))
@@ -300,6 +302,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         try
         {
             await ViewModel.RefreshExternalTaskChangesAsync();
+            await RefreshRemindersAsync();
             if (SettingsWorkspace.IsVisible || SyncWorkspace.IsVisible)
             {
                 // Conflicts first: an emptied queue alone would read as "Connected".

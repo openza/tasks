@@ -152,6 +152,8 @@ public sealed record DesktopPreferences
     public string QuickAddKey { get; init; } = DefaultQuickAddKey;
     /// <summary>Start Openza by the clock, without its window, when the person signs in. Off until turned on.</summary>
     public bool StartAtSignIn { get; init; }
+    /// <summary>One notification at each reminder's time. On until turned off.</summary>
+    public bool RemindersEnabled { get; init; } = true;
     public const string DefaultQuickAddKey = "Ctrl+Alt+Space";
 }
 
