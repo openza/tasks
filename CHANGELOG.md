@@ -10,6 +10,7 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ### Fixed
 - `openza project list --format json` now includes each project's `status`, so completed projects can be told apart from active ones.
+- The note after moving from the old Windows app is in plain words and says only what still needs you. Each part leaves once you have done it, closing the note keeps it closed, and a first install no longer shows it.
 
 ## [2.0.0] - 2026-12-25
 
