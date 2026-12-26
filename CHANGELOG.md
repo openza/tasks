@@ -4,6 +4,10 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Openza Tasks is much smaller to download and takes far less space once installed, and it starts faster.
+
 ### Added
 
 - Quiet reminders: one notification at the time you set, with snooze. On Windows it also appears while Openza is closed; on Linux it appears while Openza is running. Turn notifications off in Settings. A reminder you missed shows as one line in the app. Repeating tasks keep their reminder time on the next round.

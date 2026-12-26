@@ -169,7 +169,7 @@ if ([version]$c.Identity.Version -le [version]$b.Identity.Version) {
 }
 if ($candidateInfo.Channel -cne 'Production') { Fail "The candidate channel marker is '$($candidateInfo.Channel)', not Production." }
 if ($c.Applications.Application.Id -cne $b.Applications.Application.Id) { Fail 'The application id changed; Start menu pins and the Store listing would break.' }
-foreach ($file in @('Openza.Tasks.Desktop.exe', 'cli/openza.exe')) {
+foreach ($file in @('Openza.Tasks.Desktop.exe', 'openza.exe')) {
     if (-not (Test-Path (Join-Path $candidateInfo.Root $file))) { Fail "The candidate package is missing $file." }
 }
 EndStep

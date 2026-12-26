@@ -63,11 +63,25 @@ try {
         -p:WindowsAppSDKSelfContained=true -o $layout
     if ($LASTEXITCODE -ne 0) { throw "Desktop publish failed ($LASTEXITCODE)." }
 
-    $cliLayout = Join-Path $layout 'cli'
+    # The command line is published beside the app so the package holds one copy of the runtime.
+    $cliLayout = Join-Path $build 'cli'
     & dotnet publish $cliProject @profile -c Release -r win-x64 `
         --self-contained true -p:OpenzaWindowsContinuity=$Channel -p:OpenzaChannel=$Channel `
         -p:WindowsAppSDKSelfContained=true -o $cliLayout
     if ($LASTEXITCODE -ne 0) { throw "CLI publish failed ($LASTEXITCODE)." }
+    foreach ($file in @(Get-ChildItem -LiteralPath $cliLayout -Recurse -File -Force)) {
+        $target = Join-Path $layout ([IO.Path]::GetRelativePath($cliLayout, $file.FullName))
+        if (-not (Test-Path -LiteralPath $target)) {
+            New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
+            Copy-Item -LiteralPath $file.FullName -Destination $target
+        }
+        elseif ((Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+            throw "The app and the command line publish different copies of $($file.Name)."
+        }
+    }
+    # Native debugging symbols from the drawing libraries (about 100 MB); Openza's own stay.
+    Get-ChildItem -LiteralPath $layout -Recurse -Filter '*.pdb' |
+        Where-Object { $_.Name -notlike 'Openza.*' -and $_.Name -cne 'openza.pdb' } | Remove-Item
 
     if ($Channel -ceq 'Production' -and
         (!(Test-Path (Join-Path $layout '.openza-channel')) -or
@@ -80,7 +94,7 @@ try {
         if (-not (Test-Path (Join-Path $layout $file))) { throw "Self-contained publish is missing $file." }
     }
     foreach ($file in @('openza.exe', 'openza.dll', 'openza.deps.json', 'openza.runtimeconfig.json')) {
-        if (-not (Test-Path (Join-Path $cliLayout $file))) { throw "Self-contained CLI publish is missing $file." }
+        if (-not (Test-Path (Join-Path $layout $file))) { throw "Self-contained CLI publish is missing $file." }
     }
 
     [xml]$manifest = Get-Content (Join-Path $layout 'AppxManifest.xml') -Raw

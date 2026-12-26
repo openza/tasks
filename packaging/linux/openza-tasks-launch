@@ -23,14 +23,4 @@ if [ -z "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT+x}" ] && ! has_system_icu; then
   printf '%s\n' "openza-tasks: system ICU (libicuuc) not found; falling back to invariant globalization mode." >&2
 fi
 
-if [ -z "${DOTNET_BUNDLE_EXTRACT_BASE_DIR:-}" ]; then
-  cache_root="${XDG_CACHE_HOME:-${HOME:+${HOME}/.cache}}"
-  if [ -n "$cache_root" ]; then
-    extract_root="$cache_root/openza-tasks/dotnet/desktop"
-    if mkdir -p "$extract_root" 2>/dev/null && chmod 700 "$extract_root" 2>/dev/null; then
-      export DOTNET_BUNDLE_EXTRACT_BASE_DIR="$extract_root"
-    fi
-  fi
-fi
-
-exec /opt/openza-tasks/desktop/Openza.Tasks.Desktop "$@"
+exec /opt/openza-tasks/app/Openza.Tasks.Desktop "$@"
