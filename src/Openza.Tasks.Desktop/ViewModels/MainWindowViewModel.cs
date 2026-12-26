@@ -460,7 +460,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool HasSubtasks => Subtasks.Count > 0;
     public string SubtasksProgressText => $"{Subtasks.Count(subtask => subtask.Task.IsCompleted)}/{Subtasks.Count}";
     public bool HasSourceTask => SelectedTask?.Task is { } task && (task.IsProviderTask || task.HasProviderSource);
-    public bool HasSourceDescription => !string.IsNullOrWhiteSpace(SelectedTask?.Task.SourceDescription);
+    // Not shown a second time while the task's notes are still the copy made from To Do.
+    public bool HasSourceDescription => SelectedTask?.Task is { } task && !string.IsNullOrWhiteSpace(task.SourceDescription) &&
+        !(task.SourceIntegrationId == IntegrationIds.MicrosoftToDo &&
+            task.SourceDescription.ReplaceLineEndings("\n").Trim() == task.Notes?.ReplaceLineEndings("\n").Trim());
     public bool HasLocalTaskMetadata => SelectedTask?.Task.IntegrationId == IntegrationIds.Local;
     public string SourceTaskName => IntegrationIds.DisplayName(
         SelectedTask?.Task.SourceIntegrationId ?? SelectedTask?.Task.IntegrationId ?? IntegrationIds.Local);
