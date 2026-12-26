@@ -65,6 +65,9 @@ public sealed partial class PersonalCloudSyncClient
             if (!_hasConnectedAppsAccess && SqliteTaskStore.NeedsConnectedAppsAccess(pending[pushed]) &&
                 await store.HoldForConnectedAppsAsync(pending[pushed], cancellationToken).ConfigureAwait(false))
                 return (pushed, null, true);
+            if (SqliteTaskStore.HasNoteTooLongToSync(pending[pushed]) &&
+                await store.HoldForLongNoteAsync(pending[pushed], cancellationToken).ConfigureAwait(false))
+                return (pushed, null, true);
             if (!_supportsWorkspace && IsWorkspaceOperation(pending[pushed].Operation)) return (pushed, "upgrade_required", false);
             if (!_supportsLabelSpaces && pending[pushed].Operation == "label.put") return (pushed, "upgrade_required", false);
             if (!_supportsProjectMove && pending[pushed].Operation == "project.move") return (pushed, "upgrade_required", false);
@@ -219,6 +222,9 @@ public sealed partial class PersonalCloudSyncClient
         _hasConnectedAppsAccess = access.Capabilities.Contains("provider_bridge", StringComparer.Ordinal);
         // A copy that another computer already brought into the cloud is not sent again.
         await store.ResolveHeldCopiesAlreadyInPersonalCloudAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false);
+        // A task whose too-long note was shortened is sent again; one never sent is staged from what it is now.
+        if (_supportsWorkspace && await store.ReleaseShortenedLongNotesAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) > 0)
+            await store.StageUnpublishedTasksForPersonalCloudAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);
         if (_hasConnectedAppsAccess && _supportsWorkspace &&
             await store.ReleaseHeldForConnectedAppsAsync(connection.InstanceId, cancellationToken).ConfigureAwait(false) > 0)
             await store.StageUnpublishedTasksForPersonalCloudAsync(connection.InstanceId, connection.DeviceId, cancellationToken).ConfigureAwait(false);
@@ -374,6 +380,7 @@ public sealed partial class PersonalCloudSyncClient
         {
             if (!_supportsWorkspace && IsWorkspaceOperation(pending[index].Operation)) break;
             if (!_hasConnectedAppsAccess && SqliteTaskStore.NeedsConnectedAppsAccess(pending[index])) break;
+            if (SqliteTaskStore.HasNoteTooLongToSync(pending[index])) break;
             if (!_supportsLabelSpaces && pending[index].Operation == "label.put") break;
             if (!_supportsProjectMove && pending[index].Operation == "project.move") break;
             if (PersonalCloudProviderObservationCodec.IsObservation(pending[index].Operation) || pending[index].Operation is

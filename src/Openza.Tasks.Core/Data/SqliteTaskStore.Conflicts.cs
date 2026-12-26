@@ -279,7 +279,7 @@ public sealed partial class SqliteTaskStore
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var result = new List<PersonalCloudTaskConflict>();
-        foreach (var c in (await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)).Where(c => !IsHeldForConnectedApps(c)))
+        foreach (var c in (await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)).Where(c => !IsHeldHere(c)))
         {
             var fields = new List<PersonalCloudConflictField>();
             foreach (var field in c.Fields.Where(f => c.Cloud is null || !JsonNode.DeepEquals(f.Value, c.Cloud[f.Key])))
@@ -488,7 +488,7 @@ public sealed partial class SqliteTaskStore
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var resolved = 0;
-        foreach (var conflict in (await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)).Where(c => !IsHeldForConnectedApps(c)))
+        foreach (var conflict in (await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)).Where(c => !IsHeldHere(c)))
         {
             if (!await HasConflictUploadsAsync(connection, instanceId, conflict.TaskIds, cancellationToken).ConfigureAwait(false) &&
                 await PlanRefusedCopyJoinAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false) is { Differing.Count: 0 } join)
@@ -567,7 +567,7 @@ public sealed partial class SqliteTaskStore
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var conflict = (await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)).SingleOrDefault(c => c.Id == taskId && !IsHeldForConnectedApps(c))
+        var conflict = (await ReadTaskConflictsAsync(connection, instanceId, cancellationToken).ConfigureAwait(false)).SingleOrDefault(c => c.Id == taskId && !IsHeldHere(c))
             ?? throw new PersonalCloudK0ContractException("entity_not_found", "This conflict no longer exists.");
         if (expectedRevision is not null && !string.Equals(expectedRevision, await ConflictRevisionAsync(connection, instanceId, conflict, cancellationToken).ConfigureAwait(false), StringComparison.Ordinal))
             throw new PersonalCloudK0ContractException("conflict_changed", "This conflict changed. Review the refreshed card and choose again.");

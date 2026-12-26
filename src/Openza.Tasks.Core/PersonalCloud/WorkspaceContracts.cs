@@ -24,6 +24,13 @@ public sealed record PersonalCloudWorkspaceChange : IPersonalCloudTaskChange
 /// <summary>The negotiated schema 23 projection. Raw provider settings never belong here.</summary>
 public static class PersonalCloudWorkspaceCodec
 {
+    /// <summary>
+    /// Notes this computer accepts from Personal Cloud. Larger than the 4,096 bytes it sends, because older Personal Cloud versions
+    /// took longer notes in one-field edits (up to their 16 KiB request limit): one such note must not stop a computer downloading
+    /// every task.
+    /// </summary>
+    internal const int NotesReadLimitBytes = 16 * 1024;
+
     internal static readonly string[] SnapshotSections = ["spaces", "projects", "tasks", "labels", "taskLabels", "tombstones", "sourceDescriptors", "externalCommands", "scopes", "catalog", "intents", "routes"];
     public static PersonalCloudWorkspaceChange ParseChange(JsonElement element)
     {
@@ -163,7 +170,7 @@ public static class PersonalCloudWorkspaceCodec
         }
         if (kind == "tasks")
         {
-            Bounded(item, "title", 512, true); Bounded(item, "notes", 4096); Bounded(item, "recurrenceRule", 512);
+            Bounded(item, "title", 512, true); Bounded(item, "notes", NotesReadLimitBytes); Bounded(item, "recurrenceRule", 512);
             if (Text(item, "completionState") is not ("open" or "completed") ||
                 Text(item, "workflowStatus") is not ("inbox" or "next" or "waiting" or "someday" or "none") ||
                 !item.GetProperty("priority").TryGetInt32(out var priority) || priority is < 1 or > 4) throw Invalid();
