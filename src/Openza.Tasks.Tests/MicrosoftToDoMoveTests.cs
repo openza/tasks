@@ -160,6 +160,31 @@ public sealed class MicrosoftToDoMoveTests : IDisposable
         Assert.Null((await store.GetTaskAsync(taken.Id))!.SourceIntegrationId);
     }
 
+    [Fact]
+    public async Task Delete_removes_a_To_Do_task_from_Openza_only_and_Undo_brings_it_back_unlinked()
+    {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
+        var (store, viewModel, provider) = await CreateAsync();
+        provider.Tasks = [Source("gone", "list1")];
+        await viewModel.RunTodoistSyncAsync();
+        var item = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.MicrosoftToDo));
+        await viewModel.AdoptConnectedTaskAsync(new ConnectedTaskViewModel(item));
+        var task = Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
+
+        await viewModel.DeleteSelectedAsync(task);
+        Assert.Equal("Removed from Openza. It stays in Microsoft To Do.", viewModel.StatusMessage);
+        await viewModel.RunTodoistSyncAsync();
+        Assert.Empty(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
+        Assert.Empty(await store.GetProviderSourceItemsAsync(IntegrationIds.MicrosoftToDo));
+
+        await viewModel.ChangeRecentlyDeletedAsync(task.Id, permanently: false);
+        Assert.Equal("Restored. It is no longer linked to Microsoft To Do.", viewModel.StatusMessage);
+        await viewModel.RunTodoistSyncAsync();
+        var restored = Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
+        Assert.Equal((task.Id, (string?)null), (restored.Id, restored.SourceIntegrationId));
+    }
+
     private static TaskItem Source(string title, string list) => new()
     {
         Id = title, ExternalId = title, IntegrationId = IntegrationIds.MicrosoftToDo,

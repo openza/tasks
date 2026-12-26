@@ -40,7 +40,7 @@ public sealed partial class TaskApplicationService
                 // Both or neither: a task must not lose its link without getting its repeat.
                 await sqlite.ExecuteInTransactionAsync(async () =>
                 {
-                    await sqlite.UnlinkTakenOverTaskAsync(item.Id, taskId, cancellationToken).ConfigureAwait(false);
+                    await sqlite.UnlinkTakenOverTaskAsync(item.Id, taskId, PersonalCloudTarget()?.InstanceId, cancellationToken).ConfigureAwait(false);
                     if (PersonalCloudTarget() is { } cloud)
                         await sqlite.PrepareSourceUnlinksAsync(cloud.InstanceId, cloud.DeviceId, artifactVersion: null, cancellationToken).ConfigureAwait(false);
                     var unlinked = await RequireTaskAsync(taskId, cancellationToken).ConfigureAwait(false);
