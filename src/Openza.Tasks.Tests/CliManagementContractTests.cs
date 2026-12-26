@@ -868,7 +868,7 @@ public sealed partial class CliContractTests
     }
 
     [Fact]
-    public async Task Connected_cloud_delete_of_provider_linked_tasks_is_restricted_without_mutation()
+    public async Task Connected_cloud_delete_of_a_provider_owned_task_is_restricted_without_mutation()
     {
         var store = await CreateStoreAsync();
         const string instanceId = "instance_00000000000000000000000000000071";
@@ -894,12 +894,7 @@ public sealed partial class CliContractTests
             SourceExternalId = "connected_source_linked_task",
         });
 
-        var expectedTasks = new[]
-        {
-            (await store.GetTaskAsync(directProviderTaskId))!,
-            (await store.GetTaskAsync(sourceLinkedTaskId))!,
-        };
-        Assert.True(expectedTasks[1].HasProviderSource);
+        var expectedTasks = new[] { (await store.GetTaskAsync(directProviderTaskId))! };
         var pendingBefore = await store.GetPendingPersonalCloudOutboxAsync(instanceId, deviceId);
 
         foreach (var task in expectedTasks)

@@ -526,13 +526,12 @@ public sealed partial class CliContractTests
         Assert.NotNull(providerTask);
         await store.UpsertTaskAsync(providerTask with { ParentId = providerParent.Id });
         await store.UpsertTaskAsync(localGrandchild with { ParentId = providerTask.Id });
-        var providerPreview = await RunAsync("task", "delete", providerParent.Id, "--dry-run");
-        Assert.Equal(6, providerPreview.ExitCode);
-        var providerDelete = await RunAsync("task", "delete", providerParent.Id, "--yes");
-        Assert.Equal(6, providerDelete.ExitCode);
-        Assert.NotNull(await store.GetTaskAsync(providerParent.Id));
-        Assert.NotNull(await store.GetTaskAsync(providerTask.Id));
-        Assert.NotNull(await store.GetTaskAsync(localGrandchild.Id));
+        // A linked subtask goes with its parent and stays in Todoist.
+        AssertSuccess(await RunAsync("task", "delete", providerParent.Id, "--dry-run"));
+        AssertSuccess(await RunAsync("task", "delete", providerParent.Id, "--yes"));
+        Assert.Null(await store.GetTaskAsync(providerParent.Id));
+        Assert.Null(await store.GetTaskAsync(providerTask.Id));
+        Assert.Null(await store.GetTaskAsync(localGrandchild.Id));
     }
 
     [Fact]

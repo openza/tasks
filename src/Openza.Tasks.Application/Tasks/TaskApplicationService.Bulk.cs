@@ -65,14 +65,11 @@ public sealed partial class TaskApplicationService
         var undo = new List<TaskBulkUndo>();
         var results = await RunBulkAsync(ids, true, async (task, tree) =>
         {
-            var linkedChild = tree.Skip(1).FirstOrDefault(TaskFieldCapabilities.IsProviderLinked);
-            if (linkedChild is not null)
-                throw new OperationRestrictedException($"Subtask “{linkedChild.Title}” is linked to another app.");
             await DeleteTaskSubtreeWithSummaryAsync(task.Id, task.Revision, cancellationToken);
             var deleted = await ReadBulkTrashAsync(cancellationToken);
             return new TaskBulkUndo(task.Id, task.Title, [],
                 tree.ToDictionary(before => before.Id, before => deleted[before.Id]));
-        }, undo, cancellationToken);
+        }, undo, cancellationToken, deleting: true);
         return new TaskBulkResult(results, undo);
     }
 
@@ -150,7 +147,7 @@ public sealed partial class TaskApplicationService
 
     private async Task<IReadOnlyList<TaskBulkItemResult>> RunBulkAsync(IReadOnlyList<string> ids, bool includeTree,
         Func<TaskItem, IReadOnlyList<TaskItem>, Task<TaskBulkUndo?>> action, List<TaskBulkUndo> undo,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool deleting = false)
     {
         var tasks = await ListTasksAsync(new TaskQuery { Kind = TaskListKind.All, IncludeSubtasks = true }, cancellationToken);
         var byId = tasks.ToDictionary(task => task.Id, StringComparer.Ordinal);
@@ -199,8 +196,8 @@ public sealed partial class TaskApplicationService
                                 throw new TaskConflictException(parent.Id);
                         }
                     }
-                    if (TaskFieldCapabilities.IsProviderLinked(task) && includeTree && !TaskFieldCapabilities.CanEdit(task, "spaceId"))
-                        throw new OperationRestrictedException("This subtask is linked to another app, so it can't be moved or deleted on its own.");
+                    if (TaskFieldCapabilities.IsProviderLinked(task) && includeTree && !deleting && !TaskFieldCapabilities.CanEdit(task, "spaceId"))
+                        throw new OperationRestrictedException("This subtask is linked to another app, so it can't be moved on its own.");
                     inverse = await action(task, tree);
                 }, cancellationToken);
                 // Only after the commit, so a rolled-back task never gets an Undo.

@@ -1543,7 +1543,7 @@ public sealed partial class CliContractTests : IDisposable
     }
 
     [Fact]
-    public async Task Provider_linked_delete_has_stable_restriction_exit_code()
+    public async Task Provider_linked_delete_removes_the_task_from_Openza_only()
     {
         var store = await CreateStoreAsync();
         await store.UpsertProviderSourceItemAsync(new ProviderSourceItem
@@ -1559,10 +1559,9 @@ public sealed partial class CliContractTests : IDisposable
 
         var result = await RunAsync("task", "delete", task.Id, "--revision", task.Revision.ToString(), "--yes");
 
-        Assert.Equal(6, result.ExitCode);
-        Assert.Empty(result.Stdout);
-        Assert.Contains("linked to Todoist", result.Stderr);
-        Assert.NotNull(await store.GetTaskAsync(task.Id));
+        AssertSuccess(result);
+        Assert.Null(await store.GetTaskAsync(task.Id));
+        Assert.Equal(ProviderSourceAdoptionStates.Ignored, Assert.Single(await store.GetProviderSourceItemsAsync(includeIgnored: true)).AdoptionState);
     }
 
     private async Task<SqliteTaskStore> CreateStoreAsync()

@@ -2831,7 +2831,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(async () =>
         {
             await _taskService.DeleteTaskFromSnapshotAsync(item.Task);
-            ShowTaskDeletionUndo(item.Task.Id);
+            ShowTaskDeletionUndo(item.Task);
             await RefreshAsyncCore(string.Equals(selectedId, item.Task.Id, StringComparison.Ordinal) ? null : selectedId);
         }, rethrow: true, reportError: false);
     }
@@ -2846,9 +2846,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         private set => SetProperty(ref _canUndoTaskDeletion, value);
     }
 
+    // The app a deleted task was linked to, while its Undo is offered.
+    private string? _deletedFromConnectedApp;
+
+    private void ShowTaskDeletionUndo(TaskItem task)
+    {
+        var app = task.SourceIntegrationId is { } source ? IntegrationIds.DisplayName(source) : null;
+        ShowTaskDeletionUndo(task.Id, app is null ? "Task deleted" : $"Removed from Openza. It stays in {app}.");
+        _deletedFromConnectedApp = app;
+    }
+
     private void ShowTaskDeletionUndo(string taskId, string message = "Task deleted", string? checklistParentId = null)
     {
         TaskDeletionUndoId = taskId;
+        _deletedFromConnectedApp = null;
         _deletedChecklistItemParentId = checklistParentId;
         StatusMessage = message;
         CanUndoTaskDeletion = true;
@@ -2877,10 +2888,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         // Undo of a checklist item keeps its task open, where the item comes back.
         var itemParentId = taskId is not null && taskId == TaskDeletionUndoId ? _deletedChecklistItemParentId : null;
+        var unlinkedFrom = taskId is not null && taskId == TaskDeletionUndoId ? _deletedFromConnectedApp : null;
         TaskDeletionUndoId = null;
         _deletedChecklistItemParentId = null;
         const string keptReason = "with unsynced changes or a sync conflict.";
-        StatusMessage = !permanently && itemParentId is not null ? "Item restored"
+        StatusMessage = !permanently && unlinkedFrom is not null ? $"Restored. It is no longer linked to {unlinkedFrom}."
+            : !permanently && itemParentId is not null ? "Item restored"
             : !permanently ? destinationNotice ?? "Task restored"
             : (count, kept.Count) switch
             {
@@ -3025,7 +3038,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(async () =>
         {
             await _taskService.DeleteTaskFromSnapshotAsync(task);
-            ShowTaskDeletionUndo(task.Id);
+            ShowTaskDeletionUndo(task);
             var selectedId = SelectedTask?.Task.Id;
             await RefreshAsyncCore(selectedId == task.Id ? null : selectedId);
         }, rethrow: true, reportError: false);
