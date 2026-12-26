@@ -41,17 +41,35 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Equal(DateOnly.Parse(expected!), (await store.GetTaskAsync("task_cloud_copy"))!.PlannedOn);
     }
 
-    private static async Task ConnectedAppSaysAsync(SqliteTaskStore store, string taskId, string plannedOn)
+    [Fact]
+    public async Task An_app_date_read_before_the_cloud_copys_is_not_taken()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: null, notesInCloud: null, plannedOnHere: "2027-01-01", changeCloud: cloud =>
+        {
+            cloud["plannedOn"] = "2026-10-02";
+            cloud["source"]!["plannedOn"] = "2026-10-02";
+        });
+        // The other computer read the app after this one last managed to.
+        await ConnectedAppSaysAsync(store, "task_refused_copy", "2027-01-01", seenAt: DateTimeOffset.UnixEpoch);
+
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+    }
+
+    private static async Task ConnectedAppSaysAsync(SqliteTaskStore store, string taskId, string plannedOn, DateTimeOffset? seenAt = null)
     {
         await using var connection = new SqliteConnection($"Data Source={store.DatabasePath};Foreign Keys=False");
         await connection.OpenAsync();
         var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO provider_source_items(id,integration_id,provider_connection_id,external_id,provider_task_id,title,priority,planned_on,adoption_state,adopted_task_id)
-            SELECT 'item_join','todoist','connection_join','synthetic-join','synthetic-join',title,priority,@on,'adopted',id FROM tasks WHERE id=@id
+            INSERT INTO provider_source_items(id,integration_id,provider_connection_id,external_id,provider_task_id,title,priority,planned_on,adoption_state,adopted_task_id,last_seen_at)
+            SELECT 'item_join','todoist','connection_join','synthetic-join','synthetic-join',title,priority,@on,'adopted',id,@seen FROM tasks WHERE id=@id
             """;
         command.Parameters.AddWithValue("@id", taskId);
         command.Parameters.AddWithValue("@on", plannedOn);
+        command.Parameters.AddWithValue("@seen", (seenAt ?? DateTimeOffset.UtcNow).ToUnixTimeMilliseconds());
         Assert.Equal(1, await command.ExecuteNonQueryAsync());
     }
 }

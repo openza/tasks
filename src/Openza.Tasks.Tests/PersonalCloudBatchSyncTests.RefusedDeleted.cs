@@ -64,6 +64,19 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.DoesNotContain(await store.GetTasksAsync(new TaskQuery()), t => t.Id == task.Id);
         await store.StageUnpublishedTasksForPersonalCloudAsync(Instance, Device);
         Assert.DoesNotContain(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), entry => entry.EntityId == task.Id);
+
+        // A fresh download from the cloud, which never had the task, keeps it deleted too.
+        const string emptyBaseline = """{"protocolVersion":1,"product":"tasks","checkpoint":0,"snapshot":{"spaces":[],"projects":[],"tasks":[],"labels":[],"taskLabels":[],"tombstones":[],"sourceDescriptors":[],"externalCommands":[],"catalog":[],"intents":[],"routes":[]}}""";
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath}"))
+        {
+            // As once the other changes waiting here have gone up.
+            await connection.OpenAsync();
+            var uploaded = connection.CreateCommand();
+            uploaded.CommandText = "DELETE FROM personal_cloud_outbox";
+            await uploaded.ExecuteNonQueryAsync();
+        }
+        await store.ReplacePersonalCloudWorkspaceFromBootstrapAsync(Instance, Device, emptyBaseline);
+        Assert.DoesNotContain(await store.GetTasksAsync(new TaskQuery()), t => t.Id == task.Id);
     }
 
     // The connected app stopped listing the task, so it was unlinked and then deleted, while another computer's
