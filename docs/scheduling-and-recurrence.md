@@ -17,6 +17,10 @@ Settings switch turns notifications off. Windows holds the schedule, so it shows
 them while Openza is closed. Linux shows them only while Openza is running. There
 is no repeated alerting, overdue alert or summary. A reminder that passed without a
 notification appears as one line in the app until it is opened or dismissed.
+A notified reminder is not listed again: `reminder_shown_at` records on each
+computer the time that was notified there. Windows can confirm a notification it
+showed while Openza was closed only while it is still in the notification list,
+so one that was cleared from there is listed.
 `reminder_handled_at` records the reminder time that was already dealt with; a time
 that is already past when saved counts as handled. Finishing or deleting a task
 cancels its reminder, taking that back arms it again if it is still ahead, and the
@@ -68,4 +72,4 @@ On desktop, Task Details has a Repeat field for local tasks: daily, weekly on ch
 
 ## Decisions before expansion
 
-A schedule editor needs timezone, partial/reversed interval, overlap and multi-session rules. A recurrence engine needs grammar, occurrence identity, missed/skip/completion behavior, ownership and multi-device idempotency. Reminder delivery records only the handled time, not delivery attempts. Windows is an active target; retain the [continuity requirements](windows-transition.md) and Dev gate for that work.
+A schedule editor needs timezone, partial/reversed interval, overlap and multi-session rules. A recurrence engine needs grammar, occurrence identity, missed/skip/completion behavior, ownership and multi-device idempotency. Reminder delivery records the notified and the handled time, not delivery attempts. Windows is an active target; retain the [continuity requirements](windows-transition.md) and Dev gate for that work.
