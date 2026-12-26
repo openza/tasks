@@ -12,7 +12,6 @@ namespace Openza.Tasks.Desktop.Dialogs;
 public sealed class MicrosoftToDoMoveWindow : Window
 {
     private static readonly ProjectChoice Create = new(null, "Create a new project");
-    private static readonly ProjectChoice Skip = new(null, "Skip this list");
     private readonly BatchProgressViewModel _progress = new();
     private readonly List<ListControls> _rows = [];
     private readonly StackPanel _listRows = new() { Spacing = 6 };
@@ -45,6 +44,13 @@ public sealed class MicrosoftToDoMoveWindow : Window
             var project = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
             AutomationProperties.SetName(space, $"Space for {list.Name}");
             AutomationProperties.SetName(project, $"Project for {list.Name}");
+            var include = new CheckBox
+            {
+                Content = new TextBlock { Text = list.Name, TextWrapping = TextWrapping.Wrap },
+                IsChecked = true,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            AutomationProperties.SetName(include, $"Add {list.Name}");
             var saved = options.Destinations.GetValueOrDefault(list.Id);
             var spaces = (SpaceChoice[])space.ItemsSource!;
             var savedSpace = spaces.FirstOrDefault(item => item.Id == saved?.SpaceId);
@@ -52,19 +58,13 @@ public sealed class MicrosoftToDoMoveWindow : Window
             PopulateProjects(space, project, saved?.ProjectId);
             if (options.Destinations.ContainsKey(list.Id) &&
                 (savedSpace is null || (project.SelectedItem as ProjectChoice) == Create && saved is not null))
-                project.SelectedItem = Skip;
-            space.SelectionChanged += (_, _) =>
-            {
-                var skipped = (project.SelectedItem as ProjectChoice) == Skip;
-                PopulateProjects(space, project);
-                if (skipped)
-                    project.SelectedItem = Skip;
-            };
-            _rows.Add(new(list.Id, list.Name, space, project));
-            _listRows.Children.Add(CreateRow(
-                new TextBlock { Text = list.Name, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center },
-                space, project));
+                include.IsChecked = false;
+            space.SelectionChanged += (_, _) => PopulateProjects(space, project);
+            include.IsCheckedChanged += (_, _) => RenderStart();
+            _rows.Add(new(list.Id, list.Name, include, space, project));
+            _listRows.Children.Add(CreateRow(include, space, project));
         }
+        RenderStart();
 
         var header = new StackPanel
         {
@@ -129,10 +129,26 @@ public sealed class MicrosoftToDoMoveWindow : Window
     {
         var spaceId = (space.SelectedItem as SpaceChoice)?.Id;
         ProjectChoice[] choices = [Create, .. _options.Projects.Where(item => item.SpaceId == spaceId)
-            .Select(item => new ProjectChoice(item.Id, item.Name)), Skip];
+            .Select(item => new ProjectChoice(item.Id, item.Name))];
         project.ItemsSource = choices;
         project.SelectedItem = projectId is null ? Create : choices.FirstOrDefault(item => item.Id == projectId) ?? Create;
     }
+
+    private void RenderStart()
+    {
+        var count = _rows.Count(row => row.Include.IsChecked == true);
+        _start.Content = count switch
+        {
+            0 when HasSavedList => "Save without these lists",
+            0 => "Add open tasks",
+            1 => "Add open tasks from 1 list",
+            _ => $"Add open tasks from {count} lists",
+        };
+        _start.IsEnabled = count > 0 || HasSavedList;
+    }
+
+    // With every list unticked there is still something to save: a list linked last time is let go.
+    private bool HasSavedList => _rows.Any(row => _options.Destinations.GetValueOrDefault(row.Id) is not null);
 
     private async void OnStart(object? sender, RoutedEventArgs e)
     {
@@ -147,8 +163,9 @@ public sealed class MicrosoftToDoMoveWindow : Window
             var choices = _rows.Select(row =>
             {
                 var project = (ProjectChoice)row.Project.SelectedItem!;
-                var spaceId = project == Skip ? null : (row.Space.SelectedItem as SpaceChoice)?.Id;
-                return new MicrosoftToDoListChoice(row.Id, row.Name, spaceId, project.Id);
+                // A list without a space is left out.
+                var spaceId = row.Include.IsChecked == true ? (row.Space.SelectedItem as SpaceChoice)?.Id : null;
+                return new MicrosoftToDoListChoice(row.Id, row.Name, spaceId, spaceId is null ? null : project.Id);
             }).ToArray();
             _status.Text = await _move(_options.AccountId, choices, _progress);
             _keep.Content = "Keep connected";
@@ -189,5 +206,5 @@ public sealed class MicrosoftToDoMoveWindow : Window
         public override string ToString() => Name;
     }
 
-    private sealed record ListControls(string Id, string Name, ComboBox Space, ComboBox Project);
+    private sealed record ListControls(string Id, string Name, CheckBox Include, ComboBox Space, ComboBox Project);
 }
