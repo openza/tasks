@@ -15,14 +15,19 @@ function Get-App { @(Get-Process Openza.Tasks.Desktop -ErrorAction SilentlyConti
 function Get-AppWindows { @(Get-App | Where-Object { $_.MainWindowHandle -ne 0 }) }
 Add-Type -Namespace V -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);'
 function Click-At($x, $y) { [V.M]::SetCursorPos([int]$x, [int]$y) | Out-Null; [V.M]::mouse_event(2, 0, 0, 0, 0); [V.M]::mouse_event(4, 0, 0, 0, 0) }
-# The runner image sometimes shows its own paging-file message on top of everything.
+# Boxes that block the screen: the runner's own paging-file messages, and Openza's offer to restore
+# tasks left over from an earlier section.
 function Close-RunnerDialog {
-    $d = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), 'System Properties'))
-    if ($d) { $ok = Find-Element $d 'name' 'OK'; if ($ok) { $ok.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 1 } }
+    foreach ($pair in @(@('System Properties', 'OK'), @('Performance Options', 'Cancel'), @('Restore previous tasks?', 'Cancel'), @('System Properties', 'Cancel'))) {
+        $d = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants, (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), $pair[0]))
+        if (-not $d) { continue }
+        $b = Find-Element $d 'name' $pair[1]
+        if ($b) { $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Write-Host "RESULT INFO closed: $($pair[0])"; Start-Sleep 2 }
+    }
 }
 function Stop-App { Get-Process Openza.Tasks.Desktop, openza -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
 function Wait-Window([int]$seconds = 60) { $end = (Get-Date).AddSeconds($seconds); while ((Get-Date) -lt $end) { $w = Get-AppWindows; if ($w.Count) { Start-Sleep 6; return $w[0] }; Start-Sleep 1 }; $null }
-function Open-App { (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1; Start-Process "shell:AppsFolder\$aumid"; Wait-Window }
+function Open-App { (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 1; Start-Process "shell:AppsFolder\$aumid"; $w = Wait-Window; if ($w) { Close-RunnerDialog }; $w }
 function Save-Screenshot([string]$name) {
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
@@ -149,6 +154,14 @@ function Test-Reminder([string]$label) {
     Write-Host "RESULT INFO $label reminder: after pressing, processes: $((Get-Process Openza* -ErrorAction SilentlyContinue | ForEach-Object { "$($_.ProcessName) window=$($_.MainWindowHandle)" }) -join '; ')"
     Check ($null -ne $w) "$label reminder: pressing the notification starts Openza"
     [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; StartTime = $at.ToLocalTime() } -ErrorAction SilentlyContinue |
+        Where-Object { $_.Message -match 'Openza|9B0F6A52' } | Select-Object -First 4 |
+        ForEach-Object { Write-Host "RESULT INFO $label event $($_.ProviderName) $($_.Id): $(($_.Message -replace '\s+', ' ').Substring(0, [Math]::Min(600, ($_.Message -replace '\s+', ' ').Length)))" }
+    # What Windows does for a press on a notification: start the registered COM server.
+    Stop-App
+    try { [void][Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'9B0F6A52-3C41-4E0B-9C6A-7E2D5B1A8F10')); $answer = 'answered' } catch { $answer = "$_" }
+    Start-Sleep 8
+    Write-Host "RESULT INFO $label notification server: $answer; processes: $((Get-App | ForEach-Object { "window=$($_.MainWindowHandle)" }) -join ' ')"
     Stop-App
     [Windows.UI.Notifications.ToastNotificationManager]::History.Clear($aumid)
 }
