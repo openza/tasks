@@ -17,6 +17,7 @@ All notable changes to Openza Tasks will be documented in this file.
 - Text boxes, menus, check boxes and arrows follow the Windows 11 style (Avalonia's Fluent 2 theme). Lists, the status rings, the sidebar and colours stay as they were.
 
 ### Fixed
+- The sync result for Microsoft To Do and Todoist says how many tasks were "checked" instead of "updated", because unchanged tasks are counted too.
 - The Windows taskbar shows the Openza icon by itself, without a blue square behind it.
 - With Personal Cloud, completing a task soon after adding it from Microsoft To Do or Todoist, before the next sync, now completes it in that app too.
 - Notes on a Microsoft To Do task you add are now copied into the task's notes, so they stay even if the task is later removed in Microsoft To Do.
