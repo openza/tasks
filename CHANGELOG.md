@@ -17,6 +17,8 @@ All notable changes to Openza Tasks will be documented in this file.
 - Text boxes, menus, check boxes and arrows follow the Windows 11 style (Avalonia's Fluent 2 theme). Lists, the status rings, the sidebar and colours stay as they were.
 
 ### Fixed
+- A date or time from Todoist or Microsoft To Do no longer shows a day early in the task's source details.
+- Pressing Enter after editing a task's title saves it.
 - The Windows taskbar shows the Openza icon by itself, without a blue square behind it.
 - Notes on a Microsoft To Do task you add are now copied into the task's notes, so they stay even if the task is later removed in Microsoft To Do.
 - Notes too long to copy (over about 4,000 characters) stay readable on your computer under "Notes from Microsoft To Do" after the task is removed there.
