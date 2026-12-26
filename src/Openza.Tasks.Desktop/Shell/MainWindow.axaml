@@ -875,7 +875,7 @@
                                 <TextBlock x:Name="CloudChangesWaitingLine" Text="{Binding CloudChangesWaitingText}" IsVisible="{Binding HasCloudChangesWaitingText}" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="CloudProviderRequestsLine" Text="{Binding ProviderRequestsWaitingText}" IsVisible="{Binding HasProviderRequestsWaiting}" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="CloudAutomaticSyncOffLine" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding AutomaticSyncOffText}" IsVisible="{Binding HasAutomaticSyncOffText}" TextWrapping="Wrap"/>
-                                <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextTertiaryBrush}" Text="Your tasks stay local-first. Cloudflare hosts your optional private Web copy." TextWrapping="Wrap"/>
+                                <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextTertiaryBrush}" Text="Your tasks stay on this computer. Cloudflare keeps an optional private copy you can open on the web." TextWrapping="Wrap"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2" MaxWidth="210" HorizontalAlignment="Right" Spacing="8">
                                 <TextBlock HorizontalAlignment="Right" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding PersonalCloudStatusText}"/>

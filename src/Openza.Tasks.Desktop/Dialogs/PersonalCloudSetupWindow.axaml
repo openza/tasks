@@ -41,7 +41,7 @@
             <Border Padding="18" Classes="settings-card">
                 <StackPanel Spacing="10">
                     <TextBlock FontWeight="SemiBold" Text="What will happen" />
-                    <TextBlock Text="• All adopted Openza tasks in every Space will be included." TextWrapping="Wrap" />
+                    <TextBlock Text="• All your Openza tasks, in every Space, will be included." TextWrapping="Wrap" />
                     <TextBlock Text="• Your tasks stay on this computer and work offline." TextWrapping="Wrap" />
                     <TextBlock Text="• Openza creates private storage and a private web app in your Cloudflare account." TextWrapping="Wrap" />
                     <TextBlock Text="• Your sign-ins for other apps stay on this computer and are never uploaded." TextWrapping="Wrap" />

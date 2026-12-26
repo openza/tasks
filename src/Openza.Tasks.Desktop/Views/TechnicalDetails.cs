@@ -11,7 +11,7 @@ public sealed class TechnicalDetails : StackPanel
 {
     public static readonly StyledProperty<string?> DetailsProperty = AvaloniaProperty.Register<TechnicalDetails, string?>(nameof(Details));
 
-    private readonly Button _toggle = new() { HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(0, 2) };
+    private readonly Button _toggle = new() { HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(0, 2), FontSize = 12 };
     private readonly SelectableTextBlock _text = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, IsVisible = false };
 
     public TechnicalDetails()

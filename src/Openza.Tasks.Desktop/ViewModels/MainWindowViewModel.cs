@@ -229,10 +229,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         return new DesktopPreferencesStore();
     }
 
-    private static string CredentialStoreDisplayName => OperatingSystem.IsWindows()
-        ? "Windows Credential Manager"
-        : "the desktop Secret Service";
-
     public ObservableCollection<NavigationItemViewModel> NavigationItems { get; } =
     [
         new("Inbox", TaskListKind.Inbox, Icon.MailInbox),
@@ -1733,7 +1729,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             IsTodoistConnected = !string.IsNullOrWhiteSpace(token);
             _todoistConnectionLoaded = true;
             TodoistConnectionText = IsTodoistConnected
-                ? $"Connected securely through {CredentialStoreDisplayName}."
+                ? "Connected."
                 : "Not connected.";
         }
         catch (Exception exception)
@@ -1942,7 +1938,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             GitHubConnectionText = string.IsNullOrWhiteSpace(token)
                 ? "Not connected. Existing issue links remain available."
                 : string.IsNullOrWhiteSpace(settings.Username)
-                    ? $"Connected securely through {CredentialStoreDisplayName}."
+                    ? "Connected."
                     : $"Connected as {settings.Username}.";
         }
         catch (Exception exception)
@@ -2070,7 +2066,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await _store.SetIntegrationActiveAsync(IntegrationIds.Todoist, true);
             TodoistToken = string.Empty;
             IsTodoistConnected = true;
-            TodoistConnectionText = $"Connected securely through {CredentialStoreDisplayName}.";
+            TodoistConnectionText = "Connected.";
             StatusMessage = "Todoist connected";
         });
     }
