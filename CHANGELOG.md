@@ -18,6 +18,7 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ### Fixed
 - The Windows taskbar shows the Openza icon by itself, without a blue square behind it.
+- With Personal Cloud, completing a task soon after adding it from Microsoft To Do or Todoist, before the next sync, now completes it in that app too.
 - Notes on a Microsoft To Do task you add are now copied into the task's notes, so they stay even if the task is later removed in Microsoft To Do.
 - Notes too long to copy (over about 4,000 characters) stay readable on your computer under "Notes from Microsoft To Do" after the task is removed there.
 - `openza project list --format json` now includes each project's `status`, so completed projects can be told apart from active ones.
