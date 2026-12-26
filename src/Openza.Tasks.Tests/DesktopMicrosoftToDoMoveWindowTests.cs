@@ -53,6 +53,26 @@ public sealed class DesktopMicrosoftToDoMoveWindowTests(EditorTestSession fixtur
         return true;
     }, CancellationToken.None);
 
+    [Fact]
+    public Task Unticking_every_list_saves_that_when_one_was_linked_before() => fixture.Session.Dispatch(() =>
+    {
+        var options = new MicrosoftToDoMoveOptions("account", [new ProjectItem { Id = "Work", Name = "Work" }],
+            [new SpaceItem { Id = "space", Name = "Personal" }], [],
+            new Dictionary<string, MicrosoftToDoListDestination?> { ["Work"] = new("Work", "space", "gone") }, "space");
+        var window = new MicrosoftToDoMoveWindow(options, (_, _, _) => Task.FromResult("Done"));
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            var start = window.GetVisualDescendants().OfType<Button>().Single(button => button.Classes.Contains("accent"));
+            window.GetVisualDescendants().OfType<CheckBox>().Single().IsChecked = false;
+            Assert.True(start.IsEnabled);
+            Assert.Equal("Save without these lists", start.Content);
+        }
+        finally { window.Close(); }
+        return true;
+    }, CancellationToken.None);
+
     private static void Save(Window window, string name)
     {
         using var frame = window.CaptureRenderedFrame();

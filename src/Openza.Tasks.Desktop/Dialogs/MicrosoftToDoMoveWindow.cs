@@ -139,12 +139,16 @@ public sealed class MicrosoftToDoMoveWindow : Window
         var count = _rows.Count(row => row.Include.IsChecked == true);
         _start.Content = count switch
         {
+            0 when HasSavedList => "Save without these lists",
             0 => "Add open tasks",
             1 => "Add open tasks from 1 list",
             _ => $"Add open tasks from {count} lists",
         };
-        _start.IsEnabled = count > 0;
+        _start.IsEnabled = count > 0 || HasSavedList;
     }
+
+    // With every list unticked there is still something to save: a list linked last time is let go.
+    private bool HasSavedList => _rows.Any(row => _options.Destinations.GetValueOrDefault(row.Id) is not null);
 
     private async void OnStart(object? sender, RoutedEventArgs e)
     {
