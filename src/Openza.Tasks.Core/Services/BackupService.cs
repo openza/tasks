@@ -1210,7 +1210,7 @@ public sealed class BackupInfo
         BackupReasons.PreImport => "Before import",
         BackupReasons.PreMigration => "Before migration",
         BackupReasons.PreCompaction => "Before database compaction",
-        BackupReasons.PrePairing => "Before pairing",
+        BackupReasons.PrePairing => "Before connecting",
         BackupReasons.PreReplace => "Before replacing tasks",
         BackupReasons.Legacy => "Legacy",
         _ => "Backup",

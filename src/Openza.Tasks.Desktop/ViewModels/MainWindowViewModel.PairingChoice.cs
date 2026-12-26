@@ -68,7 +68,7 @@ public sealed partial class MainWindowViewModel
             if (!IsPausedBy(sync))
             {
                 PersonalCloudStatusText = sync.BlockedCode is null ? "Connected" : "Sync blocked";
-                PersonalCloudSummaryText = CloudSyncSummary(sync, "This desktop is paired and in sync.");
+                PersonalCloudSummaryText = CloudSyncSummary(sync, "This computer is connected and in sync.");
             }
             return new(PairingChoiceOutcome.Applied);
         }

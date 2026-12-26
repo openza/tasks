@@ -160,7 +160,7 @@ public sealed partial class DesktopListSwitchingTests(EditorTestSession fixture)
         Assert.Same(highlight, vm.SelectedSidebarNavigation);
         Assert.Same(spaceBefore, vm.SelectedSpace);
         Assert.False(vm.IsListPending);
-        Assert.Contains("disk unavailable", vm.StatusMessage);
+        Assert.Contains("disk unavailable", vm.StatusDetail);
         Assert.True(vm.IsStatusMessagePersistent);
     });
 

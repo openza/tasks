@@ -13,6 +13,10 @@ namespace Openza.Tasks.Tests;
 [Collection(nameof(EditorTestCollection))]
 public sealed class WindowsContinuityPresentationTests(EditorTestSession fixture)
 {
+    private static StackPanel Failure(Window window) => Assert.IsType<StackPanel>(Assert.IsType<ScrollViewer>(window.Content).Content);
+    private static string Message(Window window) => Assert.IsType<TextBlock>(Failure(window).Children[0]).Text!;
+    private static string? Details(Window window) => Assert.IsType<Openza.Tasks.Desktop.Views.TechnicalDetails>(Failure(window).Children[1]).Details;
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -27,11 +31,11 @@ public sealed class WindowsContinuityPresentationTests(EditorTestSession fixture
             if (wrapped) error = new TypeInitializationException("synthetic", error);
             var window = WindowsContinuityHost.CreateFailureWindow(error);
             window.Show();
-            var text = Assert.IsType<TextBlock>(window.Content).Text!;
-            Assert.Contains("Restore access and retry startup", text);
-            Assert.Contains("Original files and credentials were retained", text);
+            var text = Message(window);
+            Assert.Contains("Restart your computer and try again", text);
+            Assert.Contains("Nothing was deleted", text);
             Assert.DoesNotContain("synthetic-private", text);
-            Assert.DoesNotContain("restore its safety copy", text);
+            Assert.Null(Details(window));
             window.Close();
             return true;
         }, CancellationToken.None);
@@ -44,13 +48,14 @@ public sealed class WindowsContinuityPresentationTests(EditorTestSession fixture
         {
             var unexpected = WindowsContinuityHost.CreateFailureWindow(new IOException("synthetic-private-exception-detail"));
             unexpected.Show();
-            var text = Assert.IsType<TextBlock>(unexpected.Content).Text!;
-            Assert.Contains("Original files and credentials were retained", text);
+            var text = Message(unexpected);
+            Assert.Contains("Nothing was deleted", text);
             Assert.DoesNotContain("synthetic-private-exception-detail", text);
             unexpected.Close();
             var known = WindowsContinuityHost.CreateFailureWindow(new TypeInitializationException("synthetic", new WindowsContinuityException("Synthetic source still owns Dev registration.")));
             known.Show();
-            Assert.Equal("Synthetic source still owns Dev registration.", Assert.IsType<TextBlock>(known.Content).Text);
+            Assert.Contains("Nothing was deleted", Message(known));
+            Assert.Equal("Synthetic source still owns Dev registration.", Details(known));
             known.Close();
             return true;
         }, CancellationToken.None);

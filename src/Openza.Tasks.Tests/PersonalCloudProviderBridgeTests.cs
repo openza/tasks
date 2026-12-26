@@ -396,7 +396,7 @@ public sealed partial class PersonalCloudProviderBridgeTests : IDisposable
         Assert.Equal(1, restarted.Uncertain); Assert.Equal(loseStart ? 0 : 1, provider.Actions);
         Assert.DoesNotContain(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), row => row.Operation.StartsWith("externalCommand.", StringComparison.Ordinal));
         var status = Assert.Single(await store.GetPersonalCloudProviderRequestStatusAsync(Instance));
-        Assert.Contains("uncertain", status.Status); Assert.False(status.CanRetry);
+        Assert.Contains("can't tell", status.Status); Assert.False(status.CanRetry);
         var blocked = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => store.EnsureNoPendingPersonalCloudIntentsAsync());
         Assert.Equal("pending_intents", blocked.Code);
     }
@@ -461,7 +461,7 @@ public sealed partial class PersonalCloudProviderBridgeTests : IDisposable
         var bridge = await BridgeAsync(store, handler);
         Assert.Equal(1, (await bridge.RunAsync([new(provider, "account-a")])).Pending);
         Assert.Equal(0, handler.Claims); Assert.Equal(0, provider.Actions);
-        Assert.Contains("Multiple Openza tasks", Assert.Single(await store.GetPersonalCloudProviderRequestStatusAsync(Instance)).Status);
+        Assert.Contains("Two tasks here point to the same", Assert.Single(await store.GetPersonalCloudProviderRequestStatusAsync(Instance)).Status);
     }
 
     [Fact]

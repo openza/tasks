@@ -710,6 +710,7 @@
                                         <StackPanel Grid.Column="1" Spacing="2">
                                             <TextBlock FontWeight="SemiBold" Text="{Binding Title}" TextWrapping="Wrap"/>
                                             <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding Detail}" TextWrapping="Wrap"/>
+                                            <views:TechnicalDetails Details="{Binding Technical}"/>
                                         </StackPanel>
                                         <Button Grid.Column="2" VerticalAlignment="Center" Content="Open Settings" Click="OnSyncProblemSettingsClicked" IsVisible="{Binding OpensSettings}"/>
                                     </Grid>
@@ -762,7 +763,7 @@
                                         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="16">
                                             <StackPanel Spacing="4"><TextBlock FontWeight="SemiBold" Text="{Binding Title}"/><TextBlock Text="{Binding Status}" TextWrapping="Wrap"/></StackPanel>
                                             <Button Grid.Column="2" Content="Dismiss" AutomationProperties.Name="{Binding Title, StringFormat='Dismiss request for {0}'}" IsVisible="{Binding CanDismiss}" IsEnabled="{Binding !$parent[Window].DataContext.IsSyncing}" Click="OnDismissProviderRequestClicked"/>
-                                            <Button Grid.Column="1" Content="Try again" AutomationProperties.Name="Retry provider request" IsVisible="{Binding CanRetry}" IsEnabled="{Binding !$parent[Window].DataContext.IsSyncing}" Click="OnRetryProviderRequestClicked"/>
+                                            <Button Grid.Column="1" Content="Try again" AutomationProperties.Name="Try again" IsVisible="{Binding CanRetry}" IsEnabled="{Binding !$parent[Window].DataContext.IsSyncing}" Click="OnRetryProviderRequestClicked"/>
                                         </Grid>
                                     </Border>
                                 </DataTemplate>
@@ -870,6 +871,7 @@
                             <StackPanel Grid.Column="1" Spacing="3">
                                 <TextBlock FontWeight="SemiBold" Text="Personal Cloud"/>
                                 <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding PersonalCloudSummaryText}" TextWrapping="Wrap"/>
+                                <views:TechnicalDetails Details="{Binding PersonalCloudSummaryDetail}"/>
                                 <TextBlock x:Name="CloudChangesWaitingLine" Text="{Binding CloudChangesWaitingText}" IsVisible="{Binding HasCloudChangesWaitingText}" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="CloudProviderRequestsLine" Text="{Binding ProviderRequestsWaitingText}" IsVisible="{Binding HasProviderRequestsWaiting}" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="CloudAutomaticSyncOffLine" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding AutomaticSyncOffText}" IsVisible="{Binding HasAutomaticSyncOffText}" TextWrapping="Wrap"/>
@@ -888,7 +890,7 @@
                         <StackPanel Spacing="12">
                             <StackPanel Spacing="3">
                                 <TextBlock FontWeight="SemiBold" Text="Finish setting up this computer"/>
-                                <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Pairing brings over your tasks. These settings stay on each computer, so set up the ones you use." TextWrapping="Wrap"/>
+                                <TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Connecting brings over your tasks. These settings stay on each computer, so set up the ones you use." TextWrapping="Wrap"/>
                             </StackPanel>
                             <ItemsControl ItemsSource="{Binding SetupChecklist}">
                                 <ItemsControl.ItemTemplate>
@@ -928,7 +930,7 @@
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
                                             <WrapPanel IsEnabled="{Binding $parent[Window].DataContext.CanResolvePersonalCloudTaskConflicts}">
-                                                <Button Margin="0,0,8,8" Click="OnKeepDesktopConflictClicked" Content="Keep this desktop's version" IsEnabled="{Binding CanKeepDesktop}" AutomationProperties.Name="{Binding Title, StringFormat='Keep desktop version of {0}'}"/>
+                                                <Button Margin="0,0,8,8" Click="OnKeepDesktopConflictClicked" Content="Keep this computer's version" IsEnabled="{Binding CanKeepDesktop}" AutomationProperties.Name="{Binding Title, StringFormat='Keep desktop version of {0}'}"/>
                                                 <Button Margin="0,0,8,8" Click="OnUseCloudConflictClicked" Content="Use cloud version" AutomationProperties.Name="{Binding Title, StringFormat='Use cloud version of {0}'}"/>
                                             </WrapPanel>
                                         </StackPanel>
@@ -1204,7 +1206,10 @@
                     <ProgressBar Width="72" Height="4" VerticalAlignment="Center" IsIndeterminate="{Binding IsTaskActionBusy}" IsVisible="{Binding IsTaskActionBusy}"/>
                     <ic:FluentIcon Grid.Column="1" Icon="Warning" FontSize="17" VerticalAlignment="Center" IsVisible="{Binding ShowStatusWarning}" />
                     <ScrollViewer Grid.Column="2" MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Spacing="4">
                         <SelectableTextBlock VerticalAlignment="Center" FontSize="12" AutomationProperties.LiveSetting="Polite" Text="{Binding StatusMessage}" TextWrapping="Wrap"/>
+                        <views:TechnicalDetails Details="{Binding StatusDetail}"/>
+                        </StackPanel>
                     </ScrollViewer>
                     <Button x:Name="DismissStatusButton" Grid.Column="3" Width="36" Height="36" Padding="0" Classes="quiet" AutomationProperties.Name="Dismiss notification" Click="OnDismissStatusClicked" IsVisible="{Binding IsStatusMessagePersistent}" ToolTip.Tip="Dismiss"><ic:FluentIcon Icon="DismissCircle" FontSize="15" /></Button>
                     <StackPanel Grid.Column="4" Orientation="Horizontal" IsVisible="{Binding CanOpenMovedProject}">

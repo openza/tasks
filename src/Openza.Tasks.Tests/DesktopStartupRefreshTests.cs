@@ -66,7 +66,7 @@ public sealed class DesktopStartupRefreshTests(EditorTestSession fixture)
                     if (canBackUp)
                         Assert.Contains(backup.ListBackupInfo(), info => info.Reason == BackupReasons.PreCompaction);
                     else
-                        Assert.Contains("Could not finish startup maintenance", vm.StatusMessage);
+                        Assert.Contains("couldn't finish tidying up", vm.StatusMessage);
                 }
                 finally { credentials.Release.TrySetResult(null); await deferred; }
                 Assert.False(vm.IsFinishingStartup);

@@ -35,7 +35,7 @@ public sealed partial class DesktopControlBehaviorTests
         {
             projects.SelectedItem = context.Vm.ProjectItems.Single(item => item.Project.Id == "other");
             await Until(() => context.Vm.IsStatusMessagePersistent &&
-                context.Vm.StatusMessage.Contains("Test: project notes write rejected") && !context.Vm.IsBusy);
+                context.Vm.StatusDetail?.Contains("Test: project notes write rejected") == true && !context.Vm.IsBusy);
             if (context.Vm.SelectedProject?.Project.Id != "project")
             {
                 projects.SelectedItem = context.Vm.ProjectItems.Single(item => item.Project.Id == "project");

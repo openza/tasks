@@ -73,21 +73,26 @@ public static class WindowsContinuityHost
         Session = null;
     }
 
+    private const string StartupStopped = "Openza Tasks couldn't finish moving your tasks to the new app, so it stopped. Nothing was deleted. Restart your computer. If it happens again, write to hello@openza.org.";
+
     public static Window CreateFailureWindow(Exception exception)
     {
         var failure = exception;
         while (failure is TypeInitializationException { InnerException: { } inner }) failure = inner;
-        var message = failure switch
+        var (message, detail) = failure switch
         {
             System.Runtime.InteropServices.COMException or UnauthorizedAccessException =>
-                "Windows preparation could not access credentials or package files. Restore access and retry startup. Original files and credentials were retained; no alternate profile was opened.",
-            WindowsContinuityException => failure.Message,
-            _ => "Windows preparation could not be verified. Original files and credentials were retained. Resolve the transition archive or restore its safety copy before retrying; no alternate profile was opened.",
+                ("Openza Tasks couldn't open your saved sign-ins or files, so it stopped. Nothing was deleted. Restart your computer and try again.", null),
+            WindowsContinuityException => (StartupStopped, failure.Message),
+            _ => (StartupStopped, (string?)null),
         };
+        var text = new StackPanel { Margin = new Thickness(24), Spacing = 12 };
+        text.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        text.Children.Add(new Openza.Tasks.Desktop.Views.TechnicalDetails { Details = detail });
         return new Window
         {
-            Title = "Openza Tasks — startup stopped", Width = 720, Height = 280,
-            Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24) },
+            Title = "Openza Tasks couldn't start", Width = 720, Height = 320,
+            Content = new ScrollViewer { Content = text },
         };
     }
 }

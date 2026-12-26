@@ -16,6 +16,8 @@ public sealed record PersonalCloudProviderRequestStatus(string TaskId, string Ti
 {
     /// <summary>The request is still waiting and nothing was sent, so the user may drop it.</summary>
     public bool CanDismiss { get; init; }
+    /// <summary>What the connected app answered, shown only when asked for.</summary>
+    public string? Technical { get; init; }
 }
 
 public sealed partial class SqliteTaskStore
@@ -62,14 +64,15 @@ public sealed partial class SqliteTaskStore
             var source = bindings.FirstOrDefault(value => value.TaskId == reader.GetString(0)).Source;
             var ambiguous = source is not null && bindings.Count(value => value.Source.IntegrationKind == source.IntegrationKind &&
                 value.Source.ExternalIdHash == source.ExternalIdHash) > 1;
+            var app = source is null ? "the connected app" : IntegrationIds.DisplayName(source.IntegrationKind);
             var status = attempt is "starting" or "dispatching" or "uncertain"
-                ? "Outcome uncertain. Stop and revoke the old desktop, check provider state, then reconcile in Personal Cloud. Automatic retry is blocked."
-                : attempt == "outcome" ? "Provider result saved locally; awaiting cloud sync."
-                : ambiguous ? "Multiple Openza tasks reference this provider item. Delivery is blocked."
-                : state == "rejected" ? $"Rejected ({(reader.IsDBNull(4) ? "provider_rejected" : reader.GetString(4))})."
-                : $"Waiting to {(reader.GetString(2) == "complete" ? "complete" : "reopen")} this task in {IntegrationIds.DisplayName(source?.IntegrationKind ?? string.Empty)}.";
+                ? $"Openza can't tell if this change reached {app}. Check it there. Openza won't send it again by itself."
+                : attempt == "outcome" ? "Done. Your other devices will see it after the next sync."
+                : ambiguous ? $"Two tasks here point to the same {app} task, so nothing is sent. Keep only one of them."
+                : state == "rejected" ? $"{char.ToUpperInvariant(app[0])}{app[1..]} didn't accept this change."
+                : $"Waiting to {(reader.GetString(2) == "complete" ? "complete" : "reopen")} this task in {app}.";
             result.Add(new(reader.GetString(0), reader.GetString(1), status, state == "rejected" && attempt is null && !ambiguous)
-                { CanDismiss = state == "pending_desktop" && attempt is null or "claiming" or "reserved" });
+                { Technical = state == "rejected" ? reader.IsDBNull(4) ? "provider_rejected" : reader.GetString(4) : null, CanDismiss = state == "pending_desktop" && attempt is null or "claiming" or "reserved" });
         }
         foreach (var intent in await GetPersonalCloudWorkspaceRecordsAsync(instanceId, "intents", cancellationToken).ConfigureAwait(false))
         {
@@ -77,10 +80,10 @@ public sealed partial class SqliteTaskStore
             if (state is "confirmed" or "rejected") continue;
             var id = WText(intent, "id")!;
             var action = await GetPersonalCloudCatalogActionAsync(instanceId, id, cancellationToken).ConfigureAwait(false);
-            var status = action?.Phase == "result_queued" ? "Local result saved; awaiting cloud sync."
-                : state == "uncertain" || action?.Phase is "dispatching" or "uncertain" ? "Outcome uncertain; reconcile the provider state before another action."
-                : state == "pending_desktop" ? "Pending Desktop"
-                : "Started on the owning Desktop";
+            var status = action?.Phase == "result_queued" ? "Done. Your other devices will see it after the next sync."
+                : state == "uncertain" || action?.Phase is "dispatching" or "uncertain" ? "Openza can't tell if this change went through. Check it in the connected app before trying again."
+                : state == "pending_desktop" ? "Waiting for the computer that's signed in to the connected app."
+                : "Being done on your other computer.";
             result.Add(new(id, WText(intent, "action")!, status, false));
         }
         return result;

@@ -49,7 +49,7 @@ public sealed partial class PersonalCloudSetupWindow : Window
     {
         ReviewPanel.IsVisible = false;
         PairPanel.IsVisible = true;
-        Title = "Pair existing Personal Cloud";
+        Title = "Connect to your Personal Cloud";
     }
 
     private void OnPairBackClicked(object? sender, RoutedEventArgs e)
@@ -127,7 +127,7 @@ public sealed partial class PersonalCloudSetupWindow : Window
             UpdateProgress(new PersonalCloudSetupProgress(PersonalCloudSetupStep.Complete));
             ProgressTitle.Text = "Personal Cloud is ready";
             ProgressSummary.Text = _viewModel.InitialSyncProgress is { IsComplete: true }
-                ? "Your cloud is ready. Initial sync is complete. Finish passkey security in the browser window Openza opened."
+                ? "Your cloud is ready. The first sync is complete. Finish passkey security in the browser window Openza opened."
                 : "Your cloud is ready. Upload progress remains available in Tasks and Settings. Finish passkey security in the browser window Openza opened.";
             AddressText.Text = result.ServiceOrigin.AbsoluteUri;
             AddressPanel.IsVisible = true;
@@ -162,7 +162,7 @@ public sealed partial class PersonalCloudSetupWindow : Window
     private void SetStepStates(int currentIndex)
     {
         var controls = new[] { AuthorizationStep, AccountStep, DatabaseStep, ApplicationStep, MigrationStep, HealthStep, PairingStep, OwnerAccessStep };
-        var labels = new[] { "Authorize Cloudflare", "Confirm Cloudflare account", "Create database", "Deploy Web app", "Prepare database", "Verify connection", "Pair this desktop", "Finish security setup" };
+        var labels = new[] { "Authorize Cloudflare", "Confirm Cloudflare account", "Create database", "Deploy Web app", "Prepare database", "Verify connection", "Connect this computer", "Finish security setup" };
         for (var index = 0; index < controls.Length; index++)
         {
             var marker = index < currentIndex ? "✓" : index == currentIndex ? "●" : "○";

@@ -31,7 +31,7 @@ public sealed partial class TaskApplicationService
                 var linkedChild = tree.Skip(1).FirstOrDefault(child =>
                     child.SpaceId != space.Id && TaskFieldCapabilities.IsProviderLinked(child));
                 if (linkedChild is not null)
-                    throw new OperationRestrictedException($"Subtask “{linkedChild.Title}” is linked to a provider.");
+                    throw new OperationRestrictedException($"Subtask “{linkedChild.Title}” is linked to another app.");
             }
             await EditBulkTaskAsync(task, taskEdit, cancellationToken);
             var inverses = new List<TaskBulkEditUndo>();
@@ -67,7 +67,7 @@ public sealed partial class TaskApplicationService
         {
             var linkedChild = tree.Skip(1).FirstOrDefault(TaskFieldCapabilities.IsProviderLinked);
             if (linkedChild is not null)
-                throw new OperationRestrictedException($"Subtask “{linkedChild.Title}” is linked to a provider.");
+                throw new OperationRestrictedException($"Subtask “{linkedChild.Title}” is linked to another app.");
             await DeleteTaskSubtreeWithSummaryAsync(task.Id, task.Revision, cancellationToken);
             var deleted = await ReadBulkTrashAsync(cancellationToken);
             return new TaskBulkUndo(task.Id, task.Title, [],
@@ -200,7 +200,7 @@ public sealed partial class TaskApplicationService
                         }
                     }
                     if (TaskFieldCapabilities.IsProviderLinked(task) && includeTree && !TaskFieldCapabilities.CanEdit(task, "spaceId"))
-                        throw new OperationRestrictedException("This provider-linked subtask cannot be moved or deleted on its own.");
+                        throw new OperationRestrictedException("This subtask is linked to another app, so it can't be moved or deleted on its own.");
                     inverse = await action(task, tree);
                 }, cancellationToken);
                 // Only after the commit, so a rolled-back task never gets an Undo.
