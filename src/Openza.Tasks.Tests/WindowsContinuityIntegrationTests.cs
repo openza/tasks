@@ -306,7 +306,7 @@ public sealed partial class WindowsContinuityIntegrationTests(EditorTestSession 
         var preferences = new DesktopPreferencesStore(session.SettingsPath).Load();
         Assert.True(preferences.WindowsCloudRecoveryRequired);
         Assert.False(preferences.AutomaticSyncEnabled);
-        Assert.Contains(preferences.WindowsContinuityNotices, value => value.Contains("Local tasks and pending operations remain", StringComparison.Ordinal));
+        Assert.Contains(preferences.WindowsContinuityNotices, value => value == WindowsContinuityCoordinator.CloudRecoveryNotice);
         Assert.Equal(database, await File.ReadAllBytesAsync(session.Data.Runtime.DatabasePath));
     }
 
@@ -448,7 +448,7 @@ public sealed partial class WindowsContinuityIntegrationTests(EditorTestSession 
         using var session = new WindowsContinuitySession(platform);
         await PrepareAsync(session, platform);
         var preferences = JsonSerializer.Deserialize<DesktopPreferences>(await File.ReadAllTextAsync(session.SettingsPath))!;
-        Assert.Contains(preferences.WindowsContinuityNotices, value => value.Contains("Microsoft To Do cache was not imported", StringComparison.Ordinal));
+        Assert.Contains(preferences.WindowsContinuityNotices, value => value == WindowsMoveNotice.ToDo);
         Assert.Equal(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(Path.Combine(_root, "msal-cache.bin")));
         await new DesktopPreferencesStore(session.SettingsPath).SaveAsync(preferences with { MicrosoftToDoAccount = null });
         var decrypts = platform.Decryptions;
@@ -535,6 +535,47 @@ public sealed partial class WindowsContinuityIntegrationTests(EditorTestSession 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _coordinator.PrepareAsync(session, platform, ClientId, "common", new(true)));
         Assert.False(File.Exists(session.SettingsPath));
         Assert.Empty(platform.Target.Values);
+    }
+
+    [Fact]
+    public async Task A_first_install_is_not_told_that_anything_moved()
+    {
+        var platform = Platform;
+        using var session = new WindowsContinuitySession(platform);
+        await PrepareAsync(session, platform);
+        Assert.Empty(new DesktopPreferencesStore(session.SettingsPath).Load().WindowsContinuityNotices);
+    }
+
+    [Theory]
+    [InlineData("{\"AutoSyncEnabled\":true,\"OneDriveBackupEnabled\":true}", true, true)]
+    [InlineData("{\"AutoSyncEnabled\":false,\"OneDriveBackupEnabled\":false}", false, false)]
+    public async Task The_move_notes_only_what_it_turned_off(string settings, bool sync, bool backup)
+    {
+        var platform = Platform;
+        await SeedAsync(settings);
+        using var session = new WindowsContinuitySession(platform);
+        await PrepareAsync(session, platform);
+        var notes = new DesktopPreferencesStore(session.SettingsPath).Load().WindowsContinuityNotices;
+        Assert.Equal(sync, notes.Contains(WindowsMoveNotice.Sync));
+        Assert.Equal(backup, notes.Contains(WindowsMoveNotice.Backup));
+    }
+
+    [Fact]
+    public async Task A_move_that_stopped_with_the_earlier_wording_written_still_finishes()
+    {
+        var platform = Platform;
+        await SeedAsync();
+        using var session = new WindowsContinuitySession(platform);
+        await Assert.ThrowsAsync<SyntheticInterruption>(() => _coordinator.PrepareAsync(session, platform, ClientId, "common",
+            checkpoint: step => { if (step == "settings-applied") throw new SyntheticInterruption(); }));
+        var written = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllBytesAsync(session.SettingsPath))!.AsObject();
+        written[nameof(DesktopPreferences.WindowsContinuityNotices)] = new System.Text.Json.Nodes.JsonArray("Windows transition: earlier wording.");
+        var earlier = Encoding.UTF8.GetBytes(written.ToJsonString());
+        await File.WriteAllBytesAsync(session.SettingsPath, earlier);
+        await File.WriteAllBytesAsync(Path.Combine(Archive, "converted-settings.json"), earlier);
+        await PrepareAsync(session, platform);
+        Assert.True(File.Exists(Path.Combine(Archive, "complete.json")));
+        Assert.Equal(earlier, await File.ReadAllBytesAsync(session.SettingsPath));
     }
 
     private Task PrepareAsync(WindowsContinuitySession session, FakePlatform platform) => _coordinator.PrepareAsync(session, platform, ClientId, "common");

@@ -679,7 +679,7 @@ public sealed partial class MainWindowViewModel
                 await _preferencesStore.UpdateAsync(value => value with
                 {
                     WindowsCloudRecoveryRequired = false,
-                    WindowsContinuityNotices = value.WindowsContinuityNotices.Where(notice => notice != WindowsContinuityCoordinator.CloudRecoveryNotice).ToArray(),
+                    WindowsContinuityNotices = value.WindowsContinuityNotices.Where(notice => notice is not (WindowsContinuityCoordinator.CloudRecoveryNotice or WindowsContinuityCoordinator.EarlierCloudRecoveryNotice)).ToArray(),
                 });
             IsPairingInitialSync = true;
             PersonalCloudStatusText = "Initial sync";

@@ -3,6 +3,7 @@ using Avalonia.Interactivity;
 using Avalonia.Headless;
 using Openza.Tasks.Core.Credentials;
 using Openza.Tasks.Core.Data;
+using Openza.Tasks.Core.Models;
 using Openza.Tasks.Desktop.Services;
 using Openza.Tasks.Desktop.Services.Continuity;
 using Openza.Tasks.Desktop.ViewModels;
@@ -86,6 +87,45 @@ public sealed class WindowsContinuityPresentationTests(EditorTestSession fixture
                 Assert.True(preferences.Load().WindowsCloudRecoveryRequired);
             }
             finally { window.Close(); await Task.Delay(100); TestDirectory.Delete(root); }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task The_move_note_shrinks_as_things_are_turned_on_and_closing_it_keeps_it_closed()
+    {
+        await fixture.Session.Dispatch(async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"openza-continuity-ui-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(root);
+            var preferences = new DesktopPreferencesStore(Path.Combine(root, "settings.json"));
+            await preferences.SaveAsync(new()
+            {
+                AutomaticRestorePointsEnabled = false, OneDriveAccount = new("account-test", "test@example.invalid"),
+                WindowsContinuityNotices = ["Windows transition: automatic sync and OneDrive upload start disabled."],
+            });
+            var store = new SqliteTaskStore(Path.Combine(root, "tasks.db"));
+            await store.InitializeAsync();
+            await store.SetIntegrationConfiguredAsync(IntegrationIds.Todoist, true);
+            var credentials = new InMemoryCredentialStore();
+            await credentials.SaveAsync("todoist-token", "synthetic-token");
+            await credentials.SaveAsync("microsoft-backup-msal-cache", "synthetic-cache");
+            var vm = new MainWindowViewModel(store, credentials, preferencesStore: preferences);
+            try
+            {
+                await vm.ShowWindowsMoveNoticeAsync();
+                Assert.Contains("automatic sync and OneDrive backup were paused", vm.StatusMessage);
+                vm.SetAutomaticSyncEnabled(true);
+                await vm.ShowWindowsMoveNoticeAsync(onlyUpdate: true);
+                Assert.Contains("OneDrive backup was paused", vm.StatusMessage);
+                Assert.Equal([WindowsMoveNotice.Backup], preferences.Load().WindowsContinuityNotices);
+                await vm.ForgetWindowsMoveNoticeAsync();
+                vm.DismissStatusMessage();
+                Assert.Empty(preferences.Load().WindowsContinuityNotices);
+                await vm.ShowWindowsMoveNoticeAsync();
+                Assert.Equal(string.Empty, vm.StatusMessage);
+            }
+            finally { TestDirectory.Delete(root); }
             return true;
         }, CancellationToken.None);
     }

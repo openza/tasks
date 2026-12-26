@@ -25,6 +25,9 @@ public sealed class LinuxReminderNotifier : IReminderNotifier
 
     public Task ScheduleAsync(IReadOnlyList<PendingReminder> upcoming) => Task.CompletedTask;
 
+    // Linux holds no schedule, so nothing is shown while Openza is closed.
+    public Task<bool> WasShownAsync(PendingReminder reminder) => Task.FromResult(false);
+
     public async Task<bool> ShowAsync(PendingReminder due)
     {
         await _gate.WaitAsync().ConfigureAwait(false);
