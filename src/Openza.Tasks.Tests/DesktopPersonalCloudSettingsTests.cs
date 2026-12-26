@@ -346,26 +346,16 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
                 Assert.Null((await store.GetTaskAsync(kept.TaskId))!.SourceExternalId);
 
                 var deleted = Assert.Single(viewModel.MissingProviderTasks);
-                // A subtask that is still in Todoist stops the deletion, which then changes nothing.
+                // A subtask that is still in Todoist goes from Openza with it, and stays in Todoist.
                 todoist.Add("child", "Synthetic child");
                 await new TaskSyncEngine(store).SyncAsync(todoist.Provider);
                 var child = (await store.AdoptProviderSourceItemAsync((await store.GetProviderSourceItemsAsync(IntegrationIds.Todoist)).Single(source => source.ExternalId == "child").Id))!;
-                await SetParentAsync(deleted.TaskId);
-                await viewModel.ReviewMissingProviderTaskAsync(deleted.TaskId, delete: true);
-                Assert.Contains("still linked to Todoist", viewModel.StatusMessage);
-                Assert.Equal("delete", (await store.GetTaskAsync(deleted.TaskId))!.SourceExternalId);
-                await viewModel.RefreshMissingProviderTasksAsync();
-                Assert.Equal(deleted.TaskId, Assert.Single(viewModel.MissingProviderTasks).TaskId);
-                Assert.False(viewModel.CanUndoTaskDeletion);
-                await SetParentAsync(null);
-
-                async Task SetParentAsync(string? parent)
+                await using (var database = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
                 {
-                    await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath};Pooling=False");
-                    await connection.OpenAsync();
-                    var command = connection.CreateCommand();
+                    await database.OpenAsync();
+                    var command = database.CreateCommand();
                     command.CommandText = "UPDATE tasks SET parent_id=$parent WHERE id=$id";
-                    command.Parameters.AddWithValue("$parent", (object?)parent ?? DBNull.Value);
+                    command.Parameters.AddWithValue("$parent", deleted.TaskId);
                     command.Parameters.AddWithValue("$id", child.Id);
                     await command.ExecuteNonQueryAsync();
                 }
@@ -374,7 +364,7 @@ public sealed partial class DesktopPersonalCloudSettingsTests(EditorTestSession 
                 Assert.Empty(viewModel.MissingProviderTasks);
                 Assert.False(viewModel.HasMissingProviderTasks);
                 Assert.True(viewModel.CanUndoTaskDeletion);
-                Assert.Equal(deleted.TaskId, Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted })).Id);
+                Assert.Equal(new[] { deleted.TaskId, child.Id }.Order(), (await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.Deleted, IncludeSubtasks = true })).Select(task => task.Id).Order());
                 Assert.Empty(todoist.Writes);
                 return true;
             }
