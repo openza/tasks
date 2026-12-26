@@ -70,7 +70,8 @@ try {
         -p:WindowsAppSDKSelfContained=true -o $cliLayout
     if ($LASTEXITCODE -ne 0) { throw "CLI publish failed ($LASTEXITCODE)." }
     foreach ($file in @(Get-ChildItem -LiteralPath $cliLayout -Recurse -File -Force)) {
-        $target = Join-Path $layout ([IO.Path]::GetRelativePath($cliLayout, $file.FullName))
+        # Substring, not GetRelativePath: this script also has to run in Windows PowerShell.
+        $target = Join-Path $layout $file.FullName.Substring((Get-Item -LiteralPath $cliLayout).FullName.Length + 1)
         if (-not (Test-Path -LiteralPath $target)) {
             New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
             Copy-Item -LiteralPath $file.FullName -Destination $target
