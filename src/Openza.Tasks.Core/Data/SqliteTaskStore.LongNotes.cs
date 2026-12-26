@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using System.Text;
@@ -137,10 +138,35 @@ public sealed partial class SqliteTaskStore
         sequenceCommand.Parameters.AddWithValue("@i", instanceId); sequenceCommand.Parameters.AddWithValue("@d", deviceId);
         var next = Convert.ToInt64(await sequenceCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        // Only the first held edit that carries a task's note sends it, as it is now. A later one would send the same note
+        // again, which the cloud refuses, so it carries no note: an edit left with nothing else is dropped, and the edits
+        // after it build on one version less.
+        var noteSent = new HashSet<string>(StringComparer.Ordinal);
+        // A note shortened back to what the cloud copy already says is not sent at all.
+        foreach (var (taskId, current) in notes)
+            if (await CloudNotesAsync(connection, instanceId, deviceId, taskId, rows.FirstOrDefault(row => row.Entity == taskId).Json, cancellationToken).ConfigureAwait(false) is { } cloudNotes &&
+                (cloudNotes.Value ?? "") == (current ?? ""))
+                noteSent.Add(taskId);
+        var dropped = new Dictionary<string, long>(StringComparer.Ordinal);
         foreach (var row in rows)
         {
             var node = JsonNode.Parse(row.Json)!.AsObject();
-            if (notes.TryGetValue(row.Entity, out var current)) ReplaceNotes(node, current);
+            if (dropped.GetValueOrDefault(row.Entity) is > 0 and var fewer && node["baseEntityVersion"]?.GetValue<long>() is { } baseVersion)
+                node["baseEntityVersion"] = baseVersion - fewer;
+            if (notes.TryGetValue(row.Entity, out var current) && NotesHolder(node) is { } holder && holder.ContainsKey("notes"))
+            {
+                if (noteSent.Add(row.Entity)) holder["notes"] = current;
+                else if (node["operation"]?.GetValue<string>() is "task.updateOpenzaFields" or "task.patch" && holder.Count == 1)
+                {
+                    dropped[row.Entity] = dropped.GetValueOrDefault(row.Entity) + 1;
+                    await WorkspaceExecuteAsync(connection, """
+                        DELETE FROM personal_cloud_workspace_indirect_versions WHERE mutation_id=@m;
+                        DELETE FROM personal_cloud_task_conflicts WHERE mutation_id=@m;
+                        """, cancellationToken, ("@m", row.Id)).ConfigureAwait(false);
+                    continue;
+                }
+                else holder.Remove("notes");
+            }
             var id = $"mutation_{Guid.NewGuid():N}";
             node["mutationId"] = id; node["deviceSequence"] = next++;
             var json = PersonalCloudK0Codec.Canonicalize(node.ToJsonString());
@@ -154,12 +180,40 @@ public sealed partial class SqliteTaskStore
     }
 
     /// <summary>Puts the note as it is now wherever the held edit carries one.</summary>
-    private static void ReplaceNotes(JsonObject mutation, string? notes)
+    /// <summary>
+    /// The task's note as the cloud copy has it, when that is known here: from the saved cloud record, or else from this
+    /// computer's own last accepted edit of the note, provided no one changed the task since (the first held edit builds
+    /// on the version the cloud copy still has).
+    /// </summary>
+    private static async Task<StrongBox<string?>?> CloudNotesAsync(SqliteConnection connection, string instanceId, string deviceId, string taskId,
+        string? firstHeldJson, CancellationToken cancellationToken)
     {
-        if (mutation["payload"] is not JsonObject payload) return;
-        var holder = payload["task"] as JsonObject ?? payload["fields"] as JsonObject ?? payload;
-        if (holder.ContainsKey("notes")) holder["notes"] = notes;
+        if (await ReadCurrentCloudTaskRecordAsync(connection, instanceId, taskId, cancellationToken).ConfigureAwait(false) is { } cloud)
+            return new(cloud["notes"]?.GetValue<string>());
+        if (firstHeldJson is null || JsonNode.Parse(firstHeldJson)?["baseEntityVersion"]?.GetValue<long>() is not { } heldBase ||
+            await ReadStoredPersonalCloudEntityVersionAsync(connection, instanceId, taskId, cancellationToken).ConfigureAwait(false) != heldBase)
+            return null;
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT canonical_json FROM personal_cloud_outbox
+            WHERE instance_id=@i AND device_id=@d AND entity_id=@e AND acknowledged_at IS NOT NULL ORDER BY device_sequence DESC
+            """;
+        command.Parameters.AddWithValue("@i", instanceId); command.Parameters.AddWithValue("@d", deviceId); command.Parameters.AddWithValue("@e", taskId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var mutation = JsonNode.Parse(reader.GetString(0))!.AsObject();
+            if (NotesHolder(mutation) is { } holder && holder.TryGetPropertyValue("notes", out var value))
+                return new(value?.GetValue<string>());
+            // Added here with no note.
+            if (mutation["operation"]?.GetValue<string>() is "task.create" or "task.createRich") return new(null);
+        }
+        return null;
     }
+
+    /// <summary>The part of a held edit that carries the task's details, the note among them.</summary>
+    private static JsonObject? NotesHolder(JsonObject mutation) =>
+        mutation["payload"] is JsonObject payload ? payload["task"] as JsonObject ?? payload["fields"] as JsonObject ?? payload : null;
 
     private static bool IsHeldForLongNote(ConflictState conflict) =>
         conflict.RejectionCode == HeldForLongNote || conflict.Dependents.Any(dependent => dependent.RejectionCode == HeldForLongNote);

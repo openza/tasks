@@ -81,6 +81,38 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
     }
 
+    [Theory]
+    [InlineData(true, "Short now")]
+    [InlineData(false, "Short now")]
+    [InlineData(true, null)]
+    [InlineData(false, null)]
+    public async Task A_long_note_shortened_in_one_field_edits_sends_the_note_once_or_not_at_all(bool batch, string? shortened)
+    {
+        // The cloud refuses a one-field note edit that says what the task already says, so the held edits must not send
+        // the shortened note twice, nor a note the cloud copy already has (here: no note, as before the long one).
+        var (store, client, handler) = await CreateAsync(0);
+        await UseWorkspaceAsync(store, handler, batch);
+        await store.CreateTaskWithPersonalCloudIntentAsync(new TaskItem { Id = "synced_task", Title = "Synced", SpaceId = SpaceIds.Default }, Instance, Device);
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+        await store.UpdateTaskNotesWithPersonalCloudIntentAsync("synced_task", TooLongNote, 1, Instance, Device);
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+        Assert.Equal(["Synced"], await store.GetTasksHeldForLongNotesAsync(Instance));
+        await store.UpdateTaskNotesWithPersonalCloudIntentAsync("synced_task", shortened, 2, Instance, Device);
+        await store.UpdateTaskPriorityWithPersonalCloudIntentAsync("synced_task", 1, 3, Instance, Device);
+        handler.Envelopes.Clear();
+
+        Assert.Null((await client.SyncAsync()).BlockedCode);
+
+        var notes = handler.Envelopes.Where(json => json.Contains("synced_task") && json.Contains("\"notes\"")).ToList();
+        if (shortened is null) Assert.Empty(notes);
+        else Assert.Contains("Short now", Assert.Single(notes));
+        var priority = Assert.Single(handler.Envelopes, json => json.Contains("synced_task") && json.Contains("\"priority\""));
+        Assert.Contains(shortened is null ? "\"baseEntityVersion\":1" : "\"baseEntityVersion\":2", priority);
+        Assert.Empty(await store.GetTasksHeldForLongNotesAsync(Instance));
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+    }
+
     [Fact]
     public void Long_note_notice_names_the_tasks_in_plain_words()
     {
