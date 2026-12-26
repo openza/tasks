@@ -22,12 +22,22 @@ public sealed partial class MainWindow
     private async void OnMicrosoftToDoMoveClicked(object? sender, RoutedEventArgs e)
     {
         if (ViewModel.IsSyncing)
+        {
+            ViewModel.ReportError("Wait for sync to finish, then select the button again.");
             return;
+        }
+        var button = (Button)sender!;
+        var label = button.Content;
         try
         {
             if (!await ShowMicrosoftToDoMoveAsync())
             {
+                // The lists are known only after a sync, which takes a while: the button says so.
+                button.IsEnabled = false;
+                button.Content = "Reading your To Do lists…";
                 await ViewModel.RunTodoistSyncAsync();
+                button.Content = label;
+                button.IsEnabled = true;
                 if (!await ShowMicrosoftToDoMoveAsync())
                     ViewModel.ReportError("Sync Microsoft To Do successfully with at least one list before bringing in lists.");
             }
@@ -35,6 +45,11 @@ public sealed partial class MainWindow
         catch (Exception exception)
         {
             ViewModel.ReportError(exception.Message);
+        }
+        finally
+        {
+            button.Content = label;
+            button.IsEnabled = true;
         }
     }
 
