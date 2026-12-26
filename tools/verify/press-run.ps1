@@ -10,8 +10,6 @@ function Stop-App { Get-App | Stop-Process -Force; Start-Sleep 3 }
 function Add-Reminder($title) {
     $at = (Get-Date).ToUniversalTime().AddDays(2)
     $id = ((& openza task add $title --reminder $at.ToString('yyyy-MM-ddTHH:mm:ssZ') -f json | Out-String) | ConvertFrom-Json).data.id
-    $seconds = [int64][Math]::Floor(($at - [DateTime]'1970-01-01Z').ToUniversalTime().TotalSeconds)
-    if (-not $seconds) { $seconds = [DateTimeOffset]::new($at).ToUnixTimeSeconds() }
     @{ Id = $id; At = [DateTimeOffset]::new($at).ToUnixTimeSeconds() }
 }
 function Get-Task($id) { ((& openza task list -f json | Out-String) | ConvertFrom-Json).data | Where-Object id -eq $id | ConvertTo-Json -Compress }
