@@ -7,6 +7,7 @@ using Openza.Tasks.Application.Runtime;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Desktop.Services;
 using Openza.Tasks.Desktop.Services.Continuity;
+using Openza.Tasks.Desktop.Services.Reminders;
 using Openza.Tasks.Desktop.Shell;
 using Openza.Tasks.Desktop.ViewModels;
 
@@ -23,6 +24,15 @@ public sealed partial class App : Avalonia.Application
     }
 
     public void SetThemePreference(string? theme) => _themeController?.SetPreference(theme);
+
+    private static IReminderNotifier? CreateReminderNotifier()
+    {
+#if OPENZA_WINDOWS_CONTINUITY
+        return new WindowsReminderNotifier();
+#else
+        return OperatingSystem.IsLinux() ? new LinuxReminderNotifier() : null;
+#endif
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
@@ -45,11 +55,15 @@ public sealed partial class App : Avalonia.Application
                     personalCloudSetup: DesktopPersonalCloudSetup.TryCreate(store)))
                 {
                     Title = DesktopDataPaths.Runtime.DisplayName,
+                    ReminderNotifierFactory = CreateReminderNotifier,
                 };
                 // A hidden window (quick add on, window closed) must not keep Openza open after Quit.
                 desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                ReminderActivations.ReadLaunch();
                 if (preferences.QuickAddEnabled && Services.QuickAdd.StartAtSignIn.LaunchedAtSignIn)
                     ((MainWindow)desktop.MainWindow).StartHidden();
+                else if (ReminderActivations.StartedToSnooze)
+                    ((MainWindow)desktop.MainWindow).StartToSnooze();
                 desktop.MainWindow.Opened += (_, _) => WindowsContinuityHost.AttachReadyWindow(desktop.MainWindow);
                 desktop.Exit += (_, _) => { _runtimeLease?.Dispose(); WindowsContinuityHost.Close(); };
             }

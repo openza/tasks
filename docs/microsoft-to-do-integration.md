@@ -46,7 +46,8 @@ and baseline replacements preserve the local reminder and its import marker.
 Backup/restore and task export/import retain reminder definitions. Desktop's
 inspector provides date, time and Clear controls. CLI accepts `--reminder` with an
 ISO 8601 instant including `Z` or a UTC offset, and `--clear-reminder` on updates.
-Openza does not send reminder notifications yet; nothing fires at the stored time.
+Openza shows its own notification at the stored time. Microsoft To Do may still
+show its own alert as well.
 
 ## Categories
 

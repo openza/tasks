@@ -432,7 +432,7 @@ public sealed class MicrosoftReminderTests : IDisposable
         {
             await connection.OpenAsync();
             var command = connection.CreateCommand();
-            command.CommandText = "ALTER TABLE tasks DROP COLUMN reminder_at; PRAGMA user_version=13;";
+            command.CommandText = "DROP TRIGGER tasks_past_reminder_insert; DROP TRIGGER tasks_past_reminder_update; ALTER TABLE tasks DROP COLUMN reminder_at; PRAGMA user_version=13;";
             await command.ExecuteNonQueryAsync();
         }
         await store.InitializeAsync();

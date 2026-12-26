@@ -36,6 +36,18 @@ public partial class MainWindow
         WindowState = WindowState.Minimized;
     }
 
+    private bool _quitAfterSnooze;
+
+    /// <summary>
+    /// Windows started Openza only to snooze a reminder: do it without showing a window, then close
+    /// again unless quick add keeps Openza by the clock.
+    /// </summary>
+    public void StartToSnooze()
+    {
+        StartHidden();
+        _quitAfterSnooze = true;
+    }
+
     /// <summary>True when the quick add key is held by Openza right now.</summary>
     internal bool QuickAddKeyActive { get; private set; }
 
@@ -58,7 +70,7 @@ public partial class MainWindow
         if (_startHidden)
         {
             _startHidden = false;
-            if (preferences.QuickAddEnabled) Hide();
+            if (preferences.QuickAddEnabled || _quitAfterSnooze) Hide();
             WindowState = _stateAfterHiddenStart;
             ShowActivated = true;
         }

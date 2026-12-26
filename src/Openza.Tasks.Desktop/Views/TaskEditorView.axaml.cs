@@ -1,3 +1,4 @@
+using Openza.Tasks.Desktop.Services.Reminders;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
@@ -409,6 +410,39 @@ public sealed partial class TaskEditorView : UserControl
     {
         if (!CanSaveDetails) return;
         ViewModel!.DetailReminderTime = DetailReminderTimePicker.SelectedTime;
+        await ViewModel.SaveSelectedAsync();
+    }
+
+    // The times as shown when the box opened, so a choice saves exactly what it says.
+    private readonly Dictionary<object, DateTimeOffset> _quickReminders = [];
+
+    private void OnReminderFlyoutOpened(object? sender, EventArgs e) => ShowQuickReminders();
+
+    private void ShowQuickReminders()
+    {
+        var now = DateTimeOffset.UtcNow;
+        _quickReminders[ReminderInAnHourButton] = ReminderSnooze.Until(ReminderSnooze.Hour, now)!.Value;
+        _quickReminders[ReminderThisEveningButton] = ReminderSnooze.At(DateTime.Today + Evening, TimeZoneInfo.Local);
+        _quickReminders[ReminderTomorrowButton] = ReminderSnooze.Until(ReminderSnooze.Tomorrow, now)!.Value;
+        ReminderInAnHourButtonTime.Text = _quickReminders[ReminderInAnHourButton].ToLocalTime().ToString("HH:mm");
+        ReminderThisEveningButton.IsVisible = _quickReminders[ReminderThisEveningButton] > now;
+        ReminderThisEveningButtonTime.Text = _quickReminders[ReminderThisEveningButton].ToLocalTime().ToString("HH:mm");
+        ReminderTomorrowButtonTime.Text = _quickReminders[ReminderTomorrowButton].ToLocalTime().ToString("ddd HH:mm");
+    }
+
+    private static readonly TimeSpan Evening = TimeSpan.FromHours(18);
+
+    private async void OnQuickReminderClicked(object? sender, RoutedEventArgs e)
+    {
+        if (!CanSaveDetails || sender is null || !_quickReminders.TryGetValue(sender, out var at)) return;
+        // The box stayed open past this time: show today's choices again instead.
+        if (at <= DateTimeOffset.UtcNow)
+        {
+            ShowQuickReminders();
+            return;
+        }
+        DetailReminderButton.Flyout?.Hide();
+        ViewModel!.DetailReminder = at;
         await ViewModel.SaveSelectedAsync();
     }
 

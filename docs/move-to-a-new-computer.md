@@ -91,7 +91,7 @@ After that, use only one of the two computers for your tasks. Without Personal C
 | Theme, views and window size | No | No |
 | Automatic sync choice | No | No |
 
-Openza Tasks does not send notifications for reminders.
+Each computer shows notifications only for the reminders it holds.
 
 Skipped tasks in Connected stay skipped on every computer. When Todoist or Microsoft To Do is connected on two computers, one of them shares the app's tasks with Personal Cloud. A task you skip or unskip on the other computer is skipped or unskipped there too, after both have synced, and the other way round. A task you skipped on a computer before pairing stays skipped and is skipped everywhere.
 

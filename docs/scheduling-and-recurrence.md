@@ -10,9 +10,17 @@ and time; CLI edits require an explicit UTC offset or `Z`. Microsoft To Do remin
 imports convert the provider's time zone to UTC once, preserving later local edits.
 Reminder definitions stay on this device, survive cloud baseline replacement and
 are included in task export/import and database backups. They are not published to
-Personal Cloud. There is no notification delivery yet: storing a reminder does not
-schedule an alarm, background wakeup or server notification. Delivery attempts and
-multi-device notification behavior remain separate future work.
+Personal Cloud; syncing them between computers is separate future work.
+
+The desktop app shows one notification at the reminder time, with snooze, and a
+Settings switch turns notifications off. Windows holds the schedule, so it shows
+them while Openza is closed. Linux shows them only while Openza is running. There
+is no repeated alerting, overdue alert or summary. A reminder that passed without a
+notification appears as one line in the app until it is opened or dismissed.
+`reminder_handled_at` records the reminder time that was already dealt with; a time
+that is already past when saved counts as handled. Finishing or deleting a task
+cancels its reminder, taking that back arms it again if it is still ahead, and the
+next round of a repeating task keeps the same time of day on its new date.
 
 The editor rejects local times skipped by a daylight-saving clock change rather
 than shifting them silently. Repeated fall-back times use the standard-time
@@ -28,7 +36,7 @@ the upper bound of the existing instant storage convention.
 | Scheduled work | A work interval on the task, distinct from its intended Date and Deadline. |
 | Duration | Duration metadata; storing it does not imply a session or completed work. |
 | Recurrence | A repeating definition, separate from completing a task or occurrence. |
-| Reminder | One optional device-local absolute instant. Storing it does not send a notification. |
+| Reminder | One optional device-local absolute instant, announced once by the desktop app. |
 
 ## Current behavior
 
@@ -60,4 +68,4 @@ On desktop, Task Details has a Repeat field for local tasks: daily, weekly on ch
 
 ## Decisions before expansion
 
-A schedule editor needs timezone, partial/reversed interval, overlap and multi-session rules. A recurrence engine needs grammar, occurrence identity, missed/skip/completion behavior, ownership and multi-device idempotency. Notification delivery attempts need a separate model from local reminder definitions. Delivery is not selected merely because a reminder value exists. Windows is an active target; retain the [continuity requirements](windows-transition.md) and Dev gate for that work.
+A schedule editor needs timezone, partial/reversed interval, overlap and multi-session rules. A recurrence engine needs grammar, occurrence identity, missed/skip/completion behavior, ownership and multi-device idempotency. Reminder delivery records only the handled time, not delivery attempts. Windows is an active target; retain the [continuity requirements](windows-transition.md) and Dev gate for that work.

@@ -219,6 +219,18 @@
                         </Button>
                     </Grid>
                 </Border>
+                <Border x:Name="EarlierReminderLine" Margin="20,12,20,0" Padding="12,4" Classes="settings-card" IsVisible="False">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                        <ic:FluentIcon Icon="Alert" FontSize="16" VerticalAlignment="Center" Foreground="{DynamicResource OpenzaTextSecondaryBrush}"/>
+                        <TextBlock x:Name="EarlierReminderText" Grid.Column="1" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <HyperlinkButton x:Name="OpenEarlierReminderButton" Grid.Column="2" VerticalAlignment="Center" Content="Open" Click="OnOpenEarlierReminderClicked"
+                                AutomationProperties.Name="Open the reminded task"/>
+                        <Button x:Name="DismissEarlierReminderButton" Grid.Column="3" Width="36" Height="36" Padding="0" Classes="quiet" Click="OnDismissEarlierRemindersClicked"
+                                AutomationProperties.Name="Dismiss earlier reminders" ToolTip.Tip="Dismiss">
+                            <ic:FluentIcon Icon="Dismiss" FontSize="15"/>
+                        </Button>
+                    </Grid>
+                </Border>
                 <Border x:Name="WhatsNewBanner" Margin="20,12,20,0" Padding="12,4" Classes="settings-card" IsVisible="False">
                     <Grid ColumnDefinitions="*,Auto">
                         <StackPanel Orientation="Horizontal" Spacing="4">
@@ -841,6 +853,7 @@
                     <TextBlock x:Name="SettingsSectionTitle" Classes="page-title" Margin="0,0,0,8" Text="General" />
                     <StackPanel x:Name="SettingsSectionGeneral" Spacing="12" IsVisible="False">
                     <Border Padding="16,14" Classes="settings-card"><Grid ColumnDefinitions="32,*,Auto" ColumnSpacing="14"><ic:FluentIcon Icon="Color" FontSize="18"/><StackPanel Grid.Column="1"><TextBlock FontWeight="SemiBold" Text="Theme"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Follow the desktop or choose a fixed appearance."/></StackPanel><ComboBox AutomationProperties.Name="Theme" x:Name="ShellThemePicker" Grid.Column="2" Width="150" SelectionChanged="OnShellThemeChanged"><ComboBoxItem Content="System"/><ComboBoxItem Content="Light"/><ComboBoxItem Content="Dark"/></ComboBox></Grid></Border>
+                    <Border x:Name="RemindersCard" Padding="16,14" Classes="settings-card" IsVisible="False"><Grid ColumnDefinitions="32,*,Auto" ColumnSpacing="14"><ic:FluentIcon Icon="Alert" FontSize="18"/><StackPanel Grid.Column="1"><TextBlock FontWeight="SemiBold" Text="Reminders"/><TextBlock x:Name="RemindersText" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" TextWrapping="Wrap"/></StackPanel><ToggleSwitch x:Name="RemindersToggle" AutomationProperties.Name="Reminders" Grid.Column="2" OnContent="On" OffContent="Off" IsCheckedChanged="OnRemindersChanged"/></Grid></Border>
                     <Border x:Name="QuickAddCard" Padding="16,14" Classes="settings-card"><StackPanel Spacing="12">
                         <Grid ColumnDefinitions="32,*,Auto" ColumnSpacing="14"><ic:FluentIcon Icon="Keyboard" FontSize="18"/><StackPanel Grid.Column="1"><TextBlock FontWeight="SemiBold" Text="Add tasks from anywhere"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" TextWrapping="Wrap" Text="Press a key in any app to type a task into the Inbox. Closing the window keeps Openza running by the clock."/></StackPanel><ToggleSwitch x:Name="QuickAddToggle" AutomationProperties.Name="Add tasks from anywhere" Grid.Column="2" OnContent="On" OffContent="Off" IsCheckedChanged="OnQuickAddChanged"/></Grid>
                         <StackPanel x:Name="QuickAddOptions" Margin="46,0,0,0" Spacing="10" IsVisible="False">

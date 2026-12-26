@@ -996,7 +996,7 @@ internal static partial class OpenzaCli
 
     private static Option<DateTimeOffset?> CreateReminderOption()
     {
-        var option = new Option<DateTimeOffset?>("--reminder") { Description = "Local-only reminder instant in ISO 8601 with Z or UTC offset; no notifications." };
+        var option = new Option<DateTimeOffset?>("--reminder") { Description = "Local-only reminder instant in ISO 8601 with Z or UTC offset; the desktop app shows the notification." };
         option.Validators.Add(result =>
         {
             if (result.Tokens.Count == 0) return;

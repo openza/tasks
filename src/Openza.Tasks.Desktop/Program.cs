@@ -7,6 +7,7 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        Services.Reminders.ReminderActivations.Register();
         try
         {
             if (WindowsContinuityHost.TryRedirectActivation()) return;

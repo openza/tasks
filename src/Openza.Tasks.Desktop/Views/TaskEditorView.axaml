@@ -330,7 +330,7 @@
                             </Grid>
                             <!-- Reminder -->
                             <Grid x:Name="DetailReminderLine" Margin="8,0,0,0" ColumnDefinitions="20,*" ColumnSpacing="3">
-                                <ic:FluentIcon Classes="detail-icon" Icon="Alert" ToolTip.Tip="Reminder. Stays on this device. Openza doesn't send reminder notifications yet." />
+                                <ic:FluentIcon Classes="detail-icon" Icon="Alert" ToolTip.Tip="Reminder" />
                                 <StackPanel Grid.Column="1" Spacing="2">
                                     <Button x:Name="DetailReminderButton" Classes="detail" HorizontalAlignment="Left" AutomationProperties.Name="Reminder">
                                         <Panel>
@@ -345,16 +345,23 @@
                                             <TextBlock Classes="prompt" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNull}}" Text="Add reminder" />
                                         </Panel>
                                         <Button.Flyout>
-                                            <Flyout Placement="BottomEdgeAlignedLeft">
-                                                <StackPanel Spacing="8" MinWidth="240">
-                                                    <CalendarDatePicker x:Name="DetailReminderPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Task reminder date" PlaceholderText="Day" SelectedDate="{Binding DetailReminderDate, Mode=TwoWay}" SelectedDateChanged="OnReminderDateChanged"/>
-                                                    <TimePicker x:Name="DetailReminderTimePicker" HorizontalAlignment="Stretch" ClockIdentifier="24HourClock" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" AutomationProperties.Name="Task reminder time" SelectedTime="{Binding DetailReminderTime, Mode=TwoWay}" SelectedTimeChanged="OnReminderTimeChanged"/>
-                                                    <Button HorizontalAlignment="Left" AutomationProperties.Name="Clear reminder" Content="Remove reminder" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" Click="OnClearReminderClicked" />
+                                            <Flyout Placement="BottomEdgeAlignedLeft" Opened="OnReminderFlyoutOpened">
+                                                <StackPanel Spacing="2" MinWidth="280">
+                                                    <TextBlock Margin="10,2,0,6" FontWeight="SemiBold" Text="Remind me"/>
+                                                    <Button x:Name="ReminderInAnHourButton" Classes="quiet" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.Name="In 1 hour" Click="OnQuickReminderClicked"><Grid ColumnDefinitions="*,Auto" ColumnSpacing="16"><TextBlock Text="In 1 hour"/><TextBlock x:Name="ReminderInAnHourButtonTime" Grid.Column="1" Foreground="{DynamicResource OpenzaTextSecondaryBrush}"/></Grid></Button>
+                                                    <Button x:Name="ReminderThisEveningButton" Classes="quiet" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.Name="This evening" Click="OnQuickReminderClicked"><Grid ColumnDefinitions="*,Auto" ColumnSpacing="16"><TextBlock Text="This evening"/><TextBlock x:Name="ReminderThisEveningButtonTime" Grid.Column="1" Foreground="{DynamicResource OpenzaTextSecondaryBrush}"/></Grid></Button>
+                                                    <Button x:Name="ReminderTomorrowButton" Classes="quiet" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Tomorrow morning" Click="OnQuickReminderClicked"><Grid ColumnDefinitions="*,Auto" ColumnSpacing="16"><TextBlock Text="Tomorrow morning"/><TextBlock x:Name="ReminderTomorrowButtonTime" Grid.Column="1" Foreground="{DynamicResource OpenzaTextSecondaryBrush}"/></Grid></Button>
+                                                    <Separator Margin="0,6"/>
+                                                    <TextBlock Margin="10,0,0,4" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Or choose a day and time"/>
+                                                    <Grid ColumnDefinitions="*,110" ColumnSpacing="8" Margin="6,0,6,4">
+                                                        <CalendarDatePicker x:Name="DetailReminderPicker" HorizontalAlignment="Stretch" AutomationProperties.Name="Task reminder date" PlaceholderText="Day" SelectedDate="{Binding DetailReminderDate, Mode=TwoWay}" SelectedDateChanged="OnReminderDateChanged"/>
+                                                        <TimePicker x:Name="DetailReminderTimePicker" Grid.Column="1" MinWidth="0" HorizontalAlignment="Stretch" ClockIdentifier="24HourClock" AutomationProperties.Name="Task reminder time" SelectedTime="{Binding DetailReminderTime, Mode=TwoWay}" SelectedTimeChanged="OnReminderTimeChanged"/>
+                                                    </Grid>
+                                                    <Button Classes="quiet" HorizontalAlignment="Left" AutomationProperties.Name="Clear reminder" Content="Remove reminder" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" Click="OnClearReminderClicked" />
                                                 </StackPanel>
                                             </Flyout>
                                         </Button.Flyout>
                                     </Button>
-                                    <TextBlock Classes="detail-note" IsVisible="{Binding DetailReminder, Converter={x:Static ObjectConverters.IsNotNull}}" Text="Stays on this device. Openza doesn't send reminder notifications yet."/>
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
