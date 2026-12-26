@@ -3768,8 +3768,11 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         if (!deferChange)
             await RecordProviderBridgeChangeAsync(connection, instanceId, change, cancellationToken).ConfigureAwait(false);
         if (!deferChange && !isAuxiliaryChange)
+        {
             await UpsertPersonalCloudEntityVersionAsync(
                 connection, instanceId, change.EntityId, change.EntityVersion, cancellationToken).ConfigureAwait(false);
+            await RefreshCloudTaskRecordAsync(connection, instanceId, change.EntityId, cancellationToken).ConfigureAwait(false);
+        }
 
         var appliedChangeCommand = connection.CreateCommand();
         appliedChangeCommand.CommandText = """
