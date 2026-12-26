@@ -18,6 +18,9 @@ internal sealed class TaskRowFold : IDisposable
 {
     internal static TimeSpan Duration { get; set; } = TimeSpan.FromMilliseconds(280);
 
+    /// <summary>A test sets this: Windows build machines have animations turned off.</summary>
+    internal Func<bool> MotionWanted { get; set; } = () => SystemMotion.IsEnabled;
+
     private readonly ListBox _list;
     private readonly HashSet<Control> _folded = [];
 
@@ -32,7 +35,7 @@ internal sealed class TaskRowFold : IDisposable
 
     public async Task<IDisposable?> FoldAsync(IReadOnlyCollection<string> taskIds)
     {
-        if (Duration <= TimeSpan.Zero || taskIds.Count == 0 || !_list.IsEffectivelyVisible || !SystemMotion.IsEnabled)
+        if (Duration <= TimeSpan.Zero || taskIds.Count == 0 || !_list.IsEffectivelyVisible || !MotionWanted())
             return this;
 
         var leaving = new List<Control>();

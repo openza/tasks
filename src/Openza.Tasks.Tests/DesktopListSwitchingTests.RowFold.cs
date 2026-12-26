@@ -38,6 +38,7 @@ public sealed partial class DesktopListSwitchingTests
         var row = list.GetRealizedContainers().Single(container =>
             container.DataContext is TaskListEntryViewModel { Task.Task.Id: "captured" });
         var fold = vm.FoldRows!;
+        ((Openza.Tasks.Desktop.Views.TaskRowFold)fold.Target!).MotionWanted = () => true;
         var closedTo = double.NaN;
         vm.FoldRows = async ids =>
         {
