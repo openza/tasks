@@ -148,6 +148,10 @@ project, with integer counts for `none`, `inbox`, `next`, `waiting`, and
 `someday` (zero when there are no matches). These counts cover open top-level tasks;
 checklist items (subtasks) count as part of their task. Text and TSV project list columns are unchanged.
 
+Each project also has a `status`: `active` or `completed`. A completed project
+stays in the list, so check `status` before treating a project as open. Archived
+projects are not listed.
+
 Workflow status is independent of completion and project assignment. `none`
 means no workflow status; `inbox` is the default and is not the same as `none`.
 Supported statuses are `none`, `inbox`, `next`, `waiting`, and `someday`.

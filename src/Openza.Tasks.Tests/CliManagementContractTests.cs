@@ -367,6 +367,27 @@ public sealed partial class CliContractTests
     }
 
     [Fact]
+    public async Task Project_list_json_reports_lifecycle_status_and_omits_archived_projects()
+    {
+        var store = await CreateStoreAsync();
+        await store.UpsertProjectAsync(new ProjectItem { Id = "open", Name = "Open", SpaceId = SpaceIds.Default });
+        await store.UpsertProjectAsync(new ProjectItem { Id = "done", Name = "Done", SpaceId = SpaceIds.Default });
+        await store.UpsertProjectAsync(new ProjectItem { Id = "shelved", Name = "Shelved", SpaceId = SpaceIds.Default });
+        AssertSuccess(await RunAsync("project", "update", "done", "--status", "completed"));
+        AssertSuccess(await RunAsync("project", "update", "shelved", "--status", "archived"));
+
+        var result = await RunAsync("project", "list", "--format", "json");
+
+        AssertSuccess(result);
+        using var json = JsonDocument.Parse(result.Stdout);
+        var statuses = json.RootElement.GetProperty("data").EnumerateArray()
+            .ToDictionary(project => project.GetProperty("id").GetString()!, project => project.GetProperty("status").GetString());
+        Assert.Equal("active", statuses["open"]);
+        Assert.Equal("completed", statuses["done"]);
+        Assert.False(statuses.ContainsKey("shelved"));
+    }
+
+    [Fact]
     public async Task Task_schedule_cli_moves_start_resizes_and_clears_duration_without_changing_planned_date()
     {
         var store = await CreateStoreAsync();
