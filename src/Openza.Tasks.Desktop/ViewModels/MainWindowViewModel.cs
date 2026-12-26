@@ -2650,6 +2650,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (after.IsCompleted) OfferCompletionUndo(after);
             StatusMessage = task.IsCompleted ? "Task reopened" : "Task completed";
 
+            using var folded = after.IsCompleted ? await FoldFinishedRowsAsync([after.Id]) : null;
             await RefreshAsyncCore();
         });
         return succeeded && applied;
@@ -2700,13 +2701,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private bool _lingeringRefreshPending;
 
+    // The window closes these rows up, and restores them when the result is disposed.
+    internal Func<IReadOnlyCollection<string>, Task<IDisposable?>>? FoldRows { get; set; }
+
+    private Task<IDisposable?> FoldFinishedRowsAsync(IReadOnlyCollection<string> taskIds) =>
+        // All tasks keeps a finished task in the list, so there is nothing to close up.
+        FoldRows is null || (SelectedProject is null && SelectedNavigation?.Kind == TaskListKind.All)
+            ? Task.FromResult<IDisposable?>(null)
+            : FoldRows(taskIds);
+
     private async Task RefreshAfterLingerAsync(CancellationToken cancel)
     {
         try { await Task.Delay(CompletionLingerDelay, cancel); }
         catch (OperationCanceledException) { return; }
         try
         {
-            await RunBusyAsync(() => RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: SelectedTask is not null), showBusy: false);
+            var folded = await FoldFinishedRowsAsync(TaskEntries
+                .Where(entry => entry.Task?.Task.IsCompleted == true).Select(entry => entry.Task!.Task.Id).ToArray());
+            // Another task was finished meanwhile: these stay closed and leave with it.
+            if (cancel.IsCancellationRequested) return;
+            using (folded)
+                await RunBusyAsync(() => RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: SelectedTask is not null), showBusy: false);
         }
         finally
         {
