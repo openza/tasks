@@ -458,7 +458,9 @@ public sealed partial class SqliteTaskStore
             DELETE FROM personal_cloud_applied_changes WHERE instance_id=@i AND product='tasks';
             DELETE FROM personal_cloud_checkpoints WHERE instance_id=@i AND product='tasks';
             DELETE FROM personal_cloud_entity_versions WHERE instance_id=@i AND product='tasks';
-            DELETE FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks';
+            -- A task that is only here keeps its tombstone: the snapshot can't say it was deleted.
+            DELETE FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks'
+              AND NOT (entity_id IN(SELECT id FROM tasks) AND entity_id NOT IN(SELECT id FROM incoming_workspace_tasks));
             DELETE FROM personal_cloud_provider_sources WHERE instance_id=@i;
             DELETE FROM personal_cloud_provider_commands WHERE instance_id=@i;
             DELETE FROM personal_cloud_workspace_records WHERE instance_id=@i;
