@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.VisualTree;
 using Openza.Tasks.Core.Data;
+using Openza.Tasks.Core.Models;
 using Openza.Tasks.Desktop.ViewModels;
 
 namespace Openza.Tasks.Tests;
@@ -16,6 +17,19 @@ public sealed partial class DesktopListSwitchingTests
     {
         var window = context.Window;
         var list = window.FindControl<ListBox>("TaskList")!;
+        // Titles of many lengths, so that some sit just short of wrapping, with and without a project.
+        await Task.Run(async () =>
+        {
+            await context.Store.UpsertProjectAsync(new ProjectItem { Id = "long", Name = "A project with a rather long name" });
+            for (var words = 4; words <= 24; words++)
+                await context.Store.UpsertTaskAsync(new TaskItem
+                {
+                    Id = $"length-{words}",
+                    Title = string.Join(' ', Enumerable.Repeat("plan", words)),
+                    ProjectId = words % 2 == 0 ? "long" : null,
+                });
+        });
+        await context.Vm.RefreshExternalTaskChangesAsync();
         await context.Vm.SelectNavigationAsync(context.List(TaskListKind.Open));
         window.Width = width;
         window.UpdateLayout();
@@ -31,12 +45,13 @@ public sealed partial class DesktopListSwitchingTests
                 $"{control.IsEffectivelyVisible} {new Rect(control.TranslatePoint(default, list) ?? default, control.Bounds.Size)}")
             .ToArray();
 
-        var rows = list.GetRealizedContainers().Where(row => row.DataContext is TaskListEntryViewModel { IsTask: true }).ToArray();
-        Assert.NotEmpty(rows);
         var atRest = Layout();
-        foreach (var row in rows)
+        Assert.Contains(list.GetRealizedContainers(), row => row.Bounds.Height > 50);
+        // Down the whole list a little at a time, so the pointer also crosses every border between rows.
+        var origin = list.TranslatePoint(default, window)!.Value;
+        for (var y = 1; y < list.Bounds.Height; y += 3)
         {
-            window.MouseMove(row.TranslatePoint(new Point(80, row.Bounds.Height / 2), window)!.Value);
+            window.MouseMove(origin + new Point(80, y));
             window.UpdateLayout();
             Assert.Equal(atRest, Layout());
         }
