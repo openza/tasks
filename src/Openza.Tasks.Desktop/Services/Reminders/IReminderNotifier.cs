@@ -18,8 +18,14 @@ public interface IReminderNotifier : IDisposable
     /// <summary>Replaces the system's schedule with exactly these. Only used when <see cref="ShowsWhenClosed"/>.</summary>
     Task ScheduleAsync(IReadOnlyList<PendingReminder> upcoming);
 
-    /// <summary>Shows one reminder now; false when it could not. Only used when the system holds no schedule.</summary>
+    /// <summary>
+    /// Sees that one due reminder is notified: shows it now, or confirms that the system's own schedule
+    /// can. False when it could not.
+    /// </summary>
     Task<bool> ShowAsync(PendingReminder due);
+
+    /// <summary>True when the system is known to have shown this reminder, also while Openza was closed.</summary>
+    Task<bool> WasShownAsync(PendingReminder reminder);
 
     /// <summary>Removes notifications still on screen for reminders that no longer wait.</summary>
     Task KeepOnlyAsync(IReadOnlyList<PendingReminder> waiting);
