@@ -319,6 +319,13 @@ public sealed class ReminderTests : IDisposable
         return (store, new TaskApplicationService(store));
     }
 
+    [Theory]
+    [InlineData(false, "----AppNotificationActivated:", true)]
+    [InlineData(true, "----AppNotificationActivated:", false)]
+    [InlineData(false, "-Embedding", false)]
+    public void A_notification_start_is_not_read_when_answers_cannot_be_received(bool registered, string argument, bool unreadable) =>
+        Assert.Equal(unreadable, ReminderActivations.CannotReadLaunch(registered, [argument]));
+
     private sealed class FakeNotifier(bool showsWhenClosed) : IReminderNotifier
     {
         public bool ShowsWhenClosed => showsWhenClosed;
