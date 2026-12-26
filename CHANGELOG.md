@@ -4,6 +4,9 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- `openza project list --format json` now includes each project's `status`, so completed projects can be told apart from active ones.
+
 ## [2.0.0] - 2026-12-25
 
 ### What's new
