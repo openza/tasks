@@ -190,7 +190,7 @@
             <Button x:Name="DetailBackButton" VerticalAlignment="Top" Margin="-8,0,-4,0" Classes="icon-command" IsVisible="False" AutomationProperties.Name="Back to list" ToolTip.Tip="Back to list" Click="OnCloseDetailsClicked"><ic:FluentIcon Icon="ArrowLeft" FontSize="18" /></Button>
             <views:StatusRing Grid.Column="1" Width="24" Height="32" VerticalAlignment="Top" AutomationProperties.Name="Complete task" Status="{Binding SelectedTask.Task.WorkflowStatus}" IsChecked="{Binding SelectedTask.IsCompleted, Mode=OneWay}" Click="OnToggleCompletionClicked" />
             <StackPanel Grid.Column="2" Spacing="2">
-                <TextBox x:Name="DetailTitleBox" Padding="4,3" FontSize="20" FontWeight="SemiBold" AutomationProperties.Name="Task title" IsReadOnly="{Binding IsDetailTitleReadOnly}" Text="{Binding DetailTitle, Mode=TwoWay}" TextWrapping="Wrap" LostFocus="OnDetailEditorLostFocus" />
+                <TextBox x:Name="DetailTitleBox" Padding="4,3" FontSize="20" FontWeight="SemiBold" AutomationProperties.Name="Task title" IsReadOnly="{Binding IsDetailTitleReadOnly}" Text="{Binding DetailTitle, Mode=TwoWay}" TextWrapping="Wrap" LostFocus="OnDetailEditorLostFocus" KeyDown="OnDetailTitleKeyDown" />
                 <TextBlock Margin="4,0,0,0" FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" IsVisible="{Binding HasSourceTask}" Text="{Binding SelectedTask.SourceText, StringFormat='From {0}'}" />
             </StackPanel>
             <Button x:Name="DetailCloseButton" Grid.Column="3" VerticalAlignment="Top" AutomationProperties.Name="Close task details" Classes="icon-command" Click="OnCloseDetailsClicked" ToolTip.Tip="Close details"><ic:FluentIcon Icon="Dismiss" FontSize="18" /></Button>
