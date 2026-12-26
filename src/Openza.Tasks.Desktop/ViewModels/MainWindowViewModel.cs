@@ -511,7 +511,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public string SourceTaskDate => FormatTaskDate(SelectedTask?.Task.SourcePlannedMoment);
     public string SourceTaskDeadline => FormatTaskDate(SelectedTask?.Task.SourceDeadlineMoment);
     public string SourceTaskPriority => SelectedTask?.Task.SourcePriority is { } priority
-        ? FormatPriority(priority)
+        ? FormatPriority(TaskPriorities.FromSource(SelectedTask.Task.SourceIntegrationId, priority))
         : "No priority";
     public string SourceTaskCreated => SelectedTask?.Task is { } task ? FormatTaskDate(task.CreatedAt) : string.Empty;
     public string SourceTaskRecurrence => RepeatRule.DescribeSource(SelectedTask?.Task.SourceRecurrenceRule) ?? "Not recurring";
