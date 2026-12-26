@@ -29,8 +29,8 @@ reminder. The independent `msToDoReminderApplied` marker survives provider refre
 detachment/relink and cloud hydration. Later Microsoft changes do not overwrite
 local reminder edits or restore a cleared reminder after import.
 
-Reminders stay on this device and do not produce Personal Cloud edits. Cloud pulls
-and baseline replacements preserve the local reminder and its import marker.
+Reminders are Openza's own: they sync between computers through Personal Cloud and are never written back to To Do.
+Cloud downloads keep a reminder changed here and not yet sent, and keep the import marker.
 Backup/restore and task export/import retain reminder definitions. Desktop's
 inspector provides date, time and Clear controls. CLI accepts `--reminder` with an
 ISO 8601 instant including `Z` or a UTC offset, and `--clear-reminder` on updates.

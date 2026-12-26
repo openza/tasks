@@ -103,6 +103,7 @@ internal static class PersonalCloudBackupDetachment
         "personal_cloud_provider_observed_reopens",
         "personal_cloud_provider_intent_actions",
         "personal_cloud_source_observations",
+        "personal_cloud_reminders",
         "personal_cloud_catalog_mappings",
         "personal_cloud_project_choice_mappings",
         "personal_cloud_provider_scope_mappings",
