@@ -1,4 +1,4 @@
-# Throwaway test, never merged: update the Snap from stable 1.7.0 to edge 2.0.0 with made-up data.
+# Throwaway test, never merged: update the Snap from stable 2.0.0 to edge 2.1.0 with made-up data.
 name: Snap update test
 
 on:
@@ -44,7 +44,7 @@ jobs:
 
           sudo snap install openza-tasks
           snap list openza-tasks
-          snap list openza-tasks | grep -E ' 1\.7\.0 '
+          snap list openza-tasks | grep -E ' 2\.0\.0 '
 
           # The app creates the database on its first start, as it does for a real user.
           open_app first
@@ -62,24 +62,24 @@ jobs:
           cli task complete "$done_id"
 
           open_app before
-          shot 1-stable-1.7.0
+          shot 1-stable-2.0.0
           close_app
           snapshot > "$RUNNER_TEMP/before.json"
           echo "Tasks before: $(jq length "$RUNNER_TEMP/before.json")"; cat "$RUNNER_TEMP/before.json"
 
           sudo snap refresh openza-tasks --edge
           snap list openza-tasks
-          snap list openza-tasks | grep -E ' 2\.0\.0 +12 '
+          snap list openza-tasks | grep -E ' 2\.1\.0 +13 '
           snap connections openza-tasks
 
           open_app after
-          shot 2-edge-2.0.0-first-open
+          shot 2-edge-2.1.0-first-open
           window=$(xdotool search --name "Openza" | tail -1); xdotool windowfocus "$window" || true
           xdotool key Escape; sleep 2
           xdotool key ctrl+2; sleep 3
-          shot 3-edge-2.0.0-next-actions
+          shot 3-edge-2.1.0-next-actions
           xdotool key ctrl+1; sleep 3
-          shot 4-edge-2.0.0-inbox
+          shot 4-edge-2.1.0-inbox
           close_app
           snapshot > "$RUNNER_TEMP/after.json"
           echo "Tasks after: $(jq length "$RUNNER_TEMP/after.json")"
