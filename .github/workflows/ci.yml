@@ -252,6 +252,36 @@ jobs:
             exit 1
           fi
 
+          # Openza Reader shares the repository: publishing either app must keep the other.
+          mkdir -p "$test_gpg/reader-pkg"
+          printf 'name: openza-reader\narch: amd64\nplatform: linux\nversion: 1.0.0\nrelease: "1"\nmaintainer: ci\ndescription: repository test stub\n' > "$test_gpg/reader.yaml"
+          nfpm package --config "$test_gpg/reader.yaml" --packager deb --target "$test_gpg/reader-pkg/openza-reader_1.0.0_amd64.deb"
+          nfpm package --config "$test_gpg/reader.yaml" --packager rpm --target "$test_gpg/reader-pkg/openza-reader-1.0.0-1.x86_64.rpm"
+          bash packaging/linux/sign-rpm.sh "$test_gpg/private.asc" "$test_gpg/reader-pkg/openza-reader-1.0.0-1.x86_64.rpm"
+
+          publish() {
+            bash packaging/linux/build-package-repo.sh --packages-dir "$1" --existing-repo-dir "$2" --output-dir "$3" \
+              --gpg-public-key "$test_gpg/public.asc" --gpg-private-key "$test_gpg/private.asc" "${@:4}"
+          }
+          publish "$test_gpg/reader-pkg" "$test_gpg/repo2" "$test_gpg/repo3" --keep-versions 2
+          publish artifacts/linux "$test_gpg/repo3" "$test_gpg/repo4" --keep-versions 2 --allow-overwrite
+          for repo in "$test_gpg/repo3" "$test_gpg/repo4"; do
+            test -f "$repo/apt/pool/main/o/openza-reader/openza-reader_1.0.0_amd64.deb"
+            test -f "$repo/rpm/x86_64/packages/openza-reader-1.0.0-1.x86_64.rpm"
+            test -f "$repo/apt/pool/main/o/openza-tasks/$deb_base"
+            test -f "$repo/rpm/x86_64/packages/$rpm_base"
+            grep -Fqx 'Package: openza-reader' "$repo/apt/dists/stable/main/binary-amd64/Packages"
+            grep -Fqx 'Package: openza-tasks' "$repo/apt/dists/stable/main/binary-amd64/Packages"
+          done
+
+          # A download that misses a published package must stop the run.
+          cp -a "$test_gpg/repo4" "$test_gpg/repo4-partial"
+          rm -rf "$test_gpg/repo4-partial/apt/pool/main/o/openza-reader"
+          if publish artifacts/linux "$test_gpg/repo4-partial" "$test_gpg/repo5" --allow-overwrite; then
+            echo "A repository with a missing package was accepted." >&2
+            exit 1
+          fi
+
           GNUPGHOME="$test_gpg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
           rm -rf "$test_gpg" "$apt_test"
 
