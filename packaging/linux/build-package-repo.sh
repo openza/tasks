@@ -229,7 +229,7 @@ if [[ -n "$existing_repo_dir" && -d "$existing_repo_dir" ]]; then
     GNUPGHOME="$verify_gnupg" gpg --batch --output "$verified_release" --decrypt "$existing_inrelease" >/dev/null 2>&1
   fi
 
-  if [[ ${#existing_debs[@]} -gt 0 ]]; then
+  if [[ ${#existing_debs[@]} -gt 0 || -f "$existing_inrelease" ]]; then
     if [[ ! -f "$existing_packages" ]]; then
       echo "Refusing to index unauthenticated retained .deb files: missing Packages index." >&2
       exit 1

@@ -281,6 +281,11 @@ jobs:
             echo "A repository with a missing package was accepted." >&2
             exit 1
           fi
+          rm -rf "$test_gpg/repo4-partial/apt/pool"
+          if publish artifacts/linux "$test_gpg/repo4-partial" "$test_gpg/repo6" --allow-overwrite; then
+            echo "A repository with no downloaded .deb files was accepted." >&2
+            exit 1
+          fi
 
           GNUPGHOME="$test_gpg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
           rm -rf "$test_gpg" "$apt_test"
