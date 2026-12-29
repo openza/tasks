@@ -66,6 +66,16 @@ sudo OPENZA_SKIP_REPO_SETUP=1 dnf install ./artifacts/linux/openza-tasks-<versio
    - **Version retention:** The repository retains up to 5 versions per format (`--keep-versions 5`) and never prunes the version being published; when all 5 slots are full, publishing an older-line hotfix keeps the hotfix and prunes the oldest other retained version.
 3. Download the verified `.deb`, `.rpm`, and `.sha256` files from the workflow artifact and attach them to the GitHub Release for `v<version>`.
 
+## Openza Reader in the same repository
+
+`packages.openza.org` also serves Openza Reader, so one signing key and one publisher cover both apps.
+
+- Reader's packages are built by `packaging/linux/build-linux-packages.sh` in [openza/reader](https://github.com/openza/reader).
+- To publish: tag Reader `v<version>`, then run **Publish Linux Packages (.deb / .rpm)** from `main` with `app: reader` and `reader_version: <version>`. Run it once with `dry_run: true` first.
+- Publishing one app keeps the other app's packages. Version retention counts each app separately.
+- Do not rerun this workflow from a `v*` tag made before Reader was added: that older copy removes Reader from the repository.
+- Keep the APT `Origin` and `Label` as first published. Changing either stops updates until each user confirms.
+
 ## Repository layout on `packages.openza.org`
 
 - `https://packages.openza.org/openza-tasks.asc` — ASCII-armored public GPG signing key
