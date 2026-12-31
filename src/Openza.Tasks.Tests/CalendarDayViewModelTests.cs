@@ -16,7 +16,8 @@ public sealed class CalendarDayViewModelTests
         DateTimeOffset? end = null,
         TaskCompletionState state = TaskCompletionState.Open,
         DateOnly? plannedOn = null,
-        string? projectName = null) => new(new TaskItem
+        string? projectName = null,
+        TaskWorkflowStatus status = TaskWorkflowStatus.Inbox) => new(new TaskItem
         {
             Id = id,
             Title = id,
@@ -25,6 +26,7 @@ public sealed class CalendarDayViewModelTests
             ScheduledEnd = end,
             CompletionState = state,
             PlannedOn = plannedOn,
+            WorkflowStatus = status,
         }, projectName);
 
     [Fact]
@@ -296,6 +298,35 @@ public sealed class CalendarDayViewModelTests
         Assert.True(viewModel.IsTodayPanelOpen);
         viewModel.CloseTodayPanel();
         Assert.False(viewModel.IsTodayPanelOpen);
+    }
+
+    [Fact]
+    public void Side_list_shows_today_then_next_actions_once_each_and_searches_both()
+    {
+        var viewModel = new CalendarDayViewModel();
+        viewModel.SetNow(At(TestDay, 9));
+        var dueNext = Item("Due next", At(TestDay, 9), plannedOn: TestDay, status: TaskWorkflowStatus.Next);
+        var due = Item("Due only", At(TestDay, 9), plannedOn: TestDay);
+        var next = Item("Call the bank", At(TestDay.AddDays(1), 9), status: TaskWorkflowStatus.Next);
+        var someday = Item("Someday", At(TestDay.AddDays(1), 9), status: TaskWorkflowStatus.Someday);
+        viewModel.SetTodayTaskSource([next, dueNext, someday, due], null);
+
+        Assert.Equal(["Due next", "Due only"], viewModel.FilteredTodayTasks.Select(item => item.Title).Order());
+        Assert.Equal("Call the bank", Assert.Single(viewModel.FilteredNextActionTasks).Title);
+        Assert.Equal(["Today", "Next Actions"], Headings(viewModel));
+        Assert.Equal("Call the bank", viewModel.TodayPanelEntries[^1].Task!.Title);
+        Assert.Contains("3 tasks", viewModel.TodaySummaryText);
+
+        viewModel.TodaySearchText = "bank";
+        Assert.Equal(["Next Actions"], Headings(viewModel));
+        Assert.False(viewModel.HasNoTodayTasks);
+
+        viewModel.TodaySearchText = "missing";
+        Assert.Empty(viewModel.TodayPanelEntries);
+        Assert.True(viewModel.HasNoTodayTasks);
+
+        static IEnumerable<string> Headings(CalendarDayViewModel model) =>
+            model.TodayPanelEntries.Where(entry => entry.IsHeader).Select(entry => entry.GroupTitle);
     }
 
     [Fact]

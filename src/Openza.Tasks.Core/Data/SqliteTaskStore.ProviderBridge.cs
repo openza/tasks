@@ -166,8 +166,12 @@ public sealed partial class SqliteTaskStore
         WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_provider_sources WHERE instance_id=@i AND task_id=@t",
             cancellationToken, ("@i", instanceId), ("@t", taskId));
 
+    /// <summary>Local-only record of when Personal Cloud last changed a task's completion request.</summary>
+    private const string CommandTimeRecordKind = "commandTime";
+
     private static async Task SaveBridgeCommandAsync(SqliteConnection connection, string instanceId, string taskId,
-        long sequence, string operation, string state, string? error, CancellationToken cancellationToken)
+        long sequence, string operation, string state, string? error, CancellationToken cancellationToken,
+        string? updatedAt = null)
     {
         if (sequence <= 0 || operation is not ("complete" or "reopen") ||
             state is not ("pending_desktop" or "confirmed" or "rejected" or "cancelled"))
@@ -178,7 +182,8 @@ public sealed partial class SqliteTaskStore
             VALUES(@i,@t,@q,@c,@s,@e)
             ON CONFLICT(instance_id,task_id) DO UPDATE SET
               requested_seq=excluded.requested_seq,command=excluded.command,state=excluded.state,
-              error_code=excluded.error_code,retry_id=CASE WHEN excluded.requested_seq>requested_seq THEN NULL ELSE retry_id END
+              error_code=excluded.error_code,
+              retry_id=CASE WHEN excluded.requested_seq>requested_seq THEN NULL ELSE retry_id END
             WHERE excluded.requested_seq>=requested_seq
             """;
         command.Parameters.AddWithValue("@i", instanceId); command.Parameters.AddWithValue("@t", taskId);
@@ -199,6 +204,12 @@ public sealed partial class SqliteTaskStore
         current.Parameters.AddWithValue("@i", instanceId); current.Parameters.AddWithValue("@t", taskId);
         current.Parameters.AddWithValue("@q", sequence); current.Parameters.AddWithValue("@c", operation); current.Parameters.AddWithValue("@s", state);
         if (await current.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null) return;
+        if (updatedAt is not null)
+            await WorkspaceExecuteAsync(connection, """
+                INSERT INTO personal_cloud_workspace_records(instance_id,kind,entity_id,entity_version,canonical_json) VALUES(@i,@k,@t,0,@j)
+                ON CONFLICT(instance_id,kind,entity_id) DO UPDATE SET canonical_json=excluded.canonical_json
+                """, cancellationToken, ("@i", instanceId), ("@k", CommandTimeRecordKind), ("@t", taskId),
+                ("@j", PersonalCloudK0Codec.Serialize(new { requestedSeq = sequence, state, at = updatedAt }))).ConfigureAwait(false);
         if (operation == "reopen" && state is "rejected" or "cancelled")
             await IgnoreProviderCompletionAsync(connection, instanceId, taskId, sequence, cancellationToken).ConfigureAwait(false);
         else if (operation == "complete" || state == "confirmed")
@@ -247,7 +258,7 @@ public sealed partial class SqliteTaskStore
                 sequence = Convert.ToInt64(existing);
             }
             await SaveBridgeCommandAsync(connection, instanceId, change.EntityId, sequence.Value,
-                value.Command, value.State, value.ErrorCode, cancellationToken).ConfigureAwait(false);
+                value.Command, value.State, value.ErrorCode, cancellationToken, change.ServerAcceptedAt).ConfigureAwait(false);
         }
         if (change is PersonalCloudTaskDeletedChange)
         {
@@ -271,7 +282,7 @@ public sealed partial class SqliteTaskStore
             }, cancellationToken).ConfigureAwait(false);
         foreach (var value in bootstrap.Snapshot.ExternalCommands)
             await SaveBridgeCommandAsync(connection, instanceId, value.TaskId, value.RequestedChangeSeq,
-                value.Command, value.State, value.ErrorCode, cancellationToken).ConfigureAwait(false);
+                value.Command, value.State, value.ErrorCode, cancellationToken, value.UpdatedAt).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<PersonalCloudProviderCommand>> GetPersonalCloudProviderCommandsAsync(

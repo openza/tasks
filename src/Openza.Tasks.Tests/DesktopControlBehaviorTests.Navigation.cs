@@ -545,12 +545,12 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Equal("Go to today", ToolTip.GetTip(todayButton));
 
         var todayPanelButton = context.Window.FindControl<Control>("CalendarTodayPanelButton")!;
-        Assert.Equal("Today's tasks", AutomationProperties.GetName(todayPanelButton));
-        Assert.Equal("Today's tasks", ToolTip.GetTip(todayPanelButton));
+        Assert.Equal("Today and Next Actions", AutomationProperties.GetName(todayPanelButton));
+        Assert.Equal("Today and Next Actions", ToolTip.GetTip(todayPanelButton));
         todayPanelButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.True(context.Vm.CalendarDay.IsTodayPanelOpen);
         Assert.Contains(dayView.GetVisualDescendants().OfType<TextBlock>(),
-            text => text.IsVisible && text.Text == "Today's tasks");
+            text => text.IsVisible && text.Text == "Today and Next Actions");
         context.Window.FindControl<Control>("CalendarListViewButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.False(context.Vm.IsCalendarDayView);
         Assert.True(filterGrid.IsVisible);
@@ -2275,7 +2275,7 @@ public sealed partial class DesktopControlBehaviorTests
         Assert.Contains(context.Window.GetVisualDescendants().OfType<CheckBox>(), box =>
             AutomationProperties.GetName(box) == $"Complete {task.Title}");
         var search = context.Window.GetVisualDescendants().OfType<TextBox>()
-            .Single(box => AutomationProperties.GetName(box) == "Search today's tasks");
+            .Single(box => AutomationProperties.GetName(box) == "Search Today and Next Actions");
         Assert.True(search.Focus());
         // Headless input may refresh row controls; tab to the live task button before Enter.
         var tabLimit = context.Window.GetVisualDescendants().OfType<Control>()

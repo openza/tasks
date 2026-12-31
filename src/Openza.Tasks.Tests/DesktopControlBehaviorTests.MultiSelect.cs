@@ -160,8 +160,11 @@ public sealed partial class DesktopControlBehaviorTests
         var view = window.FindControl<CalendarDayView>("CalendarDayView")!;
         var list = view.FindControl<TaskListBox>("TodayTaskList")!;
         await Until(() => list.ItemCount >= 2);
-        list.Selection.Select(0);
+        // Row 0 is the Today heading, with no ring or selection box of its own.
+        window.UpdateLayout();
+        Assert.DoesNotContain(list.ContainerFromIndex(0)!.GetVisualDescendants().OfType<CheckBox>(), box => box.IsEffectivelyVisible);
         list.Selection.Select(1);
+        list.Selection.Select(2);
         var ids = list.SelectedTaskIds.Order().ToArray();
         var changed = (await context.Store.GetTaskAsync(ids[0]))! with { Title = "Renamed elsewhere" };
         await context.Store.UpsertTaskAsync(changed);
@@ -308,10 +311,11 @@ public sealed partial class DesktopControlBehaviorTests
         window.FindControl<Control>("CalendarTodayPanelButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var list = window.FindControl<CalendarDayView>("CalendarDayView")!.FindControl<TaskListBox>("TodayTaskList")!;
         await Until(() => list.ItemCount >= 2);
-        list.Selection.Select(0);
+        // Row 0 is the Today heading.
         list.Selection.Select(1);
+        list.Selection.Select(2);
         var ids = list.SelectedTaskIds.ToArray();
-        await context.Store.UpsertTaskAsync((await context.Store.GetTaskAsync(ids[0]))! with { PlannedOn = today.AddDays(5) });
+        await context.Store.UpsertTaskAsync((await context.Store.GetTaskAsync(ids[0]))! with { PlannedOn = today.AddDays(5), WorkflowStatus = TaskWorkflowStatus.None });
 
         await context.Vm.RefreshExternalTaskChangesAsync();
 

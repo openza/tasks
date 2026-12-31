@@ -3433,7 +3433,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ? null
             : Tasks.FirstOrDefault(item => item.Task.Id == selectTaskId);
         if (selectedTask is null && selectTaskId is not null && IsCalendarTimelineView && CalendarDay.IsTodayPanelOpen)
-            selectedTask = CalendarDay.FilteredTodayTasks.FirstOrDefault(item => item.Task.Id == selectTaskId);
+            selectedTask = CalendarDay.FilteredTodayTasks.Concat(CalendarDay.FilteredNextActionTasks)
+                .FirstOrDefault(item => item.Task.Id == selectTaskId);
         if (selectedTask is null &&
             (selectFromSpace || (preserveEditor && editorTask is not null &&
                 string.Equals(editorTask.Task.Id, selectTaskId, StringComparison.Ordinal))) &&

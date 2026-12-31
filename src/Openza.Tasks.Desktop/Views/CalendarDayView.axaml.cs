@@ -159,7 +159,7 @@ public sealed partial class CalendarDayView : UserControl
                 // Open the one task left once the refresh that removed the others has finished.
                 if (selected > 1 && TodayTaskList.SelectedTaskCount == 1) Dispatcher.UIThread.Post(() =>
                 {
-                    if (TodayTaskList.SelectedTaskCount == 1 && TodayTaskList.SelectedItem is TaskListItemViewModel task)
+                    if (TodayTaskList.SelectedTaskCount == 1 && TodayTaskList.SelectedItem is TaskListEntryViewModel { Task: { } task })
                         TaskSelected?.Invoke(this, task);
                 });
             };
@@ -1294,7 +1294,8 @@ public sealed partial class CalendarDayView : UserControl
     private void OnTodayTaskClicked(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: TaskListItemViewModel task }) return;
-        TodayTaskList.ActivateTask(task);
+        if (TodayTaskList.ItemsView.OfType<TaskListEntryViewModel>().FirstOrDefault(entry => entry.Task?.Task.Id == task.Task.Id) is { } entry)
+            TodayTaskList.ActivateTask(entry);
         TaskSelected?.Invoke(this, task);
     }
 
@@ -1303,7 +1304,7 @@ public sealed partial class CalendarDayView : UserControl
         if (e.Source != TodayTaskList || TodayTaskList.IsRestoringSelection) return;
         TaskSelectionChanged?.Invoke(this, EventArgs.Empty);
         if (TodayTaskList.IsSelectingTasks && e.RemovedItems.Count > 0 && TodayTaskList.SelectedTaskCount == 1 &&
-            TodayTaskList.SelectedItem is TaskListItemViewModel task)
+            TodayTaskList.SelectedItem is TaskListEntryViewModel { Task: { } task })
             TaskSelected?.Invoke(this, task);
     }
 

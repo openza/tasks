@@ -9,8 +9,9 @@ Date, Deadline and scheduled interval. Desktop edits use the device's local date
 and time; CLI edits require an explicit UTC offset or `Z`. Microsoft To Do reminder
 imports convert the provider's time zone to UTC once, preserving later local edits.
 Reminder definitions stay on this device, survive cloud baseline replacement and
-are included in task export/import and database backups. They are not published to
-Personal Cloud; syncing them between computers is separate future work.
+are included in task export/import and database backups. They sync through
+Personal Cloud between computers, with a cloud that supports reminders (schema 33).
+Snoozing or dismissing on one computer reaches the others at their next sync.
 
 The desktop app shows one notification at the reminder time, with snooze, and a
 Settings switch turns notifications off. Windows holds the schedule, so it shows

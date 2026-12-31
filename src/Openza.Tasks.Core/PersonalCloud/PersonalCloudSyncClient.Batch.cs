@@ -14,6 +14,7 @@ public sealed partial class PersonalCloudSyncClient
     private bool _supportsProjectMove;
     private bool _supportsTaskTrash;
     private bool _supportsChecklistOrder;
+    private bool _supportsReminders;
     private bool _supportsBulkTaskEdits;
     private bool _supportsProviderScopes;
     private bool _supportsFanoutBudget;
@@ -284,6 +285,7 @@ public sealed partial class PersonalCloudSyncClient
         _supportsProjectMove = false;
         _supportsTaskTrash = false;
         _supportsChecklistOrder = false;
+        _supportsReminders = false;
         _supportsBulkTaskEdits = false;
         _supportsFanoutBudget = false;
         _supportsCatchupStatus = false;
@@ -308,6 +310,7 @@ public sealed partial class PersonalCloudSyncClient
             _supportsProjectMove = health.SupportsProjectMove;
             _supportsTaskTrash = health.SupportsTaskTrash;
             _supportsChecklistOrder = health.SupportsChecklistOrder;
+            _supportsReminders = health.SupportsReminders;
             _supportsBulkTaskEdits = health.SupportsBulkTaskEdits;
             _supportsProviderScopes = health.ProviderCatalogProtocolVersion == 2;
             _supportsWorkspacePaging = health.SupportsWorkspacePaging;
