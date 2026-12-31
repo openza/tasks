@@ -2116,7 +2116,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         if (_preferencesStore.Load().WindowsCloudRecoveryRequired)
         {
-            ReportError(Openza.Tasks.Desktop.Services.Continuity.WindowsContinuityCoordinator.CloudRecoveryNotice);
+            // Say so when the person asked to sync; the timer must not bring the note back every few minutes.
+            if (showMissingConnection) ReportError(Openza.Tasks.Desktop.Services.Continuity.WindowsContinuityCoordinator.CloudRecoveryNotice);
             return;
         }
         // Network work has its own gate and cannot queue navigation behind a provider.
@@ -2224,8 +2225,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (_continuitySession is not null && errorCode == "unauthorized")
         {
-            await _preferencesStore.UpdateAsync(value => value with { WindowsCloudRecoveryRequired = true, AutomaticSyncEnabled = false });
-            AutomaticSyncEnabled = false;
+            // Pause, but keep the person's choice: clearing the pause must bring automatic sync back.
+            await _preferencesStore.UpdateAsync(value => value with { WindowsCloudRecoveryRequired = true });
         }
     }
 
