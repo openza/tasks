@@ -91,7 +91,7 @@ public sealed partial class PersonalCloudInitialSyncProgressTests
         Assert.Equal(waiting, vm.CloudChangesWaiting);
         Assert.Equal(status, vm.PersonalCloudStatusText);
         Assert.EndsWith(notice, vm.SyncNotice);
-        if (waiting > 0) Assert.Contains("130 changes remain pending", vm.PersonalCloudSummaryText);
+        if (waiting > 0) Assert.Contains("130 changes remain pending", vm.PersonalCloudSummaryDetail);
     }
 
     [Fact]
@@ -109,7 +109,7 @@ public sealed partial class PersonalCloudInitialSyncProgressTests
         await vm.RetryProviderRequestAsync("local_queued_00000000");
 
         Assert.Equal(1, bridge.Retries);
-        Assert.StartsWith("Provider retry requested.", vm.StatusMessage);
+        Assert.StartsWith("Press Sync to send it again.", vm.StatusMessage);
         Assert.Equal(1, handler.Checkpoints);
         Assert.Equal(100, handler.MutationPosts);
         Assert.Equal(new(150, 0), await store.GetPersonalCloudWaitingChangesAsync(Instance, Device));

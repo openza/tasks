@@ -35,11 +35,11 @@ public sealed class DesktopInitialSyncProgressTests(EditorTestSession fixture)
                 button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 while (service.SyncCalls == 0) await Task.Delay(10, deadline.Token);
-                Assert.Equal("This desktop is paired", window.FindControl<TextBlock>("PairingTitle")!.Text);
+                Assert.Equal("This computer is connected", window.FindControl<TextBlock>("PairingTitle")!.Text);
                 Assert.Equal("Syncing…", button.Content);
                 var text = window.FindControl<TextBlock>("PairingProgressText")!;
                 Assert.True(text.IsVisible);
-                Assert.Contains("paired", text.Text);
+                Assert.Contains("connected", text.Text);
                 service.Publish(new("instance-ui", "paired-ui", PersonalCloudInitialSyncPhase.Uploading, 150, 500));
                 Assert.Contains("150 of 500 changes uploaded", text.Text);
                 Assert.Contains("Spaces, projects and labels", text.Text);
@@ -94,7 +94,7 @@ public sealed class DesktopInitialSyncProgressTests(EditorTestSession fixture)
                 Assert.Equal(0, service.ConnectCalls);
                 Assert.Equal(1, service.SyncCalls);
                 Assert.True(vm.IsPersonalCloudConnected);
-                Assert.Contains("Initial sync complete", vm.PersonalCloudSummaryText);
+                Assert.Contains("First sync complete", vm.PersonalCloudSummaryText);
             }
             finally { window.Close(); await Task.Delay(100); TestDirectory.Delete(directory); }
             return true;
@@ -117,7 +117,7 @@ public sealed class DesktopInitialSyncProgressTests(EditorTestSession fixture)
             Assert.Null(await vm.ConnectPersonalCloudAsync(cancellation.Token));
             Assert.True(vm.IsPersonalCloudConnected);
             Assert.DoesNotContain("Not connected", vm.PersonalCloudStatusText);
-            Assert.Contains("Retry Sync", vm.PersonalCloudSummaryText);
+            Assert.Contains("Press Sync", vm.PersonalCloudSummaryText);
             Assert.Equal("Manage Personal Cloud", vm.PersonalCloudActionText);
         }
         finally { TestDirectory.Delete(directory); }

@@ -117,6 +117,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         });
         _taskSelectionContext = (ViewModel.SelectedNavigation?.Kind, ViewModel.SelectedProject?.Project.Id, ViewModel.IsCalendarTimelineView);
         TaskList.SelectionCleared += OnTaskSelectionCleared;
+        var rowFold = new TaskRowFold(TaskList);
+        ViewModel.FoldRows = rowFold.FoldAsync;
         CalendarDayView.TaskSelected += OnCalendarTaskSelected;
         CalendarDayView.TaskSelectionChanged += (_, _) => UpdateTaskSelectionLayout();
         CalendarDayView.TaskSelectionCleared += OnTaskSelectionCleared;

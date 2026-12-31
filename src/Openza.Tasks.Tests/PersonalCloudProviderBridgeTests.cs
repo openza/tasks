@@ -79,6 +79,57 @@ public sealed partial class PersonalCloudProviderBridgeTests : IDisposable
     }
 
     [Fact]
+    public async Task Old_completion_of_a_task_this_computer_never_saw_is_confirmed_from_history_without_calling_the_app()
+    {
+        var store = await StoreAsync("history.db");
+        var provider = new FakeProvider { Tasks = [], History = ["another-id", "private-id"] };
+
+        var result = await (await BridgeAsync(store, new DeliveryHandler())).RunAsync([new(provider, "synthetic-account")]);
+
+        Assert.Equal((1, 0), (result.Confirmed, result.Pending));
+        Assert.Equal(0, provider.Actions);
+        Assert.Contains(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), entry => entry.Operation == "externalCommand.confirm");
+    }
+
+    [Fact]
+    public async Task Completion_missing_from_history_keeps_waiting_and_history_is_not_read_again_at_once()
+    {
+        var store = await StoreAsync("history-missing.db");
+        var provider = new FakeProvider { Tasks = [], History = ["another-id"] };
+        var bridge = await BridgeAsync(store, new DeliveryHandler());
+
+        for (var run = 0; run < 3; run++) Assert.Equal(1, (await bridge.RunAsync([new(provider, "synthetic-account")])).Pending);
+
+        Assert.Equal((0, 1), (provider.Actions, provider.HistoryReads));
+    }
+
+    [Fact]
+    public async Task Another_account_has_its_history_read_at_once()
+    {
+        var store = await StoreAsync("history-account.db");
+        var provider = new FakeProvider { Tasks = [], History = ["another-id"] };
+        var bridge = await BridgeAsync(store, new DeliveryHandler());
+        Assert.Equal(1, (await bridge.RunAsync([new(provider, "first-account")])).Pending);
+        provider.History = ["private-id"];
+
+        Assert.Equal(1, (await bridge.RunAsync([new(provider, "second-account")])).Confirmed);
+    }
+
+    [Fact]
+    public async Task History_that_could_not_be_read_is_read_again_by_the_next_run()
+    {
+        var store = await StoreAsync("history-failed.db");
+        var provider = new FakeProvider { Tasks = [], History = ["private-id"], HistoryFails = true };
+        var bridge = await BridgeAsync(store, new DeliveryHandler());
+
+        Assert.Equal(1, (await bridge.RunAsync([new(provider, "synthetic-account")])).Pending);
+        provider.HistoryFails = false;
+
+        Assert.Equal(1, (await bridge.RunAsync([new(provider, "synthetic-account")])).Confirmed);
+        Assert.Equal(0, provider.Actions);
+    }
+
+    [Fact]
     public async Task Waiting_request_can_be_dismissed_and_is_not_sent_later()
     {
         var store = await StoreAsync("dismiss.db");
@@ -396,7 +447,7 @@ public sealed partial class PersonalCloudProviderBridgeTests : IDisposable
         Assert.Equal(1, restarted.Uncertain); Assert.Equal(loseStart ? 0 : 1, provider.Actions);
         Assert.DoesNotContain(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device), row => row.Operation.StartsWith("externalCommand.", StringComparison.Ordinal));
         var status = Assert.Single(await store.GetPersonalCloudProviderRequestStatusAsync(Instance));
-        Assert.Contains("uncertain", status.Status); Assert.False(status.CanRetry);
+        Assert.Contains("can't tell", status.Status); Assert.False(status.CanRetry);
         var blocked = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => store.EnsureNoPendingPersonalCloudIntentsAsync());
         Assert.Equal("pending_intents", blocked.Code);
     }
@@ -461,7 +512,7 @@ public sealed partial class PersonalCloudProviderBridgeTests : IDisposable
         var bridge = await BridgeAsync(store, handler);
         Assert.Equal(1, (await bridge.RunAsync([new(provider, "account-a")])).Pending);
         Assert.Equal(0, handler.Claims); Assert.Equal(0, provider.Actions);
-        Assert.Contains("Multiple Openza tasks", Assert.Single(await store.GetPersonalCloudProviderRequestStatusAsync(Instance)).Status);
+        Assert.Contains("Two tasks here point to the same", Assert.Single(await store.GetPersonalCloudProviderRequestStatusAsync(Instance)).Status);
     }
 
     [Fact]
@@ -701,8 +752,18 @@ public sealed partial class PersonalCloudProviderBridgeTests : IDisposable
         } },
     });
 
-    private sealed class FakeProvider : ITaskLookupProvider
+    private sealed class FakeProvider : ITaskLookupProvider, ICompletedHistoryProvider
     {
+        public string[] History { get; set; } = [];
+        public bool HistoryFails { get; set; }
+        public int HistoryReads { get; private set; }
+        public Task ReadCompletedHistoryAsync(Func<string, bool> read, CancellationToken cancellationToken = default)
+        {
+            HistoryReads++;
+            if (HistoryFails) throw new HttpRequestException("Synthetic history failure.");
+            foreach (var id in History) if (!read(id)) break;
+            return Task.CompletedTask;
+        }
         public TaskItem[] CompletedTasks { get; set; } = [];
         public ProviderTaskState Lookup { get; set; }
         public Task<IReadOnlyDictionary<string, ProviderTaskState>> LookUpTasksAsync(IReadOnlyList<ProviderTaskLookup> tasks, CancellationToken cancellationToken = default) =>

@@ -260,7 +260,7 @@ public sealed partial class DesktopControlBehaviorTests
         var window = context.Window;
         await context.Store.UpsertTaskAsync(new TaskItem
         {
-            Id = "linked-child", Title = "Linked child", ParentId = "task-1",
+            Id = "linked-child", Title = "Linked child", ParentId = "task-1", IntegrationId = IntegrationIds.Todoist,
             SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "synthetic", SourceProviderTaskId = "synthetic",
         });
         await context.Vm.RefreshExternalTaskChangesAsync();

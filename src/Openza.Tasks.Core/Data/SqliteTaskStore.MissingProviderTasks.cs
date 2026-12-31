@@ -1,4 +1,6 @@
+using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Models;
+using Openza.Tasks.Core.PersonalCloud;
 
 namespace Openza.Tasks.Core.Data;
 
@@ -48,4 +50,59 @@ public sealed partial class SqliteTaskStore
             await QueueProviderObservationAsync(connection, taskId, ProviderObservations.Unlink, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
             return true;
         }, cancellationToken, immediate: true);
+
+    /// <summary>
+    /// Unlinks a task the user takes over from a connected app that still has it. Its item is left
+    /// skipped, so connecting the app again neither links the task again nor adds it twice.
+    /// </summary>
+    public Task<bool> UnlinkTakenOverTaskAsync(string sourceItemId, string taskId, string? cloudInstanceId,
+        CancellationToken cancellationToken) =>
+        ExecuteInTransactionAsync(async () =>
+        {
+            await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await RememberUnsentLinkAsync(connection, cloudInstanceId, taskId, cancellationToken).ConfigureAwait(false);
+            await DetachProviderSourceItemAsync(sourceItemId, cancellationToken).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, "UPDATE provider_source_items SET adoption_state=@ignored,adopted_task_id=NULL WHERE id=@id",
+                cancellationToken, ("@ignored", ProviderSourceAdoptionStates.Ignored), ("@id", sourceItemId)).ConfigureAwait(false);
+            await ClearPendingProviderWritesForDeletedTaskAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
+            await QueueProviderObservationAsync(connection, taskId, ProviderObservations.Unlink, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken, immediate: true);
+
+    /// <summary>
+    /// Unlinks a task the user deletes in Openza while the connected app keeps it. Its item is left
+    /// skipped, so it is not added again. A task added on another computer may have no item here.
+    /// </summary>
+    public Task<bool> UnlinkFromConnectedAppAsync(string taskId, string? cloudInstanceId, CancellationToken cancellationToken = default) =>
+        ExecuteInTransactionAsync(async () =>
+        {
+            var items = (await GetProviderSourceItemsAsync(includeAdopted: true, cancellationToken: cancellationToken).ConfigureAwait(false))
+                .Where(item => item.AdoptedTaskId == taskId).ToArray();
+            foreach (var item in items)
+                await UnlinkTakenOverTaskAsync(item.Id, taskId, cloudInstanceId, cancellationToken).ConfigureAwait(false);
+            if (items.Length > 0) return true;
+            await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await RememberUnsentLinkAsync(connection, cloudInstanceId, taskId, cancellationToken).ConfigureAwait(false);
+            await WorkspaceExecuteAsync(connection, """
+                UPDATE tasks SET source_integration_id=NULL,source_connection_id=NULL,source_external_id=NULL,
+                    source_provider_task_id=NULL,source_url=NULL,updated_at=@now,revision=revision+1
+                WHERE id=@id
+                """, cancellationToken, ("@id", taskId), ("@now", ToDbDate(DateTimeOffset.UtcNow))).ConfigureAwait(false);
+            await ClearPendingProviderWritesForDeletedTaskAsync(connection, taskId, cancellationToken).ConfigureAwait(false);
+            await QueueProviderObservationAsync(connection, taskId, ProviderObservations.Unlink, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+            return true;
+        }, cancellationToken, immediate: true);
+
+    // A link that the cloud has not sent back yet is noted now, or the unlink would not know what to tell it.
+    private async Task RememberUnsentLinkAsync(SqliteConnection connection, string? instanceId, string taskId,
+        CancellationToken cancellationToken)
+    {
+        if (instanceId is null || await GetTaskAsync(taskId, cancellationToken).ConfigureAwait(false) is not { } task ||
+            PersonalCloudK0Mapper.CreateSafeSourceDescriptor(task) is not { } source) return;
+        await WorkspaceExecuteAsync(connection, """
+            INSERT OR IGNORE INTO personal_cloud_provider_sources(instance_id,task_id,source_json)
+            SELECT @i,@t,@j WHERE EXISTS(SELECT 1 FROM personal_cloud_outbox
+              WHERE instance_id=@i AND entity_id=@t AND acknowledged_at IS NULL)
+            """, cancellationToken, ("@i", instanceId), ("@t", taskId), ("@j", PersonalCloudK0Codec.Serialize(source))).ConfigureAwait(false);
+    }
 }

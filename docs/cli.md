@@ -648,5 +648,5 @@ read-only data directory remains usable. Linux always uses the same hardened
 `/tmp/openza-runtime-<uid>` coordination root for an OS user, independent of
 `XDG_RUNTIME_DIR`, `TMPDIR`, or sandbox visibility, so the GUI and an agent CLI
 cannot select different locks. Mutating commands retain the normal writable
-store. Snap launchers use separate private extraction caches below
-`$SNAP_USER_COMMON` for the single-file desktop and CLI bundles.
+store. The installed packages keep the app and the CLI in one folder, so they share
+one copy of the .NET runtime.

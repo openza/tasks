@@ -96,8 +96,10 @@ public sealed partial class SqliteTaskStore
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 matches.Add(reader.GetString(0));
         if (matches.Count != 1) return null;
-        var cloud = JsonNode.Parse(matches[0])!.AsObject();
-        var cloudId = JoinText(cloud["id"])!;
+        var cloudId = JoinText(JsonNode.Parse(matches[0])!["id"])!;
+        if (await ReadCurrentCloudTaskRecordAsync(connection, instanceId, cloudId, cancellationToken).ConfigureAwait(false) is not { } cloud) return null;
+        // Edited since the last full download: when it last changed is not known here.
+        var changedSinceDownload = cloud["entityVersion"]!.GetValue<long>() != JsonNode.Parse(matches[0])!["entityVersion"]!.GetValue<long>();
         if (await TaskHasUploadsAsync(connection, instanceId, cloudId, cancellationToken).ConfigureAwait(false)) return null;
 
         // The copy here as it is now. A refresh from the connected app changes it without queuing anything.
@@ -119,6 +121,7 @@ public sealed partial class SqliteTaskStore
             if (finish.Operation != "task.complete" || JoinText(finish.Payload?["completedAt"]) is not { } at ||
                 !DateTimeOffset.TryParse(at, out var finishedAt))
                 return null;
+            if (changedSinceDownload) return null;
             if (JoinText(cloud["updatedAt"]) is { } updated && DateTimeOffset.TryParse(updated, out var cloudChanged) && cloudChanged > finishedAt)
                 return null;
             // A refresh from the connected app may have reopened and finished it again since: then it is not this
@@ -137,6 +140,7 @@ public sealed partial class SqliteTaskStore
         // app's details, so whatever the copy here has that it lacks was set here.
         var askedFor = await AddedAtOurRequestAsync(connection, instanceId, cloudId, cancellationToken).ConfigureAwait(false);
 
+        var (app, appReadAt) = await ReadConnectedAppValuesAsync(connection, conflict.Id, cancellationToken).ConfigureAwait(false);
         var fill = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
         var differing = new Dictionary<string, (JsonNode? Here, JsonNode? There)>(StringComparer.Ordinal);
         foreach (var group in JoinedTaskFieldGroups)
@@ -148,6 +152,20 @@ public sealed partial class SqliteTaskStore
             var takeHere = group.All(name => IsUnset(name, cloud[name])) &&
                 changed.All(name => askedFor || edited.Contains(name) ||
                     JoinSourceFields.TryGetValue(name, out var sourceName) && !SameValue(name, mine[name], source[sourceName]));
+            // A detail the connected app holds needs no choice when one copy shows what the app says now and the other
+            // only still holds what the app said before, so nobody typed it.
+            if (!takeHere && app is not null && group.All(JoinSourceFields.ContainsKey))
+            {
+                bool Shows(JsonObject copy) => group.All(name => SameValue(name, copy[name], app[name]));
+                bool OldAppValue(JsonObject copy, JsonNode snapshot) =>
+                    group.All(name => SameValue(name, copy[name], snapshot[JoinSourceFields[name]]));
+                if (Shows(cloud) && !group.Any(edited.Contains) && OldAppValue(mine, source)) continue;
+                // Only when this computer read the app after the cloud copy's values were read: a failed refresh
+                // leaves older ones here.
+                takeHere = Shows(mine) && cloud["source"] is { } theirs && OldAppValue(cloud, theirs) &&
+                    JoinText(theirs["refreshedAt"]) is { } refreshed && DateTimeOffset.TryParse(refreshed, out var theirsAt) &&
+                    appReadAt >= theirsAt;
+            }
             foreach (var name in changed)
                 if (takeHere) fill[name] = mine[name]?.DeepClone();
                 else differing[name] = (mine[name]?.DeepClone(), cloud[name]?.DeepClone());
@@ -158,10 +176,80 @@ public sealed partial class SqliteTaskStore
             return null;
         var token = PersonalCloudK0Codec.ComputeCanonicalHash(PersonalCloudK0Codec.Serialize(new
         {
-            cloud = matches[0], mine = mine.ToJsonString(), reminder = cloudLocal.ReminderAt?.ToUnixTimeMilliseconds(),
+            cloud = cloud.ToJsonString(), mine = mine.ToJsonString(), reminder = cloudLocal.ReminderAt?.ToUnixTimeMilliseconds(),
+            differing = differing.Keys.Order(StringComparer.Ordinal).ToArray(),
             labels = labels.Select(label => label.Id).ToArray(), completedAt = completedAt?.ToUnixTimeMilliseconds(),
         }));
         return new(cloudId, cloud["entityVersion"]!.GetValue<long>(), fill, differing, token) { Labels = labels, CompletedAt = completedAt };
+    }
+
+    /// <summary>What the connected app last told this computer about the task, or null when this computer doesn't see it.</summary>
+    private static async Task<(JsonObject? Values, DateTimeOffset? ReadAt)> ReadConnectedAppValuesAsync(SqliteConnection connection, string taskId,
+        CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT priority,planned_on,planned_at,deadline_on,deadline_at,recurrence_rule,last_seen_at FROM provider_source_items
+            WHERE adopted_task_id=@id AND missing_since IS NULL LIMIT 1
+            """;
+        command.Parameters.AddWithValue("@id", taskId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false)) return (null, null);
+        string? Text(int column) => reader.IsDBNull(column) ? null : reader.GetString(column);
+        DateTimeOffset? Moment(int column) => reader.IsDBNull(column) ? null : DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(column));
+        return (JsonSerializer.SerializeToNode(new
+        {
+            priority = reader.GetInt32(0),
+            plannedOn = reader.IsDBNull(2) ? Text(1) : null, plannedAt = MomentString(Moment(2)),
+            deadlineOn = reader.IsDBNull(4) ? Text(3) : null, deadlineAt = MomentString(Moment(4)),
+            recurrenceRule = Text(5),
+        })!.AsObject(), ReadDate(reader, 6));
+    }
+
+    /// <summary>
+    /// The cloud copy as Personal Cloud has it now. Its record is kept from the last full download, and edits sent in the older
+    /// one-field form (from any computer) change only the task here and its version. When the version has moved past the record,
+    /// what the task here shows is the newer answer, so a join never judges, or overwrites, details from an outdated copy.
+    /// </summary>
+    private static async Task<JsonObject?> ReadCurrentCloudTaskRecordAsync(SqliteConnection connection, string instanceId, string taskId,
+        CancellationToken cancellationToken)
+    {
+        if (await ReadWorkspaceRecordAsync(connection, instanceId, "tasks", taskId, cancellationToken).ConfigureAwait(false) is not { } stored) return null;
+        var record = JsonNode.Parse(stored.GetRawText())!.AsObject();
+        var version = await ReadStoredPersonalCloudEntityVersionAsync(connection, instanceId, taskId, cancellationToken).ConfigureAwait(false);
+        if (version is not { } current || current <= record["entityVersion"]!.GetValue<long>()) return record;
+        var task = (await SqliteTaskReadQueries.ReadTasksAsync(connection, cancellationToken, taskId).ConfigureAwait(false)).FirstOrDefault();
+        if (task is null) return null;
+        foreach (var (name, value) in TaskRecordFields(task)) record[name] = value?.DeepClone();
+        // A connected app's task keeps the app's title in the record; an Openza task's title is the person's.
+        if (record["source"] is null) record["title"] = task.Title;
+        record["completionState"] = task.IsCompleted ? "completed" : "open";
+        record["completedAt"] = MomentString(task.IsCompleted ? task.CompletedAt : null);
+        record["labels"] = new JsonArray(task.Labels.Select(label => (JsonNode)new JsonObject { ["id"] = label.Id, ["name"] = label.Name }).ToArray());
+        record["entityVersion"] = current;
+        return record;
+    }
+
+    /// <summary>
+    /// Brings the saved record of a cloud task up to date after a change in the older one-field form was applied here. Done only
+    /// while nothing of this computer's waits for the task, so the task here is exactly what the cloud has.
+    /// </summary>
+    private static async Task RefreshCloudTaskRecordAsync(SqliteConnection connection, string instanceId, string taskId, CancellationToken cancellationToken)
+    {
+        var busy = connection.CreateCommand();
+        busy.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM personal_cloud_outbox WHERE instance_id=@i AND entity_id=@e AND acknowledged_at IS NULL)
+              OR EXISTS(SELECT 1 FROM personal_cloud_task_conflicts WHERE instance_id=@i AND entity_id=@e)
+              OR EXISTS(SELECT 1 FROM personal_cloud_deferred_changes WHERE instance_id=@i AND entity_id=@e)
+            """;
+        busy.Parameters.AddWithValue("@i", instanceId); busy.Parameters.AddWithValue("@e", taskId);
+        if (Convert.ToInt64(await busy.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false)) != 0) return;
+        if (await ReadCurrentCloudTaskRecordAsync(connection, instanceId, taskId, cancellationToken).ConfigureAwait(false) is not { } record) return;
+        await WorkspaceExecuteAsync(connection, """
+            UPDATE personal_cloud_workspace_records SET canonical_json=@j,entity_version=@v
+            WHERE instance_id=@i AND kind='tasks' AND entity_id=@e AND entity_version<@v
+            """, cancellationToken, ("@j", PersonalCloudK0Codec.Canonicalize(record.ToJsonString())), ("@v", record["entityVersion"]!.GetValue<long>()),
+            ("@i", instanceId), ("@e", taskId)).ConfigureAwait(false);
     }
 
     /// <summary>The details a person edits, in the form a Personal Cloud task record holds them.</summary>
@@ -265,14 +353,15 @@ public sealed partial class SqliteTaskStore
     private async Task ApplyJoinFillAsync(SqliteConnection connection, string instanceId, string deviceId, string cloudId,
         Dictionary<string, JsonNode?> fill, long version, CancellationToken cancellationToken)
     {
-        var cloud = await ReadWorkspaceRecordAsync(connection, instanceId, "tasks", cloudId, cancellationToken).ConfigureAwait(false);
-        var record = JsonNode.Parse(cloud!.Value.GetRawText())!.AsObject();
+        var cloud = (await ReadCurrentCloudTaskRecordAsync(connection, instanceId, cloudId, cancellationToken).ConfigureAwait(false))!;
+        var record = cloud.DeepClone().AsObject();
         foreach (var (name, value) in fill) record[name] = value?.DeepClone();
         using (var payload = JsonDocument.Parse(PersonalCloudK0Codec.Serialize(new { spaces = Array.Empty<object>(), projects = Array.Empty<object>(), tasks = new[] { record } })))
             await ApplyWorkspacePayloadAsync(connection, instanceId, payload.RootElement, cancellationToken, applyStoredTask: true).ConfigureAwait(false);
         // Put back what the cloud has, so the edit below is what changes it; the task here already shows the result.
-        await WorkspaceExecuteAsync(connection, "UPDATE personal_cloud_workspace_records SET canonical_json=@j WHERE instance_id=@i AND kind='tasks' AND entity_id=@e",
-            cancellationToken, ("@j", cloud.Value.GetRawText()), ("@i", instanceId), ("@e", cloudId)).ConfigureAwait(false);
+        await WorkspaceExecuteAsync(connection, "UPDATE personal_cloud_workspace_records SET canonical_json=@j,entity_version=@v WHERE instance_id=@i AND kind='tasks' AND entity_id=@e",
+            cancellationToken, ("@j", PersonalCloudK0Codec.Canonicalize(cloud.ToJsonString())), ("@v", cloud["entityVersion"]!.GetValue<long>()),
+            ("@i", instanceId), ("@e", cloudId)).ConfigureAwait(false);
         await AppendWorkspaceMutationAsync(connection, instanceId, deviceId, "task.patch", cloudId, version,
             new { fields = fill }, cancellationToken).ConfigureAwait(false);
     }

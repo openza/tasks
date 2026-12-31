@@ -80,6 +80,8 @@ public sealed partial class MainWindowViewModel
         if (IsSyncing) { ReportError("Wait for sync to finish before disconnecting."); return; }
         await RunBusyAsync(async () =>
         {
+            // While still connected: repeating tasks leave To Do and keep repeating here.
+            var repeats = await _taskService.TakeOverMicrosoftToDoRepeatsAsync();
             await _microsoftAuth.DisconnectAsync("todo");
             await _preferencesStore.UpdateAsync(preferences => preferences with { MicrosoftToDoAccount = null });
             _currentMicrosoftToDoLists = null;
@@ -88,8 +90,14 @@ public sealed partial class MainWindowViewModel
             OnPropertyChanged(nameof(MicrosoftConnectionText));
             OnPropertyChanged(nameof(HasConnectedTaskApp));
             OnPropertyChanged(nameof(IsMicrosoftToDoConnected));
-            StatusMessage = "Microsoft To Do disconnected; existing tasks remain";
             ClearProviderProblem(IntegrationIds.MicrosoftToDo);
+            if (repeats > 0) await RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: true);
+            StatusMessage = repeats switch
+            {
+                0 => "Microsoft To Do disconnected; existing tasks remain",
+                1 => "Microsoft To Do disconnected; 1 repeating task now repeats in Openza",
+                _ => $"Microsoft To Do disconnected; {repeats} repeating tasks now repeat in Openza",
+            };
         });
     }
 

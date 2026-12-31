@@ -115,6 +115,22 @@ if [[ ${#rpm_files[@]} -eq 0 ]]; then
   exit 1
 fi
 
+# The apps that share this repository. A run publishes one or more of them and keeps the rest.
+apps=(openza-tasks openza-reader)
+for f in "${deb_files[@]}" "${rpm_files[@]}"; do
+  base="$(basename "$f")"
+  known=0
+  for app in "${apps[@]}"; do
+    if [[ "$base" == "${app}_"*.deb || "$base" == "${app}-"*.rpm ]]; then
+      known=1
+    fi
+  done
+  if (( known == 0 )); then
+    echo "Package does not belong to a known Openza app: $base" >&2
+    exit 1
+  fi
+done
+
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openza-repo-build.XXXXXX")"
 cleanup() {
   if [[ -d "$work_dir/gnupg" ]]; then
@@ -148,12 +164,12 @@ if [[ -z "$gpg_key_id" ]]; then
 fi
 
 apt_root="$output_dir/apt"
-apt_pool="$apt_root/pool/main/o/openza-tasks"
+apt_pool_root="$apt_root/pool/main/o"
 apt_binary_dir="$apt_root/dists/stable/main/binary-amd64"
 rpm_root="$output_dir/rpm/x86_64"
 rpm_packages_dir="$rpm_root/packages"
 
-mkdir -p "$apt_pool" "$apt_binary_dir" "$rpm_packages_dir"
+mkdir -p "$apt_pool_root" "$apt_binary_dir" "$rpm_packages_dir"
 
 # Publish the committed/supplied armored public key as openza-tasks.asc and verify against it
 cp "$gpg_public_key_file" "$output_dir/openza-tasks.asc"
@@ -170,7 +186,7 @@ fi
 
 if [[ -n "$existing_repo_dir" && -d "$existing_repo_dir" ]]; then
   shopt -s nullglob
-  raw_existing_debs=("$existing_repo_dir"/apt/pool/main/o/openza-tasks/*.deb)
+  raw_existing_debs=("$existing_repo_dir"/apt/pool/main/o/*/*.deb)
   raw_existing_rpms=("$existing_repo_dir"/rpm/x86_64/packages/*.rpm)
   shopt -u nullglob
 
@@ -213,20 +229,20 @@ if [[ -n "$existing_repo_dir" && -d "$existing_repo_dir" ]]; then
     GNUPGHOME="$verify_gnupg" gpg --batch --output "$verified_release" --decrypt "$existing_inrelease" >/dev/null 2>&1
   fi
 
-  if [[ ${#existing_debs[@]} -gt 0 ]]; then
+  if [[ ${#existing_debs[@]} -gt 0 || -f "$existing_inrelease" ]]; then
     if [[ ! -f "$existing_packages" ]]; then
       echo "Refusing to index unauthenticated retained .deb files: missing Packages index." >&2
       exit 1
     fi
 
     verified_debs_list="$work_dir/verified-debs.txt"
-    python3 - "$verified_release" "$existing_packages" "$existing_repo_dir/apt" "${existing_debs[@]}" > "$verified_debs_list" <<'PY'
+    python3 - "$verified_release" "$existing_packages" "$existing_repo_dir/apt" "$packages_dir" "$allow_overwrite" "${existing_debs[@]}" > "$verified_debs_list" <<'PY'
 import hashlib
 import os
 import sys
 
-release_path, packages_path, apt_dir = sys.argv[1:4]
-deb_paths = sys.argv[4:]
+release_path, packages_path, apt_dir, incoming_dir, allow_overwrite = sys.argv[1:6]
+deb_paths = sys.argv[6:]
 
 def sha256_file(path: str) -> str:
     h = hashlib.sha256()
@@ -278,6 +294,12 @@ with open(packages_path, "r", encoding="utf-8") as f:
 if current_filename and current_sha:
     signed_debs[current_filename] = current_sha
 
+# A package the live index lists but the download lacks would silently vanish for its users.
+for rel in signed_debs:
+    replaced = allow_overwrite == "1" and os.path.isfile(os.path.join(incoming_dir, os.path.basename(rel)))
+    if not replaced and not os.path.isfile(os.path.join(apt_dir, rel)):
+        raise SystemExit(f"The published repository lists a .deb that was not downloaded: {rel}")
+
 for deb_path in deb_paths:
     rel = os.path.relpath(deb_path, apt_dir).replace(os.sep, "/")
     expected = signed_debs.get(rel)
@@ -292,9 +314,11 @@ PY
 
     verified_existing_debs=()
     mapfile -t verified_existing_debs < "$verified_debs_list"
-    if [[ ${#verified_existing_debs[@]} -gt 0 ]]; then
-      cp -p "${verified_existing_debs[@]}" "$apt_pool/"
-    fi
+    for existing_deb in "${verified_existing_debs[@]}"; do
+      pool_name="$(basename "$(dirname "$existing_deb")")"
+      mkdir -p "$apt_pool_root/$pool_name"
+      cp -p "$existing_deb" "$apt_pool_root/$pool_name/"
+    done
   fi
 
   prev_rpm_repodata_list="$work_dir/prev-rpm-repodata.txt"
@@ -317,7 +341,7 @@ PY
     fi
 
     verified_rpms_list="$work_dir/verified-rpms.txt"
-    python3 - "$existing_repomd" "$existing_repo_dir/rpm/x86_64" "$prev_rpm_repodata_list" "${existing_rpms[@]}" > "$verified_rpms_list" <<'PY'
+    python3 - "$existing_repomd" "$existing_repo_dir/rpm/x86_64" "$prev_rpm_repodata_list" "$packages_dir" "$allow_overwrite" "${existing_rpms[@]}" > "$verified_rpms_list" <<'PY'
 import gzip
 import hashlib
 import lzma
@@ -326,8 +350,8 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-repomd_path, rpm_dir, prev_repodata_out = sys.argv[1:4]
-rpm_paths = sys.argv[4:]
+repomd_path, rpm_dir, prev_repodata_out, incoming_dir, allow_overwrite = sys.argv[1:6]
+rpm_paths = sys.argv[6:]
 
 def digest_file(path: str, alg: str) -> str:
     alg_map = {"sha256": "sha256", "sha512": "sha512", "sha1": "sha1", "sha": "sha1", "md5": "md5"}
@@ -409,6 +433,12 @@ for pkg in primary_root.iter():
     if href and pkg_cs:
         signed_rpms[href] = pkg_cs
 
+# A package the live index lists but the download lacks would silently vanish for its users.
+for rel in signed_rpms:
+    replaced = allow_overwrite == "1" and os.path.isfile(os.path.join(incoming_dir, os.path.basename(rel)))
+    if not replaced and not os.path.isfile(os.path.join(rpm_dir, rel)):
+        raise SystemExit(f"The published repository lists an .rpm that was not downloaded: {rel}")
+
 for rpm_path in rpm_paths:
     rel = os.path.relpath(rpm_path, rpm_dir).replace(os.sep, "/")
     expected = signed_rpms.get(rel)
@@ -447,7 +477,7 @@ fi
 if [[ "$allow_overwrite" != "1" ]]; then
   for f in "${deb_files[@]}"; do
     base="$(basename "$f")"
-    if [[ -f "$apt_pool/$base" ]]; then
+    if [[ -f "$apt_pool_root/${base%%_*}/$base" ]]; then
       echo "Version already published in APT pool ($base). Re-run with --allow-overwrite to replace it." >&2
       exit 1
     fi
@@ -461,7 +491,11 @@ if [[ "$allow_overwrite" != "1" ]]; then
   done
 fi
 
-cp -f "${deb_files[@]}" "$apt_pool/"
+for f in "${deb_files[@]}"; do
+  base="$(basename "$f")"
+  mkdir -p "$apt_pool_root/${base%%_*}"
+  cp -f "$f" "$apt_pool_root/${base%%_*}/"
+done
 cp -f "${rpm_files[@]}" "$rpm_packages_dir/"
 
 # Retain only the newest N versions per format so R2 storage stays compact,
@@ -500,8 +534,13 @@ prune_old_files() {
   fi
 }
 
-prune_old_files "$apt_pool" 'openza-tasks_*.deb' "$keep_versions" "${deb_files[@]}"
-prune_old_files "$rpm_packages_dir" 'openza-tasks-*.rpm' "$keep_versions" "${rpm_files[@]}"
+# Each app keeps its own newest versions, so releasing one never pushes out another.
+for app in "${apps[@]}"; do
+  if [[ -d "$apt_pool_root/$app" ]]; then
+    prune_old_files "$apt_pool_root/$app" "${app}_*.deb" "$keep_versions" "${deb_files[@]}"
+  fi
+  prune_old_files "$rpm_packages_dir" "${app}-*.rpm" "$keep_versions" "${rpm_files[@]}"
+done
 
 # Generate APT repository metadata (with Acquire-By-Hash for all listed Release hashes)
 (
@@ -509,6 +548,7 @@ prune_old_files "$rpm_packages_dir" 'openza-tasks-*.rpm' "$keep_versions" "${rpm
   dpkg-scanpackages --multiversion --arch amd64 pool/main > dists/stable/main/binary-amd64/Packages
   gzip -9c dists/stable/main/binary-amd64/Packages > dists/stable/main/binary-amd64/Packages.gz
 
+  # Do not change Origin or Label: apt stops updating until each user confirms the change.
   apt-ftparchive \
     -o APT::FTPArchive::Release::Origin="Openza" \
     -o APT::FTPArchive::Release::Label="Openza Tasks" \
@@ -516,7 +556,7 @@ prune_old_files "$rpm_packages_dir" 'openza-tasks-*.rpm' "$keep_versions" "${rpm
     -o APT::FTPArchive::Release::Codename="stable" \
     -o APT::FTPArchive::Release::Architectures="amd64" \
     -o APT::FTPArchive::Release::Components="main" \
-    -o APT::FTPArchive::Release::Description="Openza Tasks Linux APT repository" \
+    -o APT::FTPArchive::Release::Description="Openza Linux APT repository" \
     -o APT::FTPArchive::Release::Acquire-By-Hash="yes" \
     release dists/stable > dists/stable/Release
 

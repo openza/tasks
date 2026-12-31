@@ -17,22 +17,9 @@ description: |
   desktop app and the openza command-line interface sharing one local database.
 
 contents:
-  - src: "${OPENZA_STAGE_DIR}/opt/openza-tasks/desktop/Openza.Tasks.Desktop"
-    dst: /opt/openza-tasks/desktop/Openza.Tasks.Desktop
-    file_info:
-      mode: 0755
-  - src: "${OPENZA_STAGE_DIR}/opt/openza-tasks/desktop/.openza-channel"
-    dst: /opt/openza-tasks/desktop/.openza-channel
-    file_info:
-      mode: 0644
-  - src: "${OPENZA_STAGE_DIR}/opt/openza-tasks/cli/openza"
-    dst: /opt/openza-tasks/cli/openza
-    file_info:
-      mode: 0755
-  - src: "${OPENZA_STAGE_DIR}/opt/openza-tasks/cli/.openza-channel"
-    dst: /opt/openza-tasks/cli/.openza-channel
-    file_info:
-      mode: 0644
+  - src: "${OPENZA_STAGE_DIR}/opt/openza-tasks/app"
+    dst: /opt/openza-tasks/app
+    type: tree
   - src: "${OPENZA_REPO_ROOT}/packaging/linux/openza-tasks-launch"
     dst: /usr/bin/openza-tasks
     file_info:
@@ -82,3 +69,8 @@ overrides:
     scripts:
       postinstall: "${OPENZA_REPO_ROOT}/packaging/linux/scripts/postinstall-rpm.sh"
       postremove: "${OPENZA_REPO_ROOT}/packaging/linux/scripts/postremove-rpm.sh"
+
+# Runs after the replaced version's files are gone.
+rpm:
+  scripts:
+    posttrans: "${OPENZA_REPO_ROOT}/packaging/linux/scripts/posttrans-rpm.sh"

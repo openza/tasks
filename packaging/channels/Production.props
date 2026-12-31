@@ -2,6 +2,9 @@
   <PropertyGroup>
     <OpenzaPackagedChannel>Production</OpenzaPackagedChannel>
     <OpenzaChannel>Production</OpenzaChannel>
+    <!-- Compile ahead of time for the target processor, so the app starts faster. Restore is given
+         RuntimeIdentifiers (Snap builds restore separately), build and publish RuntimeIdentifier. -->
+    <PublishReadyToRun Condition="'$(RuntimeIdentifier)$(RuntimeIdentifiers)' != ''">true</PublishReadyToRun>
     <OutputPath>bin\packaging\Production\$(Configuration)\</OutputPath>
     <IntermediateOutputPath>obj\packaging\Production\$(Configuration)\</IntermediateOutputPath>
   </PropertyGroup>

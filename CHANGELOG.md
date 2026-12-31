@@ -6,13 +6,67 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ### Added
 
-- Quiet reminders: one notification at the time you set, with snooze. On Windows it also appears while Openza is closed; on Linux it appears while Openza is running. Turn notifications off in Settings. A reminder you missed shows as one line in the app. Repeating tasks keep their reminder time on the next round. With an updated Personal Cloud, reminders follow you to your other computers.
+- With an updated Personal Cloud, reminders follow you to your other computers. Snoozing, moving or removing one there does the same here.
+
+## [2.1.0] - 2026-12-26
+
+### What's new
+
+**Reminders**
+- Set a reminder on a task and get one notification at that time, with snooze.
+- On Windows it appears even when Openza is closed. On Linux it appears while Openza is open.
+- Missed reminders are shown in the app, and repeating tasks keep their reminder.
+- You can turn notifications off in Settings.
+
+**Microsoft To Do and Todoist**
+- Choose which To Do lists to bring in.
+- Delete a task in Openza that came from To Do or Todoist. It stays in that app.
+- Your To Do repeating tasks keep repeating after you disconnect To Do.
+- Your notes from To Do stay with the task.
+- Dates from To Do and Todoist no longer show a day early.
+
+**Smaller and faster**
+- Openza is much smaller to download, takes far less space and starts faster.
+
+**Easier to use**
+- Menus, text boxes and tick boxes have the Windows 11 look.
+- A finished task folds away smoothly, and rows stay still under your mouse.
+- Error and sync messages are in plain words. "Show details" has the technical text.
+- Pressing Enter saves a task's title.
+
+### Changed
+
+- Openza Tasks is much smaller to download and takes far less space once installed, and it starts faster.
+
+### Added
+
+- When you bring in your Microsoft To Do lists, each list has a tick box. Untick a list to leave it out.
+- You can delete a task that came from Microsoft To Do or Todoist. It is removed from Openza only and stays in that app.
+- When you disconnect Microsoft To Do, your repeating tasks keep repeating in Openza. They are no longer linked to To Do.
+- Quiet reminders: one notification at the time you set, with snooze. On Windows it also appears while Openza is closed; on Linux it appears while Openza is running. Turn notifications off in Settings. A reminder you missed shows as one line in the app. Repeating tasks keep their reminder time on the next round.
+
+### Changed
+
+- Text boxes, menus, check boxes and arrows follow the Windows 11 style (Avalonia's Fluent 2 theme). Lists, the status rings, the sidebar and colours stay as they were.
 
 ### Fixed
+- "Bring in my To Do lists as projects" says it is reading your lists when it has to sync first, instead of seeming to do nothing.
+- A repeating Microsoft To Do task shows its repeat in words, such as "Every day", instead of codes such as "absoluteYearly".
+- Finished tasks that stayed "waiting for Todoist" through Personal Cloud are now confirmed, when Todoist completed them more than about three months ago. Nothing is sent to Todoist for them.
+- A date or time from Todoist or Microsoft To Do no longer shows a day early in the task's source details.
+- Pressing Enter after editing a task's title saves it.
+- The details from Todoist or Microsoft To Do show the priority the way Openza shows it on the task: an ordinary task reads "Normal", not "High" or "Low".
+- The sync result for Microsoft To Do and Todoist says how many tasks were "checked" instead of "updated", because unchanged tasks are counted too.
+- The Windows taskbar shows the Openza icon by itself, without a blue square behind it.
+- After a Personal Cloud update, adding a Todoist or Microsoft To Do task no longer fails because another of your computers only listed it. A task that was held back for that reason is sent again, with what you did to it since.
+- A task you added and then deleted, which Personal Cloud had refused, no longer asks you to decide anything, and it stays deleted. Before, "Use cloud version" brought it back.
+- When two copies of a Todoist or Microsoft To Do task differ only because one still has an old date or priority from that app, Openza uses the current one without asking.
+- With Personal Cloud, completing a task soon after adding it from Microsoft To Do or Todoist, before the next sync, now completes it in that app too.
 - Notes on a Microsoft To Do task you add are now copied into the task's notes, so they stay even if the task is later removed in Microsoft To Do.
 - Notes too long to copy (over about 4,000 characters) stay readable on your computer under "Notes from Microsoft To Do" after the task is removed there.
 - `openza project list --format json` now includes each project's `status`, so completed projects can be told apart from active ones.
 - The note after moving from the old Windows app is in plain words and says only what still needs you. Each part leaves once you have done it, closing the note keeps it closed, and a first install no longer shows it.
+- Error and sync messages are in plain words. The technical text waits behind "Show details", and "this desktop" and "provider" wording is gone from the Personal Cloud screens.
 
 ## [2.0.0] - 2026-12-25
 

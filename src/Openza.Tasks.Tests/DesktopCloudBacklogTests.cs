@@ -77,7 +77,7 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
         Assert.False(context.Vm.HasAutomaticSyncOffText);
         Assert.NotNull(await context.Vm.PairExistingPersonalCloudAsync("https://backlog.example.test/", "synthetic-pair-code-1234567890", false));
         Assert.Equal("Connected", context.Vm.PersonalCloudStatusText);
-        Assert.Equal("This desktop is paired with backlog.example.test.", context.Vm.PersonalCloudSummaryText);
+        Assert.Equal("This computer is connected with backlog.example.test.", context.Vm.PersonalCloudSummaryText);
         Assert.Contains("Automatic sync is off", context.Vm.AutomaticSyncOffText);
         Assert.False(context.Preferences.Load().AutomaticSyncEnabled);
         context.Vm.SetAutomaticSyncEnabled(true);

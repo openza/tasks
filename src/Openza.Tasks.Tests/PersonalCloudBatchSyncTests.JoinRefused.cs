@@ -324,6 +324,70 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Single(await store.GetPendingTaskDateUpdatesAsync(IntegrationIds.Todoist));
     }
 
+    [Fact]
+    public async Task A_note_the_other_computer_changed_after_its_copy_arrived_is_asked_about_not_overwritten()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: null, notesInCloud: null, editNotesHere: "Written here");
+        AppendCloudCopyEdit(handler, 5, new JsonObject { ["notes"] = "Written on the other computer" });
+
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        var card = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        var field = Assert.Single(card.Fields);
+        Assert.Equal(("notes", "Written here", "Written on the other computer"), (field.Name, field.DesktopValue, field.CloudValue));
+        Assert.Equal("Written on the other computer", (await store.GetTaskAsync("task_cloud_copy"))!.Notes);
+        Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, card.TaskId, keepDesktop: true, expectedRevision: card.RevisionToken);
+
+        var patch = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        using var sent = JsonDocument.Parse(patch.CanonicalJson);
+        Assert.Equal(5, sent.RootElement.GetProperty("baseEntityVersion").GetInt64());
+        Assert.Equal("Written here", (await store.GetTaskAsync("task_cloud_copy"))!.Notes);
+    }
+
+    [Fact]
+    public async Task A_join_after_another_edit_of_the_cloud_copy_keeps_that_edit_and_builds_on_its_version()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: null, notesInCloud: null, editNotesHere: "Ask about the fee");
+        AppendCloudCopyEdit(handler, 5, new JsonObject { ["deadlineOn"] = "2027-02-01" });
+
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        // The deadline only the other computer has is asked about, as for any copy that has a detail this one lacks.
+        var card = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.Equal(("deadlineOn", "2027-02-01"), (Assert.Single(card.Fields).Name, Assert.Single(card.Fields).CloudValue));
+
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, card.TaskId, keepDesktop: false, expectedRevision: card.RevisionToken);
+
+        var joined = (await store.GetTaskAsync("task_cloud_copy"))!;
+        Assert.Equal(("Ask about the fee", new DateOnly(2027, 2, 1)), (joined.Notes, joined.DeadlineOn));
+        var patch = Assert.Single(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+        using var sent = JsonDocument.Parse(patch.CanonicalJson);
+        Assert.Equal(5, sent.RootElement.GetProperty("baseEntityVersion").GetInt64());
+        Assert.Equal("Ask about the fee", sent.RootElement.GetProperty("payload").GetProperty("fields").GetProperty("notes").GetString());
+        Assert.Single(sent.RootElement.GetProperty("payload").GetProperty("fields").EnumerateObject());
+    }
+
+    /// <summary>An edit of the cloud copy made after it arrived, in the older one-field form, as the next change.</summary>
+    private static void AppendCloudCopyEdit(Handler handler, long version, JsonObject fields)
+    {
+        var page = JsonNode.Parse(handler.ChangePageJson!)!.AsObject();
+        fields["id"] = "task_cloud_copy";
+        page["changes"]!.AsArray().Add(new JsonObject
+        {
+            ["protocolVersion"] = 1, ["product"] = "tasks", ["changeSeq"] = 3, ["mutationId"] = "mutation_cloud_copy_edit",
+            ["operation"] = "task.updatedOpenzaFields", ["entityKind"] = "task", ["entityId"] = "task_cloud_copy",
+            ["entityVersion"] = version, ["payload"] = new JsonObject { ["task"] = fields },
+            ["serverAcceptedAt"] = "2026-10-15T00:00:03.000Z",
+        });
+        page["nextCheckpoint"] = 3;
+        handler.CurrentCheckpoint = 3;
+        handler.ChangePageJson = page.ToJsonString();
+    }
+
     /// <summary>Adds a Todoist task here that Personal Cloud refuses, and the other computer's copy of it in the next download.</summary>
     private static async Task<JsonObject> RefusedCopyAndCloudCopyAsync(SqliteTaskStore store, Handler handler,
         string? notesHere, string? notesInCloud, string? editNotesHere = null, bool labelHere = false,

@@ -3,6 +3,17 @@ name: Publish Linux Packages (.deb / .rpm)
 on:
   workflow_dispatch:
     inputs:
+      app:
+        description: Which app to publish. The other app's published packages are kept.
+        type: choice
+        options:
+          - tasks
+          - reader
+        default: tasks
+      reader_version:
+        description: Openza Reader version to publish (its v* tag). A dry_run may leave it empty to build Reader's main.
+        type: string
+        default: ''
       dry_run:
         description: Build, sign, and verify the repo (including read-only R2 checks) without uploading
         type: boolean
@@ -28,6 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.resolve-version.outputs.version }}
+      reader_ref: ${{ steps.resolve-version.outputs.reader_ref }}
 
     steps:
       - name: Checkout
@@ -38,10 +50,30 @@ jobs:
       - name: Validate ref and resolve package version
         id: resolve-version
         env:
+          APP: ${{ inputs.app }}
           DRY_RUN: ${{ inputs.dry_run }}
           INPUT_VERSION: ${{ inputs.version }}
           REF: ${{ github.ref }}
+          READER_VERSION: ${{ inputs.reader_version }}
         run: |
+          if [ "$APP" = "reader" ]; then
+            # Reader is built from its own tag; this workflow only signs and publishes it.
+            if [ "$DRY_RUN" != "true" ] && [ "$REF" != "refs/heads/main" ]; then
+              echo "Publish Reader from main (got: $REF)." >&2
+              exit 1
+            fi
+            if [[ "$READER_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "version=$READER_VERSION" >> "$GITHUB_OUTPUT"
+              echo "reader_ref=v$READER_VERSION" >> "$GITHUB_OUTPUT"
+            elif [ -z "$READER_VERSION" ] && [ "$DRY_RUN" = "true" ]; then
+              echo "reader_ref=main" >> "$GITHUB_OUTPUT"
+            else
+              echo "Set reader_version to the X.Y.Z of a Reader v* tag." >&2
+              exit 1
+            fi
+            exit 0
+          fi
+
           props_version="$(sed -n "s|.*<Version[^>]*>\([^<]*\)</Version>.*|\1|p" Directory.Build.props | head -n 1)"
           if [ -z "$props_version" ]; then
             echo "Could not determine version from Directory.Build.props." >&2
@@ -80,6 +112,7 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Publish and stage Linux binaries (no signing secrets)
+        if: inputs.app != 'reader'
         env:
           PACKAGE_VERSION: ${{ steps.resolve-version.outputs.version }}
         run: |
@@ -88,11 +121,49 @@ jobs:
             --stage-only "$RUNNER_TEMP/openza-stage"
 
       - name: Upload staged binaries for signing job
+        if: inputs.app != 'reader'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openza-linux-staged-binaries
           path: ${{ runner.temp }}/openza-stage
           include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Checkout Openza Reader
+        if: inputs.app == 'reader'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: openza/reader
+          ref: ${{ steps.resolve-version.outputs.reader_ref }}
+          path: reader
+          persist-credentials: false
+
+      - name: Build Openza Reader packages (no signing secrets)
+        if: inputs.app == 'reader'
+        env:
+          PACKAGE_VERSION: ${{ steps.resolve-version.outputs.version }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes desktop-file-utils gnupg
+          nfpm_ver="2.49.0"
+          nfpm_sha="2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${nfpm_ver}/nfpm_${nfpm_ver}_Linux_x86_64.tar.gz" -o /tmp/nfpm.tar.gz
+          echo "${nfpm_sha}  /tmp/nfpm.tar.gz" | sha256sum --check -
+          sudo tar -xzf /tmp/nfpm.tar.gz -C /usr/local/bin nfpm
+          rm -f /tmp/nfpm.tar.gz
+          args=(--output-dir "$RUNNER_TEMP/openza-reader-packages")
+          if [ -n "$PACKAGE_VERSION" ]; then
+            args+=(--version "$PACKAGE_VERSION")
+          fi
+          bash reader/packaging/linux/build-linux-packages.sh "${args[@]}"
+
+      - name: Upload Reader packages for signing job
+        if: inputs.app == 'reader'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openza-linux-reader-packages
+          path: ${{ runner.temp }}/openza-reader-packages
           retention-days: 1
           if-no-files-found: error
 
@@ -107,16 +178,26 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Download Reader packages
+        if: inputs.app == 'reader'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: openza-linux-reader-packages
+          path: artifacts/linux
+
       - name: Download staged binaries
+        if: inputs.app != 'reader'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openza-linux-staged-binaries
           path: ${{ runner.temp }}/openza-stage
 
       - name: Restore executable permissions on staged binaries
+        if: inputs.app != 'reader'
         run: |
-          chmod 0755 "$RUNNER_TEMP/openza-stage/opt/openza-tasks/desktop/Openza.Tasks.Desktop"
-          chmod 0755 "$RUNNER_TEMP/openza-stage/opt/openza-tasks/cli/openza"
+          for executable in Openza.Tasks.Desktop openza createdump; do
+            chmod 0755 "$RUNNER_TEMP/openza-stage/opt/openza-tasks/app/$executable"
+          done
 
       - name: Verify required secrets
         env:
@@ -167,6 +248,7 @@ jobs:
           OPENZA_LINUX_GPG_PRIVATE_KEY: ${{ secrets.OPENZA_LINUX_GPG_PRIVATE_KEY }}
           OPENZA_GPG_PASSPHRASE: ${{ secrets.OPENZA_LINUX_GPG_PASSPHRASE }}
           PACKAGE_VERSION: ${{ needs.build.outputs.version }}
+          APP: ${{ inputs.app }}
         run: |
           work_gpg="$RUNNER_TEMP/openza-gpg"
           mkdir -p "$work_gpg/gnupg"
@@ -189,6 +271,12 @@ jobs:
           if [ -z "$expected_fpr" ] || [ -z "$actual_fpr" ] || [ "$actual_fpr" != "$expected_fpr" ]; then
             echo "GPG private key fingerprint ($actual_fpr) does not match packaging/linux/openza-tasks-archive-keyring.asc ($expected_fpr)." >&2
             exit 1
+          fi
+
+          if [ "$APP" = "reader" ]; then
+            bash packaging/linux/sign-rpm.sh "$work_gpg/private.asc" artifacts/linux/openza-reader-*.x86_64.rpm
+            (cd artifacts/linux && for f in *.rpm; do sha256sum "$f" > "$f.sha256"; done)
+            exit 0
           fi
 
           bash packaging/linux/build-linux-packages.sh \
@@ -215,9 +303,9 @@ jobs:
           R2_BUCKET: ${{ secrets.CLOUDFLARE_R2_BUCKET }}
         run: |
           existing_dir="$RUNNER_TEMP/openza-existing-repo"
-          mkdir -p "$existing_dir/apt/pool/main/o/openza-tasks" "$existing_dir/apt/dists/stable" "$existing_dir/rpm/x86_64/packages" "$existing_dir/rpm/x86_64/repodata"
+          mkdir -p "$existing_dir/apt/pool" "$existing_dir/apt/dists/stable" "$existing_dir/rpm/x86_64/packages" "$existing_dir/rpm/x86_64/repodata"
           endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          aws s3 sync "s3://${R2_BUCKET}/apt/pool/main/o/openza-tasks" "$existing_dir/apt/pool/main/o/openza-tasks" --endpoint-url "$endpoint"
+          aws s3 sync "s3://${R2_BUCKET}/apt/pool" "$existing_dir/apt/pool" --endpoint-url "$endpoint"
           aws s3 sync "s3://${R2_BUCKET}/apt/dists/stable" "$existing_dir/apt/dists/stable" --endpoint-url "$endpoint"
           aws s3 sync "s3://${R2_BUCKET}/rpm/x86_64/packages" "$existing_dir/rpm/x86_64/packages" --endpoint-url "$endpoint"
           aws s3 sync "s3://${R2_BUCKET}/rpm/x86_64/repodata" "$existing_dir/rpm/x86_64/repodata" --endpoint-url "$endpoint"
@@ -247,7 +335,31 @@ jobs:
           fi
           rm -rf "$RUNNER_TEMP/openza-gpg"
 
+      - name: Smoke test Reader .deb and .rpm in isolated containers
+        if: inputs.app == 'reader'
+        run: |
+          deb_file="$(basename "$(ls artifacts/linux/openza-reader_*_amd64.deb)")"
+          docker run --rm -v "$PWD/artifacts/linux:/pkg:ro" ubuntu:24.04 sh -eu -c "
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y '/pkg/$deb_file'
+              test -f /etc/apt/sources.list.d/openza-reader.sources
+              test -x /opt/openza-reader/app/Openza.Reader
+              apt-get remove -y openza-reader
+              test ! -f /etc/apt/sources.list.d/openza-reader.sources
+            "
+
+          rpm_file="$(basename "$(ls artifacts/linux/openza-reader-*.x86_64.rpm)")"
+          docker run --rm -v "$PWD/artifacts/linux:/pkg:ro" fedora:latest sh -eu -c "
+              dnf install -y --nogpgcheck '/pkg/$rpm_file'
+              test -f /etc/yum.repos.d/openza-reader.repo
+              test -x /opt/openza-reader/app/Openza.Reader
+              dnf remove -y openza-reader
+              test ! -f /etc/yum.repos.d/openza-reader.repo
+            "
+
       - name: Smoke test .deb and .rpm packages in isolated containers
+        if: inputs.app != 'reader'
         run: |
           deb_file="$(basename "$(ls artifacts/linux/openza-tasks_*_amd64.deb)")"
           docker run --rm \
@@ -377,7 +489,7 @@ jobs:
       - name: Preserve verified Linux packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: openza-tasks-published-linux-packages
+          name: openza-${{ inputs.app }}-published-linux-packages
           path: |
             artifacts/linux/*.deb
             artifacts/linux/*.rpm

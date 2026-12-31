@@ -361,7 +361,6 @@ public sealed partial class MicrosoftCategoryAdoptionTests : IDisposable
 
     public void Dispose()
     {
-        SqliteConnection.ClearAllPools();
-        Directory.Delete(_directory, true);
+        TestDirectory.Delete(_directory);
     }
 }

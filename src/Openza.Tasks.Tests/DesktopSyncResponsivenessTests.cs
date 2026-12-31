@@ -103,7 +103,7 @@ public sealed class DesktopSyncResponsivenessTests : IDisposable
         Assert.DoesNotContain("Offline test", vm.StatusMessage);
         var problem = Assert.Single(vm.SyncProblems);
         Assert.Equal("Todoist didn't finish syncing.", problem.Title);
-        Assert.Contains("Offline test", problem.Detail);
+        Assert.Contains("Offline test", problem.Technical);
         Assert.False(problem.NeedsYou);
         Assert.True(vm.HasSyncProblems);
         Assert.False(vm.ShowNeedsYouLine);

@@ -20,12 +20,19 @@ public sealed partial class TaskApplicationService(
         return await sqlite.GetPersonalCloudTaskConflictsAsync(target.InstanceId, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Tasks linked to a connected app that stay on this computer until it has access to connected apps.</summary>
+    /// <summary>
+    /// Tasks that stay on this computer for a reason of its own: linked to a connected app while it has no access to connected
+    /// apps, or with a note too long for Personal Cloud.
+    /// </summary>
     public async Task<string?> DescribeTasksHeldForConnectedAppsAsync(CancellationToken cancellationToken = default)
     {
         if (Store is not SqliteTaskStore sqlite || PersonalCloudTarget() is not { } target) return null;
-        return SqliteTaskStore.DescribeHeldForConnectedApps(
-            await sqlite.GetHeldForConnectedAppsAsync(target.InstanceId, cancellationToken).ConfigureAwait(false));
+        var lines = new[]
+        {
+            SqliteTaskStore.DescribeHeldForConnectedApps(await sqlite.GetHeldForConnectedAppsAsync(target.InstanceId, cancellationToken).ConfigureAwait(false)),
+            SqliteTaskStore.DescribeHeldForLongNotes(await sqlite.GetTasksHeldForLongNotesAsync(target.InstanceId, cancellationToken).ConfigureAwait(false)),
+        }.OfType<string>().ToArray();
+        return lines.Length == 0 ? null : string.Join(" ", lines);
     }
 
     public async Task ResolvePersonalCloudTaskConflictAsync(string taskId, bool keepDesktop, string revisionToken, CancellationToken cancellationToken = default)
@@ -206,7 +213,7 @@ public sealed partial class TaskApplicationService(
         using var connectionLease = AcquirePersonalCloudAuthoringLease();
         var original = await RequireTaskAsync(request.TaskId, cancellationToken).ConfigureAwait(false);
         if (request.ParentId.IsSpecified && TaskFieldCapabilities.IsProviderLinked(original))
-            throw new OperationRestrictedException("Parent changes are not supported for provider-linked tasks; the provider may overwrite local parent changes on the next sync.");
+            throw new OperationRestrictedException("This task is linked to another app, so it can't be moved under a different task here. The other app would undo it.");
         if (request.DeadlineOn.IsSpecified && !TaskFieldCapabilities.CanEdit(original, "deadlineOn"))
         {
             if (request.DeadlineOn.Value != original.DeadlineOn)
@@ -441,7 +448,7 @@ public sealed partial class TaskApplicationService(
                     var current = await RequireTaskAsync(original.Id, cancellationToken).ConfigureAwait(false);
                     var titleUpdated = current with { Title = title!, UpdatedAt = now };
                     var providerTitleIntent = ProviderWriteBackPlanner.CreateTitleUpdate(original, titleUpdated, now)
-                        ?? throw new OperationRestrictedException("Provider title changes require a writable provider task identity.");
+                        ?? throw new OperationRestrictedException("This task's title can only be changed in the app it came from.");
                     if (!await sqliteStore.TryUpsertTaskWithPendingUpdatesAsync(
                         titleUpdated, current.Revision, null, null, providerTitleIntent, cancellationToken).ConfigureAwait(false))
                         throw new TaskConflictException(original.Id);
@@ -630,7 +637,7 @@ public sealed partial class TaskApplicationService(
     private static void EnsureProviderSubtaskCanMoveToSpace(TaskItem task, string targetSpaceId)
     {
         if (task.ParentId is not null && task.SpaceId != targetSpaceId && TaskFieldCapabilities.IsProviderLinked(task))
-            throw new OperationRestrictedException("Provider-linked subtasks cannot be moved to another space on their own; move the parent and its subtasks together.");
+            throw new OperationRestrictedException("A linked subtask can't move to another space on its own. Move the main task, and its subtasks go with it.");
     }
 
     public async Task<TaskItem> SetCompletedAsync(string id, bool completed, long? expectedRevision = null, CancellationToken cancellationToken = default)
@@ -699,6 +706,29 @@ public sealed partial class TaskApplicationService(
     {
         using var connectionLease = AcquirePersonalCloudAuthoringLease();
         var plan = await PrepareTaskSubtreeDeletionAsync(id, expectedRevision, cancellationToken).ConfigureAwait(false);
+        var linked = plan.Tasks.Where(IsRemovableFromConnectedApp).ToArray();
+        if (linked.Length == 0 || Store is not SqliteTaskStore linkedStore)
+            return await DeletePreparedSubtreeAsync(id, plan, permanently, cancellationToken).ConfigureAwait(false);
+        // The connected app keeps its task: unlinked here first, then deleted in Openza, both or neither.
+        return await linkedStore.ExecuteInTransactionAsync(async () =>
+        {
+            foreach (var task in linked)
+                await linkedStore.UnlinkFromConnectedAppAsync(task.Id, PersonalCloudTarget()?.InstanceId, cancellationToken).ConfigureAwait(false);
+            if (PersonalCloudTarget() is { } cloud)
+                await linkedStore.PrepareSourceUnlinksAsync(cloud.InstanceId, cloud.DeviceId, artifactVersion: null, cancellationToken).ConfigureAwait(false);
+            var unlinked = await PrepareTaskSubtreeDeletionAsync(id, expectedRevision: null, cancellationToken).ConfigureAwait(false);
+            return await DeletePreparedSubtreeAsync(id, unlinked, permanently, cancellationToken).ConfigureAwait(false);
+        }, cancellationToken, immediate: true).ConfigureAwait(false);
+    }
+
+    /// <summary>A task from Microsoft To Do or Todoist, which Delete removes from Openza only.</summary>
+    private static bool IsRemovableFromConnectedApp(TaskItem task) =>
+        task.IntegrationId == IntegrationIds.Local &&
+        task.SourceIntegrationId is IntegrationIds.MicrosoftToDo or IntegrationIds.Todoist;
+
+    private async Task<TaskDeletionPreview> DeletePreparedSubtreeAsync(string id, TaskSubtreeDeletionPlan plan, bool permanently,
+        CancellationToken cancellationToken)
+    {
         if (PersonalCloudTarget() is { } target && Store is SqliteTaskStore sqliteStore &&
             !await sqliteStore.IsPersonalCloudTaskRecoveryCopyAsync(target.InstanceId, id, cancellationToken).ConfigureAwait(false))
         {
@@ -800,6 +830,7 @@ public sealed partial class TaskApplicationService(
 
     private async Task ValidateTaskDeletionAllowedAsync(TaskItem task, CancellationToken cancellationToken)
     {
+        if (IsRemovableFromConnectedApp(task)) return;
         if (PersonalCloudTarget() is { } cloud && Store is SqliteTaskStore sqliteStore &&
             !await sqliteStore.IsPersonalCloudTaskRecoveryCopyAsync(cloud.InstanceId, task.Id, cancellationToken).ConfigureAwait(false))
         {

@@ -7,12 +7,14 @@ repo_root="$(cd -- "$script_dir/../.." && pwd)"
 bash -n "$script_dir/build-linux-packages.sh"
 bash -n "$script_dir/inspect-linux-packages.sh"
 bash -n "$script_dir/build-package-repo.sh"
+bash -n "$script_dir/sign-rpm.sh"
 sh -n "$script_dir/openza-tasks-launch"
 sh -n "$script_dir/openza-cli-launch"
 sh -n "$script_dir/scripts/postinstall-deb.sh"
 sh -n "$script_dir/scripts/postremove-deb.sh"
 sh -n "$script_dir/scripts/postinstall-rpm.sh"
 sh -n "$script_dir/scripts/postremove-rpm.sh"
+sh -n "$script_dir/scripts/posttrans-rpm.sh"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
   desktop-file-validate "$script_dir/openza-tasks.desktop"
@@ -22,8 +24,9 @@ manifest="$script_dir/nfpm.yaml"
 grep -Fqx 'name: openza-tasks' "$manifest"
 grep -Fqx 'arch: amd64' "$manifest"
 grep -Fqx 'homepage: https://openza.org/tasks/' "$manifest"
-grep -Fq '/opt/openza-tasks/desktop/Openza.Tasks.Desktop' "$manifest"
-grep -Fq '/opt/openza-tasks/cli/openza' "$manifest"
+grep -Fq 'dst: /opt/openza-tasks/app' "$manifest"
+grep -Fq 'exec /opt/openza-tasks/app/Openza.Tasks.Desktop' "$script_dir/openza-tasks-launch"
+grep -Fq 'exec /opt/openza-tasks/app/openza' "$script_dir/openza-cli-launch"
 grep -Fq '/usr/bin/openza-tasks' "$manifest"
 grep -Fq '/usr/bin/openza' "$manifest"
 grep -Fq 'libsecret-tools' "$manifest"
@@ -90,6 +93,12 @@ grep -Fq 'packaging/linux/openza-tasks-archive-keyring.asc' "$repo_root/.github/
 grep -Fq 'aws s3api head-bucket' "$repo_root/.github/workflows/linux-packages-publish.yml"
 grep -Fq 'persist-credentials: false' "$repo_root/.github/workflows/linux-packages-publish.yml"
 grep -Fq 'openza-tasks.asc' "$script_dir/build-package-repo.sh"
+grep -Fq 'apps=(openza-tasks openza-reader)' "$script_dir/build-package-repo.sh"
+# apt stops updating for every user until they confirm, if the published Origin or Label changes.
+grep -Fq 'Release::Origin="Openza"' "$script_dir/build-package-repo.sh"
+grep -Fq 'Release::Label="Openza Tasks"' "$script_dir/build-package-repo.sh"
+# The whole pool is downloaded, or publishing one app would delete the other.
+grep -Fq 'aws s3 sync "s3://${R2_BUCKET}/apt/pool" "$existing_dir/apt/pool"' "$repo_root/.github/workflows/linux-packages-publish.yml"
 grep -Fq 'Acquire-By-Hash="yes"' "$script_dir/build-package-repo.sh"
 grep -Fq 'by-hash_base/SHA512' "$script_dir/build-package-repo.sh" || grep -Fq 'SHA512' "$script_dir/build-package-repo.sh"
 grep -Fq 'packages\.openza\.org/apt' "$script_dir/scripts/postinstall-deb.sh"
@@ -99,13 +108,13 @@ grep -Fq '# Managed by openza-tasks package' "$script_dir/scripts/postremove-deb
 grep -Fq '# Managed by openza-tasks package' "$script_dir/scripts/postinstall-rpm.sh"
 grep -Fq '# Managed by openza-tasks package' "$script_dir/scripts/postremove-rpm.sh"
 
-# Verify launcher ICU probe, fallback, and cache-dir resilience (normal + ICU hidden + unset HOME + user overrides).
+# Verify launcher ICU probe and fallback (normal + ICU hidden + user override).
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openza-launcher-test.XXXXXX")"
 trap 'rm -rf -- "$work_dir"' EXIT
 
 cat >"$work_dir/stub-bin" <<'EOF'
 #!/bin/sh
-printf 'invariant=%s;extract=%s\n' "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT-<unset>}" "${DOTNET_BUNDLE_EXTRACT_BASE_DIR-<unset>}"
+printf 'invariant=%s\n' "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT-<unset>}"
 EOF
 chmod +x "$work_dir/stub-bin"
 
@@ -117,8 +126,6 @@ printf '\tlibicuuc.so.74 (libc6) => /lib/i386-linux-gnu/libicuuc.so.74\n'
 EOF
 chmod +x "$work_dir/empty-bin/ldconfig"
 ln -s "$(command -v grep)" "$work_dir/empty-bin/grep"
-ln -s "$(command -v mkdir)" "$work_dir/empty-bin/mkdir"
-ln -s "$(command -v chmod)" "$work_dir/empty-bin/chmod"
 
 for launcher_name in openza-tasks-launch openza-cli-launch; do
   launcher_src="$script_dir/$launcher_name"
@@ -135,8 +142,8 @@ for launcher_name in openza-tasks-launch openza-cli-launch; do
   chmod +x "$normal_copy"
 
   if (command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -Eq 'libicuuc\.so\.[^[:space:]]+.*x86-64'); then
-    out_normal="$(env -u DOTNET_SYSTEM_GLOBALIZATION_INVARIANT -u DOTNET_BUNDLE_EXTRACT_BASE_DIR XDG_CACHE_HOME="$work_dir/cache" "$normal_copy" 2>"$work_dir/err.normal")"
-    [[ "$out_normal" == invariant=\<unset\>\;extract="$work_dir/cache/openza-tasks/dotnet/"* ]]
+    out_normal="$(env -u DOTNET_SYSTEM_GLOBALIZATION_INVARIANT "$normal_copy" 2>"$work_dir/err.normal")"
+    test "$out_normal" = "invariant=<unset>"
     test ! -s "$work_dir/err.normal"
   fi
 
@@ -159,25 +166,15 @@ open(dst, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
   chmod +x "$hidden_copy"
 
-  out_hidden="$(env -u DOTNET_SYSTEM_GLOBALIZATION_INVARIANT -u DOTNET_BUNDLE_EXTRACT_BASE_DIR PATH="$work_dir/empty-bin" XDG_CACHE_HOME="$work_dir/cache" "$hidden_copy" 2>"$work_dir/err.hidden")"
-  [[ "$out_hidden" == invariant=1\;extract="$work_dir/cache/openza-tasks/dotnet/"* ]]
+  out_hidden="$(env -u DOTNET_SYSTEM_GLOBALIZATION_INVARIANT PATH="$work_dir/empty-bin" "$hidden_copy" 2>"$work_dir/err.hidden")"
+  test "$out_hidden" = "invariant=1"
   test "$(wc -l < "$work_dir/err.hidden")" -eq 1
   grep -Fq 'libicuuc' "$work_dir/err.hidden"
 
   # 3. Hidden ICU with user-provided DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0: preserve value and stay quiet.
-  out_override="$(env DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0 DOTNET_BUNDLE_EXTRACT_BASE_DIR="/custom/extract" PATH="$work_dir/empty-bin" XDG_CACHE_HOME="$work_dir/cache" "$hidden_copy" 2>"$work_dir/err.override")"
-  test "$out_override" = "invariant=0;extract=/custom/extract"
+  out_override="$(env DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0 PATH="$work_dir/empty-bin" "$hidden_copy" 2>"$work_dir/err.override")"
+  test "$out_override" = "invariant=0"
   test ! -s "$work_dir/err.override"
-
-  # 4. Unset HOME and XDG_CACHE_HOME under set -u: must not abort before exec.
-  out_nohome="$(env -u HOME -u XDG_CACHE_HOME -u DOTNET_BUNDLE_EXTRACT_BASE_DIR DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0 "$normal_copy" 2>"$work_dir/err.nohome")"
-  test "$out_nohome" = "invariant=0;extract=<unset>"
-  test ! -s "$work_dir/err.nohome"
-
-  # 5. Unwritable cache dir: must not abort before exec.
-  out_ro="$(env -u DOTNET_BUNDLE_EXTRACT_BASE_DIR DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0 XDG_CACHE_HOME="/dev/null/cannot-mkdir" "$normal_copy" 2>"$work_dir/err.ro")"
-  test "$out_ro" = "invariant=0;extract=<unset>"
-  test ! -s "$work_dir/err.ro"
 done
 
 echo "Openza Tasks Linux .deb/.rpm packaging contract is consistent."

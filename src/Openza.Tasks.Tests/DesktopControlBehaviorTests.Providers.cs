@@ -214,7 +214,7 @@ public sealed partial class DesktopControlBehaviorTests
     {
         var dialog = new PersonalCloudSetupWindow(context.Vm);
         dialog.Show(context.Window); dialog.UpdateLayout();
-        Click(dialog, "Pair existing cloud"); Assert.True(dialog.FindControl<StackPanel>("PairPanel")!.IsVisible);
+        Click(dialog, "Connect to an existing cloud"); Assert.True(dialog.FindControl<StackPanel>("PairPanel")!.IsVisible);
         dialog.FindControl<TextBox>("ExistingCloudAddress")!.Text = "invalid address";
         dialog.FindControl<TextBox>("ExistingPairingGrant")!.Text = "synthetic code";
         dialog.FindControl<CheckBox>("ExistingProviderBridge")!.IsChecked = false;

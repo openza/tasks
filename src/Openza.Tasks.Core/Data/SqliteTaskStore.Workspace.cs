@@ -264,10 +264,18 @@ public sealed partial class SqliteTaskStore
         foreach (var item in payload.GetProperty("tasks").EnumerateArray())
         {
             var id = WText(item, "id")!;
-            // Changes arrive in order, so a removed link counts even when this computer's own newer edits keep the rest of the record out.
-            // A link left here would turn a later completion into a request to the connected app.
-            if (!applyStoredTask && WText(item, "deletedAt") is null && item.GetProperty("source").ValueKind == JsonValueKind.Null)
-                await RemoveBridgeSourceAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false);
+            // Changes arrive in order, so the link counts even when this computer's own newer edits keep the rest of the record out.
+            // A removed link left here would turn a later completion into a request to the connected app. A new link skipped here,
+            // as when a task is added and ticked before the next sync, would lose that completion's request.
+            if (!applyStoredTask && WText(item, "deletedAt") is null)
+            {
+                var link = item.GetProperty("source");
+                if (link.ValueKind == JsonValueKind.Null)
+                    await RemoveBridgeSourceAsync(connection, instanceId, id, cancellationToken).ConfigureAwait(false);
+                else if (!await HasProviderObservationAsync(connection, instanceId, id, ProviderObservations.Unlink, cancellationToken).ConfigureAwait(false))
+                    await SaveBridgeSourceAsync(connection, instanceId, id,
+                        PersonalCloudK0Codec.Deserialize<K0SafeSourceDescriptor>(link.GetRawText()), cancellationToken).ConfigureAwait(false);
+            }
             if (!applyStoredTask && !await SaveWorkspaceRecordAsync(connection, instanceId, "tasks", item, cancellationToken).ConfigureAwait(false)) continue;
             var version = item.GetProperty("entityVersion").GetInt64();
             await UpsertPersonalCloudEntityVersionAsync(connection, instanceId, id, version, cancellationToken).ConfigureAwait(false);
@@ -451,7 +459,9 @@ public sealed partial class SqliteTaskStore
             DELETE FROM personal_cloud_applied_changes WHERE instance_id=@i AND product='tasks';
             DELETE FROM personal_cloud_checkpoints WHERE instance_id=@i AND product='tasks';
             DELETE FROM personal_cloud_entity_versions WHERE instance_id=@i AND product='tasks';
-            DELETE FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks';
+            -- A task that is only here keeps its tombstone: the snapshot can't say it was deleted.
+            DELETE FROM personal_cloud_tombstones WHERE instance_id=@i AND product='tasks'
+              AND NOT (entity_id IN(SELECT id FROM tasks) AND entity_id NOT IN(SELECT id FROM incoming_workspace_tasks));
             DELETE FROM personal_cloud_provider_sources WHERE instance_id=@i;
             DELETE FROM personal_cloud_provider_commands WHERE instance_id=@i;
             DELETE FROM personal_cloud_workspace_records WHERE instance_id=@i;

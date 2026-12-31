@@ -125,7 +125,7 @@ public sealed class RepeatPickerViewModel : ObservableObject
             _isOpen = task?.IsOpen == true;
             var local = task is not null && task.IntegrationId == IntegrationIds.Local && !TaskFieldCapabilities.IsProviderLinked(task);
             IsEditable = local;
-            ProviderRepeat = !local && !string.IsNullOrWhiteSpace(task?.EffectiveRecurrenceRule) ? task!.EffectiveRecurrenceRule : null;
+            ProviderRepeat = local ? null : RepeatRule.DescribeSource(task?.EffectiveRecurrenceRule);
             var hasRule = local && RepeatRule.TryParse(task!.RecurrenceRule, out var rule);
             _currentRule = hasRule ? task!.RecurrenceRule : null;
             SetDefaultsFromDate();

@@ -84,7 +84,7 @@ public sealed class GuardedDependencyCompositionTests : IDisposable
         await fixture.Vm.RunAutomaticTodoistSyncAsync();
         Assert.Equal(2, fixture.Backend.CloudGuardAttempts);
         Assert.Equal(2, fixture.Backend.AuthGuardAttempts);
-        Assert.Contains("Synthetic session inhibited", fixture.Vm.LastSyncResult);
+        Assert.Contains(fixture.Vm.SyncProblems, problem => problem.Technical?.Contains("Synthetic session inhibited") == true);
         Assert.Equivalent(before, await fixture.Store.GetTaskAsync("local"), strict: true);
         Assert.Equal(pending, Assert.Single(await fixture.Store.GetPendingPersonalCloudOutboxAsync("synthetic-instance", "synthetic-device")));
         Assert.False(fixture.Vm.IsSyncing);

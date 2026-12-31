@@ -127,7 +127,7 @@ public sealed partial class DesktopListSwitchingTests
             Kind = GlobalSearchResultKind.Task, Id = "elsewhere", SpaceId = "other", Title = "Elsewhere",
         });
 
-        Assert.Contains("disk unavailable", context.Vm.StatusMessage);
+        Assert.Contains("disk unavailable", context.Vm.StatusDetail);
         Assert.Equal(SpaceIds.Default, context.Vm.SelectedSpace?.SpaceId);
         Assert.Equal("Inbox", context.Vm.PageTitle);
     });

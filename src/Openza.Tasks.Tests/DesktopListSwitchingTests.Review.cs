@@ -43,7 +43,7 @@ public sealed partial class DesktopListSwitchingTests
         context.Release();
         await setting;
 
-        Assert.Contains("disk unavailable", vm.StatusMessage);
+        Assert.Contains("disk unavailable", vm.StatusDetail);
     });
 
     [Fact]

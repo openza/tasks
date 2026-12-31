@@ -52,14 +52,14 @@
     <PackageReference Include="Avalonia" Version="12.2.1" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent2" Version="12.2.1" />
     <PackageReference Include="FluentIcons.Avalonia" Version="2.1.345" />
     <PackageReference Include="Markdig" Version="1.8.0" />
     <PackageReference Include="Microsoft.Identity.Client" Version="4.93.0" />
   </ItemGroup>
 
   <ItemGroup Condition="('$(OpenzaWindowsContinuity)' == 'Dev' or '$(OpenzaWindowsContinuity)' == 'Production')">
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.0.1" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.0.20" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.7" />
   </ItemGroup>
 

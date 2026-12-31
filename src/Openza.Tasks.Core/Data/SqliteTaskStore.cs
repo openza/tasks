@@ -593,6 +593,13 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             };
             await UpsertProviderSourceItemCoreAsync(connection, source, cancellationToken).ConfigureAwait(false);
         }
+        else if (source.AdoptionState == ProviderSourceAdoptionStates.Adopted && !string.IsNullOrWhiteSpace(source.AdoptedTaskId) &&
+            await WasUnlinkedTaskAsync(connection, source.AdoptedTaskId, cancellationToken).ConfigureAwait(false))
+        {
+            // Another computer unlinked this task, to repeat it in Openza or to delete it: it must not be linked again.
+            source = source with { AdoptionState = ProviderSourceAdoptionStates.Ignored, AdoptedTaskId = null };
+            await UpsertProviderSourceItemCoreAsync(connection, source, cancellationToken).ConfigureAwait(false);
+        }
         else if (source.AdoptionState == ProviderSourceAdoptionStates.Adopted && !string.IsNullOrWhiteSpace(source.AdoptedTaskId))
         {
             await RefreshAdoptedTaskFromSourceAsync(
@@ -620,6 +627,16 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             await ApplyMicrosoftReminderAsync(connection, source, taskId, cancellationToken).ConfigureAwait(false);
         }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // Only unlinking leaves a task from an app without its link: then it repeats in Openza or was deleted.
+    private static async Task<bool> WasUnlinkedTaskAsync(SqliteConnection connection, string taskId, CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = "SELECT 1 FROM tasks WHERE id=@id AND source_integration_id IS NULL " +
+            "AND (recurrence_rule LIKE 'openza-repeat/%' OR EXISTS(SELECT 1 FROM recently_deleted_tasks r WHERE r.task_id=tasks.id))";
+        command.Parameters.AddWithValue("@id", taskId);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not null;
     }
 
     public async Task DetachProviderSourceItemAsync(string sourceItemId, CancellationToken cancellationToken = default)
@@ -814,13 +831,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
             Notes = NotesCopiedOnAdoption(source),
             ProjectId = parent?.ProjectId,
             ParentId = parent?.Id,
-            Priority = (source.IntegrationId, source.Priority) switch
-            {
-                (IntegrationIds.Todoist, 4) => 3,
-                (IntegrationIds.MicrosoftToDo, 1) => 2,
-                (IntegrationIds.MicrosoftToDo, 2) => 3,
-                _ => source.Priority,
-            },
+            Priority = TaskPriorities.FromSource(source.IntegrationId, source.Priority),
             CompletionState = source.CompletionState,
             WorkflowStatus = parent?.WorkflowStatus ?? InitialWorkflowStatusFor(source),
             PlannedOn = plannedOn,
@@ -1322,7 +1333,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
     }
 
     /// <param name="allowHeldForConnectedApps">For a cloud baseline: tasks held until this computer has access to connected
-    /// apps were never in the cloud, so the baseline leaves them alone.</param>
+    /// apps, or until a too-long note is shortened, wait here for their own reason, so the baseline leaves them alone.</param>
     private static async Task EnsureNoPendingPersonalCloudIntentsAsync(
         SqliteConnection connection, string? instanceId, CancellationToken cancellationToken, bool allowHeldForConnectedApps = false)
     {
@@ -1335,7 +1346,7 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         const string active = "(@i IS NULL OR instance_id=@i)";
         command.CommandText = $"SELECT (SELECT COUNT(*) FROM personal_cloud_outbox WHERE product='tasks' AND acknowledged_at IS NULL AND {active})" +
             (await TableExistsAsync(connection, "personal_cloud_task_conflicts", cancellationToken).ConfigureAwait(false) ? $" + (SELECT COUNT(*) FROM personal_cloud_task_conflicts WHERE {active}" +
-                (allowHeldForConnectedApps ? $" AND NOT EXISTS(SELECT 1 FROM personal_cloud_task_conflicts h WHERE h.instance_id=personal_cloud_task_conflicts.instance_id AND h.entity_id=personal_cloud_task_conflicts.entity_id AND h.rejection_code='{HeldForConnectedApps}'))" : ")") : "") +
+                (allowHeldForConnectedApps ? $" AND NOT EXISTS(SELECT 1 FROM personal_cloud_task_conflicts h WHERE h.instance_id=personal_cloud_task_conflicts.instance_id AND h.entity_id=personal_cloud_task_conflicts.entity_id AND h.rejection_code IN('{HeldForConnectedApps}','{HeldForLongNote}')))" : ")") : "") +
             (hasCatalogActions ? $" + (SELECT COUNT(*) FROM personal_cloud_provider_intent_actions WHERE phase!='settled' AND {active})" : "") +
             (hasDeferredTable ? $" + (SELECT COUNT(*) FROM personal_cloud_deferred_changes WHERE {active})" : "") +
             (hasBridgeTable ? $" + (SELECT COUNT(*) FROM personal_cloud_provider_attempts WHERE state NOT IN ('settled','cancelled') AND {active})" : "") +
@@ -3768,8 +3779,11 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         if (!deferChange)
             await RecordProviderBridgeChangeAsync(connection, instanceId, change, cancellationToken).ConfigureAwait(false);
         if (!deferChange && !isAuxiliaryChange)
+        {
             await UpsertPersonalCloudEntityVersionAsync(
                 connection, instanceId, change.EntityId, change.EntityVersion, cancellationToken).ConfigureAwait(false);
+            await RefreshCloudTaskRecordAsync(connection, instanceId, change.EntityId, cancellationToken).ConfigureAwait(false);
+        }
 
         var appliedChangeCommand = connection.CreateCommand();
         appliedChangeCommand.CommandText = """

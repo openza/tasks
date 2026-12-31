@@ -28,7 +28,7 @@ Also follow the shared Openza guidance in `../AGENTS.md`. Keep this file limited
 
 ## Coding Style & Naming Conventions
 - Follow existing C# naming and nullable annotations.
-- Use Avalonia's built-in controls and `FluentTheme`. Follow the official [themes](https://docs.avaloniaui.net/docs/styling/themes) and [styling guidance](https://docs.avaloniaui.net/docs/styling/style-best-practices), existing Avalonia bindings/commands and accessibility patterns. Do not copy WinUI-specific control/resource APIs into Avalonia or add another theme library without approval. See `docs/design-guidelines.md` for scope.
+- Use Avalonia's built-in controls and its Fluent 2 theme (`Fluent2Theme`). Follow the official [themes](https://docs.avaloniaui.net/docs/styling/themes) and [styling guidance](https://docs.avaloniaui.net/docs/styling/style-best-practices), existing Avalonia bindings/commands and accessibility patterns. Do not copy WinUI-specific control/resource APIs into Avalonia or add another theme library without approval. See `docs/design-guidelines.md` for scope.
 - Keep sync provider code in `Openza.Tasks.Core`; keep UI code out of provider adapters and repositories.
 - Keep shared models, storage, sync, import/export, and backup behavior in Core; do not couple Core to either UI framework.
 - For syncable tasks, update only local-enhancement fields unless the sync engine explicitly owns the provider field.

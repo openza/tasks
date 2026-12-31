@@ -13,7 +13,7 @@ public sealed partial class DesktopControlBehaviorTests
         context.Vm.ReportError(message);
         context.Window.UpdateLayout();
         var overlay = context.Window.FindControl<Border>("StatusOverlay")!;
-        var status = overlay.GetVisualDescendants().OfType<SelectableTextBlock>().Single();
+        var status = overlay.GetVisualDescendants().OfType<SelectableTextBlock>().First();
         Assert.Equal(message, status.Text);
         status.SelectionStart = 0;
         status.SelectionEnd = message.Length;

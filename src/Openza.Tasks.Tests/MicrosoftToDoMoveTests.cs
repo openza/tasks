@@ -116,6 +116,75 @@ public sealed class MicrosoftToDoMoveTests : IDisposable
         return (store, viewModel, provider);
     }
 
+    [Fact]
+    public async Task Disconnect_takes_over_repeating_tasks_and_reconnecting_does_not_link_them_again()
+    {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
+        var (store, viewModel, provider) = await CreateAsync();
+        var daily = RepeatRule.Daily().ToString();
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        provider.Tasks =
+        [
+            Source("daily", "list1") with { RecurrenceRule = daily, DeadlineOn = today },
+            Source("unreadable", "list1") with { RecurrenceRule = "relativeYearly", DeadlineOn = today },
+            Source("once", "list1"),
+        ];
+        await viewModel.RunTodoistSyncAsync();
+        foreach (var item in await store.GetProviderSourceItemsAsync(IntegrationIds.MicrosoftToDo))
+            await viewModel.AdoptConnectedTaskAsync(new ConnectedTaskViewModel(item));
+
+        await viewModel.DisconnectMicrosoftAsync();
+
+        Assert.Equal("Microsoft To Do disconnected; 1 repeating task now repeats in Openza", viewModel.StatusMessage);
+        var tasks = await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All });
+        var taken = tasks.Single(task => task.Title == "daily");
+        Assert.Equal((daily, (string?)null), (taken.RecurrenceRule, taken.SourceIntegrationId));
+        Assert.True(TaskApplicationService.HasOpenzaRepeat(taken));
+        Assert.Equal(IntegrationIds.MicrosoftToDo, tasks.Single(task => task.Title == "unreadable").SourceIntegrationId);
+        Assert.Equal(IntegrationIds.MicrosoftToDo, tasks.Single(task => task.Title == "once").SourceIntegrationId);
+
+        var service = new TaskApplicationService(store);
+        await service.SetCompletedAsync(taken.Id, true);
+        var next = Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }),
+            task => task.Title == "daily" && task.IsOpen);
+        Assert.Equal(today.AddDays(1), next.DeadlineOn);
+
+        // Signed in again, as the Connect button leaves it.
+        await new DesktopPreferencesStore(Path.Combine(_directory, "settings.json"))
+            .SaveAsync(new() { MicrosoftToDoAccount = new("move-test-account", "move@example.invalid") });
+        await store.SetIntegrationActiveAsync(IntegrationIds.MicrosoftToDo, true);
+        await store.SetIntegrationConfiguredAsync(IntegrationIds.MicrosoftToDo, true);
+        await viewModel.RunTodoistSyncAsync();
+        Assert.Equal(4, (await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All })).Count);
+        Assert.Null((await store.GetTaskAsync(taken.Id))!.SourceIntegrationId);
+    }
+
+    [Fact]
+    public async Task Delete_removes_a_To_Do_task_from_Openza_only_and_Undo_brings_it_back_unlinked()
+    {
+        using var ui = new TestUiThread();
+        await ui.SwitchTo();
+        var (store, viewModel, provider) = await CreateAsync();
+        provider.Tasks = [Source("gone", "list1")];
+        await viewModel.RunTodoistSyncAsync();
+        var item = Assert.Single(await store.GetProviderSourceItemsAsync(IntegrationIds.MicrosoftToDo));
+        await viewModel.AdoptConnectedTaskAsync(new ConnectedTaskViewModel(item));
+        var task = Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
+
+        await viewModel.DeleteSelectedAsync(task);
+        Assert.Equal("Removed from Openza. It stays in Microsoft To Do.", viewModel.StatusMessage);
+        await viewModel.RunTodoistSyncAsync();
+        Assert.Empty(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
+        Assert.Empty(await store.GetProviderSourceItemsAsync(IntegrationIds.MicrosoftToDo));
+
+        await viewModel.ChangeRecentlyDeletedAsync(task.Id, permanently: false);
+        Assert.Equal("Restored. It is no longer linked to Microsoft To Do.", viewModel.StatusMessage);
+        await viewModel.RunTodoistSyncAsync();
+        var restored = Assert.Single(await store.GetTasksAsync(new TaskQuery { Kind = TaskListKind.All }));
+        Assert.Equal((task.Id, (string?)null), (restored.Id, restored.SourceIntegrationId));
+    }
+
     private static TaskItem Source(string title, string list) => new()
     {
         Id = title, ExternalId = title, IntegrationId = IntegrationIds.MicrosoftToDo,

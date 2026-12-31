@@ -28,7 +28,8 @@ public sealed record PersonalCloudDispatchStatus(string? Code, string? Resource,
         ? "Personal Cloud is paused because its local dispatch state could not be saved or read. Storage is checked again after five seconds. This pause is not restart-safe. Local edits and pending changes are preserved."
         : Code == "local_operation_budget_exceeded"
         ? $"A pending change requires {BlockingWriteUnits} reserved write credits, beyond the whole daily budget of {WriteUnitLimit}. Uploads are held; downloads can continue within the request limit. Local edits are preserved. Run openza cloud-budget status to inspect the exact entry and the explicit allow-once recovery command."
-        : $"{(BlocksReads ? "Personal Cloud is paused" : "Personal Cloud uploads are paused")} until {CloudResetAt ?? ResumeAt:yyyy-MM-dd HH:mm:ss} UTC ({(Code == "daily_quota_exceeded" ? "daily cloud quota reached" : Code == "local_budget_exceeded" ? "daily upload budget reached" : "retry backoff")}). " +
+        : (!IsPaused ? "Personal Cloud uploads are not paused. "
+          : $"{(BlocksReads ? "Personal Cloud is paused" : "Personal Cloud uploads are paused")} {((CloudResetAt ?? ResumeAt) is { } until ? $"until {until:yyyy-MM-dd HH:mm:ss} UTC" : "for now")} ({(Code == "daily_quota_exceeded" ? "daily cloud quota reached" : Code == "local_budget_exceeded" ? "daily upload budget reached" : "retry backoff")}). ") +
           (CloudResetAt is { } reset && ResumeAt is { } local && (reset - local).Duration() > TimeSpan.FromMinutes(2)
               ? $"A clock difference was detected; the local retry deadline is {local:yyyy-MM-dd HH:mm:ss} UTC. " : "") +
           $"Today: {AttemptedEnvelopes} of {EnvelopeLimit} upload attempts, {AttemptedRequests} of {RequestLimit} requests. " +

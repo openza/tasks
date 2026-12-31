@@ -629,7 +629,8 @@ public sealed class TaskApplicationServiceTests : IDisposable
         if (fails)
             await store.UpsertTaskAsync((await store.GetTaskAsync(child.Id))! with
             {
-                SourceIntegrationId = IntegrationIds.Todoist, SourceExternalId = "synthetic", SourceProviderTaskId = "synthetic",
+                // A task that lives only in the other app, which Openza cannot delete.
+                ProviderConnectionId = "todoist_default",
             });
 
         var result = await service.DeleteTasksAsync([grandchild.Id, parent.Id]);

@@ -1437,7 +1437,7 @@ public sealed partial class DesktopControlBehaviorTests
         Dispatcher.UIThread.RunJobs();
         context.Window.UpdateLayout();
 
-        Assert.Contains("Personal Cloud sync failed: This desktop is not paired with Personal Cloud.", context.Vm.LastSyncResult);
+        Assert.Contains("Personal Cloud didn't finish syncing.", context.Vm.LastSyncResult);
         Assert.Same(block, activeBlockBorder.GetValue(dayView));
         Assert.Contains(block, canvas.Children);
         Assert.Equal(0, captureLostCount);

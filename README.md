@@ -1,25 +1,32 @@
 # Openza Tasks
 
-**A simple local-first task app that grows with you, with an optional cloud you control (preview).**
+**A simple, native, local-first to-do app for Windows and Linux.** Your tasks stay on your own computer. Free and open source, no account needed. Works great for GTD. Built with C# and Avalonia.
 
-Openza Tasks supports fast local capture and completion without requiring projects or a planning method. Avalonia is the cross-platform desktop host; Linux Snap and Windows (the Avalonia MSIX replacing the WinUI Store app) are both active development and delivery targets. The WinUI 3 edition is frozen: its last Microsoft Store release is final, with no further releases or maintenance. Existing Store users remain on that release until the Avalonia replacement passes the [Windows continuity requirements](docs/windows-transition.md); installing and submitting the Avalonia Store release always need the maintainer's explicit approval. Both projects retain the shared SQLite core. macOS is deferred.
+[Microsoft Store](https://apps.microsoft.com/detail/9NQGDKXGRGF8) · [Snap Store](https://snapcraft.io/openza-tasks) · [Website and guide](https://openza.org/tasks/)
 
-Openza Tasks is maintained by Deependra Solanky as a personal open-source project. Microsoft sign-in may show the Openza app name with the `solanky.dev` publisher/contact identity.
+![Openza Tasks: the Today list with a task open beside it](docs/images/today-open-task.png)
 
-User guide: [openza.org/tasks](https://openza.org/tasks/)
+- **A native desktop app.** Not a web page in a window. One circle per task shows its status and finishes it; an open task reads like a page beside your list. Press F1 for every keyboard shortcut.
+- **All your tasks in one place.** Bring in Todoist and Microsoft To Do. Changes go both ways with Todoist; finishing a To Do task finishes it there too.
+- **Your tasks are yours.** One SQLite file on your computer, shown in Settings. Restore points, backup files, optional OneDrive backup and Markdown export.
+- **Plan your day and week.** Drag tasks onto a day and a time in Calendar, with Day and Week views and repeating tasks.
+- **Works great for GTD.** Inbox, Next, Waiting For, Someday, projects reviewed side by side, Spaces, labels and checklists.
+- **Your tasks, from the command line.** A free app with its own command line. No paid plan, no limits. Add, find and finish tasks from your terminal or scripts. AI assistants that can run commands, like Claude Code, can use it too, with no MCP server to set up.
+- **Optional Personal Cloud (preview).** Sync and a web companion that run in your own Cloudflare account.
 
-## Features
+## Command line
 
-- **Avalonia desktop app** - cross-platform code, with Linux Snap and Windows MSIX both under active development
-- **Existing Windows Store app** - final frozen WinUI 3 release, retained for current users until the Avalonia replacement
-- **Local-first storage** - tasks, projects, labels, backups, and imports live on your device
-- **Provider sync** - optional Todoist and Microsoft To Do reconnect/sync
-- **Optional Personal Cloud (preview)** - user-owned Cloudflare deployment for sync and an online-first web companion, with daily-quota protection; task data is access-controlled, not end-to-end encrypted, and provider tokens stay on desktop.
-- **Local restore points** - automatic and manual SQLite restore points support rollback inside the app package state
-- **Optional durable backup** - restorable backup snapshots can be uploaded to the app's OneDrive folder or exported by the user
-- **Focused task layout** - navigation, projects, task list, and details in one productive surface
-- **Markdown import/export** - import GFM checkboxes and export tasks grouped by project
-- **Clean local database** - Store V1 starts fresh with planner-ready local data
+The app comes with `openza`, which works on the same tasks, even while the app is closed. On the Snap it is `openza-tasks.openza`.
+
+```sh
+openza task add "Call the plumber" --status next
+openza task list --view next
+openza search plumber
+```
+
+See the [command line reference](docs/cli.md).
+
+GTD and Getting Things Done are registered trademarks of the David Allen Company. Openza Tasks is not affiliated with or endorsed by the David Allen Company.
 
 ## Download
 

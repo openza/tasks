@@ -7,7 +7,12 @@ internal static class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        Services.Reminders.ReminderActivations.Register();
+        var answers = Services.Reminders.ReminderActivations.Register();
+        if (Services.Reminders.ReminderActivations.CannotReadLaunch(answers, args))
+        {
+            Services.Reminders.ReminderActivations.StartPlain();
+            return;
+        }
         try
         {
             if (WindowsContinuityHost.TryRedirectActivation()) return;

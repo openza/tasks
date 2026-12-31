@@ -170,7 +170,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         else if (_personalCloudSetup?.CurrentConnection is { } personalCloud)
         {
             _personalCloudStatusText = "Connected";
-            _personalCloudSummaryText = $"This desktop is paired with {personalCloud.ServiceOrigin.Host}.";
+            _personalCloudSummaryText = $"This computer is connected with {personalCloud.ServiceOrigin.Host}.";
         }
         if (_personalCloudSetup?.CurrentConnection is not null)
         {
@@ -228,10 +228,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         return new DesktopPreferencesStore();
     }
-
-    private static string CredentialStoreDisplayName => OperatingSystem.IsWindows()
-        ? "Windows Credential Manager"
-        : "the desktop Secret Service";
 
     public ObservableCollection<NavigationItemViewModel> NavigationItems { get; } =
     [
@@ -515,12 +511,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public string SourceTaskDate => FormatTaskDate(SelectedTask?.Task.SourcePlannedMoment);
     public string SourceTaskDeadline => FormatTaskDate(SelectedTask?.Task.SourceDeadlineMoment);
     public string SourceTaskPriority => SelectedTask?.Task.SourcePriority is { } priority
-        ? FormatPriority(priority)
+        ? FormatPriority(TaskPriorities.FromSource(SelectedTask.Task.SourceIntegrationId, priority))
         : "No priority";
     public string SourceTaskCreated => SelectedTask?.Task is { } task ? FormatTaskDate(task.CreatedAt) : string.Empty;
-    public string SourceTaskRecurrence => string.IsNullOrWhiteSpace(SelectedTask?.Task.SourceRecurrenceRule)
-        ? "Not recurring"
-        : SelectedTask.Task.SourceRecurrenceRule;
+    public string SourceTaskRecurrence => RepeatRule.DescribeSource(SelectedTask?.Task.SourceRecurrenceRule) ?? "Not recurring";
     public string LocalTaskCreated => SelectedTask?.Task is { } localTask ? FormatTaskDateTime(localTask.CreatedAt) : string.Empty;
     public string LocalTaskUpdated => SelectedTask?.Task.UpdatedAt is { } updatedAt ? FormatTaskDateTime(updatedAt) : "Not modified";
     public bool HasSourceDateMismatch => BuildSourceDateMismatch() is not null;
@@ -810,6 +804,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             _isSyncError = false;
             _movedProject = null;
+            StatusDetail = null;
             CanUndoTaskDeletion = false;
             IsStatusMessagePersistent = false;
             if (value != _taskBulkUndoStatus) DropTaskBulkUndo();
@@ -818,6 +813,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             NotifyTaskBulkStatus();
         }
     }
+
+    private string? _statusDetail;
+    /// <summary>The technical text behind the message, for "Show details".</summary>
+    public string? StatusDetail { get => _statusDetail; private set => SetProperty(ref _statusDetail, value); }
 
     public bool IsStatusMessagePersistent
     {
@@ -1352,7 +1351,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
             catch (Exception exception)
             {
-                ReportError($"Could not finish startup maintenance: {exception.Message}");
+                ReportProblem(exception, "Openza couldn't finish tidying up after starting.");
             }
             finally { _syncGate.Release(); }
 
@@ -1363,7 +1362,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            ReportError($"Could not finish startup checks: {exception.Message}");
+            ReportProblem(exception, "Openza couldn't finish starting up.");
         }
         finally { IsFinishingStartup = false; }
     }
@@ -1728,13 +1727,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             IsTodoistConnected = !string.IsNullOrWhiteSpace(token);
             _todoistConnectionLoaded = true;
             TodoistConnectionText = IsTodoistConnected
-                ? $"Connected securely through {CredentialStoreDisplayName}."
+                ? "Connected."
                 : "Not connected.";
         }
         catch (Exception exception)
         {
             IsTodoistConnected = false;
-            TodoistConnectionText = exception.Message;
+            TodoistConnectionText = PlainError.From(exception, "Couldn't check the Todoist connection.").Text;
         }
     }
 
@@ -1937,12 +1936,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
             GitHubConnectionText = string.IsNullOrWhiteSpace(token)
                 ? "Not connected. Existing issue links remain available."
                 : string.IsNullOrWhiteSpace(settings.Username)
-                    ? $"Connected securely through {CredentialStoreDisplayName}."
+                    ? "Connected."
                     : $"Connected as {settings.Username}.";
         }
         catch (Exception exception)
         {
-            GitHubConnectionText = exception.Message;
+            GitHubConnectionText = PlainError.From(exception, "Couldn't check the GitHub connection.").Text;
         }
     }
 
@@ -2056,7 +2055,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 StatusMessage = exception.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden
                     ? "Todoist rejected that token. Check it and try again."
-                    : $"Could not validate Todoist: {exception.Message}";
+                    : "Couldn't check that token with Todoist. Check your internet connection and try again.";
                 return;
             }
 
@@ -2065,7 +2064,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             await _store.SetIntegrationActiveAsync(IntegrationIds.Todoist, true);
             TodoistToken = string.Empty;
             IsTodoistConnected = true;
-            TodoistConnectionText = $"Connected securely through {CredentialStoreDisplayName}.";
+            TodoistConnectionText = "Connected.";
             StatusMessage = "Todoist connected";
         });
     }
@@ -2117,7 +2116,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         if (_preferencesStore.Load().WindowsCloudRecoveryRequired)
         {
-            ReportError("Personal Cloud sync is paused. Recover the saved pairing in Sync or restore/export a safety copy in Settings; local tasks and pending operations are retained.");
+            ReportError(Openza.Tasks.Desktop.Services.Continuity.WindowsContinuityCoordinator.CloudRecoveryNotice);
             return;
         }
         // Network work has its own gate and cannot queue navigation behind a provider.
@@ -2187,12 +2186,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 await RefreshSyncChangeNoticesAsync();
             });
             var resultMessages = summaries.Select(summary => summary.Success
-                ? $"{IntegrationIds.DisplayName(summary.Provider)} synced · {summary.TasksAdded} new, {summary.TasksUpdated} updated, {summary.CompletionsSynced} completions, {summary.DateUpdatesSynced} date changes, {summary.TitleUpdatesSynced} title changes" + MissingTasksText(summary)
-                : $"{IntegrationIds.DisplayName(summary.Provider)} sync failed: {summary.Error}").ToList();
+                ? $"{IntegrationIds.DisplayName(summary.Provider)} synced · {summary.TasksAdded} new, {summary.TasksUpdated} checked, {summary.CompletionsSynced} completions, {summary.DateUpdatesSynced} date changes, {summary.TitleUpdatesSynced} title changes" + MissingTasksText(summary)
+                : $"{IntegrationIds.DisplayName(summary.Provider)} didn't finish syncing.").ToList();
             if (personalCloud is not null)
                 resultMessages.Add(CloudSyncSummary(personalCloud, $"Personal Cloud synced · {personalCloud.PushedMutations} uploaded, {personalCloud.PulledChanges} downloaded"));
             if (personalCloudError is not null)
-                resultMessages.Add(_cloudDispatchStatus is { IsPaused: true } pause ? pause.Summary : $"Personal Cloud sync failed: {personalCloudError}");
+                resultMessages.Add(_cloudDispatchStatus is { IsPaused: true } pause ? DescribePause(pause) : "Personal Cloud didn't finish syncing.");
             if (bridgeResult is not null) resultMessages.Add(bridgeResult.Summary);
             if (SyncChangeNotices.Count > 0)
                 resultMessages.Add(SyncChangeNotices.Count == 1 ? "1 label change is waiting for your review on the Sync page"
@@ -2210,9 +2209,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         catch (Exception exception)
         {
-            LastSyncResult = $"Sync failed: {exception.Message}";
+            var error = PlainError.From(exception, "Sync didn't finish.");
+            LastSyncResult = error.Text;
             SyncNotice = "Sync failed";
-            SetSyncRunProblems([new SyncProblem("Sync didn't finish.", $"{exception.Message} Your changes are kept and go with the next sync.", false)]);
+            SetSyncRunProblems([new SyncProblem("Sync didn't finish.", "Your changes are kept and go with the next sync.", false) { Technical = exception.Message }]);
         }
         finally { IsSyncing = false; OnPropertyChanged(nameof(CanRetryInitialSync)); _syncGate.Release(); }
     }
@@ -2650,6 +2650,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (after.IsCompleted) OfferCompletionUndo(after);
             StatusMessage = task.IsCompleted ? "Task reopened" : "Task completed";
 
+            using var folded = after.IsCompleted ? await FoldFinishedRowsAsync([after.Id]) : null;
             await RefreshAsyncCore();
         });
         return succeeded && applied;
@@ -2700,13 +2701,27 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private bool _lingeringRefreshPending;
 
+    // The window closes these rows up, and restores them when the result is disposed.
+    internal Func<IReadOnlyCollection<string>, Task<IDisposable?>>? FoldRows { get; set; }
+
+    private Task<IDisposable?> FoldFinishedRowsAsync(IReadOnlyCollection<string> taskIds) =>
+        // All tasks keeps a finished task in the list, so there is nothing to close up.
+        FoldRows is null || (SelectedProject is null && SelectedNavigation?.Kind == TaskListKind.All)
+            ? Task.FromResult<IDisposable?>(null)
+            : FoldRows(taskIds);
+
     private async Task RefreshAfterLingerAsync(CancellationToken cancel)
     {
         try { await Task.Delay(CompletionLingerDelay, cancel); }
         catch (OperationCanceledException) { return; }
         try
         {
-            await RunBusyAsync(() => RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: SelectedTask is not null), showBusy: false);
+            var folded = await FoldFinishedRowsAsync(TaskEntries
+                .Where(entry => entry.Task?.Task.IsCompleted == true).Select(entry => entry.Task!.Task.Id).ToArray());
+            // Another task was finished meanwhile: these stay closed and leave with it.
+            if (cancel.IsCancellationRequested) return;
+            using (folded)
+                await RunBusyAsync(() => RefreshAsyncCore(SelectedTask?.Task.Id, preserveEditor: SelectedTask is not null), showBusy: false);
         }
         finally
         {
@@ -2816,7 +2831,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(async () =>
         {
             await _taskService.DeleteTaskFromSnapshotAsync(item.Task);
-            ShowTaskDeletionUndo(item.Task.Id);
+            ShowTaskDeletionUndo(item.Task);
             await RefreshAsyncCore(string.Equals(selectedId, item.Task.Id, StringComparison.Ordinal) ? null : selectedId);
         }, rethrow: true, reportError: false);
     }
@@ -2831,9 +2846,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         private set => SetProperty(ref _canUndoTaskDeletion, value);
     }
 
+    // The app a deleted task was linked to, while its Undo is offered.
+    private string? _deletedFromConnectedApp;
+
+    private void ShowTaskDeletionUndo(TaskItem task)
+    {
+        var app = task.SourceIntegrationId is { } source ? IntegrationIds.DisplayName(source) : null;
+        ShowTaskDeletionUndo(task.Id, app is null ? "Task deleted" : $"Removed from Openza. It stays in {app}.");
+        _deletedFromConnectedApp = app;
+    }
+
     private void ShowTaskDeletionUndo(string taskId, string message = "Task deleted", string? checklistParentId = null)
     {
         TaskDeletionUndoId = taskId;
+        _deletedFromConnectedApp = null;
         _deletedChecklistItemParentId = checklistParentId;
         StatusMessage = message;
         CanUndoTaskDeletion = true;
@@ -2862,10 +2888,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         // Undo of a checklist item keeps its task open, where the item comes back.
         var itemParentId = taskId is not null && taskId == TaskDeletionUndoId ? _deletedChecklistItemParentId : null;
+        var unlinkedFrom = taskId is not null && taskId == TaskDeletionUndoId ? _deletedFromConnectedApp : null;
         TaskDeletionUndoId = null;
         _deletedChecklistItemParentId = null;
         const string keptReason = "with unsynced changes or a sync conflict.";
-        StatusMessage = !permanently && itemParentId is not null ? "Item restored"
+        StatusMessage = !permanently && unlinkedFrom is not null ? $"Restored. It is no longer linked to {unlinkedFrom}."
+            : !permanently && itemParentId is not null ? "Item restored"
             : !permanently ? destinationNotice ?? "Task restored"
             : (count, kept.Count) switch
             {
@@ -3010,7 +3038,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         await RunBusyAsync(async () =>
         {
             await _taskService.DeleteTaskFromSnapshotAsync(task);
-            ShowTaskDeletionUndo(task.Id);
+            ShowTaskDeletionUndo(task);
             var selectedId = SelectedTask?.Task.Id;
             await RefreshAsyncCore(selectedId == task.Id ? null : selectedId);
         }, rethrow: true, reportError: false);
@@ -4054,7 +4082,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return "Tomorrow";
         }
 
-        return date.Value.ToString("MMM d, yyyy", System.Globalization.CultureInfo.CurrentCulture);
+        return localDate.ToString("MMM d, yyyy", System.Globalization.CultureInfo.CurrentCulture);
     }
 
     private static string FormatTaskDateTime(DateTimeOffset date) =>
@@ -4350,7 +4378,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             if (reportError)
             {
-                SetPersistentStatusMessage($"Could not complete that action: {exception.Message}");
+                ReportProblem(exception, "That didn't work. Try again.");
             }
             if (rethrow)
             {
@@ -4370,6 +4398,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private static string? NullIfEmpty(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    public void ReportProblem(Exception exception, string fallback)
+    {
+        var error = PlainError.From(exception, fallback);
+        SetPersistentStatusMessage(error.Text);
+        StatusDetail = error.Detail;
+    }
 
     private void SetPersistentStatusMessage(string message, bool fromSync = false)
     {
