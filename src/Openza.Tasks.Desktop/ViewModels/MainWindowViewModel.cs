@@ -2114,7 +2114,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             try { _continuitySession.EnsureCloudAccess(); }
             catch (InvalidOperationException exception) { ReportError(exception.Message); return; }
         }
-        if (_preferencesStore.Load().WindowsCloudRecoveryRequired)
+        // After a refusal while the app was running, pressing Sync tries again. A sign-in that could not be read at
+        // startup stays paused until the next start or a new pairing.
+        if (_preferencesStore.Load().WindowsCloudRecoveryRequired && !(showMissingConnection && _signInRefused))
         {
             // Say so when the person asked to sync; the timer must not bring the note back every few minutes.
             if (showMissingConnection) ReportError(Openza.Tasks.Desktop.Services.Continuity.WindowsContinuityCoordinator.CloudRecoveryNotice);
@@ -2169,6 +2171,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
                     }
                 }
             }
+            if (_signInRefused && result.CloudAttempted && personalCloud is not null && personalCloudError is null)
+            {
+                await _preferencesStore.UpdateAsync(value => value with { WindowsCloudRecoveryRequired = false });
+                _signInRefused = false;
+            }
             if (summaries.Count == 0 && personalCloud is null && personalCloudError is null)
             {
                 LastSyncResult = "No connected sync provider.";
@@ -2221,12 +2228,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private static string MissingTasksText(SyncSummary summary) => summary.MissingTasks == 0 ? string.Empty
         : $" · {summary.MissingTasks} {(summary.MissingTasks == 1 ? "task is" : "tasks are")} no longer in {IntegrationIds.DisplayName(summary.Provider)}. Review on the Sync page";
 
+    private bool _signInRefused;
+
     private async Task MarkWindowsCloudRecoveryAsync(string? errorCode)
     {
         if (_continuitySession is not null && errorCode == "unauthorized")
         {
             // Pause, but keep the person's choice: clearing the pause must bring automatic sync back.
             await _preferencesStore.UpdateAsync(value => value with { WindowsCloudRecoveryRequired = true });
+            _signInRefused = true;
         }
     }
 
