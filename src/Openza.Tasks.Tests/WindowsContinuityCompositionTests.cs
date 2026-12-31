@@ -150,9 +150,12 @@ public sealed partial class WindowsContinuityIntegrationTests
             var pending = await store.GetPendingPersonalCloudOutboxAsync(profile.InstanceId, profile.DeviceId);
             await vm.RunTodoistSyncAsync();
             Assert.Equal(recoveryRequired, preferences.Load().WindowsCloudRecoveryRequired);
-            Assert.Equal(!recoveryRequired, preferences.Load().AutomaticSyncEnabled);
-            Assert.Equal(!recoveryRequired, vm.AutomaticSyncEnabled);
+            // A refused sign-in pauses sync without changing the person's choice.
+            Assert.True(preferences.Load().AutomaticSyncEnabled);
+            Assert.True(vm.AutomaticSyncEnabled);
             Assert.Equal(1, probe.CloudRequests);
+            await vm.RunAutomaticTodoistSyncAsync();
+            Assert.Equal(recoveryRequired ? 1 : 2, probe.CloudRequests);
             Assert.Equal(pairing, await File.ReadAllBytesAsync(Path.Combine(_root, "personal-cloud-connection.json")));
             Assert.Equal(pending, await store.GetPendingPersonalCloudOutboxAsync(profile.InstanceId, profile.DeviceId));
             return true;
