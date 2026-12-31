@@ -34,6 +34,37 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
     });
 
     [Fact]
+    public Task Automatic_sync_off_with_changes_waiting_warns_on_the_main_screen() => Run(async context =>
+    {
+        const string warning = "Automatic sync is off, so your changes are waiting to upload.";
+        await context.QueueAsync(2);
+        await context.StartAsync(automaticSync: false);
+        Assert.True(context.Vm.ShowNeedsYouLine);
+        Assert.Equal(warning, context.Vm.NeedsYouLineText);
+        Assert.True(context.Vm.FirstNeedsYouProblem!.OpensSettings);
+
+        // Closed once, later edits don't bring the line back; the Sync page still shows the warning.
+        context.Vm.HideNeedsYouLine();
+        await context.QueueAsync(1, first: 2);
+        await context.Vm.RefreshCloudBacklogAsync();
+        Assert.False(context.Vm.ShowNeedsYouLine);
+        Assert.Contains(context.Vm.SyncProblems, problem => problem.Title == warning);
+
+        context.Vm.SetAutomaticSyncEnabled(true);
+        Assert.DoesNotContain(context.Vm.SyncProblems, problem => problem.Title == warning);
+        context.Vm.SetAutomaticSyncEnabled(false);
+        Assert.True(context.Vm.ShowNeedsYouLine);
+    });
+
+    [Fact]
+    public Task Automatic_sync_off_with_nothing_waiting_shows_no_warning() => Run(async context =>
+    {
+        await context.StartAsync(automaticSync: false);
+        Assert.False(context.Vm.ShowNeedsYouLine);
+        Assert.False(context.Vm.HasSyncProblems);
+    });
+
+    [Fact]
     public Task Empty_queue_reads_connected_without_a_waiting_line() => Run(async context =>
     {
         await context.StartAsync();
@@ -83,6 +114,30 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
         context.Vm.SetAutomaticSyncEnabled(true);
         Assert.False(context.Vm.HasAutomaticSyncOffText);
     }, paired: false);
+
+    [Fact]
+    public Task The_automatic_sync_switch_saves_the_choice_and_the_main_screen_warns_while_off() => Run(async context =>
+    {
+        await context.QueueAsync(4);
+        var window = new MainWindow(context.Vm) { Width = 1200, Height = 800 };
+        try
+        {
+            window.Show();
+            await Until(() => context.Vm.SelectedNavigation is not null && !context.Vm.IsBusy);
+            await Until(() => window.FindControl<Border>("NeedsYouLine")!.IsVisible);
+            Capture(window, "automatic-sync-off-warning");
+            var toggle = window.FindControl<ToggleSwitch>("AutomaticSyncToggle")!;
+            context.Service.OnSync = () => Task.CompletedTask;
+            toggle.IsChecked = true;
+            await Until(() => context.Preferences.Load().AutomaticSyncEnabled);
+            Assert.True(new DesktopPreferencesStore(context.SettingsPath).Load().AutomaticSyncEnabled);
+            Assert.False(window.FindControl<Border>("NeedsYouLine")!.IsVisible);
+            await Until(() => context.Service.SyncCalls > 0 && !context.Vm.IsBusy);
+            toggle.IsChecked = false;
+            await Until(() => !context.Preferences.Load().AutomaticSyncEnabled);
+        }
+        finally { window.Close(); await Task.Delay(100); }
+    });
 
     [Fact]
     public Task Settings_and_sync_pages_show_the_waiting_lines_and_sync_now_runs_a_sync() => Run(async context =>
@@ -175,6 +230,7 @@ public sealed partial class DesktopCloudBacklogTests(EditorTestSession fixture)
             Directory.CreateDirectory(_settingsPath);
         }
 
+        public string SettingsPath => _settingsPath;
         public InMemoryCredentialStore Credentials { get; } = new();
         public SqliteTaskStore Store { get; }
         public DesktopPreferencesStore Preferences { get; }

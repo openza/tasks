@@ -305,7 +305,7 @@ public sealed partial class WindowsContinuityIntegrationTests(EditorTestSession 
         Assert.Equal(credentials, platform.Target.Values.ToArray());
         var preferences = new DesktopPreferencesStore(session.SettingsPath).Load();
         Assert.True(preferences.WindowsCloudRecoveryRequired);
-        Assert.False(preferences.AutomaticSyncEnabled);
+        Assert.True(preferences.AutomaticSyncEnabled);
         Assert.Contains(preferences.WindowsContinuityNotices, value => value == WindowsContinuityCoordinator.CloudRecoveryNotice);
         Assert.Equal(database, await File.ReadAllBytesAsync(session.Data.Runtime.DatabasePath));
     }
