@@ -375,6 +375,9 @@ public sealed partial class PersonalCloudInitialSyncProgressTests : IDisposable
         public HttpStatusCode ReportStatus { get; set; } = HttpStatusCode.OK;
         public List<JsonElement> Reports { get; } = [];
         public List<string?> ReportAuthorization { get; } = [];
+        /// <summary>Ends a token after this many uploads, as a real token ends after ten minutes.</summary>
+        public int? PostsPerToken { get; set; }
+        private int _tokens, _postsWithToken;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -404,7 +407,17 @@ public sealed partial class PersonalCloudInitialSyncProgressTests : IDisposable
                     spaces = new[] { new { id = SpaceIds.Default, name = "Default", color = "#808080", icon = (string?)null, sortOrder = 0, isArchived = false, createdAt = "2026-01-01T00:00:00.000Z", updatedAt = "2026-01-01T00:00:00.000Z", deletedAt = (string?)null, entityVersion = 1 } },
                     projects = Array.Empty<object>(), tasks = Array.Empty<object>(), labels = Array.Empty<object>(), taskLabels = Array.Empty<object>(), tombstones = Array.Empty<object>(), sourceDescriptors = Array.Empty<object>(), externalCommands = Array.Empty<object>(), scopes = Array.Empty<object>(), catalog = Array.Empty<object>(), intents = Array.Empty<object>(), routes = Array.Empty<object>() } }));
             if (path == "/auth/pair") return Json(HttpStatusCode.Created, $$"""{"protocolVersion":1,"instanceId":"{{Instance}}","deviceId":"{{Device}}","refreshCredential":"synthetic-refresh-123456789012345","capabilities":["desktop_sync"],"refreshExpiresAt":"2099-01-01T00:00:00Z"}""");
-            if (path == "/auth/device/token") return Json(HttpStatusCode.OK, """{"protocolVersion":1,"accessToken":"synthetic-access-123456789012345","expiresAt":"2099-01-01T00:00:00Z","capabilities":["desktop_sync"]}""");
+            if (path == "/auth/device/token")
+            {
+                _postsWithToken = 0;
+                return Json(HttpStatusCode.OK, $$"""{"protocolVersion":1,"accessToken":"synthetic-access-123456789012345-{{++_tokens}}","expiresAt":"2099-01-01T00:00:00Z","capabilities":["desktop_sync"]}""");
+            }
+            if (PostsPerToken is { } allowed && path.StartsWith("/v1/tasks/mutations", StringComparison.Ordinal) &&
+                (request.Headers.Authorization?.Parameter?.EndsWith($"-{_tokens}", StringComparison.Ordinal) != true || ++_postsWithToken > allowed))
+            {
+                MutationPosts++;
+                return Json(HttpStatusCode.Unauthorized, """{"error":{"code":"unauthorized"}}""");
+            }
             if (path == "/sync/initial-status")
             {
                 if ((int)ReportStatus == 0) throw new HttpRequestException("Synthetic optional report failure");

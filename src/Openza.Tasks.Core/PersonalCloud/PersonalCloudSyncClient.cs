@@ -48,6 +48,7 @@ public sealed partial class PersonalCloudSyncClient(
     private const int LabelRefusalLimit = 20;
     private (PersonalCloudK1OutboxEntry Entry, string Code)? _refusedLabel;
     private int _earlierPushed, _earlierPulled;
+    private int _passPushed;
     private int _queuedReminders;
 
     public Task<PersonalCloudSyncResult> SyncAsync(CancellationToken cancellationToken = default) => SyncAsync(null, cancellationToken);
@@ -78,6 +79,7 @@ public sealed partial class PersonalCloudSyncClient(
     private async Task<PersonalCloudSyncResult> SyncOnceAsync(CancellationToken cancellationToken)
     {
         _refusedLabel = null;
+        _passPushed = 0;
         _queuedReminders = 0;
         // Negotiation is scoped to this pass, including retries on the same client.
         _batchCapabilityKnown = false;
@@ -275,7 +277,7 @@ public sealed partial class PersonalCloudSyncClient(
 
     private async Task<string> SendForJsonAsync(HttpRequestMessage request, CancellationToken cancellationToken, bool batchRequest = false)
     {
-        using var response = await PersonalCloudDispatchHttp.SendAsync(http, request, cancellationToken).ConfigureAwait(false);
+        using var response = await identity.SendAuthorizedAsync(http, request, connection, cancellationToken).ConfigureAwait(false);
         _responseDate = response.Headers.Date;
         if (batchRequest && response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed or System.Net.HttpStatusCode.NotImplemented)
             throw new BatchEndpointUnavailableException();

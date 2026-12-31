@@ -158,6 +158,15 @@ public sealed partial class WindowsContinuityIntegrationTests
             Assert.Equal(recoveryRequired ? 1 : 2, probe.CloudRequests);
             Assert.Equal(pairing, await File.ReadAllBytesAsync(Path.Combine(_root, "personal-cloud-connection.json")));
             Assert.Equal(pending, await store.GetPendingPersonalCloudOutboxAsync(profile.InstanceId, profile.DeviceId));
+            if (!recoveryRequired) return true;
+
+            // Once the cloud accepts this computer again, pressing Sync ends the pause without a restart.
+            cloud.ErrorCode = null;
+            await vm.RunTodoistSyncAsync();
+            Assert.False(preferences.Load().WindowsCloudRecoveryRequired);
+            await vm.RunAutomaticTodoistSyncAsync();
+            // One refused request, then two for each sync that reaches the cloud.
+            Assert.Equal(5, probe.CloudRequests);
             return true;
         }, CancellationToken.None);
     }
@@ -231,7 +240,7 @@ public sealed partial class WindowsContinuityIntegrationTests
     private sealed class CompositionCloud(PersonalCloudConnectionProfile profile, CompositionProbe probe)
         : IPersonalCloudSetupService, IPersonalCloudProviderBridgeService, IPersonalCloudInitialSyncProgressService, IPersonalCloudDispatchStatusService
     {
-        public string? ErrorCode { get; init; }
+        public string? ErrorCode { get; set; }
         public bool IsConfigured => true;
         public PersonalCloudConnectionProfile? CurrentConnection => profile;
         public event Action<PersonalCloudInitialSyncProgress>? InitialSyncProgressChanged { add { } remove { } }

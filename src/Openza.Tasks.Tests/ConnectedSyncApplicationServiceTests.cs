@@ -216,6 +216,27 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Cloud_pass_that_keeps_making_progress_is_not_timed_out()
+    {
+        var cloud = new Cloud(_trace) { OnReportingSync = async (report, token) =>
+        {
+            // Four times the limit in all, never silent for that long.
+            for (var sent = 1; sent <= 16; sent++)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(250), token);
+                report($"{sent} uploaded, 0 downloaded");
+            }
+            return new(16, 0, 1);
+        } };
+        var service = await CreateAsync(new(_trace) { Missing = true }, cloud, TimeSpan.FromSeconds(1));
+
+        var result = await service.RunAsync();
+
+        Assert.Equal(ConnectedSyncPhaseOutcome.Succeeded, result.Phases.Single(phase => phase.Phase == ConnectedSyncPhase.PersonalCloud).Outcome);
+        Assert.Null(result.PersonalCloudError);
+    }
+
+    [Fact]
     public async Task Provider_timeout_skips_bridge_catalog_publication_from_an_incomplete_provider_pass()
     {
         var cloud = new Cloud(_trace);
@@ -418,6 +439,9 @@ public sealed class ConnectedSyncApplicationServiceTests : IDisposable
         public bool Cancel { get; init; }
         public int FailureStage { get; init; }
         public Func<CancellationToken, Task<PersonalCloudSyncResult>>? OnSync { get; init; }
+        public Func<Action<string>, CancellationToken, Task<PersonalCloudSyncResult>>? OnReportingSync { get; init; }
+        public Task<PersonalCloudSyncResult> SyncAsync(PersonalCloudDrainLimit limit, CancellationToken cancellationToken, Action<string>? report = null) =>
+            OnReportingSync is not null && report is not null ? OnReportingSync(report, cancellationToken) : SyncAsync(cancellationToken);
         public string? ContractErrorCode { get; init; }
         public int FinalTaskConflictCount { get; init; }
         public long RemainingAfterFirstPass { get; init; }

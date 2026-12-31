@@ -198,13 +198,20 @@ public sealed class ConnectedSyncApplicationService(
             {
                 if (Volatile.Read(ref active) != 0) phaseChanged?.Invoke(running with { Detail = detail });
             });
+            // The limit is on silence, not on the whole phase: a large backlog on a slow connection is not stuck.
             using var deadline = new CancellationTokenSource(PhaseTimeout, Clock);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
             // Join cancellation cleanup before publishing the terminal state or releasing sync leases.
             var token = cancellationToken.IsCancellationRequested ? cancellationToken : linked.Token;
             try
             {
-                var value = await Task.Run(async () => await work(token, ((IProgress<string>)updates).Report).ConfigureAwait(false));
+                void Report(string detail)
+                {
+                    // Renew here, not in the posted callback, which may run late.
+                    if (Volatile.Read(ref active) != 0 && !deadline.IsCancellationRequested) deadline.CancelAfter(PhaseTimeout);
+                    ((IProgress<string>)updates).Report(detail);
+                }
+                var value = await Task.Run(async () => await work(token, Report).ConfigureAwait(false));
                 Interlocked.Exchange(ref active, 0);
                 if (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested) throw new OperationCanceledException(token);
                 Publish(describe(value));
