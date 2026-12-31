@@ -292,6 +292,12 @@ foreach ($property in $settingsBefore.PSObject.Properties) {
     $afterJson = $after.Value | ConvertTo-Json -Depth 10 -Compress
     if ($beforeJson -cne $afterJson) { Fail "Setting $($property.Name) changed after the update: $beforeJson -> $afterJson" }
 }
+# A newer release line must have queued or shown its What's new note.
+$release = ([version]$c.Identity.Version).ToString(3)
+$newerLine = ([version]$c.Identity.Version).ToString(2) -cne ([version]$b.Identity.Version).ToString(2)
+if ($newerLine -and $settingsAfter.PendingWhatsNewVersion -cne $release -and $settingsAfter.LastWhatsNewVersion -cne $release) {
+    Fail "The update left no What's new note for $release."
+}
 $added = $settingsAfter.PSObject.Properties.Name | Where-Object { -not $settingsBefore.PSObject.Properties[$_] }
 Write-Host "Settings added by the candidate: $($added -join ', ')"
 EndStep
