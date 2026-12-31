@@ -14,6 +14,7 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ### Changed
 - When automatic sync is off and changes are waiting to upload, the main screen says so.
+- The list beside the Calendar timeline shows Next Actions below today's tasks, so you can give them a time.
 
 ## [2.1.0] - 2026-12-26
 

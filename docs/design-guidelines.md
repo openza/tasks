@@ -25,7 +25,7 @@ The ring at the start of a task shows its status and completes it. It is `Views/
 - The ring uses secondary text, and primary text while pointed at. The tick in a completed ring uses the open task's background. These come from existing theme resources, so high contrast uses the system text and window colours.
 - Pointing at an open ring, or reaching it by keyboard, shows a faint copy of the mark with a tick, so it is clear what pressing does. The tooltip says the status and what pressing does: "Waiting For. Press to complete", or "Completed. Press to reopen".
 - Screen readers hear the name "Complete *title*" and the help text "Status: *status*". The row's own name also ends with the status, because the help text is not always read.
-- Rows, the Calendar's Today panel and the open task use the ring. Subtasks keep a plain check box. Row text no longer repeats the status, because the ring shows it. Recently deleted rows show no ring but keep its space.
+- Rows, the Calendar's side list and the open task use the ring. Subtasks keep a plain check box. Row text no longer repeats the status, because the ring shows it. Recently deleted rows show no ring but keep its space.
 
 ### Open task
 

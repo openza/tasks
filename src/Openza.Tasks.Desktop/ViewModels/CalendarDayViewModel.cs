@@ -20,6 +20,7 @@ public sealed class CalendarDayViewModel : ObservableObject
     private readonly List<TaskListItemViewModel> _blockPickerTasks = [];
     private readonly List<TaskListItemViewModel> _todayTaskSource = [];
     private readonly List<TaskListItemViewModel> _todayTasks = [];
+    private readonly List<TaskListItemViewModel> _nextActionTasks = [];
     private readonly TimeZoneInfo _timeZone;
     private readonly DayOfWeek _firstDayOfWeek;
     private TaskViewContext? _dayTaskContext;
@@ -42,6 +43,9 @@ public sealed class CalendarDayViewModel : ObservableObject
     public ObservableCollection<CalendarDayBlockViewModel> Blocks { get; } = [];
     public ObservableCollection<CalendarWeekDayColumnViewModel> WeekColumns { get; } = [];
     public ObservableCollection<TaskListItemViewModel> FilteredTodayTasks { get; } = [];
+    public ObservableCollection<TaskListItemViewModel> FilteredNextActionTasks { get; } = [];
+    // The side panel's rows: each group under its heading, and no heading over an empty group.
+    public ObservableCollection<TaskListEntryViewModel> TodayPanelEntries { get; } = [];
     public IReadOnlyList<TaskListItemViewModel> BlockPickerTasks => _blockPickerTasks;
     public IReadOnlyList<int> Hours { get; } = Enumerable.Range(0, HoursPerDay).ToArray();
     public double TimelineHeight => TimelineHeightValue;
@@ -102,11 +106,12 @@ public sealed class CalendarDayViewModel : ObservableObject
     public string NextPeriodAccessibleName => IsWeekView ? "Next week" : "Next day";
     public bool HasAnyWeekAllDayTasks => WeekColumns.Any(column => column.HasAllDayTasks);
     public string LiveAnnouncement => _liveAnnouncement;
-    public string TodaySummaryText => $"{LocalDateTimeFor(Now):dddd, d MMMM} · {_todayTasks.Count} task{(_todayTasks.Count == 1 ? string.Empty : "s")}";
+    public string TodaySummaryText => $"{LocalDateTimeFor(Now):dddd, d MMMM} · {PanelTaskCount} task{(PanelTaskCount == 1 ? string.Empty : "s")}";
+    private int PanelTaskCount => _todayTasks.Count + _nextActionTasks.Count;
     public string NowText => $"Now · {LocalDateTimeFor(Now):HH:mm}";
     public double NowTop => LocalDateTimeFor(Now).TimeOfDay.TotalMinutes * HourHeight / 60;
-    public string TodayEmptyText => string.IsNullOrWhiteSpace(TodaySearchText) ? "Nothing for today" : "No matching tasks";
-    public bool HasNoTodayTasks => FilteredTodayTasks.Count == 0;
+    public string TodayEmptyText => string.IsNullOrWhiteSpace(TodaySearchText) ? "Nothing for today or next" : "No matching tasks";
+    public bool HasNoTodayTasks => FilteredTodayTasks.Count == 0 && FilteredNextActionTasks.Count == 0;
 
     public string TodaySearchText
     {
@@ -421,16 +426,18 @@ public sealed class CalendarDayViewModel : ObservableObject
     {
         var today = DateOnly.FromDateTime(Now.LocalDateTime);
         var sourceById = _todayTaskSource.ToDictionary(item => item.Task.Id, StringComparer.Ordinal);
-        var visibleTasks = TaskListProjection.Build(
-            _todayTaskSource.Select(item => item.Task).ToArray(),
-            new TaskQuery { SpaceId = _todaySpaceId, Kind = TaskListKind.Today },
-            today);
+        var tasks = _todayTaskSource.Select(item => item.Task).ToArray();
+        TaskListItemViewModel[] ItemsOf(TaskListKind kind) => TaskListProjection.Build(
+                tasks, new TaskQuery { SpaceId = _todaySpaceId, Kind = kind }, today)
+            .Where(task => string.IsNullOrWhiteSpace(task.ParentId))
+            .Select(task => sourceById[task.Id])
+            .ToArray();
 
         _todayTasks.Clear();
-        foreach (var task in visibleTasks.Where(task => string.IsNullOrWhiteSpace(task.ParentId)))
-        {
-            if (sourceById.TryGetValue(task.Id, out var item)) _todayTasks.Add(item);
-        }
+        _todayTasks.AddRange(ItemsOf(TaskListKind.Today));
+        var todayIds = _todayTasks.Select(item => item.Task.Id).ToHashSet(StringComparer.Ordinal);
+        _nextActionTasks.Clear();
+        _nextActionTasks.AddRange(ItemsOf(TaskListKind.NextActions).Where(item => !todayIds.Contains(item.Task.Id)));
 
         OnPropertyChanged(nameof(TodaySummaryText));
         RebuildFilteredTodayTasks();
@@ -442,11 +449,29 @@ public sealed class CalendarDayViewModel : ObservableObject
     private void RebuildFilteredTodayTasks()
     {
         var search = TodaySearchText.Trim();
-        var matches = _todayTasks.Where(task => string.IsNullOrWhiteSpace(search) ||
+        TaskListItemViewModel[] Matching(IEnumerable<TaskListItemViewModel> tasks) => tasks.Where(task => string.IsNullOrWhiteSpace(search) ||
             task.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
             task.CalendarPanelMetadataText.Contains(search, StringComparison.CurrentCultureIgnoreCase)).ToArray();
-        PreserveTodaySelection(() => MainWindowViewModel.ReconcileItems(FilteredTodayTasks, matches, task => task.Task.Id,
-            (existing, updated) => existing.HasSameContent(updated) ? existing : updated));
+        static void Reconcile(ObservableCollection<TaskListItemViewModel> current, IEnumerable<TaskListItemViewModel> matches) =>
+            MainWindowViewModel.ReconcileItems(current, matches, task => task.Task.Id,
+                (existing, updated) => existing.HasSameContent(updated) ? existing : updated);
+
+        Reconcile(FilteredTodayTasks, Matching(_todayTasks));
+        Reconcile(FilteredNextActionTasks, Matching(_nextActionTasks));
+
+        var entries = new List<TaskListEntryViewModel>();
+        void AddGroup(string title, IReadOnlyList<TaskListItemViewModel> tasks)
+        {
+            if (tasks.Count == 0) return;
+            entries.Add(TaskListEntryViewModel.Header(title, title, tasks.Count, isExpanded: true));
+            entries.AddRange(tasks.Select(task => TaskListEntryViewModel.Item(task)));
+        }
+        AddGroup("Today", FilteredTodayTasks);
+        AddGroup("Next Actions", FilteredNextActionTasks);
+
+        PreserveTodaySelection(() => MainWindowViewModel.ReconcileItems(TodayPanelEntries, entries,
+            entry => (entry.IsHeader, Id: entry.Task?.Task.Id ?? entry.GroupKey),
+            (existing, updated) => existing.UpdateFrom(updated)));
         OnPropertyChanged(nameof(HasNoTodayTasks));
         OnPropertyChanged(nameof(TodayEmptyText));
     }

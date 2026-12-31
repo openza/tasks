@@ -163,26 +163,36 @@
                 <Border Padding="20,14,14,6">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <StackPanel Spacing="4">
-                            <TextBlock FontSize="16" FontWeight="SemiBold" Text="Today's tasks" />
+                            <TextBlock FontSize="16" FontWeight="SemiBold" Text="Today and Next Actions" TextWrapping="Wrap" />
                             <TextBlock FontSize="12" Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="{Binding TodaySummaryText}" />
                         </StackPanel>
-                        <Button Grid.Column="1" Classes="header-icon" Width="32" Height="32" Padding="0" AutomationProperties.Name="Close today's tasks" ToolTip.Tip="Close" Click="OnCloseTodayPanelClicked">
+                        <Button Grid.Column="1" Classes="header-icon" Width="32" Height="32" Padding="0" AutomationProperties.Name="Close the task list" ToolTip.Tip="Close" Click="OnCloseTodayPanelClicked">
                             <ic:FluentIcon Icon="Dismiss" FontSize="18" />
                         </Button>
                     </Grid>
                 </Border>
-                <TextBox Grid.Row="1" Classes="header-search" Margin="16,6,16,8" Height="32" AutomationProperties.Name="Search today's tasks" PlaceholderText="Search this list" Text="{Binding TodaySearchText, Mode=TwoWay}" />
+                <TextBox Grid.Row="1" Classes="header-search" Margin="16,6,16,8" Height="32" AutomationProperties.Name="Search Today and Next Actions" PlaceholderText="Search this list" Text="{Binding TodaySearchText, Mode=TwoWay}" />
                 <Grid Grid.Row="2" Margin="16,0,16,12">
                     <ScrollViewer x:Name="TodayScrollViewer" VerticalScrollBarVisibility="Auto">
-                        <views:TaskListBox x:Name="TodayTaskList" ItemsSource="{Binding FilteredTodayTasks}"
-                                           AutomationProperties.Name="Today's tasks" SelectionChanged="OnTodayTaskSelectionChanged"
+                        <views:TaskListBox x:Name="TodayTaskList" ItemsSource="{Binding TodayPanelEntries}"
+                                           AutomationProperties.Name="Today and Next Actions" SelectionChanged="OnTodayTaskSelectionChanged"
                                            KeyboardNavigation.TabNavigation="Continue">
                             <ListBox.ItemsPanel>
                                 <ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>
                             </ListBox.ItemsPanel>
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem">
+                                    <Setter Property="AutomationProperties.Name" Value="{ReflectionBinding AccessibleName}" />
+                                </Style>
+                            </ListBox.Styles>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
+                                    <Panel>
+                                    <TextBlock Classes="calendar-today-heading" Margin="4,12,4,4" FontSize="13" FontWeight="SemiBold" Text="{Binding GroupTitle}" AutomationProperties.HeadingLevel="2" IsVisible="{Binding IsHeader}" />
+                                    <!-- The outer panel reads the row; the border inside reads the row's task. -->
+                                    <Panel IsVisible="{Binding IsTask}">
                                     <Border Classes="calendar-today-row" Padding="4,6" ContextRequested="OnTodayTaskContextRequested">
+                                        <Border.DataContext><Binding Path="Task" /></Border.DataContext>
                                         <Grid ColumnDefinitions="28,*,24" ColumnSpacing="8">
                                             <views:StatusRing Width="24" Height="32" VerticalAlignment="Top" AutomationProperties.Name="{Binding CalendarPanelCompletionName}" Status="{Binding Task.WorkflowStatus}" IsChecked="{Binding IsCompleted, Mode=OneWay}" Click="OnTodayTaskCompletionClicked" />
                                             <StackPanel Grid.Column="1" Spacing="3">
@@ -199,6 +209,8 @@
                                             <views:TaskSelectionCheckBox Grid.Column="2" Classes="task-selection" Width="24" VerticalAlignment="Center" AutomationProperties.Name="{Binding Title, StringFormat='Select {0}'}" IsChecked="{Binding $parent[ListBoxItem].IsSelected, Mode=OneWay}" />
                                         </Grid>
                                     </Border>
+                                    </Panel>
+                                    </Panel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </views:TaskListBox>
