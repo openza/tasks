@@ -102,6 +102,7 @@ public sealed partial class PersonalCloudSyncClient
                 {
                     await store.AcknowledgePersonalCloudMutationAsync(connection.InstanceId, connection.DeviceId, json, cancellationToken).ConfigureAwait(false);
                     pushed++;
+                    reportCounts?.Invoke(_earlierPushed + ++_passPushed, _earlierPulled);
                     if (progress is not null) await progress(PersonalCloudInitialSyncPhase.Uploading, cancellationToken).ConfigureAwait(false);
                 }
                 if (receipt.ErrorCode is { } code)
@@ -206,6 +207,7 @@ public sealed partial class PersonalCloudSyncClient
             SqliteTaskStore.ValidatePersonalCloudMutationReceipt(mutation, receiptJson);
             await store.AcknowledgePersonalCloudMutationAsync(connection.InstanceId, connection.DeviceId, receiptJson, cancellationToken).ConfigureAwait(false);
             pushed++;
+            reportCounts?.Invoke(_earlierPushed + ++_passPushed, _earlierPulled);
             if (progress is not null) await progress(PersonalCloudInitialSyncPhase.Uploading, cancellationToken).ConfigureAwait(false);
             if (PersonalCloudProviderObservationCodec.IsObservation(mutation.Operation))
                 return (pushed, null, true);
