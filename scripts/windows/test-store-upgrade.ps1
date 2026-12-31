@@ -279,6 +279,15 @@ foreach ($property in $settingsBefore.PSObject.Properties) {
     }
     $after = $settingsAfter.PSObject.Properties[$property.Name]
     if (-not $after) { Fail "Setting $($property.Name) disappeared after the update."; continue }
+    # A newer version records itself and may queue or remember its What's new note.
+    if ($property.Name -cin @('LastAppVersion', 'PendingWhatsNewVersion', 'LastWhatsNewVersion')) {
+        $release = ([version]$c.Identity.Version).ToString(3)
+        $allowed = @($release)
+        if ($property.Name -ceq 'PendingWhatsNewVersion') { $allowed += $null }
+        if ($property.Name -ceq 'LastWhatsNewVersion') { $allowed += $property.Value }
+        if ($after.Value -cnotin $allowed) { Fail "Setting $($property.Name) is '$($after.Value)' after the update, expected '$release'." }
+        continue
+    }
     $beforeJson = $property.Value | ConvertTo-Json -Depth 10 -Compress
     $afterJson = $after.Value | ConvertTo-Json -Depth 10 -Compress
     if ($beforeJson -cne $afterJson) { Fail "Setting $($property.Name) changed after the update: $beforeJson -> $afterJson" }
