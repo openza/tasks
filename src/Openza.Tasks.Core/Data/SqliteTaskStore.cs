@@ -5889,8 +5889,6 @@ public sealed partial class SqliteTaskStore(string databasePath, bool readOnly =
         // 1 once this computer has downloaded the whole cloud copy again with checklist order: changes it read
         // before the cloud kept the order carried none.
         await AddColumnIfMissingAsync(connection, "personal_cloud_workspace_capabilities", "checklist_order_hydrated", "INTEGER NOT NULL DEFAULT 0", cancellationToken).ConfigureAwait(false);
-        // When Personal Cloud last changed a completion's delivery: a join judges an app read against it.
-        await AddColumnIfMissingAsync(connection, "personal_cloud_provider_commands", "updated_at", "TEXT", cancellationToken).ConfigureAwait(false);
         await ExecutePragmaAsync(connection, $"PRAGMA user_version = {CurrentSchemaVersion}", cancellationToken).ConfigureAwait(false);
     }
 

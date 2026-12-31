@@ -198,7 +198,13 @@ public sealed partial class SqliteTaskStore
     {
         if (!DateTimeOffset.TryParse(completedAt, out var finishedAt)) return false;
         var sent = connection.CreateCommand();
-        sent.CommandText = "SELECT state,updated_at FROM personal_cloud_provider_commands WHERE instance_id=@i AND task_id=@id AND command='complete'";
+        sent.CommandText = """
+            SELECT c.state,(SELECT json_extract(r.canonical_json,'$.at') FROM personal_cloud_workspace_records r
+              WHERE r.instance_id=c.instance_id AND r.kind=@k AND r.entity_id=c.task_id
+                AND json_extract(r.canonical_json,'$.requestedSeq')=c.requested_seq AND json_extract(r.canonical_json,'$.state')=c.state)
+            FROM personal_cloud_provider_commands c WHERE c.instance_id=@i AND c.task_id=@id AND c.command='complete'
+            """;
+        sent.Parameters.AddWithValue("@k", CommandTimeRecordKind);
         sent.Parameters.AddWithValue("@i", instanceId);
         sent.Parameters.AddWithValue("@id", cloudId);
         await using (var request = await sent.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))

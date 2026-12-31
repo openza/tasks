@@ -166,6 +166,9 @@ public sealed partial class SqliteTaskStore
         WorkspaceExecuteAsync(connection, "DELETE FROM personal_cloud_provider_sources WHERE instance_id=@i AND task_id=@t",
             cancellationToken, ("@i", instanceId), ("@t", taskId));
 
+    /// <summary>Local-only record of when Personal Cloud last changed a task's completion request.</summary>
+    private const string CommandTimeRecordKind = "commandTime";
+
     private static async Task SaveBridgeCommandAsync(SqliteConnection connection, string instanceId, string taskId,
         long sequence, string operation, string state, string? error, CancellationToken cancellationToken,
         string? updatedAt = null)
@@ -175,19 +178,17 @@ public sealed partial class SqliteTaskStore
             throw new PersonalCloudK0ContractException("invalid_request", "Invalid provider command history.");
         var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO personal_cloud_provider_commands(instance_id,task_id,requested_seq,command,state,error_code,updated_at)
-            VALUES(@i,@t,@q,@c,@s,@e,@u)
+            INSERT INTO personal_cloud_provider_commands(instance_id,task_id,requested_seq,command,state,error_code)
+            VALUES(@i,@t,@q,@c,@s,@e)
             ON CONFLICT(instance_id,task_id) DO UPDATE SET
               requested_seq=excluded.requested_seq,command=excluded.command,state=excluded.state,
               error_code=excluded.error_code,
-              updated_at=CASE WHEN excluded.requested_seq>requested_seq THEN excluded.updated_at ELSE COALESCE(excluded.updated_at,updated_at) END,
               retry_id=CASE WHEN excluded.requested_seq>requested_seq THEN NULL ELSE retry_id END
             WHERE excluded.requested_seq>=requested_seq
             """;
         command.Parameters.AddWithValue("@i", instanceId); command.Parameters.AddWithValue("@t", taskId);
         command.Parameters.AddWithValue("@q", sequence); command.Parameters.AddWithValue("@c", operation);
         command.Parameters.AddWithValue("@s", state); command.Parameters.AddWithValue("@e", (object?)error ?? DBNull.Value);
-        command.Parameters.AddWithValue("@u", (object?)updatedAt ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         var cancel = connection.CreateCommand();
         cancel.CommandText = """
@@ -203,6 +204,12 @@ public sealed partial class SqliteTaskStore
         current.Parameters.AddWithValue("@i", instanceId); current.Parameters.AddWithValue("@t", taskId);
         current.Parameters.AddWithValue("@q", sequence); current.Parameters.AddWithValue("@c", operation); current.Parameters.AddWithValue("@s", state);
         if (await current.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is null) return;
+        if (updatedAt is not null)
+            await WorkspaceExecuteAsync(connection, """
+                INSERT INTO personal_cloud_workspace_records(instance_id,kind,entity_id,entity_version,canonical_json) VALUES(@i,@k,@t,0,@j)
+                ON CONFLICT(instance_id,kind,entity_id) DO UPDATE SET canonical_json=excluded.canonical_json
+                """, cancellationToken, ("@i", instanceId), ("@k", CommandTimeRecordKind), ("@t", taskId),
+                ("@j", PersonalCloudK0Codec.Serialize(new { requestedSeq = sequence, state, at = updatedAt }))).ConfigureAwait(false);
         if (operation == "reopen" && state is "rejected" or "cancelled")
             await IgnoreProviderCompletionAsync(connection, instanceId, taskId, sequence, cancellationToken).ConfigureAwait(false);
         else if (operation == "complete" || state == "confirmed")

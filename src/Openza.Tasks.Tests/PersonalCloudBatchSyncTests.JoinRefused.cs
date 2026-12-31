@@ -315,13 +315,14 @@ public sealed partial class PersonalCloudBatchSyncTests
         await using var connection = new SqliteConnection($"Data Source={store.DatabasePath};Foreign Keys=False");
         await connection.OpenAsync();
         var insert = connection.CreateCommand();
-        insert.CommandText = "INSERT INTO personal_cloud_provider_commands(instance_id,task_id,requested_seq,command,state,updated_at) VALUES(@i,@t,1,@c,@s,@u)";
-        insert.Parameters.AddWithValue("@u", PersonalCloudK0Mapper.FormatTimestamp(changedAt));
+        insert.CommandText = "INSERT INTO personal_cloud_provider_commands(instance_id,task_id,requested_seq,command,state) VALUES(@i,@t,1,@c,@s);"
+            + "INSERT INTO personal_cloud_workspace_records(instance_id,kind,entity_id,entity_version,canonical_json) VALUES(@i,'commandTime',@t,0,@j)";
+        insert.Parameters.AddWithValue("@j", PersonalCloudK0Codec.Serialize(new { requestedSeq = 1, state, at = PersonalCloudK0Mapper.FormatTimestamp(changedAt) }));
         insert.Parameters.AddWithValue("@i", Instance);
         insert.Parameters.AddWithValue("@t", taskId);
         insert.Parameters.AddWithValue("@c", command);
         insert.Parameters.AddWithValue("@s", state);
-        Assert.Equal(1, await insert.ExecuteNonQueryAsync());
+        Assert.Equal(2, await insert.ExecuteNonQueryAsync());
     }
 
     [Fact]
