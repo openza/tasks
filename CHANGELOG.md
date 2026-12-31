@@ -10,6 +10,7 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ### Fixed
 - On Windows, a refused Personal Cloud sign-in no longer turns automatic sync off. Sync pauses and the automatic sync setting is kept.
+- A repeating Todoist or To Do task no longer stays marked done in Personal Cloud after two copies of it are joined while the app still shows it open.
 
 ### Changed
 - When automatic sync is off and changes are waiting to upload, the main screen says so.

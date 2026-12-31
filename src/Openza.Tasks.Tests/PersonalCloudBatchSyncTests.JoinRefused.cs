@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
 using Openza.Tasks.Core.Data;
 using Openza.Tasks.Core.Models;
 using Openza.Tasks.Core.PersonalCloud;
@@ -240,6 +241,88 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
         Assert.True((await store.GetTaskAsync("task_cloud_copy"))!.IsCompleted);
         Assert.Empty(await store.GetPendingPersonalCloudOutboxAsync(Instance, Device));
+    }
+
+    [Theory]
+    // The app showed the task open after the cloud copy was finished, as a repeating task does on its next date.
+    [InlineData(1, true)]
+    // The app was last read before the finish.
+    [InlineData(-1, false)]
+    // The app has not been read for this task.
+    [InlineData(null, false)]
+    public async Task A_cloud_copy_the_app_shows_open_since_it_was_finished_is_reopened_when_they_join(int? readDaysAfter, bool reopens)
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: "Same", notesInCloud: "Same", changeCloud: FinishedInCloud);
+        if (readDaysAfter is { } days)
+            await ConnectedAppSaysAsync(store, "task_refused_copy", "2027-01-01", seenAt: FinishedAt.AddDays(days));
+
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        Assert.Empty(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+        Assert.Null(await store.GetTaskAsync("task_refused_copy"));
+        await AssertJoinedCompletionAsync(store, reopens);
+    }
+
+    [Theory]
+    // The finish still waits to reach the app.
+    [InlineData("pending_desktop", 0, false)]
+    // The finish reached the app, which has shown the task open since.
+    [InlineData("confirmed", 1, true)]
+    // The finish reached the app only after the app was last read.
+    [InlineData("confirmed", 48, false)]
+    // The finish was dismissed, so it stays finished in Openza.
+    [InlineData("cancelled", 1, false)]
+    public async Task A_finish_sent_to_the_app_is_undone_by_a_join_only_when_the_app_was_read_after_it_arrived(string commandState,
+        int changedHoursAfter, bool reopens)
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: "Written here", notesInCloud: "Written there", changeCloud: FinishedInCloud);
+        await ConnectedAppSaysAsync(store, "task_refused_copy", "2027-01-01", seenAt: FinishedAt.AddDays(1));
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+        await ProviderCommandAsync(store, "task_cloud_copy", "complete", commandState, FinishedAt.AddHours(changedHoursAfter));
+        var card = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+
+        await store.ResolvePersonalCloudTaskConflictAsync(Instance, card.TaskId, keepDesktop: false, expectedRevision: card.RevisionToken);
+
+        await AssertJoinedCompletionAsync(store, reopens);
+    }
+
+    private static readonly DateTimeOffset FinishedAt = DateTimeOffset.Parse("2026-10-14T00:00:00Z");
+
+    private static void FinishedInCloud(JsonObject cloud)
+    {
+        cloud["completionState"] = "completed";
+        cloud["completedAt"] = "2026-10-14T00:00:00.000Z";
+    }
+
+    private static async Task AssertJoinedCompletionAsync(SqliteTaskStore store, bool reopened)
+    {
+        Assert.Equal(!reopened, (await store.GetTaskAsync("task_cloud_copy"))!.IsCompleted);
+        var pending = await store.GetPendingPersonalCloudOutboxAsync(Instance, Device);
+        if (!reopened)
+        {
+            Assert.Empty(pending);
+            return;
+        }
+        var reopen = Assert.Single(pending);
+        Assert.Equal(("task.reopen", "task_cloud_copy"), (reopen.Operation, reopen.EntityId));
+        Assert.Equal(4, PersonalCloudReopenCodec.ParseMutation(reopen.CanonicalJson, Instance).BaseEntityVersion);
+    }
+
+    private static async Task ProviderCommandAsync(SqliteTaskStore store, string taskId, string command, string state, DateTimeOffset changedAt)
+    {
+        await using var connection = new SqliteConnection($"Data Source={store.DatabasePath};Foreign Keys=False");
+        await connection.OpenAsync();
+        var insert = connection.CreateCommand();
+        insert.CommandText = "INSERT INTO personal_cloud_provider_commands(instance_id,task_id,requested_seq,command,state) VALUES(@i,@t,1,@c,@s);"
+            + "INSERT INTO personal_cloud_workspace_records(instance_id,kind,entity_id,entity_version,canonical_json) VALUES(@i,'commandTime',@t,0,@j)";
+        insert.Parameters.AddWithValue("@j", PersonalCloudK0Codec.Serialize(new { requestedSeq = 1, state, at = PersonalCloudK0Mapper.FormatTimestamp(changedAt) }));
+        insert.Parameters.AddWithValue("@i", Instance);
+        insert.Parameters.AddWithValue("@t", taskId);
+        insert.Parameters.AddWithValue("@c", command);
+        insert.Parameters.AddWithValue("@s", state);
+        Assert.Equal(2, await insert.ExecuteNonQueryAsync());
     }
 
     [Fact]

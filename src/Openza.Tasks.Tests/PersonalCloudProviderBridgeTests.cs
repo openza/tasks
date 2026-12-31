@@ -706,6 +706,25 @@ public sealed partial class PersonalCloudProviderBridgeTests : IDisposable
         Assert.Single(handler.RetryIds);
     }
 
+    [Fact]
+    public async Task When_Personal_Cloud_last_changed_a_completion_request_is_kept()
+    {
+        var store = await StoreAsync("command-time.db");
+        async Task<string?> KeptAsync()
+        {
+            await using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={store.DatabasePath}");
+            await connection.OpenAsync();
+            var command = connection.CreateCommand();
+            command.CommandText = "SELECT json_extract(canonical_json,'$.state')||' '||json_extract(canonical_json,'$.at') FROM personal_cloud_workspace_records WHERE kind='commandTime' AND entity_id=@t";
+            command.Parameters.AddWithValue("@t", TaskId);
+            return await command.ExecuteScalarAsync() as string;
+        }
+
+        Assert.Equal("pending_desktop 2026-10-11T06:00:00.000Z", await KeptAsync());
+        await store.ApplyPersonalCloudChangePageAsync(Instance, Device, CommandPage(43, "confirmed", null, 42));
+        Assert.Equal("confirmed 2026-10-11T06:00:02.000Z", await KeptAsync());
+    }
+
     private async Task<SqliteTaskStore> StoreAsync(string name, string device = Device)
     {
         Directory.CreateDirectory(_directory); var store = new SqliteTaskStore(Path.Combine(_directory, name)); await store.InitializeAsync();

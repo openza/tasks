@@ -509,7 +509,7 @@ public sealed partial class SqliteTaskStore
         foreach (var element in snapshot.GetProperty("externalCommands").EnumerateArray())
         {
             var command = PersonalCloudK0Codec.Deserialize<PersonalCloudBootstrapExternalCommand>(element.GetRawText());
-            await SaveBridgeCommandAsync(connection, instanceId, command.TaskId, command.RequestedChangeSeq, command.Command, command.State, command.ErrorCode, cancellationToken).ConfigureAwait(false);
+            await SaveBridgeCommandAsync(connection, instanceId, command.TaskId, command.RequestedChangeSeq, command.Command, command.State, command.ErrorCode, cancellationToken, command.UpdatedAt).ConfigureAwait(false);
         }
     }
 
