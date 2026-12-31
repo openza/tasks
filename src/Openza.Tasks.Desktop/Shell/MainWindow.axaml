@@ -426,7 +426,7 @@
                                 </StackPanel>
                                 <!-- Today's tasks opens beside the timeline; a header icon like the others. -->
                                 <ToggleButton x:Name="CalendarTodayPanelButton" Classes="header-icon-toggle" Width="32" Height="32" Padding="0"
-                                              AutomationProperties.Name="Today's tasks" ToolTip.Tip="Today's tasks" IsVisible="{Binding IsCalendarTimelineView}"
+                                              AutomationProperties.Name="Today and Next Actions" ToolTip.Tip="Today and Next Actions" IsVisible="{Binding IsCalendarTimelineView}"
                                               IsChecked="{Binding CalendarDay.IsTodayPanelOpen, Mode=OneWay}" Click="OnCalendarTodayPanelClicked">
                                     <ic:FluentIcon Icon="CalendarToday" FontSize="18" />
                                 </ToggleButton>
