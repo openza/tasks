@@ -105,6 +105,7 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(ProviderRequestsWaitingText));
         OnPropertyChanged(nameof(HasProviderRequestsWaiting));
         OnPropertyChanged(nameof(PersonalCloudStatusText));
+        RebuildSyncProblems();
     }
 
     private static string ChangeCount(long count) => count == 1 ? "1 change" : $"{count:N0} changes";

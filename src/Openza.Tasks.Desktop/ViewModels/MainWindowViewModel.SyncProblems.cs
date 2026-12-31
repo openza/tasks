@@ -27,6 +27,8 @@ public sealed partial class MainWindowViewModel
     private SyncProblem? _oneDriveProblem;
     private bool _oneDriveProblemFromUpload;
     private string? _hiddenNeedsYouKey;
+    private bool _syncOffLineClosed;
+    private const string SyncOffTitle = "Automatic sync is off, so your changes are waiting to upload.";
 
     public ObservableCollection<SyncProblem> SyncProblems { get; } = [];
     public bool HasSyncProblems => SyncProblems.Count > 0;
@@ -38,7 +40,12 @@ public sealed partial class MainWindowViewModel
         1 => "Sync, 1 problem",
         _ => $"Sync, {SyncProblems.Count} problems",
     };
-    public SyncProblem? FirstNeedsYouProblem => SyncProblems.FirstOrDefault(problem => problem.NeedsYou);
+    public SyncProblem? FirstNeedsYouProblem => NeedsYouForLine().FirstOrDefault();
+
+    // Closed once, the automatic sync warning leaves the line for this session: someone who syncs by hand
+    // would otherwise see it again after every edit. The mark on Sync and the Sync page still show it.
+    private IEnumerable<SyncProblem> NeedsYouForLine() =>
+        SyncProblems.Where(problem => problem.NeedsYou && !(_syncOffLineClosed && problem.Title == SyncOffTitle));
 
     /// <summary>The line above the list: shown until fixed, or until the person closes it and nothing new comes up.</summary>
     public bool ShowNeedsYouLine => FirstNeedsYouProblem is not null && NeedsYouKey() != _hiddenNeedsYouKey;
@@ -47,7 +54,7 @@ public sealed partial class MainWindowViewModel
     {
         get
         {
-            var needsYou = SyncProblems.Where(problem => problem.NeedsYou).ToArray();
+            var needsYou = NeedsYouForLine().ToArray();
             return needsYou.Length switch
             {
                 0 => string.Empty,
@@ -59,11 +66,14 @@ public sealed partial class MainWindowViewModel
 
     public void HideNeedsYouLine()
     {
+        if (NeedsYouForLine().Any(problem => problem.Title == SyncOffTitle)) _syncOffLineClosed = true;
         _hiddenNeedsYouKey = NeedsYouKey();
+        OnPropertyChanged(nameof(FirstNeedsYouProblem));
         OnPropertyChanged(nameof(ShowNeedsYouLine));
+        OnPropertyChanged(nameof(NeedsYouLineText));
     }
 
-    private string NeedsYouKey() => string.Join("\n", SyncProblems.Where(problem => problem.NeedsYou).Select(problem => problem.Title));
+    private string NeedsYouKey() => string.Join("\n", NeedsYouForLine().Select(problem => problem.Title));
 
     /// <summary>Problems of a sync run that aren't tied to one connected app; the apps' own results are kept.</summary>
     private void SetSyncRunProblems(IReadOnlyList<SyncProblem> problems)
@@ -117,11 +127,14 @@ public sealed partial class MainWindowViewModel
         var all = _providerProblems.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Value)
             .Concat(_syncRunProblems)
             .Concat(decisions > 0 ? [DecisionsProblem(decisions)] : [])
+            .Concat(IsPersonalCloudConnected && !AutomaticSyncEnabled && _cloudWaiting.Ready > 0 ? [SyncOffProblem()] : [])
             .Concat(_oneDriveProblem is null ? [] : [_oneDriveProblem])
             .OrderByDescending(problem => problem.NeedsYou).ToArray();
         // A closed line stays closed only while the same problems are reported; a change, or a fix, ends that.
+        if (AutomaticSyncEnabled) _syncOffLineClosed = false;
         if (_hiddenNeedsYouKey is not null &&
-            string.Join("\n", all.Where(problem => problem.NeedsYou).Select(problem => problem.Title)) != _hiddenNeedsYouKey)
+            string.Join("\n", all.Where(problem => problem.NeedsYou && !(_syncOffLineClosed && problem.Title == SyncOffTitle))
+                .Select(problem => problem.Title)) != _hiddenNeedsYouKey)
             _hiddenNeedsYouKey = null;
         if (all.SequenceEqual(SyncProblems))
         {
@@ -152,6 +165,9 @@ public sealed partial class MainWindowViewModel
     private static SyncProblem DecisionsProblem(int decisions) =>
         new(decisions == 1 ? "1 task needs your decision before it can sync." : $"{decisions:N0} tasks need your decision before they can sync.",
             "Choose which version to keep under Sync conflicts in Settings.", true) { OpensSettings = true };
+
+    private static SyncProblem SyncOffProblem() =>
+        new(SyncOffTitle, "Turn on automatic sync in Settings, or choose Sync now.", true) { OpensSettings = true };
 
     private IReadOnlyList<SyncProblem> DescribeSyncProblems(ConnectedSyncResult result, string? cloudError)
     {

@@ -87,7 +87,7 @@ public sealed class WindowsContinuityCoordinator
             {
                 await preferencesStore.UpdateAsync(value => value with
                 {
-                    WindowsCloudRecoveryRequired = true, AutomaticSyncEnabled = false,
+                    WindowsCloudRecoveryRequired = true,
                     WindowsContinuityNotices = value.WindowsContinuityNotices.Where(notice => notice != EarlierCloudRecoveryNotice).Append(CloudRecoveryNotice).Distinct(StringComparer.Ordinal).ToArray(),
                 }).ConfigureAwait(false);
             }

@@ -8,6 +8,12 @@ All notable changes to Openza Tasks will be documented in this file.
 
 - With an updated Personal Cloud, reminders follow you to your other computers. Snoozing, moving or removing one there does the same here.
 
+### Fixed
+- On Windows, a refused Personal Cloud sign-in no longer turns automatic sync off. Sync pauses and the automatic sync setting is kept.
+
+### Changed
+- When automatic sync is off and changes are waiting to upload, the main screen says so.
+
 ## [2.1.0] - 2026-12-26
 
 ### What's new
