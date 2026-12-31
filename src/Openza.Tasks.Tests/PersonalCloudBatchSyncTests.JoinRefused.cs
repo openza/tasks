@@ -266,16 +266,21 @@ public sealed partial class PersonalCloudBatchSyncTests
 
     [Theory]
     // The finish still waits to reach the app.
-    [InlineData("pending_desktop", false)]
+    [InlineData("pending_desktop", 0, false)]
     // The finish reached the app, which has shown the task open since.
-    [InlineData("confirmed", true)]
-    public async Task A_finish_still_on_its_way_to_the_app_is_not_undone_by_a_join(string commandState, bool reopens)
+    [InlineData("confirmed", 1, true)]
+    // The finish reached the app only after the app was last read.
+    [InlineData("confirmed", 48, false)]
+    // The finish was dismissed, so it stays finished in Openza.
+    [InlineData("cancelled", 1, false)]
+    public async Task A_finish_sent_to_the_app_is_undone_by_a_join_only_when_the_app_was_read_after_it_arrived(string commandState,
+        int changedHoursAfter, bool reopens)
     {
         var (store, handler) = await ConflictStoreAsync();
         await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: "Written here", notesInCloud: "Written there", changeCloud: FinishedInCloud);
         await ConnectedAppSaysAsync(store, "task_refused_copy", "2027-01-01", seenAt: FinishedAt.AddDays(1));
         await (await CreateClientAsync(store, handler)).SyncAsync();
-        await ProviderCommandAsync(store, "task_cloud_copy", "complete", commandState);
+        await ProviderCommandAsync(store, "task_cloud_copy", "complete", commandState, FinishedAt.AddHours(changedHoursAfter));
         var card = Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
 
         await store.ResolvePersonalCloudTaskConflictAsync(Instance, card.TaskId, keepDesktop: false, expectedRevision: card.RevisionToken);
@@ -305,12 +310,13 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Equal(4, PersonalCloudReopenCodec.ParseMutation(reopen.CanonicalJson, Instance).BaseEntityVersion);
     }
 
-    private static async Task ProviderCommandAsync(SqliteTaskStore store, string taskId, string command, string state)
+    private static async Task ProviderCommandAsync(SqliteTaskStore store, string taskId, string command, string state, DateTimeOffset changedAt)
     {
         await using var connection = new SqliteConnection($"Data Source={store.DatabasePath};Foreign Keys=False");
         await connection.OpenAsync();
         var insert = connection.CreateCommand();
-        insert.CommandText = "INSERT INTO personal_cloud_provider_commands(instance_id,task_id,requested_seq,command,state) VALUES(@i,@t,1,@c,@s)";
+        insert.CommandText = "INSERT INTO personal_cloud_provider_commands(instance_id,task_id,requested_seq,command,state,updated_at) VALUES(@i,@t,1,@c,@s,@u)";
+        insert.Parameters.AddWithValue("@u", PersonalCloudK0Mapper.FormatTimestamp(changedAt));
         insert.Parameters.AddWithValue("@i", Instance);
         insert.Parameters.AddWithValue("@t", taskId);
         insert.Parameters.AddWithValue("@c", command);

@@ -190,18 +190,25 @@ public sealed partial class SqliteTaskStore
 
     /// <summary>
     /// Whether this computer read the task as open in the connected app after the cloud copy was finished, so the finish no
-    /// longer stands (a repeating task moved to its next date, or it was reopened in the app). Not while the finish still
-    /// waits to reach the app.
+    /// longer stands (a repeating task moved to its next date, or it was reopened in the app). A finish that Openza sends to
+    /// the app counts from when it arrived there, and not at all while it waits or after it was dismissed or refused.
     /// </summary>
     private static async Task<bool> AppShowsOpenSinceFinishAsync(SqliteConnection connection, string instanceId, string taskId, string cloudId,
         string? completedAt, CancellationToken cancellationToken)
     {
-        if (!DateTimeOffset.TryParse(completedAt, out var finishedAt) ||
-            await ScalarTextAsync(connection, """
-                SELECT task_id FROM personal_cloud_provider_commands
-                WHERE instance_id=@i AND task_id=@id AND command='complete' AND state='pending_desktop'
-                """, cancellationToken, ("@i", instanceId), ("@id", cloudId)).ConfigureAwait(false) is not null)
-            return false;
+        if (!DateTimeOffset.TryParse(completedAt, out var finishedAt)) return false;
+        var sent = connection.CreateCommand();
+        sent.CommandText = "SELECT state,updated_at FROM personal_cloud_provider_commands WHERE instance_id=@i AND task_id=@id AND command='complete'";
+        sent.Parameters.AddWithValue("@i", instanceId);
+        sent.Parameters.AddWithValue("@id", cloudId);
+        await using (var request = await sent.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+            if (await request.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (request.GetString(0) != "confirmed" || request.IsDBNull(1) ||
+                    !DateTimeOffset.TryParse(request.GetString(1), out var deliveredAt))
+                    return false;
+                if (deliveredAt > finishedAt) finishedAt = deliveredAt;
+            }
         var command = connection.CreateCommand();
         command.CommandText = """
             SELECT last_seen_at FROM provider_source_items

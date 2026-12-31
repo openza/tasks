@@ -167,23 +167,27 @@ public sealed partial class SqliteTaskStore
             cancellationToken, ("@i", instanceId), ("@t", taskId));
 
     private static async Task SaveBridgeCommandAsync(SqliteConnection connection, string instanceId, string taskId,
-        long sequence, string operation, string state, string? error, CancellationToken cancellationToken)
+        long sequence, string operation, string state, string? error, CancellationToken cancellationToken,
+        string? updatedAt = null)
     {
         if (sequence <= 0 || operation is not ("complete" or "reopen") ||
             state is not ("pending_desktop" or "confirmed" or "rejected" or "cancelled"))
             throw new PersonalCloudK0ContractException("invalid_request", "Invalid provider command history.");
         var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO personal_cloud_provider_commands(instance_id,task_id,requested_seq,command,state,error_code)
-            VALUES(@i,@t,@q,@c,@s,@e)
+            INSERT INTO personal_cloud_provider_commands(instance_id,task_id,requested_seq,command,state,error_code,updated_at)
+            VALUES(@i,@t,@q,@c,@s,@e,@u)
             ON CONFLICT(instance_id,task_id) DO UPDATE SET
               requested_seq=excluded.requested_seq,command=excluded.command,state=excluded.state,
-              error_code=excluded.error_code,retry_id=CASE WHEN excluded.requested_seq>requested_seq THEN NULL ELSE retry_id END
+              error_code=excluded.error_code,
+              updated_at=CASE WHEN excluded.requested_seq>requested_seq THEN excluded.updated_at ELSE COALESCE(excluded.updated_at,updated_at) END,
+              retry_id=CASE WHEN excluded.requested_seq>requested_seq THEN NULL ELSE retry_id END
             WHERE excluded.requested_seq>=requested_seq
             """;
         command.Parameters.AddWithValue("@i", instanceId); command.Parameters.AddWithValue("@t", taskId);
         command.Parameters.AddWithValue("@q", sequence); command.Parameters.AddWithValue("@c", operation);
         command.Parameters.AddWithValue("@s", state); command.Parameters.AddWithValue("@e", (object?)error ?? DBNull.Value);
+        command.Parameters.AddWithValue("@u", (object?)updatedAt ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         var cancel = connection.CreateCommand();
         cancel.CommandText = """
@@ -247,7 +251,7 @@ public sealed partial class SqliteTaskStore
                 sequence = Convert.ToInt64(existing);
             }
             await SaveBridgeCommandAsync(connection, instanceId, change.EntityId, sequence.Value,
-                value.Command, value.State, value.ErrorCode, cancellationToken).ConfigureAwait(false);
+                value.Command, value.State, value.ErrorCode, cancellationToken, change.ServerAcceptedAt).ConfigureAwait(false);
         }
         if (change is PersonalCloudTaskDeletedChange)
         {
@@ -271,7 +275,7 @@ public sealed partial class SqliteTaskStore
             }, cancellationToken).ConfigureAwait(false);
         foreach (var value in bootstrap.Snapshot.ExternalCommands)
             await SaveBridgeCommandAsync(connection, instanceId, value.TaskId, value.RequestedChangeSeq,
-                value.Command, value.State, value.ErrorCode, cancellationToken).ConfigureAwait(false);
+                value.Command, value.State, value.ErrorCode, cancellationToken, value.UpdatedAt).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<PersonalCloudProviderCommand>> GetPersonalCloudProviderCommandsAsync(
