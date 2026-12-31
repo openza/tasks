@@ -167,7 +167,7 @@ public sealed partial class SqliteTaskStore
             if (scoped) comparable["scopeId"] = previous.TryGetProperty("scopeId", out _) ? WText(previous, "scopeId") : null;
             // Catalog time is the last published facts observation, not connection
             // liveness. Equal facts need no periodic full-record publication.
-            // Adopted task source snapshots retain their separate six-hour heartbeat.
+            // Adopted task source snapshots retain their separate weekly heartbeat.
             if (PersonalCloudK0Codec.Canonicalize(PersonalCloudK0Codec.Serialize(item)) == PersonalCloudK0Codec.Canonicalize(PersonalCloudK0Codec.Serialize(comparable)))
             { await transaction.CommitAsync(cancellationToken).ConfigureAwait(false); return false; }
         }

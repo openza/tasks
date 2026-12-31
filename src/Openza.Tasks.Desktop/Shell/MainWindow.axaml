@@ -939,7 +939,7 @@
                             </ItemsControl>
                         </StackPanel>
                     </Border>
-                    <Border Padding="16,14" Classes="settings-card"><Grid ColumnDefinitions="32,*,Auto" ColumnSpacing="14"><ic:FluentIcon Icon="ArrowSync" FontSize="18"/><StackPanel Grid.Column="1"><TextBlock FontWeight="SemiBold" Text="Automatic sync"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Refresh connected apps every five minutes while Openza Tasks is running."/></StackPanel><ToggleSwitch AutomationProperties.Name="Automatic sync" x:Name="AutomaticSyncToggle" Grid.Column="2" OnContent="On" OffContent="Off" IsCheckedChanged="OnAutomaticSyncChanged"/></Grid></Border>
+                    <Border Padding="16,14" Classes="settings-card"><Grid ColumnDefinitions="32,*,Auto" ColumnSpacing="14"><ic:FluentIcon Icon="ArrowSync" FontSize="18"/><StackPanel Grid.Column="1"><TextBlock FontWeight="SemiBold" Text="Automatic sync"/><TextBlock Foreground="{DynamicResource OpenzaTextSecondaryBrush}" Text="Refresh connected apps every five minutes, and send your changes to Personal Cloud soon after you make them, while Openza Tasks is running."/></StackPanel><ToggleSwitch AutomationProperties.Name="Automatic sync" x:Name="AutomaticSyncToggle" Grid.Column="2" OnContent="On" OffContent="Off" IsCheckedChanged="OnAutomaticSyncChanged"/></Grid></Border>
                     </StackPanel>
                     <StackPanel x:Name="SettingsSectionConnectedApps" Spacing="12" IsVisible="False">
                     <StackPanel x:Name="AppConnectionsHeading" Spacing="6">
