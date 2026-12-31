@@ -4,6 +4,10 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A repeating Todoist or To Do task no longer stays marked done in Personal Cloud after two copies of it are joined while the app still shows it open.
+
 ## [2.1.0] - 2026-12-26
 
 ### What's new

@@ -47,6 +47,8 @@ public sealed partial class SqliteTaskStore
     {
         public IReadOnlyList<(string Id, string Name)> Labels { get; init; } = [];
         public DateTimeOffset? CompletedAt { get; init; }
+        /// <summary>The cloud copy was finished, and the connected app still shows the task open since.</summary>
+        public bool Reopen { get; init; }
     }
 
     /// <summary>Changes that may be parked behind the new task: the copy here is judged as it is now, which includes them.</summary>
@@ -110,8 +112,9 @@ public sealed partial class SqliteTaskStore
             return null;
         // Finished here by this computer and still open in the cloud: the cloud copy is finished too, unless the cloud copy
         // changed after that (it may have been finished and reopened there). Finished in the cloud and open here is the
-        // cloud's answer, unless this computer reopened it. A copy finished here only by a refresh from the connected
-        // app is left for the person: the cloud copy may have been reopened on purpose.
+        // cloud's answer, unless this computer reopened it, or the connected app still showed the task open after that
+        // finish: then the cloud copy is reopened. A copy finished here only by a refresh from the connected app is left
+        // for the person: the cloud copy may have been reopened on purpose.
         var cloudOpen = JoinText(cloud["completionState"]) == "open";
         var parked = await ReadParkedOperationsAsync(connection, instanceId, conflict.Id, cancellationToken).ConfigureAwait(false);
         DateTimeOffset? completedAt = null;
@@ -131,6 +134,8 @@ public sealed partial class SqliteTaskStore
             completedAt = finishedAt;
         }
         if (!local.IsCompleted && !cloudOpen && conflict.Operations.Contains("task.reopen")) return null;
+        var reopen = !local.IsCompleted && !cloudOpen &&
+            await AppShowsOpenSinceFinishAsync(connection, instanceId, conflict.Id, cloudId, JoinText(cloud["completedAt"]), cancellationToken).ConfigureAwait(false);
         var labels = await LabelsToAddToCloudCopyAsync(connection, instanceId, parked, local, cloud, cloudId, cancellationToken).ConfigureAwait(false);
         if (labels is null) return null;
         var edited = conflict.Fields.Select(field => field.Key).ToHashSet(StringComparer.Ordinal);
@@ -178,9 +183,33 @@ public sealed partial class SqliteTaskStore
         {
             cloud = cloud.ToJsonString(), mine = mine.ToJsonString(), reminder = cloudLocal.ReminderAt?.ToUnixTimeMilliseconds(),
             differing = differing.Keys.Order(StringComparer.Ordinal).ToArray(),
-            labels = labels.Select(label => label.Id).ToArray(), completedAt = completedAt?.ToUnixTimeMilliseconds(),
+            labels = labels.Select(label => label.Id).ToArray(), completedAt = completedAt?.ToUnixTimeMilliseconds(), reopen,
         }));
-        return new(cloudId, cloud["entityVersion"]!.GetValue<long>(), fill, differing, token) { Labels = labels, CompletedAt = completedAt };
+        return new(cloudId, cloud["entityVersion"]!.GetValue<long>(), fill, differing, token) { Labels = labels, CompletedAt = completedAt, Reopen = reopen };
+    }
+
+    /// <summary>
+    /// Whether this computer read the task as open in the connected app after the cloud copy was finished, so the finish no
+    /// longer stands (a repeating task moved to its next date, or it was reopened in the app). Not while the finish still
+    /// waits to reach the app.
+    /// </summary>
+    private static async Task<bool> AppShowsOpenSinceFinishAsync(SqliteConnection connection, string instanceId, string taskId, string cloudId,
+        string? completedAt, CancellationToken cancellationToken)
+    {
+        if (!DateTimeOffset.TryParse(completedAt, out var finishedAt) ||
+            await ScalarTextAsync(connection, """
+                SELECT task_id FROM personal_cloud_provider_commands
+                WHERE instance_id=@i AND task_id=@id AND command='complete' AND state='pending_desktop'
+                """, cancellationToken, ("@i", instanceId), ("@id", cloudId)).ConfigureAwait(false) is not null)
+            return false;
+        var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT last_seen_at FROM provider_source_items
+            WHERE adopted_task_id=@id AND missing_since IS NULL AND completion_state='open' LIMIT 1
+            """;
+        command.Parameters.AddWithValue("@id", taskId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) && ReadDate(reader, 0) > finishedAt;
     }
 
     /// <summary>What the connected app last told this computer about the task, or null when this computer doesn't see it.</summary>
@@ -343,6 +372,17 @@ public sealed partial class SqliteTaskStore
             await SupersedeUnmaterializedProviderObservedReopensAsync(connection, cloudId, cancellationToken).ConfigureAwait(false);
             await AppendWorkspaceMutationAsync(connection, instanceId, conflict.DeviceId, PersonalCloudK0Protocol.CompleteTaskOperation, cloudId, version++,
                 new { completedAt = PersonalCloudK0Mapper.FormatTimestamp(at) }, cancellationToken).ConfigureAwait(false);
+        }
+        if (join.Reopen)
+        {
+            var now = DateTimeOffset.UtcNow;
+            await WorkspaceExecuteAsync(connection, """
+                UPDATE tasks SET completion_state='open', completed_at=NULL, updated_at=@now, revision=revision+1
+                WHERE id=@id AND completion_state='completed'
+                """, cancellationToken, ("@now", now.ToUnixTimeMilliseconds()), ("@id", cloudId)).ConfigureAwait(false);
+            await SupersedeUnmaterializedProviderObservedReopensAsync(connection, cloudId, cancellationToken).ConfigureAwait(false);
+            await AppendWorkspaceMutationAsync(connection, instanceId, conflict.DeviceId, PersonalCloudK0Protocol.ReopenTaskOperation, cloudId, version++,
+                new { reopenedAt = PersonalCloudK0Mapper.FormatTimestamp(now) }, cancellationToken).ConfigureAwait(false);
         }
         foreach (var (labelId, labelName) in join.Labels)
             await MutateTaskRelationshipWithPersonalCloudIntentCoreAsync(connection, cloudId, "task.addLabel", labelId, labelName, version++,
