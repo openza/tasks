@@ -16,7 +16,7 @@ public sealed record PersonalCloudDeviceAccess(
 
 public sealed record PersonalCloudStoredDevice(Uri ServiceOrigin, string InstanceId, string DeviceId);
 
-public sealed class PersonalCloudDeviceIdentityClient(HttpClient http, ICredentialStore credentials, TimeProvider? timeProvider = null)
+public sealed partial class PersonalCloudDeviceIdentityClient(HttpClient http, ICredentialStore credentials, TimeProvider? timeProvider = null)
 {
     private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     private readonly SemaphoreSlim _accessGate = new(1, 1);

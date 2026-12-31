@@ -39,6 +39,52 @@ public sealed partial class PersonalCloudInitialSyncProgressTests
         Assert.Equal(2, handler.Checkpoints);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Each_uploaded_change_is_reported_so_a_slow_upload_is_seen_to_move(bool batch)
+    {
+        var (store, service, handler, _, _) = await CreateAsync(beginInitialSync: false);
+        handler.BatchEnabled = batch;
+        await QueueAsync(store, 3);
+        var reports = new List<string>();
+
+        await service.SyncAsync(CancellationToken.None, reports.Add);
+
+        foreach (var sent in new[] { 1, 2, 3 }) Assert.Contains($"{sent} uploaded, 0 downloaded", reports);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Access_that_ends_during_an_upload_is_renewed_and_the_upload_carries_on(bool batch)
+    {
+        var (store, service, handler, _, _) = await CreateAsync(beginInitialSync: false);
+        handler.BatchEnabled = batch;
+        handler.PostsPerToken = 2;
+        await QueueAsync(store, 12);
+
+        var result = await service.SyncAsync();
+
+        Assert.Null(result.BlockedCode);
+        Assert.Equal(12, result.PushedMutations);
+        Assert.Equal(new(0, 0), await store.GetPersonalCloudWaitingChangesAsync(Instance, Device));
+    }
+
+    [Fact]
+    public async Task Refusal_of_a_fresh_token_too_is_reported_after_one_retry()
+    {
+        var (store, service, handler, _, _) = await CreateAsync(beginInitialSync: false);
+        handler.PostsPerToken = 0;
+        await QueueAsync(store, 3);
+
+        var refused = await Assert.ThrowsAsync<PersonalCloudK0ContractException>(() => service.SyncAsync());
+
+        Assert.Equal("unauthorized", refused.Code);
+        Assert.Equal(2, handler.MutationPosts);
+        Assert.Equal(new(3, 0), await store.GetPersonalCloudWaitingChangesAsync(Instance, Device));
+    }
+
     [Fact]
     public async Task Daily_budget_stops_the_drain_and_keeps_the_remaining_changes()
     {

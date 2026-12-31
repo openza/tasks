@@ -10,6 +10,9 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ### Fixed
 - On Windows, a refused Personal Cloud sign-in no longer turns automatic sync off. Sync pauses and the automatic sync setting is kept.
+- A long Sync no longer ends with Personal Cloud refusing a computer that is still connected. Openza now renews its sign-in while it works, and tries once more before believing a refusal.
+- If Personal Cloud does refuse the sign-in, pressing Sync tries again. You no longer have to restart Openza.
+- On a slow connection, Sync no longer gives up after three minutes while changes are still going through. It finishes sending that batch and downloads; anything left is shown as waiting.
 - A repeating Todoist or To Do task no longer stays marked done in Personal Cloud after two copies of it are joined while the app still shows it open.
 
 ### Changed
