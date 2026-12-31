@@ -211,10 +211,10 @@ assignment still publish with their new observation, under existing ownership an
 stale-write guards. Existing non-null scope pinning remains enforced. Queued
 catalog envelopes and FIFO identity are preserved. Unchanged scopes were already
 change-only. Adopted task `source.refreshSnapshot` heartbeats still occur at
-six-hour intervals; the catalog optimization does not suppress those updates.
+weekly intervals; the catalog optimization does not suppress those updates.
 
 Budget changes need measured D1 result metadata and request counts for
-fresh upload per day/total, existing backlog catch-up, normal edits, six-hour
+fresh upload per day/total, existing backlog catch-up, normal edits, weekly
 provider refreshes and browser idle. Use synthetic names/content/IDs at representative
 population counts. Counts alone do not establish payload size, edit frequency or
 which historical sources remain eligible. A cap must leave steady-state service

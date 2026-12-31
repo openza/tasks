@@ -292,13 +292,13 @@ public sealed partial class PersonalCloudProviderBridgeTests : IDisposable
         var store = await StoreAsync("dedup-heartbeat.db");
         var current = Assert.Single(await store.GetPersonalCloudProviderSourcesAsync(Instance)).Source;
         var time = DateTimeOffset.Parse(current.RefreshedAt);
-        for (var minutes = 5; minutes <= 720; minutes += 5)
+        for (var hours = 1; hours <= 14 * 24; hours++)
             await store.EnqueuePersonalCloudSourceSnapshotAsync(Instance, Device, TaskId,
-                current with { RefreshedAt = PersonalCloudK0Mapper.FormatTimestamp(time.AddMinutes(minutes)) });
+                current with { RefreshedAt = PersonalCloudK0Mapper.FormatTimestamp(time.AddHours(hours)) });
         var pending = await store.GetPendingPersonalCloudOutboxAsync(Instance, Device);
-        Assert.Equal(2, pending.Count); // Two six-hour heartbeats, rather than144 full snapshots.
+        Assert.Equal(2, pending.Count); // Two weekly heartbeats, rather than 336 full snapshots.
         using var document = JsonDocument.Parse(pending[^1].CanonicalJson);
-        Assert.Equal(PersonalCloudK0Mapper.FormatTimestamp(time.AddHours(12)),
+        Assert.Equal(PersonalCloudK0Mapper.FormatTimestamp(time.AddDays(14)),
             document.RootElement.GetProperty("payload").GetProperty("source").GetProperty("refreshedAt").GetString());
     }
 

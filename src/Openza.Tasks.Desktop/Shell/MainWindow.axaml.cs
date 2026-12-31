@@ -58,6 +58,9 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     {
         Interval = TimeSpan.FromMinutes(5),
     };
+    // Sends an edit to Personal Cloud soon after it is made, so a phone need not wait five minutes.
+    private readonly DispatcherTimer _editSyncTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private bool _editSyncChecking;
     private readonly DispatcherTimer _statusHideTimer = new()
     {
         Interval = TimeSpan.FromSeconds(4),
@@ -136,6 +139,7 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         AddHandler(InputElement.PointerReleasedEvent, OnPointerReleased, RoutingStrategies.Bubble, handledEventsToo: true);
         AddHandler(InputElement.PointerCaptureLostEvent, OnPointerCaptureLost, RoutingStrategies.Bubble, handledEventsToo: true);
         _automaticSyncTimer.Tick += OnAutomaticSyncTick;
+        _editSyncTimer.Tick += OnEditSyncTick;
         _statusHideTimer.Tick += OnStatusHideTick;
         // The full time starts again when the pointer or focus leaves.
         StatusOverlay.PointerExited += (_, _) => RestartStatusHideTimer();
@@ -242,6 +246,34 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         }
     }
 
+    private async void OnEditSyncTick(object? sender, EventArgs e)
+    {
+        if (!_initialized || ViewModel.IsFinishingStartup || ViewModel.IsSyncing || _automaticSyncRunning || _editSyncChecking)
+        {
+            return;
+        }
+
+        _editSyncChecking = true;
+        try
+        {
+            var newest = await ViewModel.GetNewestPendingPersonalCloudChangeAsync();
+            if (ViewModel.EditSync.ShouldSync(newest, DateTimeOffset.UtcNow))
+            {
+                // Marked here too, so a sync that is turned away is not asked for again every few seconds.
+                ViewModel.EditSync.SyncStarting(newest, DateTimeOffset.UtcNow);
+                OnAutomaticSyncTick(this, EventArgs.Empty);
+            }
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Only an early start: the five-minute sync still sends the change and reports any problem.
+        }
+        finally
+        {
+            _editSyncChecking = false;
+        }
+    }
+
     private async void OnAutomaticSyncChanged(object? sender, RoutedEventArgs e)
     {
         if (!_initialized)
@@ -261,10 +293,12 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         if (ViewModel.AutomaticSyncEnabled)
         {
             _automaticSyncTimer.Start();
+            _editSyncTimer.Start();
         }
         else
         {
             _automaticSyncTimer.Stop();
+            _editSyncTimer.Stop();
         }
     }
 
@@ -276,6 +310,8 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         _databaseChangeMonitor?.Dispose();
         _automaticSyncTimer.Stop();
         _automaticSyncTimer.Tick -= OnAutomaticSyncTick;
+        _editSyncTimer.Stop();
+        _editSyncTimer.Tick -= OnEditSyncTick;
         _statusHideTimer.Stop();
         _statusHideTimer.Tick -= OnStatusHideTick;
         _syncNoticeTimer.Stop();

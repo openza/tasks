@@ -22,8 +22,8 @@ public sealed record PersonalCloudProviderRequestStatus(string TaskId, string Ti
 
 public sealed partial class SqliteTaskStore
 {
-    // Preserve factual cloud freshness with at most one unchanged full snapshot every six hours.
-    private static readonly TimeSpan SourceSnapshotHeartbeatInterval = TimeSpan.FromHours(6);
+    // An unchanged task is sent again at most once a week: each send costs part of the daily allowance.
+    private static readonly TimeSpan SourceSnapshotHeartbeatInterval = TimeSpan.FromDays(7);
     public async Task<bool> IsPersonalCloudCompletionManagedAsync(string taskId, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);

@@ -16,6 +16,8 @@ All notable changes to Openza Tasks will be documented in this file.
 - A repeating Todoist or To Do task no longer stays marked done in Personal Cloud after two copies of it are joined while the app still shows it open.
 
 ### Changed
+- With automatic sync on, a change now goes to Personal Cloud shortly after you make it instead of at the next five-minute sync.
+- Unchanged Todoist and To Do tasks are sent to Personal Cloud again once a week instead of every six hours, which leaves more of the daily allowance for your changes.
 - When automatic sync is off and changes are waiting to upload, the main screen says so.
 - The list beside the Calendar timeline shows Next Actions below today's tasks, so you can give them a time.
 
