@@ -206,7 +206,7 @@ public sealed partial class SqliteTaskStore
         long expectedRevision, string instanceId, string deviceId, CancellationToken cancellationToken = default,
         IReadOnlyList<LabelItem>? labels = null, bool setParent = false, string? parentId = null)
     {
-        var allowed = new HashSet<string>("title notes workflowStatus priority plannedOn plannedAt deadlineOn deadlineAt scheduledStart scheduledEnd durationMinutes recurrenceRule projectId checklistOrder".Split(' '), StringComparer.Ordinal);
+        var allowed = new HashSet<string>("title notes workflowStatus priority plannedOn plannedAt deadlineOn deadlineAt scheduledStart scheduledEnd durationMinutes recurrenceRule projectId checklistOrder reminderAt reminderHandledAt".Split(' '), StringComparer.Ordinal);
         var extended = labels is not null || setParent;
         if ((fields.Count == 0 && !extended) || fields.Keys.Any(k => !allowed.Contains(k)) || labels is { Count: > 128 }) throw PersonalCloudWorkspaceCodec.Invalid();
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -305,6 +305,8 @@ public sealed partial class SqliteTaskStore
                 "projectId" => task with { ProjectId = WText(fields, field.Name) },
                 "checklistOrder" => task with { ChecklistOrder = field.Value.ValueKind == JsonValueKind.Null ? null
                     : field.Value.TryGetInt64(out var order) ? order : throw PersonalCloudWorkspaceCodec.Invalid() },
+                "reminderAt" => task with { ReminderAt = WMoment(fields, field.Name) },
+                "reminderHandledAt" => task,
                 _ => throw PersonalCloudWorkspaceCodec.Invalid(),
             };
         return task;
