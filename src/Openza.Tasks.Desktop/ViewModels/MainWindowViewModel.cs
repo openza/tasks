@@ -2129,6 +2129,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         try
         {
             if (!await SaveSelectedAsync()) return;
+            // Every sync that runs counts, the Sync button's too, so its unsent changes don't start another one.
+            EditSync.SyncStarting(await GetNewestPendingPersonalCloudChangeAsync(), DateTimeOffset.UtcNow);
             var previousPhases = SyncPhases.ToArray();
             SyncPhases.Clear();
             var result = await _connectedSync.RunAsync(new SyncProgressReporter(this), tasksApplied: RefreshExternalTaskChangesAsync,

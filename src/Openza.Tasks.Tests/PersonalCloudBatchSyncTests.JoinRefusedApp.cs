@@ -58,6 +58,23 @@ public sealed partial class PersonalCloudBatchSyncTests
         Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
     }
 
+    [Fact]
+    public async Task An_app_date_not_read_lately_is_not_taken()
+    {
+        var (store, handler) = await ConflictStoreAsync();
+        await RefusedCopyAndCloudCopyAsync(store, handler, notesHere: null, notesInCloud: null, plannedOnHere: "2027-01-01", changeCloud: cloud =>
+        {
+            cloud["plannedOn"] = "2026-10-02";
+            cloud["source"]!["plannedOn"] = "2026-10-02";
+        });
+        // Read after the cloud copy's values, but this computer's refresh has failed since.
+        await ConnectedAppSaysAsync(store, "task_refused_copy", "2027-01-01", seenAt: DateTimeOffset.UtcNow.AddHours(-1));
+
+        await (await CreateClientAsync(store, handler)).SyncAsync();
+
+        Assert.Single(await store.GetPersonalCloudTaskConflictsAsync(Instance));
+    }
+
     private static async Task ConnectedAppSaysAsync(SqliteTaskStore store, string taskId, string plannedOn, DateTimeOffset? seenAt = null)
     {
         await using var connection = new SqliteConnection($"Data Source={store.DatabasePath};Foreign Keys=False");

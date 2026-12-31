@@ -12,6 +12,8 @@ public sealed partial class MainWindowViewModel
     public System.Collections.ObjectModel.ObservableCollection<PersonalCloudTaskConflict> PersonalCloudTaskConflicts { get; } = [];
     public bool HasPersonalCloudTaskConflicts => PersonalCloudTaskConflicts.Count > 0;
 
+    public SyncAfterEditTrigger EditSync { get; } = new();
+
     public async Task<long> GetNewestPendingPersonalCloudChangeAsync() =>
         _store is Openza.Tasks.Core.Data.SqliteTaskStore store && _personalCloudSetup?.CurrentConnection is { } current
             ? await store.GetNewestPendingPersonalCloudSequenceAsync(current.InstanceId, current.DeviceId)

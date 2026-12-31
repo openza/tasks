@@ -169,7 +169,10 @@ public sealed partial class SqliteTaskStore
                 // leaves older ones here.
                 takeHere = Shows(mine) && cloud["source"] is { } theirs && OldAppValue(cloud, theirs) &&
                     JoinText(theirs["refreshedAt"]) is { } refreshed && DateTimeOffset.TryParse(refreshed, out var theirsAt) &&
-                    appReadAt >= theirsAt;
+                    appReadAt >= theirsAt &&
+                    // And only a recent read: the other computer sends an unchanged value again just once a week, so an
+                    // older read here may be of a value the app has since left.
+                    DateTimeOffset.UtcNow - appReadAt <= ConnectedAppReadIsRecent;
             }
             foreach (var name in changed)
                 if (takeHere) fill[name] = mine[name]?.DeepClone();
@@ -187,6 +190,8 @@ public sealed partial class SqliteTaskStore
         }));
         return new(cloudId, cloud["entityVersion"]!.GetValue<long>(), fill, differing, token) { Labels = labels, CompletedAt = completedAt, Reopen = reopen };
     }
+
+    private static readonly TimeSpan ConnectedAppReadIsRecent = TimeSpan.FromMinutes(15);
 
     /// <summary>
     /// Whether this computer read the task as open in the connected app after the cloud copy was finished, so the finish no

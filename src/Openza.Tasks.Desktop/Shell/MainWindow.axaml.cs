@@ -60,7 +60,6 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
     };
     // Sends an edit to Personal Cloud soon after it is made, so a phone need not wait five minutes.
     private readonly DispatcherTimer _editSyncTimer = new() { Interval = TimeSpan.FromSeconds(5) };
-    private readonly SyncAfterEditTrigger _editSync = new();
     private bool _editSyncChecking;
     private readonly DispatcherTimer _statusHideTimer = new()
     {
@@ -238,7 +237,6 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         _automaticSyncRunning = true;
         try
         {
-            _editSync.SyncStarting(await ViewModel.GetNewestPendingPersonalCloudChangeAsync(), DateTimeOffset.UtcNow);
             await ViewModel.RunAutomaticTodoistSyncAsync();
             await ViewModel.UploadCloudBackupsAsync(createNew: false);
         }
@@ -258,8 +256,13 @@ public sealed partial class MainWindow : Window, ITaskEditorHost
         _editSyncChecking = true;
         try
         {
-            if (_editSync.ShouldSync(await ViewModel.GetNewestPendingPersonalCloudChangeAsync(), DateTimeOffset.UtcNow))
+            var newest = await ViewModel.GetNewestPendingPersonalCloudChangeAsync();
+            if (ViewModel.EditSync.ShouldSync(newest, DateTimeOffset.UtcNow))
+            {
+                // Marked here too, so a sync that is turned away is not asked for again every few seconds.
+                ViewModel.EditSync.SyncStarting(newest, DateTimeOffset.UtcNow);
                 OnAutomaticSyncTick(this, EventArgs.Empty);
+            }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
