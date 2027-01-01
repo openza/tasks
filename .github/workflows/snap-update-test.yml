@@ -1,4 +1,4 @@
-# Throwaway test, never merged: update the Snap from stable 2.0.0 to edge 2.1.0 with made-up data.
+# Throwaway test, never merged: update the Snap from stable 2.1.0 to edge 2.2.0 with made-up data.
 name: Snap update test
 
 on:
@@ -39,12 +39,12 @@ jobs:
           }
           snapshot() {
             cli task list --view all --include-subtasks --format json |
-              jq -S '[.data[] | {id,title,notes,status,completed,priority,projectId,plannedOn,deadlineOn,labels,parentId}] | sort_by(.id)'
+              jq -S '[.data[] | {id,title,notes,status,completed,priority,projectId,plannedOn,deadlineOn,reminderAt,labels,parentId}] | sort_by(.id)'
           }
 
           sudo snap install openza-tasks
           snap list openza-tasks
-          snap list openza-tasks | grep -E ' 2\.0\.0 '
+          snap list openza-tasks | grep -E ' 2\.1\.0 +13 '
 
           # The app creates the database on its first start, as it does for a real user.
           open_app first
@@ -53,33 +53,33 @@ jobs:
           cli space list --format json
           space=$(cli space list --format json | jq -r '.data[0].id')
           cli project create "Home" --space "$space" --format json
-          cli task add "Buy groceries" --status next --priority high --project "Home" --date 2026-12-27 --label errands
+          cli task add "Buy groceries" --status next --priority high --project "Home" --date 2027-01-02 --label errands
           cli task add "Call the plumber" --status waiting --project "Home" --notes "Ask about the kitchen tap"
           cli task add "Plan the summer trip" --status someday
-          cli task add "Renew the library card" --deadline 2027-01-15
+          cli task add "Renew the library card" --deadline 2027-01-15 --reminder 2027-01-20T09:00:00Z
           cli task add "Read the manual"
           done_id=$(cli task add "Water the plants" --status next --format json | jq -r .data.id)
           cli task complete "$done_id"
 
           open_app before
-          shot 1-stable-2.0.0
+          shot 1-stable-2.1.0
           close_app
           snapshot > "$RUNNER_TEMP/before.json"
           echo "Tasks before: $(jq length "$RUNNER_TEMP/before.json")"; cat "$RUNNER_TEMP/before.json"
 
           sudo snap refresh openza-tasks --edge
           snap list openza-tasks
-          snap list openza-tasks | grep -E ' 2\.1\.0 +13 '
+          snap list openza-tasks | grep -E ' 2\.2\.0 +14 '
           snap connections openza-tasks
 
           open_app after
-          shot 2-edge-2.1.0-first-open
+          shot 2-edge-2.2.0-first-open
           window=$(xdotool search --name "Openza" | tail -1); xdotool windowfocus "$window" || true
           xdotool key Escape; sleep 2
           xdotool key ctrl+2; sleep 3
-          shot 3-edge-2.1.0-next-actions
+          shot 3-edge-2.2.0-next-actions
           xdotool key ctrl+1; sleep 3
-          shot 4-edge-2.1.0-inbox
+          shot 4-edge-2.2.0-inbox
           close_app
           snapshot > "$RUNNER_TEMP/after.json"
           echo "Tasks after: $(jq length "$RUNNER_TEMP/after.json")"
