@@ -279,9 +279,24 @@ foreach ($property in $settingsBefore.PSObject.Properties) {
     }
     $after = $settingsAfter.PSObject.Properties[$property.Name]
     if (-not $after) { Fail "Setting $($property.Name) disappeared after the update."; continue }
+    # A newer version records itself and may queue or remember its What's new note.
+    if ($property.Name -cin @('LastAppVersion', 'PendingWhatsNewVersion', 'LastWhatsNewVersion')) {
+        $release = ([version]$c.Identity.Version).ToString(3)
+        $allowed = @($release)
+        if ($property.Name -ceq 'PendingWhatsNewVersion') { $allowed += $null }
+        if ($property.Name -ceq 'LastWhatsNewVersion') { $allowed += $property.Value }
+        if ($after.Value -cnotin $allowed) { Fail "Setting $($property.Name) is '$($after.Value)' after the update, expected '$release'." }
+        continue
+    }
     $beforeJson = $property.Value | ConvertTo-Json -Depth 10 -Compress
     $afterJson = $after.Value | ConvertTo-Json -Depth 10 -Compress
     if ($beforeJson -cne $afterJson) { Fail "Setting $($property.Name) changed after the update: $beforeJson -> $afterJson" }
+}
+# A newer release line must have queued or shown its What's new note.
+$release = ([version]$c.Identity.Version).ToString(3)
+$newerLine = ([version]$c.Identity.Version).ToString(2) -cne ([version]$b.Identity.Version).ToString(2)
+if ($newerLine -and $settingsAfter.PendingWhatsNewVersion -cne $release -and $settingsAfter.LastWhatsNewVersion -cne $release) {
+    Fail "The update left no What's new note for $release."
 }
 $added = $settingsAfter.PSObject.Properties.Name | Where-Object { -not $settingsBefore.PSObject.Properties[$_] }
 Write-Host "Settings added by the candidate: $($added -join ', ')"

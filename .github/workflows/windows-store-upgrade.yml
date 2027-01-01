@@ -11,7 +11,7 @@ on:
       store_baseline:
         description: Commit of the release that is live in the Microsoft Store
         required: true
-        default: 48a3006018ea122f86d377b694afea4865e57e08
+        default: b338b6bb4fd71c8b6ab17a32a4f565c8d5a19523
   pull_request:
     paths:
       - packaging/windows/**
@@ -31,8 +31,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Openza Tasks 1.4.0.0, the release in the Microsoft Store (built from #137).
-  STORE_BASELINE: ${{ inputs.store_baseline || '48a3006018ea122f86d377b694afea4865e57e08' }}
+  # Openza Tasks 2.1.0.0, the release in the Microsoft Store (tag v2.1.0).
+  STORE_BASELINE: ${{ inputs.store_baseline || 'b338b6bb4fd71c8b6ab17a32a4f565c8d5a19523' }}
 
 jobs:
   store-update:

@@ -4,9 +4,24 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
+## [2.2.0] - 2027-01-01
+
+### What's new
+
+**Calendar**
+- Your Next Actions now show below today's tasks, beside the timeline, so you can give them a time.
+
+**Personal Cloud sync**
+- With automatic sync on, your changes are sent soon after you make them.
+- A failed sign-in no longer turns automatic sync off.
+- If automatic sync is off and changes are waiting, the main screen tells you.
+- A long or slow sync no longer stops while it is still making progress.
+- If Personal Cloud refuses your computer, pressing Sync tries again. No restart needed.
+- A repeating To Do or Todoist task no longer stays marked done in Personal Cloud while it is still open in Openza.
+
 ### Added
 
-- With an updated Personal Cloud, reminders follow you to your other computers. Snoozing, moving or removing one there does the same here.
+- Ready for reminders that follow you between computers. This starts working with the next Personal Cloud update.
 
 ### Fixed
 - On Windows, a refused Personal Cloud sign-in no longer turns automatic sync off. Sync pauses and the automatic sync setting is kept.

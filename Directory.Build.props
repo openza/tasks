@@ -21,6 +21,6 @@
     <PathMap Condition="'$(OpenzaPackagingProfile)' != ''">$(MSBuildThisFileDirectory)=/_/</PathMap>
     <!-- Release builds pass Version explicitly; this default keeps local and Dev
          builds on the current Desktop version for cloud release compatibility. -->
-    <Version Condition="'$(Version)' == ''">2.1.0</Version>
+    <Version Condition="'$(Version)' == ''">2.2.0</Version>
   </PropertyGroup>
 </Project>

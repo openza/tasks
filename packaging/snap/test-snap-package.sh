@@ -26,9 +26,9 @@ grep -Fq 'password-manager-service' "$manifest"
 ! grep -Fq 'PersonalCloudArtifact' "$manifest"
 grep -Fq 'libicu74' "$manifest"
 grep -Fq 'extensions: [gnome]' "$manifest"
-test "$(grep -Fc "version: '2.1.0'" "$manifest")" -eq 1
-test "$(grep -Ec "^[[:space:]]+Version: '2.1.0'$" "$manifest")" -eq 2
-test "$(grep -Ec "^[[:space:]]+InformationalVersion: '2.1.0'$" "$manifest")" -eq 2
+test "$(grep -Fc "version: '2.2.0'" "$manifest")" -eq 1
+test "$(grep -Ec "^[[:space:]]+Version: '2.2.0'$" "$manifest")" -eq 2
+test "$(grep -Ec "^[[:space:]]+InformationalVersion: '2.2.0'$" "$manifest")" -eq 2
 test "$(grep -Fc 'mv "$CRAFT_PART_INSTALL.publish" "$CRAFT_PART_INSTALL/opt/openza-tasks/app"' "$manifest")" -eq 2
 grep -Fq 'expected_channel="${2:-Production}"' "$repo_root/packaging/snap/build-local-snap.sh"
 grep -Fq 'OpenzaPackagingProfile: Preview' "$repo_root/packaging/snap/build-personal-cloud-preview-snap.sh"
@@ -38,7 +38,7 @@ grep -Fq 'opt/openza-tasks/app/openza' "$repo_root/snap/local/openza-cli-launch"
 grep -Fqx 'Exec=openza-tasks' "$repo_root/snap/gui/openza-tasks.desktop"
 grep -Fqx 'Icon=${SNAP}/meta/gui/openza-tasks.png' "$repo_root/snap/gui/openza-tasks.desktop"
 grep -Fq '<launchable type="desktop-id">openza-tasks.desktop</launchable>' "$repo_root/snap/gui/com.openza.Tasks.metainfo.xml"
-grep -Fq '<release version="2.1.0" date="2026-12-26" />' "$repo_root/snap/gui/com.openza.Tasks.metainfo.xml"
+grep -Fq '<release version="2.2.0" date="2027-01-01" />' "$repo_root/snap/gui/com.openza.Tasks.metainfo.xml"
 grep -Fq 'release: edge' "$repo_root/.github/workflows/snap-store.yml"
 ! grep -Eq 'release: (stable|candidate|beta)' "$repo_root/.github/workflows/snap-store.yml"
 
