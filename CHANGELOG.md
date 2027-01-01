@@ -4,7 +4,7 @@ All notable changes to Openza Tasks will be documented in this file.
 
 ## [Unreleased]
 
-## [2.2.0] - 2026-12-31
+## [2.2.0] - 2027-01-01
 
 ### What's new
 
